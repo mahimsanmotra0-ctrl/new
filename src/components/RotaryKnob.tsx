@@ -1,0 +1,205 @@
+/**
+ * AbleMini Pi Audio OS - Ableton Style Precision Rotary Knob
+ * Features:
+ * - 270° rotary sweep with circular SVG track and mint indicator needle
+ * - Click and drag up/down for precise value control (Shift key for ultra-fine precision)
+ * - Live formatted value tooltip on rotating/hover (no sliding bars)
+ * - Double-click to reset to default
+ */
+
+import React, { useRef, useState, useEffect } from 'react';
+
+interface RotaryKnobProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  defaultValue?: number;
+  size?: number;
+  color?: string;
+  formatValue?: (val: number) => string;
+  onChange: (val: number) => void;
+}
+
+export const RotaryKnob: React.FC<RotaryKnobProps> = ({
+  label,
+  value,
+  min,
+  max,
+  step = 0.01,
+  defaultValue = 0,
+  size = 28,
+  color = '#57d99f',
+  formatValue,
+  onChange,
+}) => {
+  const knobRef = useRef<HTMLDivElement | null>(null);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+  const [dragStartY, setDragStartY] = useState<number>(0);
+  const [startVal, setStartVal] = useState<number>(value);
+  const [isHovered, setIsHovered] = useState<boolean>(false);
+
+  // Normalize 0 to 1
+  const norm = Math.max(0, Math.min(1, (value - min) / (max - min)));
+
+  // 270 degree rotation: -135deg (min) to +135deg (max)
+  const angle = -135 + norm * 270;
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+    setDragStartY(e.clientY);
+    setStartVal(value);
+  };
+
+  const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    onChange(defaultValue);
+  };
+
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isDragging) return;
+      const deltaY = dragStartY - e.clientY;
+      const sensitivity = e.shiftKey ? 0.001 : 0.005;
+      const range = max - min;
+      let nextVal = startVal + deltaY * sensitivity * range;
+
+      // Quantize to step
+      if (step) {
+        nextVal = Math.round(nextVal / step) * step;
+      }
+      nextVal = Math.max(min, Math.min(max, nextVal));
+      onChange(Number(nextVal.toFixed(3)));
+    };
+
+    const handleMouseUp = () => {
+      if (isDragging) setIsDragging(false);
+    };
+
+    if (isDragging) {
+      window.addEventListener('mousemove', handleMouseMove);
+      window.addEventListener('mouseup', handleMouseUp);
+    }
+
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isDragging, dragStartY, startVal, min, max, step, onChange]);
+
+  const displayString = formatValue
+    ? formatValue(value)
+    : Number.isInteger(step)
+    ? value.toString()
+    : value.toFixed(2);
+
+  // SVG Arc calculation for 270 deg
+  const radius = (size - 6) / 2;
+  const center = size / 2;
+  const circumference = 2 * Math.PI * radius;
+  const arcLength = circumference * 0.75;
+  const strokeDashoffset = arcLength - norm * arcLength;
+
+  return (
+    <div
+      className="flex flex-col items-center select-none group relative cursor-ns-resize"
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      title={`${label}: ${displayString} (Drag up/down, Double-click to reset)`}
+    >
+      {/* Knob Dial */}
+      <div
+        ref={knobRef}
+        onMouseDown={handleMouseDown}
+        onDoubleClick={handleDoubleClick}
+        className="relative flex items-center justify-center"
+        style={{ width: `${size}px`, height: `${size}px` }}
+      >
+        {/* Background Dial Body */}
+        <div
+          className={`absolute rounded-full border transition-all duration-75 ${
+            isDragging
+              ? 'border-[#57d99f] shadow-[0_0_8px_rgba(87,217,159,0.35)]'
+              : 'border-[#2d3832] bg-[#161a18] group-hover:border-[#3e4f45]'
+          }`}
+          style={{
+            width: `${size - 2}px`,
+            height: `${size - 2}px`,
+            background: 'radial-gradient(circle, #212824 0%, #151817 100%)',
+          }}
+        />
+
+        {/* Circular Gauge Arc */}
+        <svg
+          width={size}
+          height={size}
+          className="absolute inset-0 -rotate-90 pointer-events-none"
+        >
+          {/* Track */}
+          <circle
+            cx={center}
+            cy={center}
+            r={radius}
+            fill="transparent"
+            stroke="#26312a"
+            strokeWidth="2"
+            strokeDasharray={`${arcLength} ${circumference}`}
+            strokeDashoffset={-circumference * 0.125}
+            strokeLinecap="round"
+          />
+          {/* Active Arc */}
+          <circle
+            cx={center}
+            cy={center}
+            r={radius}
+            fill="transparent"
+            stroke={color}
+            strokeWidth="2.5"
+            strokeDasharray={`${arcLength} ${circumference}`}
+            strokeDashoffset={strokeDashoffset - circumference * 0.125}
+            strokeLinecap="round"
+          />
+        </svg>
+
+        {/* Rotary Pointer Needle */}
+        <div
+          className="absolute w-full h-full flex items-center justify-center pointer-events-none"
+          style={{ transform: `rotate(${angle}deg)` }}
+        >
+          <div
+            className="w-0.5 rounded-full"
+            style={{
+              height: `${size * 0.32}px`,
+              backgroundColor: isDragging ? '#ffffff' : color,
+              marginTop: `-${size * 0.28}px`,
+              boxShadow: '0 0 2px rgba(0,0,0,0.8)',
+            }}
+          />
+        </div>
+
+        {/* Center Pivot Dot */}
+        <div
+          className="w-1.5 h-1.5 rounded-full bg-[#35433b] pointer-events-none z-10"
+        />
+
+        {/* Rotating Live Tooltip */}
+        {(isDragging || isHovered) && (
+          <div className="absolute -top-6 left-1/2 -translate-x-1/2 bg-[#0d100f] text-[#57d99f] border border-[#2f3c34] font-mono text-[9px] px-1 py-0.2 rounded shadow-lg pointer-events-none z-50 whitespace-nowrap">
+            {displayString}
+          </div>
+        )}
+      </div>
+
+      {/* Under Label & Value */}
+      <span className="text-[8px] font-mono font-bold text-[#8a9b91] uppercase mt-0.5 tracking-tighter truncate max-w-[42px] leading-none">
+        {label}
+      </span>
+      <span className="text-[8px] font-mono text-[#57d99f] leading-none mt-0.5">
+        {displayString}
+      </span>
+    </div>
+  );
+};

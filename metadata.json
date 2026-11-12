@@ -1,0 +1,6 @@
+{
+  "name": "AbleMini Pi Audio OS",
+  "description": "Ultra-low-latency Ableton-inspired music workstation and direct-boot Linux appliance for Raspberry Pi 4 and minimal hardware.",
+  "requestFramePermissions": ["microphone", "midi"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
