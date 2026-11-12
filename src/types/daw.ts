@@ -101,6 +101,16 @@ export interface VstPluginInstance {
   parameters: Record<string, number>;
 }
 
+export type GridDivision = 'adaptive' | '1bar' | '1/2' | '1/4' | '1/8' | '1/16' | '1/32';
+
+export interface MidiClipData {
+  id: string;
+  name: string;
+  startBeat: number;
+  durationBeats: number;
+  color?: string;
+}
+
 export interface Track {
   id: string;
   name: string;
@@ -139,9 +149,11 @@ export interface Track {
   activeVstInstrument?: VstPluginInstance;
   // Data
   notes: MidiNote[]; // for MIDI tracks
-  audioClip?: AudioClipData; // for audio tracks
-  clipStartBeat?: number; // for movable/resizable MIDI clips
-  clipDurationBeats?: number; // for resizable MIDI clips
+  audioClip?: AudioClipData; // legacy single audio clip
+  audioClips?: AudioClipData[]; // multiple movable/sliceable audio clips per lane
+  midiClips?: MidiClipData[]; // multiple movable/sliceable MIDI clips per lane
+  clipStartBeat?: number; // legacy single MIDI clip start
+  clipDurationBeats?: number; // legacy single MIDI clip duration
 }
 
 export interface ProjectState {

@@ -474,15 +474,33 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   <span>Instrument Track Bay</span>
                 </div>
                 <p className="text-[8px] text-[#7e8f86] leading-relaxed">
-                  Instrument presets cleared. Add blank instrument / sampler tracks to sequence notes directly in the Piano Roll.
+                  Click to add a track or drag any instrument directly onto any timeline track lane to apply it to existing notes.
                 </p>
 
-                {/* Primary Instrument Track Creation Actions */}
+                {/* Primary Instrument Track Creation & Drag Actions */}
                 <div className="grid grid-cols-1 gap-1.5 pt-1 text-[8.5px]">
                   <button
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(
+                        'application/json',
+                        JSON.stringify({
+                          dragKind: 'instrument',
+                          name: 'Poly Synth',
+                          type: 'midi',
+                          instrumentType: 'synth',
+                          waveform: 'sawtooth',
+                          attack: 0.01,
+                          release: 0.3,
+                          filterCutoff: 10000,
+                          color: '#57d99f',
+                        })
+                      );
+                      e.dataTransfer.setData('text/plain', 'Poly Synth');
+                    }}
                     onClick={onAddMidiTrack}
-                    className="p-2 rounded bg-[#1e2722] hover:bg-[#283830] border border-[#2f4237] text-[#57d99f] font-bold flex items-center justify-between transition-colors shadow-xs"
-                    title="Add Blank Instrument Track ready for piano roll notes"
+                    className="p-2 rounded bg-[#1e2722] hover:bg-[#283830] border border-[#2f4237] text-[#57d99f] font-bold flex items-center justify-between transition-colors shadow-xs cursor-grab active:cursor-grabbing"
+                    title="Click to add Blank MIDI Track or drag to apply Poly Synth to any lane"
                   >
                     <div className="flex items-center gap-1.5 truncate">
                       <Music className="w-3 h-3 shrink-0 text-[#57d99f]" />
@@ -492,6 +510,20 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   </button>
 
                   <button
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(
+                        'application/json',
+                        JSON.stringify({
+                          dragKind: 'instrument',
+                          name: 'Custom Simpler',
+                          type: 'midi',
+                          instrumentType: 'sampler',
+                          color: '#57d99f',
+                        })
+                      );
+                      e.dataTransfer.setData('text/plain', 'Custom Simpler');
+                    }}
                     onClick={() =>
                       onAddInstrumentTrack?.({
                         name: 'Custom Simpler',
@@ -500,8 +532,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         color: '#57d99f',
                       })
                     }
-                    className="p-2 rounded bg-[#16221c] hover:bg-[#20332a] border border-[#284133] text-[#57d99f] font-semibold flex items-center justify-between transition-colors shadow-xs"
-                    title="Add Custom Simpler Sampler track"
+                    className="p-2 rounded bg-[#16221c] hover:bg-[#20332a] border border-[#284133] text-[#57d99f] font-semibold flex items-center justify-between transition-colors shadow-xs cursor-grab active:cursor-grabbing"
+                    title="Click or drag Custom Simpler onto any timeline track"
                   >
                     <div className="flex items-center gap-1.5 truncate">
                       <Sparkles className="w-3 h-3 shrink-0 text-[#57d99f]" />
@@ -511,6 +543,20 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   </button>
 
                   <button
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(
+                        'application/json',
+                        JSON.stringify({
+                          dragKind: 'instrument',
+                          name: '808 Drum Kit',
+                          type: 'midi',
+                          instrumentType: 'drums',
+                          color: '#e5989b',
+                        })
+                      );
+                      e.dataTransfer.setData('text/plain', '808 Drum Kit');
+                    }}
                     onClick={() =>
                       onAddInstrumentTrack?.({
                         name: '808 Drum Kit',
@@ -519,8 +565,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         color: '#e5989b',
                       })
                     }
-                    className="p-2 rounded bg-[#20181b] hover:bg-[#2f2227] border border-[#402a32] text-[#e5989b] font-semibold flex items-center justify-between transition-colors shadow-xs"
-                    title="Add 16-Pad 808/909 Drum Rack"
+                    className="p-2 rounded bg-[#20181b] hover:bg-[#2f2227] border border-[#402a32] text-[#e5989b] font-semibold flex items-center justify-between transition-colors shadow-xs cursor-grab active:cursor-grabbing"
+                    title="Click or drag 808/909 Drum Rack onto any timeline track"
                   >
                     <div className="flex items-center gap-1.5 truncate">
                       <Layers className="w-3 h-3 shrink-0 text-[#e5989b]" />
@@ -562,7 +608,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       key={smp.id}
                       draggable
                       onDragStart={(e) => {
-                        e.dataTransfer.setData('application/json', JSON.stringify(smp));
+                        e.dataTransfer.setData(
+                          'application/json',
+                          JSON.stringify({ ...smp, dragKind: 'sample' })
+                        );
                         e.dataTransfer.setData('text/plain', smp.name);
                       }}
                       className="p-1.5 rounded bg-[#141917] hover:bg-[#1d2722] border border-[#233128] flex items-center justify-between group cursor-grab transition-colors"
@@ -648,7 +697,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           e.dataTransfer.setData(
                             'application/json',
                             JSON.stringify({
+                              dragKind: 'userSample',
                               id: smp.id,
+                              bufferId: smp.bufferId,
+                              dataUrl: smp.dataUrl,
                               name: smp.name,
                               durationSeconds: smp.durationSeconds,
                               peaks: smp.peaks,
@@ -758,8 +810,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   Sound Knobs
                 </span>
                 <span className="text-[8px] font-mono text-[#57d99f] flex items-center gap-1 font-semibold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#57d99f] inline-block animate-pulse" />
-                  Rust WASM DSP
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#57d99f] inline-block" />
+                  Real-Time FX
                 </span>
               </div>
 

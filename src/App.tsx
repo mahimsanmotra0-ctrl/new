@@ -12,7 +12,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AudioEngine } from './audio/AudioEngine';
 import {
+  AudioClipData,
   DrumPad,
+  MidiClipData,
   MidiNote,
   ProjectState,
   Track,
@@ -22,7 +24,11 @@ import {
 import { createDefaultDrumPads, createDefaultProject, MINT_MOCHA_COLORS } from './utils/defaults';
 import { TopBar } from './components/TopBar';
 import { SideDashboard } from './components/SideDashboard';
-import { ArrangementTimeline } from './components/ArrangementTimeline';
+import {
+  ArrangementTimeline,
+  DroppedAssetPayload,
+  TimelineSelection,
+} from './components/ArrangementTimeline';
 import { PianoRollDeck } from './components/PianoRollDeck';
 import { AudioExporter } from './components/AudioExporter';
 import { MidiSettingsModal } from './components/MidiSettingsModal';
@@ -40,6 +46,15 @@ import {
   UserCustomSample,
   restoreUserCustomSamplesToAudioEngine,
 } from './utils/customSampleStorage';
+import {
+  buildAudioClipUpdates,
+  ensureTrackMidiClipCoversNote,
+  getTrackAudioClips,
+  getTrackMidiClips,
+  moveMidiClipWithNotes,
+  sliceAudioClipRange,
+  sliceMidiClipAndNotes,
+} from './utils/timelineClips';
 
 export default function App() {
   const [project, setProject] = useState<ProjectState>(() => {
@@ -79,6 +94,11 @@ export default function App() {
   const [sixteenth, setSixteenth] = useState<number>(1);
   const [masterLevels, setMasterLevels] = useState<{ left: number; right: number }>({ left: 0, right: 0 });
   const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
+  const [openPianoRollSignal, setOpenPianoRollSignal] = useState<{
+    trackId: string;
+    openTab?: 'piano';
+    seq: number;
+  }>({ trackId: '', openTab: 'piano', seq: 0 });
 
   // MIDI Controller States (Novation Launchkey MK4, MPK, KeyLab, etc.)
   const [midiDevices, setMidiDevices] = useState<WebMidiDevice[]>([]);
@@ -120,10 +140,13 @@ export default function App() {
     projectRef.current = project;
   }, [project]);
 
-  // Restore permanent user samples to AudioEngine on startup
+  // Restore permanent user samples to AudioEngine on startup & once AudioContext initializes
   useEffect(() => {
-    restoreUserCustomSamplesToAudioEngine();
-  }, []);
+    audioEngine.onContextInitialized = () => {
+      void restoreUserCustomSamplesToAudioEngine();
+    };
+    void restoreUserCustomSamplesToAudioEngine();
+  }, [audioEngine]);
 
   // Periodic Auto-Save
   useEffect(() => {
@@ -272,13 +295,13 @@ export default function App() {
     };
   }, []);
 
-  const handleTogglePlay = () => {
-    audioEngine.initContext();
+  const handleTogglePlay = async () => {
+    await audioEngine.initContext();
     if (isPlaying) {
       audioEngine.stopPlayback();
       setIsPlaying(false);
     } else {
-      audioEngine.startPlayback(() => projectRef.current.tracks);
+      await audioEngine.startPlayback(() => projectRef.current.tracks);
       setIsPlaying(true);
     }
   };
@@ -364,12 +387,60 @@ export default function App() {
     }));
   };
 
+  // Add new blank Audio Track ready for audio clips or notes
+  const handleAddAudioTrack = () => {
+    pushUndoSnapshot();
+    const nextNum = project.tracks.length + 1;
+    const newTrack: Track = {
+      id: `trk_audio_${Date.now()}`,
+      name: `${nextNum} Audio Track`,
+      type: 'audio',
+      color: MINT_MOCHA_COLORS.sage,
+      volume: 0.9,
+      pan: 0,
+      mute: false,
+      solo: false,
+      instrumentType: 'sampler',
+      waveform: 'sine',
+      attack: 0.01,
+      release: 0.2,
+      fx: {
+        reverbMix: 0.1,
+        filterCutoff: 16000,
+        pitchSemitones: 0,
+      },
+      notes: [],
+      audioClips: [],
+    };
+
+    setProject((p) => ({
+      ...p,
+      tracks: [...p.tracks, newTrack],
+      selectedTrackId: newTrack.id,
+    }));
+  };
+
   // Add Audio Sample File as a track (All formats supported: MP3, WAV, OGG, FLAC, M4A, AAC)
   const handleAddAudioSampleFile = async (file: File) => {
     try {
+      await audioEngine.initContext();
       const res = await audioEngine.decodeAudioFile(file);
       pushUndoSnapshot();
       const nextNum = project.tracks.length + 1;
+      const durBeats = Math.max(
+        1,
+        Math.round((res.buffer.duration / (60 / (projectRef.current.bpm || 120))) * 4) / 4
+      );
+      const clip: AudioClipData = {
+        id: `clip_${Date.now()}`,
+        name: file.name,
+        bufferId: res.bufferId,
+        startBeat: 0,
+        durationBeats: durBeats,
+        peaks: res.peaks,
+        trimStart: 0,
+        trimEnd: 1,
+      };
 
       const newTrack: Track = {
         id: `trk_audio_${Date.now()}`,
@@ -380,24 +451,21 @@ export default function App() {
         pan: 0,
         mute: false,
         solo: false,
-        instrumentType: 'drums',
-        waveform: 'square',
+        instrumentType: 'sampler',
+        waveform: 'sine',
         attack: 0.01,
-        release: 0.1,
+        release: 0.15,
+        sampleBufferId: res.bufferId,
+        sampleFileName: file.name,
+        samplePeaks: res.peaks,
+        sampleDurationSeconds: res.buffer.duration,
         fx: {
           reverbMix: 0.1,
           filterCutoff: 16000,
           pitchSemitones: 0,
         },
         notes: [],
-        audioClip: {
-          id: `clip_${Date.now()}`,
-          name: file.name,
-          bufferId: res.bufferId,
-          startBeat: 0,
-          durationBeats: 32,
-          peaks: res.peaks,
-        },
+        ...buildAudioClipUpdates([clip]),
       };
 
       setProject((p) => ({
@@ -562,6 +630,8 @@ export default function App() {
           ]
         : [],
       drumPads: preset.instrumentType === 'drums' ? createDefaultDrumPads('808') : undefined,
+      clipStartBeat: 0,
+      clipDurationBeats: preset.instrumentType === 'drums' ? 4 : 16,
       activeVstInstrument: preset.activeVstInstrument,
     };
 
@@ -573,9 +643,9 @@ export default function App() {
   };
 
   // Add Sample Item as new Audio Track from Categorized Sample Library
-  const handleAddSampleItemTrack = (sampleItem: SampleItem) => {
+  const handleAddSampleItemTrack = async (sampleItem: SampleItem) => {
     pushUndoSnapshot();
-    audioEngine.initContext();
+    await audioEngine.initContext();
     const ctx = audioEngine.getContext();
     if (!ctx) return;
 
@@ -583,6 +653,20 @@ export default function App() {
     const bufId = `buf_${Date.now()}_${sampleItem.id}`;
     audioEngine.storeAudioBuffer(bufId, buf);
     const realPeaks = audioEngine.extractPeaks(buf, 128);
+    const durBeats = Math.max(
+      1,
+      Math.round((sampleItem.durationSeconds / (60 / (projectRef.current.bpm || 120))) * 4) / 4
+    );
+    const clip: AudioClipData = {
+      id: `clip_${Date.now()}`,
+      name: sampleItem.name,
+      bufferId: bufId,
+      startBeat: 0,
+      durationBeats: durBeats,
+      peaks: realPeaks,
+      trimStart: 0,
+      trimEnd: 1,
+    };
 
     const nextNum = project.tracks.length + 1;
     const newTrack: Track = {
@@ -594,24 +678,21 @@ export default function App() {
       pan: 0,
       mute: false,
       solo: false,
-      instrumentType: 'drums',
-      waveform: 'square',
+      instrumentType: 'sampler',
+      waveform: 'sine',
       attack: 0.01,
-      release: 0.1,
+      release: 0.15,
+      sampleBufferId: bufId,
+      sampleFileName: sampleItem.name,
+      samplePeaks: realPeaks,
+      sampleDurationSeconds: sampleItem.durationSeconds,
       fx: {
         reverbMix: 0.1,
         filterCutoff: 16000,
         pitchSemitones: 0,
       },
       notes: [],
-      audioClip: {
-        id: `clip_${Date.now()}`,
-        name: sampleItem.name,
-        bufferId: bufId,
-        startBeat: 0,
-        durationBeats: Math.max(4, Math.round(sampleItem.durationSeconds / (60 / (project.bpm || 120)))),
-        peaks: realPeaks,
-      },
+      ...buildAudioClipUpdates([clip]),
     };
 
     setProject((p) => ({
@@ -624,7 +705,7 @@ export default function App() {
   // Add User Custom Sample as new Audio Track from My Library
   const handleAddUserSampleTrack = async (smp: UserCustomSample) => {
     pushUndoSnapshot();
-    audioEngine.initContext();
+    await audioEngine.initContext();
     const ctx = audioEngine.getContext();
     if (!ctx) return;
 
@@ -640,6 +721,21 @@ export default function App() {
       }
     }
 
+    const durBeats = Math.max(
+      1,
+      Math.round((smp.durationSeconds / (60 / (projectRef.current.bpm || 120))) * 4) / 4
+    );
+    const clip: AudioClipData = {
+      id: `clip_${Date.now()}`,
+      name: smp.name,
+      bufferId: smp.bufferId,
+      startBeat: 0,
+      durationBeats: durBeats,
+      peaks: smp.peaks,
+      trimStart: 0,
+      trimEnd: 1,
+    };
+
     const nextNum = project.tracks.length + 1;
     const newTrack: Track = {
       id: `trk_audio_${Date.now()}`,
@@ -650,24 +746,21 @@ export default function App() {
       pan: 0,
       mute: false,
       solo: false,
-      instrumentType: 'drums',
-      waveform: 'square',
+      instrumentType: 'sampler',
+      waveform: 'sine',
       attack: 0.01,
-      release: 0.1,
+      release: 0.15,
+      sampleBufferId: smp.bufferId,
+      sampleFileName: smp.name,
+      samplePeaks: smp.peaks,
+      sampleDurationSeconds: smp.durationSeconds,
       fx: {
         reverbMix: 0.1,
         filterCutoff: 16000,
         pitchSemitones: 0,
       },
       notes: [],
-      audioClip: {
-        id: `clip_${Date.now()}`,
-        name: smp.name,
-        bufferId: smp.bufferId,
-        startBeat: 0,
-        durationBeats: Math.max(4, Math.round(smp.durationSeconds / (60 / (project.bpm || 120)))),
-        peaks: smp.peaks,
-      },
+      ...buildAudioClipUpdates([clip]),
     };
 
     setProject((p) => ({
@@ -833,13 +926,19 @@ export default function App() {
     }));
   };
 
-  // Add note in active MIDI track
+  // Add note in active track and keep enclosing MIDI clip updated
   const handleAddNote = (note: MidiNote) => {
     pushUndoSnapshot();
     setProject((p) => ({
       ...p,
       tracks: p.tracks.map((t) =>
-        t.id === p.selectedTrackId ? { ...t, notes: [...t.notes, note] } : t
+        t.id === p.selectedTrackId
+          ? {
+              ...t,
+              notes: [...t.notes, note],
+              midiClips: ensureTrackMidiClipCoversNote(t, note),
+            }
+          : t
       ),
     }));
   };
@@ -889,6 +988,663 @@ export default function App() {
         return {
           ...t,
           notes: [...filtered, newNote],
+          midiClips: ensureTrackMidiClipCoversNote(t, newNote),
+        };
+      }),
+    }));
+  };
+
+  // --- ABLETON-STYLE CROSS-LANE CLIP DRAG, PORTION SLICING & UNIVERSAL ASSET DROP ---
+
+  const handleMoveClip = (
+    sourceTrackId: string,
+    clipId: string,
+    clipKind: 'audio' | 'midi',
+    targetTrackId: string | '__new__',
+    targetStartBeat: number
+  ) => {
+    const safeBeat = Math.max(0, targetStartBeat);
+    pushUndoSnapshot();
+
+    setProject((p) => {
+      const src = p.tracks.find((t) => t.id === sourceTrackId);
+      if (!src) return p;
+
+      if (clipKind === 'audio') {
+        const srcClips = getTrackAudioClips(src);
+        const clip = srcClips.find((c) => c.id === clipId);
+        if (!clip) return p;
+
+        const movedClip: AudioClipData = { ...clip, startBeat: safeBeat };
+
+        if (targetTrackId === sourceTrackId) {
+          const updatedClips = srcClips.map((c) => (c.id === clipId ? movedClip : c));
+          return {
+            ...p,
+            tracks: p.tracks.map((t) =>
+              t.id === sourceTrackId ? { ...t, ...buildAudioClipUpdates(updatedClips) } : t
+            ),
+          };
+        }
+
+        const remainingSrcClips = srcClips.filter((c) => c.id !== clipId);
+
+        if (targetTrackId === '__new__') {
+          const newTrk: Track = {
+            ...src,
+            id: `trk_audio_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            name: `${p.tracks.length + 1} ${clip.name.replace(/\.[^/.]+$/, '')}`,
+            type: 'audio',
+            notes: [],
+            midiClips: undefined,
+            ...buildAudioClipUpdates([movedClip]),
+          };
+          return {
+            ...p,
+            tracks: [
+              ...p.tracks.map((t) =>
+                t.id === sourceTrackId ? { ...t, ...buildAudioClipUpdates(remainingSrcClips) } : t
+              ),
+              newTrk,
+            ],
+            selectedTrackId: newTrk.id,
+          };
+        }
+
+        return {
+          ...p,
+          tracks: p.tracks.map((t) => {
+            if (t.id === sourceTrackId) {
+              return { ...t, ...buildAudioClipUpdates(remainingSrcClips) };
+            }
+            if (t.id === targetTrackId) {
+              const targetClips = [...getTrackAudioClips(t), movedClip];
+              return {
+                ...t,
+                sampleBufferId: t.sampleBufferId || movedClip.bufferId,
+                ...buildAudioClipUpdates(targetClips),
+              };
+            }
+            return t;
+          }),
+          selectedTrackId: targetTrackId,
+        };
+      }
+
+      // MIDI Clip move (along with all notes inside that clip)
+      const srcMidiClips = getTrackMidiClips(src);
+      const clip = srcMidiClips.find((c) => c.id === clipId);
+      if (!clip) return p;
+
+      const { updatedClip, movedNotes, remainingNotes } = moveMidiClipWithNotes(
+        clip,
+        src.notes || [],
+        safeBeat
+      );
+
+      if (targetTrackId === sourceTrackId) {
+        const updatedMidiClips = srcMidiClips.map((c) => (c.id === clipId ? updatedClip : c));
+        return {
+          ...p,
+          tracks: p.tracks.map((t) =>
+            t.id === sourceTrackId
+              ? {
+                  ...t,
+                  clipStartBeat: updatedMidiClips[0]?.startBeat ?? safeBeat,
+                  midiClips: updatedMidiClips,
+                  notes: [...remainingNotes, ...movedNotes],
+                }
+              : t
+          ),
+        };
+      }
+
+      const remainingSrcMidiClips = srcMidiClips.filter((c) => c.id !== clipId);
+
+      if (targetTrackId === '__new__') {
+        const newTrk: Track = {
+          ...src,
+          id: `trk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          name: `${p.tracks.length + 1} ${clip.name || src.name}`,
+          audioClip: undefined,
+          audioClips: undefined,
+          notes: movedNotes,
+          midiClips: [updatedClip],
+          clipStartBeat: updatedClip.startBeat,
+          clipDurationBeats: updatedClip.durationBeats,
+        };
+        return {
+          ...p,
+          tracks: [
+            ...p.tracks.map((t) =>
+              t.id === sourceTrackId
+                ? { ...t, midiClips: remainingSrcMidiClips, notes: remainingNotes }
+                : t
+            ),
+            newTrk,
+          ],
+          selectedTrackId: newTrk.id,
+        };
+      }
+
+      return {
+        ...p,
+        tracks: p.tracks.map((t) => {
+          if (t.id === sourceTrackId) {
+            return { ...t, midiClips: remainingSrcMidiClips, notes: remainingNotes };
+          }
+          if (t.id === targetTrackId) {
+            const targetMidiClips = [...getTrackMidiClips(t), updatedClip];
+            return {
+              ...t,
+              midiClips: targetMidiClips,
+              notes: [...(t.notes || []), ...movedNotes],
+            };
+          }
+          return t;
+        }),
+        selectedTrackId: targetTrackId,
+      };
+    });
+  };
+
+  const handleResizeClip = (
+    trackId: string,
+    clipId: string,
+    clipKind: 'audio' | 'midi',
+    nextStartBeat: number,
+    nextDurationBeats: number,
+    nextTrimStart?: number,
+    nextTrimEnd?: number
+  ) => {
+    setProject((p) => ({
+      ...p,
+      tracks: p.tracks.map((t) => {
+        if (t.id !== trackId) return t;
+        if (clipKind === 'audio') {
+          const updated = getTrackAudioClips(t).map((c) =>
+            c.id === clipId
+              ? {
+                  ...c,
+                  startBeat: nextStartBeat,
+                  durationBeats: nextDurationBeats,
+                  trimStart: nextTrimStart ?? c.trimStart,
+                  trimEnd: nextTrimEnd ?? c.trimEnd,
+                }
+              : c
+          );
+          return { ...t, ...buildAudioClipUpdates(updated) };
+        }
+        const updatedMidi = getTrackMidiClips(t).map((c) =>
+          c.id === clipId
+            ? { ...c, startBeat: nextStartBeat, durationBeats: nextDurationBeats }
+            : c
+        );
+        return {
+          ...t,
+          midiClips: updatedMidi,
+          clipStartBeat: updatedMidi[0]?.startBeat ?? nextStartBeat,
+          clipDurationBeats: updatedMidi[0]?.durationBeats ?? nextDurationBeats,
+        };
+      }),
+    }));
+  };
+
+  const handleExtractSelection = (
+    sel: TimelineSelection,
+    targetTrackId: string | '__new__',
+    targetStartBeat: number,
+    copyOnly: boolean = false
+  ) => {
+    const safeTargetBeat = Math.max(0, targetStartBeat);
+    pushUndoSnapshot();
+
+    setProject((p) => {
+      const src = p.tracks.find((t) => t.id === sel.trackId);
+      if (!src) return p;
+
+      if (sel.clipKind === 'audio') {
+        const srcClips = getTrackAudioClips(src);
+        const clip = srcClips.find((c) => c.id === sel.clipId);
+        if (!clip) return p;
+
+        const sliced = sliceAudioClipRange(clip, sel.startBeat, sel.endBeat);
+        if (!sliced) return p;
+
+        const movedExtracted: AudioClipData = {
+          ...sliced.extracted,
+          startBeat: safeTargetBeat,
+        };
+
+        const replacementSrcClips = copyOnly
+          ? srcClips
+          : srcClips.flatMap((c) =>
+              c.id === sel.clipId
+                ? ([sliced.leftRemainder, sliced.rightRemainder].filter(Boolean) as AudioClipData[])
+                : [c]
+            );
+
+        if (targetTrackId === sel.trackId) {
+          const finalClips = [...replacementSrcClips, movedExtracted];
+          return {
+            ...p,
+            tracks: p.tracks.map((t) =>
+              t.id === sel.trackId ? { ...t, ...buildAudioClipUpdates(finalClips) } : t
+            ),
+          };
+        }
+
+        if (targetTrackId === '__new__') {
+          const newTrk: Track = {
+            ...src,
+            id: `trk_audio_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            name: `${p.tracks.length + 1} ${clip.name.replace(/\.[^/.]+$/, '')} (Slice)`,
+            type: 'audio',
+            notes: [],
+            midiClips: undefined,
+            ...buildAudioClipUpdates([movedExtracted]),
+          };
+          return {
+            ...p,
+            tracks: [
+              ...p.tracks.map((t) =>
+                t.id === sel.trackId ? { ...t, ...buildAudioClipUpdates(replacementSrcClips) } : t
+              ),
+              newTrk,
+            ],
+            selectedTrackId: newTrk.id,
+          };
+        }
+
+        return {
+          ...p,
+          tracks: p.tracks.map((t) => {
+            if (t.id === sel.trackId) {
+              return { ...t, ...buildAudioClipUpdates(replacementSrcClips) };
+            }
+            if (t.id === targetTrackId) {
+              const targetClips = [...getTrackAudioClips(t), movedExtracted];
+              return {
+                ...t,
+                sampleBufferId: t.sampleBufferId || movedExtracted.bufferId,
+                ...buildAudioClipUpdates(targetClips),
+              };
+            }
+            return t;
+          }),
+          selectedTrackId: targetTrackId,
+        };
+      }
+
+      // MIDI clip portion extraction
+      const srcMidiClips = getTrackMidiClips(src);
+      const clip = srcMidiClips.find((c) => c.id === sel.clipId);
+      if (!clip) return p;
+
+      const sliced = sliceMidiClipAndNotes(clip, src.notes || [], sel.startBeat, sel.endBeat);
+      if (!sliced) return p;
+
+      const delta = safeTargetBeat - sliced.extractedClip.startBeat;
+      const movedExtractedClip: MidiClipData = {
+        ...sliced.extractedClip,
+        startBeat: safeTargetBeat,
+      };
+      const movedExtractedNotes: MidiNote[] = sliced.extractedNotes.map((n) => ({
+        ...n,
+        id: `${n.id}_m`,
+        startBeat: Math.max(0, n.startBeat + delta),
+      }));
+
+      const replacementSrcMidiClips = copyOnly
+        ? srcMidiClips
+        : srcMidiClips.flatMap((c) =>
+            c.id === sel.clipId
+              ? ([sliced.leftClip, sliced.rightClip].filter(Boolean) as MidiClipData[])
+              : [c]
+          );
+      const nextSrcNotes = copyOnly ? src.notes || [] : sliced.remainingNotes;
+
+      if (targetTrackId === sel.trackId) {
+        return {
+          ...p,
+          tracks: p.tracks.map((t) =>
+            t.id === sel.trackId
+              ? {
+                  ...t,
+                  midiClips: [...replacementSrcMidiClips, movedExtractedClip],
+                  notes: [...nextSrcNotes, ...movedExtractedNotes],
+                }
+              : t
+          ),
+        };
+      }
+
+      if (targetTrackId === '__new__') {
+        const newTrk: Track = {
+          ...src,
+          id: `trk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          name: `${p.tracks.length + 1} ${clip.name || src.name} (Slice)`,
+          audioClip: undefined,
+          audioClips: undefined,
+          midiClips: [movedExtractedClip],
+          notes: movedExtractedNotes,
+          clipStartBeat: movedExtractedClip.startBeat,
+          clipDurationBeats: movedExtractedClip.durationBeats,
+        };
+        return {
+          ...p,
+          tracks: [
+            ...p.tracks.map((t) =>
+              t.id === sel.trackId
+                ? { ...t, midiClips: replacementSrcMidiClips, notes: nextSrcNotes }
+                : t
+            ),
+            newTrk,
+          ],
+          selectedTrackId: newTrk.id,
+        };
+      }
+
+      return {
+        ...p,
+        tracks: p.tracks.map((t) => {
+          if (t.id === sel.trackId) {
+            return { ...t, midiClips: replacementSrcMidiClips, notes: nextSrcNotes };
+          }
+          if (t.id === targetTrackId) {
+            return {
+              ...t,
+              midiClips: [...getTrackMidiClips(t), movedExtractedClip],
+              notes: [...(t.notes || []), ...movedExtractedNotes],
+            };
+          }
+          return t;
+        }),
+        selectedTrackId: targetTrackId,
+      };
+    });
+  };
+
+  const handleSplitSelectionInPlace = (sel: TimelineSelection) => {
+    pushUndoSnapshot();
+    setProject((p) => {
+      const src = p.tracks.find((t) => t.id === sel.trackId);
+      if (!src) return p;
+
+      if (sel.clipKind === 'audio') {
+        const srcClips = getTrackAudioClips(src);
+        const clip = srcClips.find((c) => c.id === sel.clipId);
+        if (!clip) return p;
+        const sliced = sliceAudioClipRange(clip, sel.startBeat, sel.endBeat);
+        if (!sliced) return p;
+        const nextClips = srcClips.flatMap((c) =>
+          c.id === sel.clipId
+            ? ([sliced.leftRemainder, sliced.extracted, sliced.rightRemainder].filter(
+                Boolean
+              ) as AudioClipData[])
+            : [c]
+        );
+        return {
+          ...p,
+          tracks: p.tracks.map((t) =>
+            t.id === sel.trackId ? { ...t, ...buildAudioClipUpdates(nextClips) } : t
+          ),
+        };
+      }
+
+      const srcMidiClips = getTrackMidiClips(src);
+      const clip = srcMidiClips.find((c) => c.id === sel.clipId);
+      if (!clip) return p;
+      const sliced = sliceMidiClipAndNotes(clip, src.notes || [], sel.startBeat, sel.endBeat);
+      if (!sliced) return p;
+      const nextMidiClips = srcMidiClips.flatMap((c) =>
+        c.id === sel.clipId
+          ? ([sliced.leftClip, sliced.extractedClip, sliced.rightClip].filter(
+              Boolean
+            ) as MidiClipData[])
+          : [c]
+      );
+      return {
+        ...p,
+        tracks: p.tracks.map((t) =>
+          t.id === sel.trackId
+            ? {
+                ...t,
+                midiClips: nextMidiClips,
+                notes: [...sliced.remainingNotes, ...sliced.extractedNotes],
+              }
+            : t
+        ),
+      };
+    });
+  };
+
+  const handleDeleteClipSelection = (sel: TimelineSelection) => {
+    pushUndoSnapshot();
+    setProject((p) => {
+      const src = p.tracks.find((t) => t.id === sel.trackId);
+      if (!src) return p;
+
+      if (sel.clipKind === 'audio') {
+        const srcClips = getTrackAudioClips(src);
+        const clip = srcClips.find((c) => c.id === sel.clipId);
+        if (!clip) return p;
+        const sliced = sliceAudioClipRange(clip, sel.startBeat, sel.endBeat);
+        if (!sliced) return p;
+        const nextClips = srcClips.flatMap((c) =>
+          c.id === sel.clipId
+            ? ([sliced.leftRemainder, sliced.rightRemainder].filter(Boolean) as AudioClipData[])
+            : [c]
+        );
+        return {
+          ...p,
+          tracks: p.tracks.map((t) =>
+            t.id === sel.trackId ? { ...t, ...buildAudioClipUpdates(nextClips) } : t
+          ),
+        };
+      }
+
+      const srcMidiClips = getTrackMidiClips(src);
+      const clip = srcMidiClips.find((c) => c.id === sel.clipId);
+      if (!clip) return p;
+      const sliced = sliceMidiClipAndNotes(clip, src.notes || [], sel.startBeat, sel.endBeat);
+      if (!sliced) return p;
+      const nextMidiClips = srcMidiClips.flatMap((c) =>
+        c.id === sel.clipId
+          ? ([sliced.leftClip, sliced.rightClip].filter(Boolean) as MidiClipData[])
+          : [c]
+      );
+      return {
+        ...p,
+        tracks: p.tracks.map((t) =>
+          t.id === sel.trackId
+            ? {
+                ...t,
+                midiClips: nextMidiClips,
+                notes: sliced.remainingNotes,
+              }
+            : t
+        ),
+      };
+    });
+  };
+
+  const handleDropAssetOnTrack = async (
+    targetTrackId: string | '__new__',
+    dropBeat: number,
+    payload: DroppedAssetPayload
+  ) => {
+    await audioEngine.initContext();
+    const ctx = audioEngine.getContext();
+    const currentBpm = projectRef.current.bpm || 120;
+
+    // 1. Dropped Instrument Preset onto ANY lane (or new track)
+    if (payload.kind === 'instrument' && payload.instrumentPreset) {
+      const inst = payload.instrumentPreset;
+      if (targetTrackId === '__new__') {
+        handleAddInstrumentTrack(inst);
+        return;
+      }
+
+      pushUndoSnapshot();
+      setProject((p) => ({
+        ...p,
+        selectedTrackId: targetTrackId,
+        tracks: p.tracks.map((t) => {
+          if (t.id !== targetTrackId) return t;
+          const nextInstType = inst.instrumentType || 'synth';
+          const fallbackBuffer =
+            t.sampleBufferId || t.audioClip?.bufferId || t.audioClips?.[0]?.bufferId || 'default_sampler';
+          const fallbackPeaks =
+            t.samplePeaks || t.audioClip?.peaks || t.audioClips?.[0]?.peaks;
+
+          return {
+            ...t,
+            instrumentType: nextInstType,
+            waveform: inst.waveform || t.waveform,
+            attack: inst.attack ?? t.attack,
+            release: inst.release ?? t.release,
+            fx: {
+              ...t.fx,
+              filterCutoff: inst.filterCutoff ?? t.fx.filterCutoff,
+            },
+            drumPads:
+              nextInstType === 'drums'
+                ? t.drumPads && t.drumPads.length > 0
+                  ? t.drumPads
+                  : createDefaultDrumPads('808')
+                : t.drumPads,
+            sampleBufferId: nextInstType === 'sampler' ? fallbackBuffer : t.sampleBufferId,
+            samplePeaks: nextInstType === 'sampler' ? fallbackPeaks : t.samplePeaks,
+          };
+        }),
+      }));
+      return;
+    }
+
+    // 2. Dropped VST effect
+    if (payload.kind === 'vst' && payload.vstPluginId && targetTrackId !== '__new__') {
+      handleDropVstEffect(targetTrackId, payload.vstPluginId);
+      return;
+    }
+
+    // 3. Dropped Audio File / Factory Sample / Permanent User Sample -> build AudioClipData
+    let newClip: AudioClipData | null = null;
+    let durationSec = 2;
+
+    if (payload.kind === 'file' && payload.file) {
+      try {
+        const res = await audioEngine.decodeAudioFile(payload.file);
+        durationSec = res.buffer.duration;
+        const durBeats = Math.max(1, Math.round((durationSec / (60 / currentBpm)) * 4) / 4);
+        newClip = {
+          id: `clip_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          name: payload.file.name,
+          bufferId: res.bufferId,
+          startBeat: Math.max(0, dropBeat),
+          durationBeats: durBeats,
+          peaks: res.peaks,
+          trimStart: 0,
+          trimEnd: 1,
+        };
+      } catch {
+        return;
+      }
+    } else if (payload.kind === 'sample' && payload.sampleItem && ctx) {
+      const smp = payload.sampleItem;
+      const buf = generateSampleAudioBuffer(ctx, smp);
+      const bufId = `buf_${Date.now()}_${smp.id || 'smp'}`;
+      audioEngine.storeAudioBuffer(bufId, buf);
+      const realPeaks = audioEngine.extractPeaks(buf, 128);
+      durationSec = smp.durationSeconds || buf.duration;
+      const durBeats = Math.max(1, Math.round((durationSec / (60 / currentBpm)) * 4) / 4);
+      newClip = {
+        id: `clip_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        name: smp.name,
+        bufferId: bufId,
+        startBeat: Math.max(0, dropBeat),
+        durationBeats: durBeats,
+        peaks: realPeaks,
+        trimStart: 0,
+        trimEnd: 1,
+      };
+    } else if (payload.kind === 'userSample' && payload.userSample && ctx) {
+      const smp = payload.userSample;
+      const bufId = smp.bufferId || `buf_user_${smp.id || Date.now()}`;
+      let buf = audioEngine.getAudioBuffer(bufId);
+      if (!buf && smp.dataUrl) {
+        try {
+          const res = await fetch(smp.dataUrl);
+          const arrayBuf = await res.arrayBuffer();
+          buf = await ctx.decodeAudioData(arrayBuf);
+          audioEngine.storeAudioBuffer(bufId, buf);
+        } catch {
+          // ignore
+        }
+      }
+      durationSec = buf?.duration || smp.durationSeconds || 2;
+      const durBeats = Math.max(1, Math.round((durationSec / (60 / currentBpm)) * 4) / 4);
+      newClip = {
+        id: `clip_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        name: smp.name,
+        bufferId: bufId,
+        startBeat: Math.max(0, dropBeat),
+        durationBeats: durBeats,
+        peaks: smp.peaks || (buf ? audioEngine.extractPeaks(buf, 128) : []),
+        trimStart: 0,
+        trimEnd: 1,
+      };
+    }
+
+    if (!newClip) return;
+    pushUndoSnapshot();
+
+    if (targetTrackId === '__new__') {
+      setProject((p) => {
+        const newTrack: Track = {
+          id: `trk_audio_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          name: `${p.tracks.length + 1} ${newClip!.name.replace(/\.[^/.]+$/, '')}`,
+          type: 'audio',
+          color: MINT_MOCHA_COLORS.mint,
+          volume: 0.9,
+          pan: 0,
+          mute: false,
+          solo: false,
+          instrumentType: 'sampler',
+          waveform: 'sine',
+          attack: 0.01,
+          release: 0.15,
+          sampleBufferId: newClip!.bufferId,
+          sampleFileName: newClip!.name,
+          samplePeaks: newClip!.peaks,
+          sampleDurationSeconds: durationSec,
+          fx: { reverbMix: 0.1, filterCutoff: 16000, pitchSemitones: 0 },
+          notes: [],
+          ...buildAudioClipUpdates([newClip!]),
+        };
+        return {
+          ...p,
+          tracks: [...p.tracks, newTrack],
+          selectedTrackId: newTrack.id,
+        };
+      });
+      return;
+    }
+
+    // Drop onto ANY existing track lane (appends audio clip & links buffer while keeping notes!)
+    setProject((p) => ({
+      ...p,
+      selectedTrackId: targetTrackId,
+      tracks: p.tracks.map((t) => {
+        if (t.id !== targetTrackId) return t;
+        const nextClips = [...getTrackAudioClips(t), newClip!];
+        return {
+          ...t,
+          sampleBufferId: t.sampleBufferId || newClip!.bufferId,
+          sampleFileName: t.sampleFileName || newClip!.name,
+          samplePeaks: t.samplePeaks || newClip!.peaks,
+          sampleDurationSeconds: t.sampleDurationSeconds || durationSec,
+          ...buildAudioClipUpdates(nextClips),
         };
       }),
     }));
@@ -1130,7 +1886,7 @@ export default function App() {
   }, []);
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-[#141615] text-[#d6ded9] overflow-hidden select-none font-sans">
+    <div className="fixed inset-0 flex flex-col h-screen max-h-screen w-screen bg-[#141615] text-[#d6ded9] overflow-hidden select-none font-sans">
       {/* Mint Mocha Top Bar */}
       <TopBar
         bpm={project.bpm}
@@ -1148,7 +1904,7 @@ export default function App() {
         quarterBeat={quarterBeat}
         sixteenth={sixteenth}
         onRenderWav={() => setIsExportOpen(true)}
-        onAddTrack={(type) => (type === 'midi' ? handleAddMidiTrack() : undefined)}
+        onAddTrack={(type) => (type === 'midi' ? handleAddMidiTrack() : handleAddAudioTrack())}
         midiDevices={midiDevices}
         isMidiActive={isMidiActive}
         isMidiLearning={isMidiLearning}
@@ -1185,7 +1941,7 @@ export default function App() {
       />
 
       {/* Main Workspace (Minimizable Side Dashboard + Multitrack Arrangement Timeline) */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex overflow-hidden min-h-0">
         {/* Left Side Dashboard: Track adding, active sound & simple effects, minimizable */}
         <SideDashboard
           selectedTrack={activeTrack}
@@ -1219,11 +1975,26 @@ export default function App() {
             audioEngine.setLoop(startBeat, endBeat, project.isLooping);
             setProject((p) => ({ ...p, loopStartBeat: startBeat, loopEndBeat: endBeat }));
           }}
-          onOpenPianoRoll={(trkId) => setProject((p) => ({ ...p, selectedTrackId: trkId }))}
+          onOpenPianoRoll={(trkId, forcePianoRoll) => {
+            setProject((p) => ({ ...p, selectedTrackId: trkId }));
+            if (forcePianoRoll) {
+              setOpenPianoRollSignal((prev) => ({
+                trackId: trkId,
+                openTab: 'piano',
+                seq: prev.seq + 1,
+              }));
+            }
+          }}
           masterVolume={project.masterVolume}
           onMasterVolumeChange={(vol) => setProject((p) => ({ ...p, masterVolume: vol }))}
           masterLevels={masterLevels}
           onDropVstEffect={handleDropVstEffect}
+          onDropAssetOnTrack={handleDropAssetOnTrack}
+          onMoveClip={handleMoveClip}
+          onResizeClip={handleResizeClip}
+          onExtractSelection={handleExtractSelection}
+          onSplitSelectionInPlace={handleSplitSelectionInPlace}
+          onDeleteClipSelection={handleDeleteClipSelection}
           bpm={project.bpm}
         />
       </div>
@@ -1243,6 +2014,7 @@ export default function App() {
         currentBeat={currentBeat}
         isPlaying={isPlaying}
         bpm={project.bpm}
+        openSignal={openPianoRollSignal}
       />
 
       {/* Audio Rendering & WAV Export Modal */}

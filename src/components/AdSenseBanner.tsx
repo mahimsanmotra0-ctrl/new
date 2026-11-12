@@ -47,15 +47,13 @@ export const AdSenseBanner: React.FC<AdSenseBannerProps> = ({
         </button>
       </div>
 
-      {/* AdSense ins container */}
-      <div className="bg-[#0f1211] rounded p-2 text-center border border-[#1b221e] flex flex-col items-center justify-center min-h-[46px]">
+      {/* AdSense ins container (strictly height-bounded so it never expands sidebar or breaks h-screen flex layout) */}
+      <div className="bg-[#0f1211] rounded p-2 text-center border border-[#1b221e] flex flex-col items-center justify-center h-[56px] max-h-[56px] overflow-hidden">
         <ins
           className="adsbygoogle"
-          style={{ display: 'block', width: '100%' }}
+          style={{ display: 'block', width: '100%', height: '32px', maxHeight: '32px', overflow: 'hidden' }}
           data-ad-client="ca-pub-7281940284729103"
           data-ad-slot={slotId}
-          data-ad-format="auto"
-          data-full-width-responsive="true"
         />
         <div className="flex items-center justify-between w-full text-[9px] text-[#7e8f86]">
           <span className="font-semibold text-[#cfdad4] truncate">

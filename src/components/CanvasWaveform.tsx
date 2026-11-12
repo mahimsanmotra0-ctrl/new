@@ -20,6 +20,7 @@ interface CanvasWaveformProps {
   className?: string;
   trimStart?: number; // 0 to 1
   trimEnd?: number; // 0 to 1
+  sliceView?: boolean; // When true, render only the [trimStart..trimEnd] slice across the full width
   height?: number;
   beats?: number; // Optional number of beats in clip for internal grid ticks
 }
@@ -31,6 +32,7 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
   className = '',
   trimStart = 0,
   trimEnd = 1,
+  sliceView = false,
   height,
   beats = 4,
 }) => {
@@ -73,18 +75,24 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
         }
       }
 
+      const safeTrimStart = Math.max(0, Math.min(0.99, trimStart));
+      const safeTrimEnd = Math.max(safeTrimStart + 0.005, Math.min(1, trimEnd));
+
       // Compute or retrieve genuine real peaks from AudioBuffer
       let activePeaks = peaks;
       if (bufferId) {
         const buf = AudioEngine.getInstance().getAudioBuffer(bufferId);
         if (buf && buf.length > 0) {
           const channel = buf.getChannelData(0);
-          const numPoints = Math.min(256, Math.max(64, Math.floor(w)));
-          const step = Math.max(1, Math.floor(channel.length / numPoints));
+          const sampleFrom = sliceView ? Math.floor(safeTrimStart * channel.length) : 0;
+          const sampleTo = sliceView ? Math.ceil(safeTrimEnd * channel.length) : channel.length;
+          const span = Math.max(1, sampleTo - sampleFrom);
+          const numPoints = Math.min(256, Math.max(48, Math.floor(w)));
+          const step = Math.max(1, span / numPoints);
           const extracted: number[] = [];
           for (let i = 0; i < numPoints; i++) {
-            const start = i * step;
-            const end = Math.min(channel.length, start + step);
+            const start = Math.floor(sampleFrom + i * step);
+            const end = Math.min(sampleTo, Math.max(start + 1, Math.floor(sampleFrom + (i + 1) * step)));
             let max = 0;
             for (let j = start; j < end; j++) {
               const abs = Math.abs(channel[j]);
@@ -113,7 +121,6 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
       const step = w / Math.max(1, count - 1);
 
       // --- 1. CONTINUOUS DUAL-SIDED ABLETON WAVEFORM ENVELOPE ---
-      // Upper contour path (left to right)
       ctx.beginPath();
       ctx.moveTo(0, midY);
 
@@ -124,7 +131,6 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
         ctx.lineTo(x, midY - barH);
       }
 
-      // Return along lower contour path (right to left)
       for (let i = count - 1; i >= 0; i--) {
         const peakVal = Math.max(0.04, Math.min(1.0, activePeaks[i]));
         const barH = peakVal * (h * 0.44);
@@ -134,7 +140,6 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
 
       ctx.closePath();
 
-      // Ableton Live gradient fill
       const grad = ctx.createLinearGradient(0, 0, 0, h);
       grad.addColorStop(0, `${color}dd`);
       grad.addColorStop(0.5, `${color}88`);
@@ -143,7 +148,6 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
       ctx.fillStyle = grad;
       ctx.fill();
 
-      // Envelope border contour
       ctx.strokeStyle = `${color}ee`;
       ctx.lineWidth = 1;
       ctx.stroke();
@@ -171,8 +175,8 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
       ctx.lineTo(w, midY);
       ctx.stroke();
 
-      // --- 4. TRIM OVERLAYS AND TRIM BOUNDARY MARKERS ---
-      if (trimStart > 0 || trimEnd < 1) {
+      // --- 4. TRIM OVERLAYS AND TRIM BOUNDARY MARKERS (only in Simpler full-buffer view) ---
+      if (!sliceView && (trimStart > 0 || trimEnd < 1)) {
         ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
         if (trimStart > 0) {
           const cutX = trimStart * w;
@@ -213,7 +217,7 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
     return () => {
       if (observer) observer.disconnect();
     };
-  }, [peaks, bufferId, color, trimStart, trimEnd, height, beats]);
+  }, [peaks, bufferId, color, trimStart, trimEnd, sliceView, height, beats]);
 
   return (
     <canvas

@@ -124,7 +124,7 @@ export const MY_VST_PLUGINS: VstPluginDefinition[] = [
   {
     id: 'vst_ott_compressor',
     name: 'OTT Multiband Dynamics',
-    vendor: 'Xfer Style DSP',
+    vendor: 'Xfer Style Audio',
     version: '1.2.0',
     format: 'VST3',
     type: 'effect',
@@ -146,7 +146,7 @@ export const MY_VST_PLUGINS: VstPluginDefinition[] = [
   {
     id: 'vst_pro_eq',
     name: 'FabFilter-Style Pro-EQ',
-    vendor: 'Precision DSP',
+    vendor: 'Precision Audio',
     version: '3.1.0',
     format: 'VST3',
     type: 'effect',
@@ -189,7 +189,7 @@ export const MY_VST_PLUGINS: VstPluginDefinition[] = [
   {
     id: 'vst_pingpong_delay',
     name: 'SpaceEcho Ping-Pong Delay',
-    vendor: 'AbleMini DSP',
+    vendor: 'AbleMini Audio',
     version: '2.5.0',
     format: 'VST3',
     type: 'effect',
@@ -211,7 +211,7 @@ export const MY_VST_PLUGINS: VstPluginDefinition[] = [
   {
     id: 'vst_dimension_chorus',
     name: 'Dimension Lush Chorus',
-    vendor: 'AbleMini DSP',
+    vendor: 'AbleMini Audio',
     version: '1.8.0',
     format: 'VST3',
     type: 'effect',
@@ -232,7 +232,7 @@ export const MY_VST_PLUGINS: VstPluginDefinition[] = [
   {
     id: 'vst_tube_drive',
     name: 'WarmTube Saturation Overdrive',
-    vendor: 'AbleMini DSP',
+    vendor: 'AbleMini Audio',
     version: '2.1.0',
     format: 'VST3',
     type: 'effect',

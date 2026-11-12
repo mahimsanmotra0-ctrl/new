@@ -32,6 +32,7 @@ interface PianoRollDeckProps {
   currentBeat?: number;
   isPlaying?: boolean;
   bpm?: number;
+  openSignal?: { trackId: string; openTab?: 'piano'; seq: number };
 }
 
 export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
@@ -48,6 +49,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   currentBeat = 0,
   isPlaying = false,
   bpm = 120,
+  openSignal,
 }) => {
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
@@ -99,18 +101,19 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     return () => cancelAnimationFrame(animId);
   }, [stepPixelWidth, audioEngine]);
 
-  const isSimplerTrack = selectedTrack?.instrumentType === 'sampler';
+  const isSimplerTrack =
+    selectedTrack?.type !== 'audio' && selectedTrack?.instrumentType === 'sampler';
   const isDrumTrack =
-    selectedTrack?.instrumentType === 'drums' ||
-    Boolean(selectedTrack?.drumPads && selectedTrack.drumPads.length > 0) ||
-    Boolean(selectedTrack?.name.toLowerCase().includes('drum'));
+    selectedTrack?.type !== 'audio' &&
+    (selectedTrack?.instrumentType === 'drums' ||
+      Boolean(selectedTrack?.drumPads && selectedTrack.drumPads.length > 0));
 
   const activePads: DrumPad[] =
     selectedTrack?.drumPads && selectedTrack.drumPads.length > 0
       ? selectedTrack.drumPads
       : drumPads;
 
-  // Strict initial tab assignment based on track type
+  // Initial tab assignment when switching track type (unless overridden by double-click openSignal)
   useEffect(() => {
     if (isSimplerTrack) {
       setActiveTab('simpler');
@@ -121,11 +124,18 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     }
   }, [selectedTrack?.id, selectedTrack?.instrumentType, isSimplerTrack, isDrumTrack]);
 
-  // Full 4-octave chromatic range (C2 to C6 / 49 semitones: 36 to 84)
+  // Explicit double-click on any track/clip opens Piano Roll directly
+  useEffect(() => {
+    if (!openSignal || openSignal.seq <= 0) return;
+    setIsMinimized(false);
+    setActiveTab(openSignal.openTab || 'piano');
+  }, [openSignal?.seq]);
+
+  // Full 6-octave chromatic range (C1 to C7 / 73 semitones: 24 to 96) so tall & fullscreen views fill cleanly
   const allPitches: Array<{ pitch: number; name: string; isBlack: boolean }> = [];
   const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
-  for (let p = 84; p >= 36; p--) {
+  for (let p = 96; p >= 24; p--) {
     const octave = Math.floor(p / 12) - 1;
     const nIdx = p % 12;
     const name = `${noteNames[nIdx]}${octave}`;
@@ -154,7 +164,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       if (isDrumTrack && activeTab === 'drumlanes') {
         scrollRef.current.scrollTop = 0;
       } else {
-        scrollRef.current.scrollTop = 220; // Center around C4
+        scrollRef.current.scrollTop = 500; // Center around C4
       }
     }
   }, [selectedTrack?.id, isDrumTrack, activeTab]);
@@ -239,7 +249,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               }
             } else {
               const step = e.shiftKey ? 12 : 1;
-              const nextPitch = Math.min(84, cur.pitch + step);
+              const nextPitch = Math.min(96, cur.pitch + step);
               onUpdateTrack(selectedTrack.id, {
                 notes: selectedTrack.notes.map((n) =>
                   n.id === selectedNoteId ? { ...n, pitch: nextPitch } : n
@@ -262,7 +272,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               }
             } else {
               const step = e.shiftKey ? 12 : 1;
-              const nextPitch = Math.max(36, cur.pitch - step);
+              const nextPitch = Math.max(24, cur.pitch - step);
               onUpdateTrack(selectedTrack.id, {
                 notes: selectedTrack.notes.map((n) =>
                   n.id === selectedNoteId ? { ...n, pitch: nextPitch } : n
@@ -279,6 +289,16 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     return () => window.removeEventListener('keydown', handleKey);
   }, [selectedNoteId, selectedTrack, onUpdateTrack, noteDuration, isDrumTrack, activeTab, drumLanes]);
 
+  // Clamp custom deck height if viewport shrinks
+  useEffect(() => {
+    const onResize = () => {
+      const maxAllowed = Math.max(220, window.innerHeight - 150);
+      setCustomDeckHeight((h) => Math.max(160, Math.min(maxAllowed, h)));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   // Handle Custom Deck Height Resizing
   const handleStartDeckResize = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -291,7 +311,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     const handleMove = (e: MouseEvent) => {
       if (!isDraggingDeckHeight) return;
       const deltaY = dragStartY - e.clientY;
-      const newHeight = Math.max(160, Math.min(650, startDeckHeight + deltaY));
+      const maxAllowed = Math.max(240, window.innerHeight - 150);
+      const newHeight = Math.max(160, Math.min(maxAllowed, Math.round(startDeckHeight + deltaY)));
       setCustomDeckHeight(newHeight);
     };
 
@@ -390,7 +411,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
           newPitch = drumLanes[targetIdx].pitch;
         }
       } else {
-        newPitch = Math.max(36, Math.min(84, draggingNote.initialPitch + pitchDelta));
+        newPitch = Math.max(24, Math.min(96, draggingNote.initialPitch + pitchDelta));
       }
 
       onUpdateTrack(selectedTrack.id, {
@@ -419,8 +440,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   if (!selectedTrack) return null;
 
   // Single click on empty cell creates note and plays it
-  const handleCellClick = (pitch: number, beat: number, specificPad?: DrumPad) => {
-    audioEngine.initContext();
+  const handleCellClick = async (pitch: number, beat: number, specificPad?: DrumPad) => {
+    await audioEngine.initContext();
 
     if (specificPad) {
       audioEngine.triggerDrumPad(specificPad, selectedTrack.id);
@@ -452,8 +473,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     }
   };
 
-  const handleAuditionKey = (pitch: number) => {
-    audioEngine.initContext();
+  const handleAuditionKey = async (pitch: number) => {
+    await audioEngine.initContext();
     audioEngine.noteOn(pitch, 110, selectedTrack);
     setTimeout(() => {
       audioEngine.noteOff(pitch, selectedTrack.id, 0, selectedTrack.release);
@@ -464,8 +485,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     }
   };
 
-  const handleAuditionPad = (pad: DrumPad) => {
-    audioEngine.initContext();
+  const handleAuditionPad = async (pad: DrumPad) => {
+    await audioEngine.initContext();
     audioEngine.triggerDrumPad(pad, selectedTrack.id);
 
     if (isRecording && onLiveRecordNote) {
@@ -486,7 +507,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 
   return (
     <div
-      className={`bg-[#181b1a] flex flex-col select-none transition-all duration-75 shrink-0 min-h-0 ${
+      data-testid="piano-roll-deck"
+      className={`bg-[#181b1a] flex flex-col select-none shrink-0 min-h-0 ${
         isFullScreen
           ? 'fixed inset-0 z-50 bg-[#141615] h-screen w-screen'
           : isMinimized
@@ -660,11 +682,12 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             </button>
           )}
 
-          {/* Note Duration Selector */}
+          {/* Note Duration & Grid Density Selector */}
           {(activeTab === 'piano' || activeTab === 'drumlanes') && (
             <div className="flex items-center bg-[#1c221f] p-0.5 rounded border border-[#27322b] text-[9px] font-mono">
               <span className="text-[#6c7d74] px-1 hidden md:inline">Grid:</span>
               {[
+                { label: '1/32', val: 0.125 },
                 { label: '1/16', val: 0.25 },
                 { label: '1/8', val: 0.5 },
                 { label: '1/4', val: 1.0 },
@@ -679,7 +702,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                       ? 'bg-[#57d99f] text-stone-950 font-bold'
                       : 'text-[#8e9e95] hover:text-white'
                   }`}
-                  title={`Set note duration to ${d.label} (Resizes selected note)`}
+                  title={`Set grid & note duration to ${d.label}`}
                 >
                   {d.label}
                 </button>
@@ -743,29 +766,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             </button>
           )}
 
-          {/* Quick Height Preset Buttons & Full Screen Toggle */}
-          <div className="flex items-center bg-[#1c221f] p-0.5 rounded border border-[#27322b] text-[9px] font-mono hidden sm:flex">
-            {[
-              { label: 'Compact', h: 200 },
-              { label: 'Normal', h: 300 },
-              { label: 'Tall', h: 440 },
-            ].map((p) => (
-              <button
-                key={p.label}
-                onClick={() => {
-                  setIsFullScreen(false);
-                  setIsMinimized(false);
-                  setCustomDeckHeight(p.h);
-                }}
-                className={`px-1.5 py-0.2 rounded transition-colors ${
-                  !isFullScreen && Math.abs(customDeckHeight - p.h) < 25
-                    ? 'bg-[#57d99f] text-stone-950 font-bold'
-                    : 'text-[#8e9e95] hover:text-white'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
+          {/* Full Screen Toggle (Custom height is dragged freely via the top splitter bar) */}
+          <div className="flex items-center bg-[#1c221f] p-0.5 rounded border border-[#27322b] text-[9px] font-mono">
             <button
               onClick={() => {
                 setIsFullScreen(!isFullScreen);
@@ -799,7 +801,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 
       {/* Main Content Area */}
       {!isMinimized && (
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 flex overflow-hidden min-h-0">
           {activeTab === 'simpler' && isSimplerTrack ? (
             <SimplerDeck
               selectedTrack={selectedTrack}
@@ -818,95 +820,108 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             />
           ) : (
             /* Endless Step Sequencer Grid (Drum Lanes OR Chromatic Piano Roll) */
-            <div ref={scrollRef} className="flex-1 overflow-auto bg-[#0d100f] relative flex">
-              {/* Microsecond Precise Zero-Stutter Playhead Cursor (Driven exclusively via 60 FPS rAF direct DOM transform) */}
+            <div ref={scrollRef} className="flex-1 overflow-auto bg-[#121614] relative min-h-0">
               <div
-                ref={pianoPlayheadRef}
-                className="absolute top-0 bottom-0 w-0.5 bg-[#57d99f] z-30 pointer-events-none shadow-[0_0_10px_#57d99f] will-change-transform"
-                style={{
-                  left: 0,
-                  transform: 'translate3d(64px, 0, 0)',
-                }}
+                className="flex flex-col relative min-h-full bg-[#121614]"
+                style={{ width: `${64 + totalBeats * 4 * stepPixelWidth}px` }}
               >
-                {/* Playhead Top Triangle Cursor */}
-                <div className="absolute top-0 w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-t-[6px] border-t-[#57d99f] -translate-x-[3px] shadow-sm" />
-              </div>
-
-              {/* DRUM LANES VIEW: Named pads on the left, horizontal step lane per drum */}
-              {isDrumTrack && activeTab === 'drumlanes' ? (
+                {/* Microsecond Precise Zero-Stutter Playhead Cursor (spans full scrolled height) */}
                 <div
-                  className="flex flex-col relative"
-                  style={{ width: `${64 + totalBeats * 4 * stepPixelWidth}px` }}
+                  ref={pianoPlayheadRef}
+                  className="absolute top-0 bottom-0 w-0.5 bg-[#57d99f] z-30 pointer-events-none shadow-[0_0_10px_#57d99f] will-change-transform"
+                  style={{
+                    left: 0,
+                    transform: 'translate3d(64px, 0, 0)',
+                  }}
                 >
-                  {/* Top Bar Ruler */}
-                  <div
-                    className="h-5 flex items-center sticky top-0 z-20 bg-[#171a19] border-b border-[#252c28] text-[9px] font-mono text-[#6c7d74]"
-                    style={{ width: `${64 + totalBeats * 4 * stepPixelWidth}px` }}
-                  >
-                    <div className="w-16 sticky left-0 z-30 bg-[#171a19] px-2 font-bold text-[#8e9e95] border-r border-[#252c28]">
-                      Pad
+                  <div className="sticky top-0 w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-t-[6px] border-t-[#57d99f] -translate-x-[3px] shadow-sm" />
+                </div>
+
+                {/* DRUM LANES VIEW: Named pads on the left, horizontal step lane per drum */}
+                {isDrumTrack && activeTab === 'drumlanes' ? (
+                  <>
+                    {/* Top Bar Ruler */}
+                    <div
+                      className="h-5 flex items-center sticky top-0 z-20 bg-[#171a19] border-b border-[#252c28] text-[9px] font-mono text-[#6c7d74] shrink-0"
+                      style={{ width: `${64 + totalBeats * 4 * stepPixelWidth}px` }}
+                    >
+                      <div className="w-16 sticky left-0 z-30 bg-[#171a19] px-2 font-bold text-[#8e9e95] border-r border-[#252c28]">
+                        Pad
+                      </div>
+                      {Array.from({ length: totalBeats }).map((_, beatIdx) => {
+                        const barNum = Math.floor(beatIdx / 4) + 1;
+                        const quarter = (beatIdx % 4) + 1;
+                        const isBarStart = quarter === 1;
+
+                        return (
+                          <div
+                            key={beatIdx}
+                            className={`shrink-0 h-full flex items-center pl-1 border-r ${
+                              isBarStart
+                                ? 'border-[#334238] text-[#57d99f] font-bold bg-[#141a17]'
+                                : 'border-[#1e2621] text-[#6c7d74]'
+                            }`}
+                            style={{ width: `${stepPixelWidth * 4}px` }}
+                          >
+                            {isBarStart ? `${barNum}.1` : `.${quarter}`}
+                          </div>
+                        );
+                      })}
                     </div>
-                    {Array.from({ length: totalBeats }).map((_, beatIdx) => {
-                      const barNum = Math.floor(beatIdx / 4) + 1;
-                      const quarter = (beatIdx % 4) + 1;
-                      const isBarStart = quarter === 1;
+
+                    {/* Drum Pad Lanes (Pad 15 down to Pad 0) */}
+                    {drumLanes.map(({ pad, pitch, name, color, key }) => {
+                      const rowNotes = selectedTrack.notes.filter((n) => n.pitch === pitch);
+                      const stepsPerLine = Math.max(1, Math.round(noteDuration / 0.25));
 
                       return (
                         <div
-                          key={beatIdx}
-                          className={`shrink-0 h-full flex items-center pl-1 border-r ${
-                            isBarStart
-                              ? 'border-[#334238] text-[#57d99f] font-bold bg-[#141a17]'
-                              : 'border-[#1e2621] text-[#6c7d74]'
-                          }`}
-                          style={{ width: `${stepPixelWidth * 4}px` }}
+                          key={pad.id}
+                          className="flex h-6 border-b border-[#1b221e] hover:bg-[#151c18]/60 group shrink-0"
                         >
-                          {isBarStart ? `${barNum}.1` : `.${quarter}`}
-                        </div>
-                      );
-                    })}
-                  </div>
+                          {/* Sticky Left Pad Trigger Button */}
+                          <button
+                            onClick={() => handleAuditionPad(pad)}
+                            className="w-16 h-full sticky left-0 z-10 flex items-center justify-between px-1.5 text-[9.5px] font-mono border-r border-[#253028] bg-[#161a18] hover:bg-[#232c26] text-[#cfdad4] transition-colors shrink-0"
+                            style={{ borderLeft: `3px solid ${color}` }}
+                            title={`Click to audition ${name} (${key})`}
+                          >
+                            <span className="truncate">{name}</span>
+                            <span className="text-[7.5px] text-[#6c7d74] font-bold opacity-60">
+                              {key}
+                            </span>
+                          </button>
 
-                  {/* Drum Pad Lanes (Pad 15 down to Pad 0) */}
-                  {drumLanes.map(({ pad, pitch, name, color, key }) => {
-                    const rowNotes = selectedTrack.notes.filter((n) => n.pitch === pitch);
+                          {/* Interactive Step Grid for this Drum Lane */}
+                          <div className="flex-1 flex relative">
+                            {Array.from({ length: totalBeats * 4 }).map((_, stepIdx) => {
+                              const beatPos = stepIdx * 0.25;
+                              const isBarLine = (stepIdx + 1) % 16 === 0;
+                              const isBeatLine = (stepIdx + 1) % 4 === 0;
+                              const showGridLine = (stepIdx + 1) % stepsPerLine === 0;
 
-                    return (
-                      <div
-                        key={pad.id}
-                        className="flex h-6 border-b border-[#1b221e] hover:bg-[#151c18]/60 group"
-                      >
-                        {/* Sticky Left Pad Trigger Button */}
-                        <button
-                          onClick={() => handleAuditionPad(pad)}
-                          className="w-16 h-full sticky left-0 z-10 flex items-center justify-between px-1.5 text-[9.5px] font-mono border-r border-[#253028] bg-[#161a18] hover:bg-[#232c26] text-[#cfdad4] transition-colors shrink-0"
-                          style={{ borderLeft: `3px solid ${color}` }}
-                          title={`Click to audition ${name} (${key})`}
-                        >
-                          <span className="truncate">{name}</span>
-                          <span className="text-[7.5px] text-[#6c7d74] font-bold opacity-60">
-                            {key}
-                          </span>
-                        </button>
-
-                        {/* Interactive Step Grid for this Drum Lane */}
-                        <div className="flex-1 flex relative">
-                          {Array.from({ length: totalBeats * 4 }).map((_, stepIdx) => {
-                            const beatPos = stepIdx * 0.25;
-                            const isBeatStart = stepIdx % 4 === 0;
-
-                            return (
-                              <div
-                                key={stepIdx}
-                                onClick={() => handleCellClick(pitch, beatPos, pad)}
-                                className={`h-full border-r hover:bg-[#27382f]/80 cursor-pointer transition-colors relative shrink-0 ${
-                                  isBeatStart ? 'border-[#28352d]' : 'border-[#1b221e]'
-                                } ${stepIdx % 8 < 4 ? 'bg-[#121514]' : 'bg-[#0f1211]'}`}
-                                style={{ width: `${stepPixelWidth}px` }}
-                                title={`${name} • Beat ${beatPos.toFixed(2)}`}
-                              />
-                            );
-                          })}
+                              return (
+                                <div
+                                  key={stepIdx}
+                                  onClick={() => handleCellClick(pitch, beatPos, pad)}
+                                  className={`h-full hover:bg-[#27382f]/80 cursor-pointer transition-colors relative shrink-0 ${
+                                    isBarLine
+                                      ? 'border-r border-[#334238]'
+                                      : isBeatLine
+                                      ? 'border-r border-[#26332b]'
+                                      : showGridLine
+                                      ? 'border-r border-[#1b221e]'
+                                      : ''
+                                  } ${stepIdx % 8 < 4 ? 'bg-[#121514]' : 'bg-[#0f1211]'}`}
+                                  style={{ width: `${stepPixelWidth}px` }}
+                                  title={`${name} • Beat ${beatPos.toFixed(2)}`}
+                                >
+                                  {noteDuration <= 0.13 && (
+                                    <div className="absolute inset-y-0 left-1/2 w-px bg-[#1b221e]/70 pointer-events-none" />
+                                  )}
+                                </div>
+                              );
+                            })}
 
                           {/* Sequenced Drum Note Hits for this lane */}
                           {rowNotes.map((note) => {
@@ -1004,98 +1019,132 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                           })}
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                /* Chromatic Piano Roll (Traditional Black & White Piano Keys) */
-                <div
-                  className="flex flex-col relative"
-                  style={{ width: `${64 + totalBeats * 4 * stepPixelWidth}px` }}
-                >
-                  {/* Endless Time Bar Ruler across the top */}
-                  <div
-                    className="h-5 flex items-center sticky top-0 z-20 bg-[#171a19] border-b border-[#252c28] text-[9px] font-mono text-[#6c7d74]"
-                    style={{ width: `${64 + totalBeats * 4 * stepPixelWidth}px` }}
-                  >
-                    <div className="w-16 sticky left-0 z-30 bg-[#171a19] px-2 font-bold text-[#8e9e95] border-r border-[#252c28]">
-                      Keys
+                      );
+                    })}
+                    {/* Seamless bottom grid filler when deck height exceeds 16 drum lanes */}
+                    <div className="flex flex-1 min-h-0">
+                      <div className="w-16 sticky left-0 z-10 bg-[#141816] border-r border-[#253028] shrink-0" />
+                      <div className="flex-1 flex">
+                        {Array.from({ length: totalBeats * 4 }).map((_, stepIdx) => {
+                          const stepsPerLine = Math.max(1, Math.round(noteDuration / 0.25));
+                          const isBeatLine = (stepIdx + 1) % 4 === 0;
+                          const showGridLine = (stepIdx + 1) % stepsPerLine === 0;
+                          return (
+                            <div
+                              key={stepIdx}
+                              className={`h-full shrink-0 ${
+                                isBeatLine
+                                  ? 'border-r border-[#26332b]'
+                                  : showGridLine
+                                  ? 'border-r border-[#1b221e]'
+                                  : ''
+                              } ${stepIdx % 8 < 4 ? 'bg-[#121514]' : 'bg-[#0f1211]'}`}
+                              style={{ width: `${stepPixelWidth}px` }}
+                            />
+                          );
+                        })}
+                      </div>
                     </div>
-                    {Array.from({ length: totalBeats }).map((_, beatIdx) => {
-                      const barNum = Math.floor(beatIdx / 4) + 1;
-                      const quarter = (beatIdx % 4) + 1;
-                      const isBarStart = quarter === 1;
+                  </>
+                ) : (
+                  /* Chromatic Piano Roll (Traditional Black & White Piano Keys) */
+                  <>
+                    {/* Endless Time Bar Ruler across the top */}
+                    <div
+                      className="h-5 flex items-center sticky top-0 z-20 bg-[#171a19] border-b border-[#252c28] text-[9px] font-mono text-[#6c7d74] shrink-0"
+                      style={{ width: `${64 + totalBeats * 4 * stepPixelWidth}px` }}
+                    >
+                      <div className="w-16 sticky left-0 z-30 bg-[#171a19] px-2 font-bold text-[#8e9e95] border-r border-[#252c28]">
+                        Keys
+                      </div>
+                      {Array.from({ length: totalBeats }).map((_, beatIdx) => {
+                        const barNum = Math.floor(beatIdx / 4) + 1;
+                        const quarter = (beatIdx % 4) + 1;
+                        const isBarStart = quarter === 1;
+
+                        return (
+                          <div
+                            key={beatIdx}
+                            className={`shrink-0 h-full flex items-center pl-1 border-r ${
+                              isBarStart
+                                ? 'border-[#334238] text-[#57d99f] font-bold bg-[#141a17]'
+                                : 'border-[#1e2621] text-[#6c7d74]'
+                            }`}
+                            style={{ width: `${stepPixelWidth * 4}px` }}
+                          >
+                            {isBarStart ? `${barNum}.1` : `.${quarter}`}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Chromatic Piano Key Rows (96 down to 24) */}
+                    {allPitches.map((k) => {
+                      const isC = k.name.startsWith('C') && !k.isBlack;
+                      const stepsPerLine = Math.max(1, Math.round(noteDuration / 0.25));
 
                       return (
                         <div
-                          key={beatIdx}
-                          className={`shrink-0 h-full flex items-center pl-1 border-r ${
-                            isBarStart
-                              ? 'border-[#334238] text-[#57d99f] font-bold bg-[#141a17]'
-                              : 'border-[#1e2621] text-[#6c7d74]'
+                          key={k.pitch}
+                          className={`flex h-[18px] border-b border-[#1b201d] group shrink-0 ${
+                            isC ? 'border-b-[#2e3e33]' : ''
                           }`}
-                          style={{ width: `${stepPixelWidth * 4}px` }}
                         >
-                          {isBarStart ? `${barNum}.1` : `.${quarter}`}
-                        </div>
-                      );
-                    })}
-                  </div>
+                          {/* Realistic Acoustic Ivory & 3D Ebony Piano Key */}
+                          <div className="w-16 h-full sticky left-0 z-10 flex items-center shrink-0 border-r border-[#253028] bg-[#161817]">
+                            <button
+                              onClick={() => handleAuditionKey(k.pitch)}
+                              className={`w-full h-full flex items-center justify-between px-2 text-[8.5px] font-mono transition-all select-none active:translate-x-0.5 ${
+                                k.isBlack
+                                  ? 'bg-gradient-to-r from-[#262c28] via-[#171a18] to-[#0d0f0e] text-[#9caea4] hover:text-white border-y border-[#343e38] border-r-2 border-r-[#0a0c0b] shadow-[2px_1px_3px_rgba(0,0,0,0.7)] w-13 rounded-r-xs z-20'
+                                  : 'bg-gradient-to-r from-[#fbfcfb] to-[#e1e7e2] text-[#141816] hover:bg-white border-b border-[#bcc8bf] shadow-[inset_0_-2px_0_#b2c0b7] z-10'
+                              }`}
+                              title={`Audition ${k.name} (Key ${k.pitch})`}
+                            >
+                              <span className={isC ? 'text-[#047857] font-black' : k.isBlack ? 'font-medium' : 'font-bold'}>
+                                {k.name}
+                              </span>
+                              {isC && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#10b981] shadow-xs" />
+                              )}
+                            </button>
+                          </div>
 
-                  {/* Chromatic Piano Key Rows (84 down to 36) */}
-                  {allPitches.map((k) => {
-                    const isC = k.name.startsWith('C') && !k.isBlack;
+                          {/* Interactive Step Grid for this pitch */}
+                          <div className="flex-1 flex relative">
+                            {Array.from({ length: totalBeats * 4 }).map((_, stepIdx) => {
+                              const beatPos = stepIdx * 0.25;
+                              const isBarLine = (stepIdx + 1) % 16 === 0;
+                              const isBeatLine = (stepIdx + 1) % 4 === 0;
+                              const showGridLine = (stepIdx + 1) % stepsPerLine === 0;
 
-                    return (
-                      <div
-                        key={k.pitch}
-                        className={`flex h-[18px] border-b border-[#1b201d] group ${
-                          isC ? 'border-b-[#2e3e33]' : ''
-                        }`}
-                      >
-                        {/* Realistic Acoustic Ivory & 3D Ebony Piano Key */}
-                        <div className="w-16 h-full sticky left-0 z-10 flex items-center shrink-0 border-r border-[#253028] bg-[#161817]">
-                          <button
-                            onClick={() => handleAuditionKey(k.pitch)}
-                            className={`w-full h-full flex items-center justify-between px-2 text-[8.5px] font-mono transition-all select-none active:translate-x-0.5 ${
-                              k.isBlack
-                                ? 'bg-gradient-to-r from-[#262c28] via-[#171a18] to-[#0d0f0e] text-[#9caea4] hover:text-white border-y border-[#343e38] border-r-2 border-r-[#0a0c0b] shadow-[2px_1px_3px_rgba(0,0,0,0.7)] w-13 rounded-r-xs z-20'
-                                : 'bg-gradient-to-r from-[#fbfcfb] to-[#e1e7e2] text-[#141816] hover:bg-white border-b border-[#bcc8bf] shadow-[inset_0_-2px_0_#b2c0b7] z-10'
-                            }`}
-                            title={`Audition ${k.name} (Key ${k.pitch})`}
-                          >
-                            <span className={isC ? 'text-[#047857] font-black' : k.isBlack ? 'font-medium' : 'font-bold'}>
-                              {k.name}
-                            </span>
-                            {isC && (
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#10b981] shadow-xs" />
-                            )}
-                          </button>
-                        </div>
-
-                        {/* Interactive Step Grid for this pitch */}
-                        <div className="flex-1 flex relative">
-                          {Array.from({ length: totalBeats * 4 }).map((_, stepIdx) => {
-                            const beatPos = stepIdx * 0.25;
-                            const isBeatStart = stepIdx % 4 === 0;
-
-                            return (
-                              <div
-                                key={stepIdx}
-                                onClick={() => handleCellClick(k.pitch, beatPos)}
-                                className={`h-full border-r hover:bg-[#27382f] cursor-pointer transition-colors relative shrink-0 ${
-                                  isBeatStart ? 'border-[#27332c]' : 'border-[#1b221e]'
-                                } ${
-                                  k.isBlack
-                                    ? 'bg-[#111413]'
-                                    : isC
-                                    ? 'bg-[#17201b]'
-                                    : 'bg-[#141816]'
-                                }`}
-                                style={{ width: `${stepPixelWidth}px` }}
-                              />
-                            );
-                          })}
+                              return (
+                                <div
+                                  key={stepIdx}
+                                  onClick={() => handleCellClick(k.pitch, beatPos)}
+                                  className={`h-full hover:bg-[#27382f] cursor-pointer transition-colors relative shrink-0 ${
+                                    isBarLine
+                                      ? 'border-r border-[#334238]'
+                                      : isBeatLine
+                                      ? 'border-r border-[#27332c]'
+                                      : showGridLine
+                                      ? 'border-r border-[#1b221e]'
+                                      : ''
+                                  } ${
+                                    k.isBlack
+                                      ? 'bg-[#111413]'
+                                      : isC
+                                      ? 'bg-[#17201b]'
+                                      : 'bg-[#141816]'
+                                  }`}
+                                  style={{ width: `${stepPixelWidth}px` }}
+                                >
+                                  {noteDuration <= 0.13 && (
+                                    <div className="absolute inset-y-0 left-1/2 w-px bg-[#1b221e]/70 pointer-events-none" />
+                                  )}
+                                </div>
+                              );
+                            })}
 
                           {/* Render notes on this chromatic key */}
                           {selectedTrack.notes
@@ -1192,12 +1241,13 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                 </div>
                               );
                             })}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                      );
+                    })}
+                  </>
+                )}
+              </div>
             </div>
           )}
         </div>

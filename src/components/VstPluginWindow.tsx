@@ -162,7 +162,7 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
               {definition.description}
             </span>
             <span className="text-[10px] font-mono text-[#57d99f] uppercase px-2 py-0.5 rounded bg-[#141816] border border-[#27322b]">
-              DSP Engine Active
+              Audio Engine Active
             </span>
           </div>
 
