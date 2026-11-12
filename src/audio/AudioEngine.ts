@@ -67,6 +67,15 @@ export class AudioEngine {
   // Callbacks
   public onBeatTick?: (beat: number, barNumber: number, quarterBeat: number, sixteenth: number) => void;
   public onPlaybackStateChange?: (isPlaying: boolean) => void;
+  public onEngineStatusChange?: (status: { isWasmActive: boolean; engineType: string }) => void;
+  private isWasmActive: boolean = false;
+
+  public getEngineStatus(): { isWasmActive: boolean; engineType: string } {
+    return {
+      isWasmActive: this.isWasmActive,
+      engineType: this.isWasmActive ? 'Rust / WebAssembly SIMD' : 'WebAudio AudioWorklet',
+    };
+  }
 
   private constructor() {}
 
@@ -107,14 +116,33 @@ export class AudioEngine {
       this.initReverbImpulse();
       this.initDefaultBuffers();
 
-      // AudioWorklet Migration: Dedicated background audio processing thread
+      // AudioWorklet Migration: Dedicated background audio processing thread powered by Rust/WASM
       if (this.ctx.audioWorklet) {
         this.ctx.audioWorklet
           .addModule('/dsp-processor.js')
-          .then(() => {
+          .then(async () => {
             if (this.ctx && this.masterGain) {
               this.workletNode = new AudioWorkletNode(this.ctx, 'daw-dsp-processor');
               this.workletNode.connect(this.masterGain);
+
+              this.workletNode.port.onmessage = (event) => {
+                if (event.data?.type === 'wasm-ready') {
+                  this.isWasmActive = true;
+                  this.onEngineStatusChange?.({ isWasmActive: true, engineType: 'Rust / WebAssembly SIMD' });
+                }
+              };
+
+              // Fetch and compile WASM module on main thread, transfer compiled module to worklet
+              try {
+                const response = await fetch('/dsp-engine.wasm');
+                if (response.ok) {
+                  const wasmBytes = await response.arrayBuffer();
+                  const wasmModule = await WebAssembly.compile(wasmBytes);
+                  this.workletNode.port.postMessage({ type: 'init-wasm', module: wasmModule });
+                }
+              } catch (wasmErr) {
+                console.warn('WASM module load notice (JS fallback active):', wasmErr);
+              }
             }
           })
           .catch((err) => {
@@ -393,6 +421,13 @@ export class AudioEngine {
 
     const key = `${track.id}_${pitch}`;
     this.noteOff(pitch, track.id, now);
+
+    // Empty MIDI track (allows note editing only; silent until device or sampler is loaded)
+    if (track.instrumentType === 'empty' || track.instrumentType === 'none') {
+      if (!track.sampleBufferId && !track.soundfontInstrumentId && !track.activeVstInstrument) {
+        return;
+      }
+    }
 
     // 0. Drum Kit Sequencer: plays corresponding drum pad from Drum Rack
     if (track.instrumentType === 'drums' || (track.drumPads && track.drumPads.length > 0)) {
@@ -947,9 +982,15 @@ export class AudioEngine {
   }
 
   /**
-   * Play decoded audio buffer
+   * Play decoded audio buffer with precise offset and duration clipping
    */
-  public playAudioBuffer(bufferId: string, trackId: string, time: number = 0) {
+  public playAudioBuffer(
+    bufferId: string,
+    trackId: string,
+    time: number = 0,
+    offsetSec: number = 0,
+    durationSec?: number
+  ): AudioBufferSourceNode | undefined {
     if (!this.ctx || !this.audioBuffers.has(bufferId)) return;
     const buffer = this.audioBuffers.get(bufferId)!;
     const dest = this.getTrackInput(trackId) || this.masterGain;
@@ -959,8 +1000,13 @@ export class AudioEngine {
     source.buffer = buffer;
     source.connect(dest);
     const startAt = time > 0 ? time : this.ctx.currentTime;
-    source.start(startAt);
+    const safeOffset = Math.max(0, Math.min(buffer.duration - 0.01, offsetSec));
+    const maxDur = Math.max(0.02, buffer.duration - safeOffset);
+    const playDur = durationSec !== undefined ? Math.max(0.02, Math.min(durationSec, maxDur)) : maxDur;
+
+    source.start(startAt, safeOffset, playDur);
     this.activeBufferSources.push(source);
+    return source;
   }
 
   /**
@@ -1165,6 +1211,40 @@ export class AudioEngine {
       this.onPlaybackStateChange(true);
     }
 
+    // Stop all active buffer sources before starting
+    this.activeBufferSources.forEach((s) => {
+      try {
+        s.stop();
+        s.disconnect();
+      } catch {
+        // ignore
+      }
+    });
+    this.activeBufferSources = [];
+
+    // If starting playback directly in the middle of an audio clip, play the remaining section
+    const currentStartBeat = this.currentBeat;
+    const initialTracks = getTracksCallback();
+    const hasSoloTracks = initialTracks.some((t) => t.solo);
+
+    initialTracks.forEach((track) => {
+      if (track.mute || (hasSoloTracks && !track.solo)) return;
+      if (track.type === 'audio' && track.audioClip?.bufferId && this.audioBuffers.has(track.audioClip.bufferId)) {
+        const clip = track.audioClip;
+        const clipStart = clip.startBeat || 0;
+        const clipDur = clip.durationBeats || 32;
+        if (currentStartBeat > clipStart && currentStartBeat < clipStart + clipDur) {
+          const beatsIn = currentStartBeat - clipStart;
+          const secIn = (beatsIn / (this.bpm || 120)) * 60;
+          const remainingBeats = (clipStart + clipDur) - currentStartBeat;
+          const remainingSec = (remainingBeats / (this.bpm || 120)) * 60;
+          const buffer = this.audioBuffers.get(clip.bufferId)!;
+          const trimOffset = (clip.trimStart ?? 0) * buffer.duration;
+          this.playAudioBuffer(clip.bufferId, track.id, this.ctx!.currentTime + 0.02, trimOffset + secIn, remainingSec);
+        }
+      }
+    });
+
     const stepSeconds = (60 / this.bpm) / 4; // 16th note in seconds
     let nextStepTime = this.ctx.currentTime + 0.03;
     let current16th = Math.floor(this.currentBeat * 4);
@@ -1172,7 +1252,8 @@ export class AudioEngine {
     const schedule = () => {
       if (!this.isPlaying || !this.ctx) return;
 
-      while (nextStepTime < this.ctx.currentTime + 0.06) {
+      // Ultra-smooth 120ms lookahead audio scheduling window: eliminates any thread jitter
+      while (nextStepTime < this.ctx.currentTime + 0.12) {
         const beatPosition = current16th / 4;
         const barNumber = Math.floor(beatPosition / 4) + 1;
         const quarter = (Math.floor(beatPosition) % 4) + 1;
@@ -1211,11 +1292,16 @@ export class AudioEngine {
             });
           }
 
-          // Audio sample clip track (when track has an audioClip without sequenced notes)
+          // Audio sample clip track: triggers ONLY when running playhead reaches the clip's precise startBeat!
           if (track.type === 'audio' && (!track.notes || track.notes.length === 0)) {
             if (track.audioClip?.bufferId && this.audioBuffers.has(track.audioClip.bufferId)) {
-              if (current16th % (track.audioClip.durationBeats * 4) === 0) {
-                this.playAudioBuffer(track.audioClip.bufferId, track.id, nextStepTime);
+              const clip = track.audioClip;
+              const clipStart16th = Math.round((clip.startBeat || 0) * 4);
+              if (current16th === clipStart16th) {
+                const clipDurSec = Math.max(0.04, (60 / this.bpm) * (clip.durationBeats || 32));
+                const buffer = this.audioBuffers.get(clip.bufferId)!;
+                const trimStart = (clip.trimStart ?? 0) * buffer.duration;
+                this.playAudioBuffer(clip.bufferId, track.id, nextStepTime, trimStart, clipDurSec);
               }
             } else if (track.name.toLowerCase().includes('drum') && (!track.drumPads || track.drumPads.length === 0)) {
               // Procedural drums fallback
@@ -1240,7 +1326,7 @@ export class AudioEngine {
         }
       }
 
-      this.timerWorkerId = window.setTimeout(schedule, 20);
+      this.timerWorkerId = window.setTimeout(schedule, 12);
     };
 
     schedule();
@@ -1252,6 +1338,23 @@ export class AudioEngine {
       clearTimeout(this.timerWorkerId);
       this.timerWorkerId = null;
     }
+
+    try {
+      this.workletNode?.port.postMessage({ type: 'all-notes-off' });
+    } catch {
+      // ignore
+    }
+
+    // Stop all active buffer playback sources immediately
+    this.activeBufferSources.forEach((s) => {
+      try {
+        s.stop();
+        s.disconnect();
+      } catch {
+        // ignore
+      }
+    });
+    this.activeBufferSources = [];
 
     this.activeVoices.forEach((v) => {
       try {

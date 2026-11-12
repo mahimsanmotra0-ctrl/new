@@ -330,7 +330,7 @@ export default function App() {
     });
   };
 
-  // Add new MIDI Track
+  // Add new empty MIDI Track (Notes only, silent until device or sampler is loaded)
   const handleAddMidiTrack = () => {
     pushUndoSnapshot();
     const nextNum = project.tracks.length + 1;
@@ -343,16 +343,18 @@ export default function App() {
       pan: 0,
       mute: false,
       solo: false,
-      instrumentType: 'lead',
-      waveform: 'sawtooth',
-      attack: 0.02,
+      instrumentType: 'empty',
+      waveform: 'sine',
+      attack: 0.01,
       release: 0.25,
       fx: {
-        reverbMix: 0.2,
-        filterCutoff: 3800,
+        reverbMix: 0.1,
+        filterCutoff: 14000,
         pitchSemitones: 0,
       },
       notes: [],
+      clipStartBeat: 0,
+      clipDurationBeats: 16,
     };
 
     setProject((p) => ({

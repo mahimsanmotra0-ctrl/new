@@ -368,7 +368,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   const currentSamples = CATEGORIZED_SAMPLE_LIBRARY[sampleCategoryFilter] || [];
 
   return (
-    <aside className="w-72 bg-[#181b1a] border-r border-[#242b27] flex flex-col select-none text-xs text-[#a5b5ad] shrink-0 h-full overflow-hidden">
+    <aside className="w-72 bg-[#181b1a] border-r border-[#242b27] flex flex-col select-none text-xs text-[#a5b5ad] shrink-0 h-full min-h-0 overflow-hidden">
       {/* Side Bar Header with Minimize Button */}
       <div className="p-2 border-b border-[#242b27] flex items-center justify-between bg-[#161817] shrink-0">
         <div className="flex items-center gap-1.5">
@@ -385,7 +385,14 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
       </div>
 
       {/* DEDICATED FULL-HEIGHT SCROLL CONTAINER WITH FRICTIONLESS VERTICAL SCROLLING */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden touch-pan-y overscroll-contain p-2.5 space-y-3.5 scrollbar-thin scrollbar-thumb-[#283830] hover:scrollbar-thumb-[#364d41] pb-36">
+      <div
+        tabIndex={0}
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden touch-pan-y overscroll-contain p-2.5 space-y-3.5 scrollbar-thin scrollbar-thumb-[#33473d] hover:scrollbar-thumb-[#4b6658] pb-36 focus:outline-none scroll-smooth"
+        style={{
+          scrollbarGutter: 'stable',
+          WebkitOverflowScrolling: 'touch',
+        }}
+      >
         {/* TWO PRIMARY MAIN ACTIONS AT THE TOP */}
         <div className="grid grid-cols-2 gap-1.5 shrink-0">
           <button
@@ -736,7 +743,11 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               </div>
               <div className="flex items-center justify-between text-[8px] font-mono text-[#6c7d74]">
                 <span className="uppercase">{selectedTrack.type} Track</span>
-                <span className="text-[#57d99f]">{selectedTrack.instrumentType || 'synth'}</span>
+                <span className={selectedTrack.instrumentType === 'empty' || selectedTrack.instrumentType === 'none' ? 'text-amber-400 font-bold' : 'text-[#57d99f]'}>
+                  {selectedTrack.instrumentType === 'empty' || selectedTrack.instrumentType === 'none'
+                    ? 'Empty (Notes Only • Drop Instrument)'
+                    : (selectedTrack.instrumentType || 'synth')}
+                </span>
               </div>
             </div>
 
@@ -746,7 +757,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 <span className="text-[10px] uppercase font-bold text-[#57d99f] tracking-wider block">
                   Sound Knobs
                 </span>
-                <span className="text-[8px] font-mono text-[#7e8f86]">Direct Real-Time DSP</span>
+                <span className="text-[8px] font-mono text-[#57d99f] flex items-center gap-1 font-semibold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#57d99f] inline-block animate-pulse" />
+                  Rust WASM DSP
+                </span>
               </div>
 
               {/* 10-12 Precision Rotary Controls Grid */}

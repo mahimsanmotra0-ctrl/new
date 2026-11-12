@@ -190,13 +190,14 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
       audioEngine.initContext();
       const res = await audioEngine.decodeAudioFile(file);
       onUpdateTrack(selectedTrack.id, {
+        instrumentType: 'sampler',
         sampleBufferId: res.bufferId,
         sampleFileName: file.name,
         samplePeaks: res.peaks,
         sampleDurationSeconds: Math.round(res.buffer.duration * 1000) / 1000,
         sampleTrimStart: 0,
         sampleTrimEnd: 1,
-        name: selectedTrack.name.includes('Simpler')
+        name: selectedTrack.name.includes('Simpler') || selectedTrack.name.includes('MIDI')
           ? `Simpler (${file.name.replace(/\.[^/.]+$/, '').substring(0, 14)})`
           : selectedTrack.name,
       });
@@ -237,6 +238,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
   // Load a custom saved preset
   const handleLoadCustomPreset = (preset: CustomSamplerPreset) => {
     onUpdateTrack(selectedTrack.id, {
+      instrumentType: 'sampler',
       sampleBufferId: preset.sampleBufferId,
       sampleFileName: preset.sampleFileName,
       samplePeaks: preset.samplePeaks,
@@ -322,6 +324,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
     const peaksArr = audioEngine.extractPeaks(buffer, 80);
 
     onUpdateTrack(selectedTrack.id, {
+      instrumentType: 'sampler',
       sampleBufferId: newId,
       sampleFileName: `${preset.toUpperCase()} Sample.wav`,
       samplePeaks: peaksArr,

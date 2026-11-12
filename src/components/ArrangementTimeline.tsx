@@ -151,45 +151,96 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
         const deltaBeats = Math.round((deltaX / pixelsPerBeat) * 4) / 4;
         const newStart = Math.max(0, draggingClip.initialStartBeat + deltaBeats);
         const trk = tracks.find((t) => t.id === draggingClip.trackId);
-        if (trk?.audioClip) {
-          const clipDur = trk.audioClip.durationBeats || 32;
-          // Auto-extend infinite timeline if clip reaches near boundary
-          if (newStart + clipDur >= (totalBars - 8) * 4) {
-            setExtraTimelineBars((prev) => prev + 16);
+        if (trk) {
+          if (trk.audioClip) {
+            const clipDur = trk.audioClip.durationBeats || 32;
+            if (newStart + clipDur >= (totalBars - 8) * 4) {
+              setExtraTimelineBars((prev) => prev + 16);
+            }
+            onUpdateTrack(trk.id, {
+              audioClip: { ...trk.audioClip, startBeat: newStart },
+            });
+          } else {
+            // MIDI / Empty track clip drag
+            const currentClipStart = trk.clipStartBeat ?? 0;
+            const diff = newStart - currentClipStart;
+            const clipDur = trk.clipDurationBeats ?? 16;
+            if (newStart + clipDur >= (totalBars - 8) * 4) {
+              setExtraTimelineBars((prev) => prev + 16);
+            }
+            const updatedNotes = (trk.notes || []).map((n) => ({
+              ...n,
+              startBeat: Math.max(0, n.startBeat + diff),
+            }));
+            onUpdateTrack(trk.id, {
+              clipStartBeat: newStart,
+              notes: updatedNotes,
+            });
           }
-          onUpdateTrack(trk.id, {
-            audioClip: { ...trk.audioClip, startBeat: newStart },
-          });
         }
       } else if (resizingClip) {
         const deltaX = e.clientX - resizingClip.startX;
         const deltaBeats = Math.round((deltaX / pixelsPerBeat) * 4) / 4;
         const trk = tracks.find((t) => t.id === resizingClip.trackId);
-        if (trk?.audioClip) {
-          if (resizingClip.edge === 'right') {
-            const nextDur = Math.max(1, resizingClip.initialDurationBeats + deltaBeats);
-            // Auto-extend infinite timeline when stretching clip towards the right
-            if (resizingClip.initialStartBeat + nextDur >= (totalBars - 8) * 4) {
-              setExtraTimelineBars((prev) => prev + 16);
+        if (trk) {
+          if (trk.audioClip) {
+            if (resizingClip.edge === 'right') {
+              const nextDur = Math.max(1, resizingClip.initialDurationBeats + deltaBeats);
+              if (resizingClip.initialStartBeat + nextDur >= (totalBars - 8) * 4) {
+                setExtraTimelineBars((prev) => prev + 16);
+              }
+              onUpdateTrack(trk.id, {
+                audioClip: { ...trk.audioClip, durationBeats: nextDur },
+              });
+            } else {
+              const nextStart = Math.max(
+                0,
+                Math.min(
+                  resizingClip.initialStartBeat + resizingClip.initialDurationBeats - 1,
+                  resizingClip.initialStartBeat + deltaBeats
+                )
+              );
+              const nextDur = Math.max(
+                1,
+                resizingClip.initialDurationBeats - (nextStart - resizingClip.initialStartBeat)
+              );
+              onUpdateTrack(trk.id, {
+                audioClip: { ...trk.audioClip, startBeat: nextStart, durationBeats: nextDur },
+              });
             }
-            onUpdateTrack(trk.id, {
-              audioClip: { ...trk.audioClip, durationBeats: nextDur },
-            });
           } else {
-            const nextStart = Math.max(
-              0,
-              Math.min(
-                resizingClip.initialStartBeat + resizingClip.initialDurationBeats - 1,
-                resizingClip.initialStartBeat + deltaBeats
-              )
-            );
-            const nextDur = Math.max(
-              1,
-              resizingClip.initialDurationBeats - (nextStart - resizingClip.initialStartBeat)
-            );
-            onUpdateTrack(trk.id, {
-              audioClip: { ...trk.audioClip, startBeat: nextStart, durationBeats: nextDur },
-            });
+            // MIDI / Empty track clip resize
+            if (resizingClip.edge === 'right') {
+              const nextDur = Math.max(1, resizingClip.initialDurationBeats + deltaBeats);
+              if (resizingClip.initialStartBeat + nextDur >= (totalBars - 8) * 4) {
+                setExtraTimelineBars((prev) => prev + 16);
+              }
+              onUpdateTrack(trk.id, {
+                clipDurationBeats: nextDur,
+              });
+            } else {
+              const nextStart = Math.max(
+                0,
+                Math.min(
+                  resizingClip.initialStartBeat + resizingClip.initialDurationBeats - 1,
+                  resizingClip.initialStartBeat + deltaBeats
+                )
+              );
+              const nextDur = Math.max(
+                1,
+                resizingClip.initialDurationBeats - (nextStart - resizingClip.initialStartBeat)
+              );
+              const diff = nextStart - (trk.clipStartBeat ?? 0);
+              const updatedNotes = (trk.notes || []).map((n) => ({
+                ...n,
+                startBeat: Math.max(0, n.startBeat + diff),
+              }));
+              onUpdateTrack(trk.id, {
+                clipStartBeat: nextStart,
+                clipDurationBeats: nextDur,
+                notes: updatedNotes,
+              });
+            }
           }
         }
       }
@@ -656,13 +707,13 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
           {/* SINGLE DIRECT DOM TIMELINE PLAYHEAD LINE (Spans all tracks) */}
           <div
             ref={timelinePlayheadRef}
-            className="absolute top-9 bottom-0 w-0.5 bg-[#57d99f] z-20 pointer-events-none shadow-[0_0_8px_#57d99f] will-change-transform"
+            className="absolute top-9 bottom-0 w-0.5 bg-[#57d99f] z-30 pointer-events-none shadow-[0_0_8px_#57d99f] will-change-transform"
             style={{ left: 0, transform: `translate3d(${playheadX}px, 0, 0)` }}
           />
 
           {/* PRECISE ABLETON STRAIGHT TRANSLUCENT VERTICAL GRIDLINES (Full height across all tracks) */}
           <div
-            className="absolute top-9 bottom-0 pointer-events-none z-0 flex overflow-hidden"
+            className="absolute top-9 bottom-0 pointer-events-none z-10 flex overflow-hidden"
             style={{ width: `${timelinePixelWidth}px` }}
           >
             {Array.from({ length: totalBars }).map((_, barIdx) => {
@@ -670,17 +721,17 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
               return (
                 <div
                   key={barIdx}
-                  className={`h-full shrink-0 flex border-r ${
-                    isMajor ? 'border-[#38483e]/55' : 'border-[#26332a]/40'
+                  className={`h-full shrink-0 flex ${
+                    isMajor ? 'border-r-2 border-[#57d99f]/35' : 'border-r border-[#3a4d42]/70'
                   }`}
                   style={{ width: `${pixelsPerBar}px` }}
                 >
-                  {/* Straight translucent beat hairlines inside each bar */}
-                  {pixelsPerBar >= 56 && (
+                  {/* Straight vertical beat hairlines inside each bar */}
+                  {pixelsPerBar >= 48 && (
                     <>
-                      <div className="h-full flex-1 border-r border-[#1e2621]/25" />
-                      <div className="h-full flex-1 border-r border-[#242e27]/35" />
-                      <div className="h-full flex-1 border-r border-[#1e2621]/25" />
+                      <div className="h-full flex-1 border-r border-[#2a3830]/45" />
+                      <div className="h-full flex-1 border-r border-[#364b3e]/60" />
+                      <div className="h-full flex-1 border-r border-[#2a3830]/45" />
                       <div className="h-full flex-1" />
                     </>
                   )}
@@ -719,9 +770,41 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                   e.preventDefault();
                   e.dataTransfer.dropEffect = 'copy';
                 }}
-                onDrop={(e) => {
+                onDrop={async (e) => {
                   e.preventDefault();
-                  // Check if sample item dropped from browser
+                  // Calculate exact drop beat relative to timeline track
+                  const laneRect = e.currentTarget.getBoundingClientRect();
+                  const scrollLeft = scrollContainerRef.current?.scrollLeft || 0;
+                  const dropX = e.clientX - laneRect.left + scrollLeft;
+                  const dropBeat = Math.max(0, Math.round((dropX / pixelsPerBeat) * 4) / 4);
+
+                  // 1. Native desktop audio file dropped
+                  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    const file = e.dataTransfer.files[0];
+                    if (file && (file.type.startsWith('audio/') || /\.(mp3|wav|ogg|flac|m4a|aac)$/i.test(file.name))) {
+                      try {
+                        const res = await audioEngine.decodeAudioFile(file);
+                        const durBeats = Math.max(4, Math.round((res.buffer.duration / (60 / (bpm || 120))) * 4) / 4);
+                        onUpdateTrack(track.id, {
+                          name: file.name.replace(/\.[^/.]+$/, ''),
+                          type: 'audio',
+                          audioClip: {
+                            id: `clip_${Date.now()}`,
+                            name: file.name,
+                            bufferId: res.bufferId,
+                            startBeat: dropBeat,
+                            durationBeats: durBeats,
+                            peaks: res.peaks,
+                          },
+                        });
+                        return;
+                      } catch {
+                        // ignore
+                      }
+                    }
+                  }
+
+                  // 2. Studio Browser sample item dropped
                   const sampleDataStr = e.dataTransfer.getData('application/json');
                   if (sampleDataStr) {
                     try {
@@ -732,18 +815,29 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           const buf = generateSampleAudioBuffer(ctx, sampleItem);
                           const bufId = `buf_${Date.now()}`;
                           audioEngine.storeAudioBuffer(bufId, buf);
-                          onUpdateTrack(track.id, {
-                            name: sampleItem.name.replace(/\.[^/.]+$/, ''),
-                            type: 'audio',
-                            audioClip: {
-                              id: `clip_${Date.now()}`,
-                              name: sampleItem.name,
-                              bufferId: bufId,
-                              startBeat: 0,
-                              durationBeats: Math.max(4, Math.round((sampleItem.durationSeconds / (60 / (bpm || 120))))),
-                              peaks: sampleItem.peaks || [0.9, 0.7, 0.5, 0.3],
-                            },
-                          });
+                          const durBeats = Math.max(4, Math.round((sampleItem.durationSeconds / (60 / (bpm || 120))) * 4) / 4);
+
+                          if (track.instrumentType === 'sampler') {
+                            onUpdateTrack(track.id, {
+                              sampleBufferId: bufId,
+                              sampleFileName: sampleItem.name,
+                              samplePeaks: sampleItem.peaks,
+                              sampleDurationSeconds: sampleItem.durationSeconds,
+                            });
+                          } else {
+                            onUpdateTrack(track.id, {
+                              name: sampleItem.name.replace(/\.[^/.]+$/, ''),
+                              type: 'audio',
+                              audioClip: {
+                                id: `clip_${Date.now()}`,
+                                name: sampleItem.name,
+                                bufferId: bufId,
+                                startBeat: dropBeat,
+                                durationBeats: durBeats,
+                                peaks: sampleItem.peaks || [0.9, 0.7, 0.5, 0.3],
+                              },
+                            });
+                          }
                         }
                         return;
                       }
@@ -751,6 +845,8 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                       // ignore
                     }
                   }
+
+                  // 3. VST Effect drop
                   const vstId = e.dataTransfer.getData('vst-id') || e.dataTransfer.getData('text/plain');
                   if (vstId && onDropVstEffect) {
                     onDropVstEffect(track.id, vstId);
@@ -852,55 +948,121 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                       />
                     </div>
                   ) : (
-                    /* MIDI Track Clip Box with Notes Preview */
-                    <div
-                      className="relative rounded border border-[#27322c] overflow-hidden flex flex-col justify-between p-1.5 shadow-sm shrink-0"
-                      style={{
-                        width: `${Math.min(timelinePixelWidth, Math.max(600, totalBars * pixelsPerBar))}px`,
-                        height: `${Math.max(32, trackH - 12)}px`,
-                        backgroundColor: `${track.color}15`,
-                      }}
-                    >
-                      <div className="flex items-center justify-between z-20">
-                        <span className="text-[10px] font-semibold tracking-wide truncate" style={{ color: track.color }}>
-                          {track.notes && track.notes.length > 0
-                            ? `${track.name} — ${track.notes.length} ${track.instrumentType === 'drums' ? 'Drum' : 'MIDI'} Notes`
-                            : `${track.name} (MIDI Track)`}
-                        </span>
-                        {!isCompact && (
-                          <span className="text-[9px] font-mono text-[#6c7d74] hidden sm:inline">
-                            Click to open Piano Roll
-                          </span>
-                        )}
-                      </div>
+                    /* MIDI / Instrument / Empty Track Ableton-style Movable & Stretchable Clip */
+                    (() => {
+                      const midiClipStart = track.clipStartBeat ?? 0;
+                      const midiClipDur = track.clipDurationBeats ?? 16;
+                      const midiClipWidth = Math.max(48, midiClipDur * pixelsPerBeat);
+                      const isEmptyTrack = track.instrumentType === 'empty' || track.instrumentType === 'none';
 
-                      {/* Notes preview visualization */}
-                      {track.notes && track.notes.length > 0 && (
-                        <div className="flex-1 relative my-0.5">
-                          {track.notes.map((n) => {
-                            const noteLeft = n.startBeat * pixelsPerBeat;
-                            const noteWidth = Math.max(4, n.durationBeats * pixelsPerBeat);
-                            const noteTop = Math.max(
-                              4,
-                              Math.min(84, 100 - ((n.pitch - 36) / 48) * 100)
-                            );
+                      return (
+                        <div
+                          onMouseDown={(e) => {
+                            e.stopPropagation();
+                            setDraggingClip({
+                              trackId: track.id,
+                              initialStartBeat: midiClipStart,
+                              startX: e.clientX,
+                            });
+                          }}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            onSelectTrack(track.id);
+                            onOpenPianoRoll(track.id);
+                          }}
+                          className="absolute top-1 bottom-1 rounded border overflow-hidden flex flex-col justify-between shadow-sm group select-none cursor-move transition-shadow hover:shadow-md"
+                          style={{
+                            left: `${midiClipStart * pixelsPerBeat}px`,
+                            width: `${midiClipWidth}px`,
+                            backgroundColor: `${track.color}18`,
+                            borderColor: track.color,
+                          }}
+                          title="Drag header to move MIDI clip • Drag edges to stretch/trim • Double click to open Piano Roll"
+                        >
+                          {/* Clip Header with Name & Duration */}
+                          <div
+                            className="flex items-center justify-between px-1.5 py-0.5 bg-[#121614]/90 border-b border-[#222a25] text-[9px] font-semibold truncate shrink-0"
+                            style={{ color: track.color }}
+                          >
+                            <div className="flex items-center gap-1 truncate">
+                              <GripHorizontal className="w-2.5 h-2.5 opacity-60" />
+                              <span className="truncate">
+                                {isEmptyTrack
+                                  ? `${track.name} (Notes Only)`
+                                  : track.notes && track.notes.length > 0
+                                  ? `${track.name} (${track.notes.length} ${track.instrumentType === 'drums' ? 'Drum' : 'MIDI'} Notes)`
+                                  : `${track.name} (MIDI)`}
+                              </span>
+                            </div>
+                            <span className="text-[7.5px] font-mono text-[#7e8f86] shrink-0">
+                              {midiClipDur}b
+                            </span>
+                          </div>
 
-                            return (
-                              <div
-                                key={n.id}
-                                className="absolute h-1.5 rounded-xs shadow-xs"
-                                style={{
-                                  left: `${noteLeft}px`,
-                                  width: `${noteWidth}px`,
-                                  top: `${noteTop}%`,
-                                  backgroundColor: track.color,
-                                }}
-                              />
-                            );
-                          })}
+                          {/* Notes preview visualization */}
+                          <div className="flex-1 relative overflow-hidden px-1 py-0.5">
+                            {track.notes && track.notes.length > 0 ? (
+                              track.notes.map((n) => {
+                                const relBeat = n.startBeat - midiClipStart;
+                                if (relBeat + n.durationBeats < 0 || relBeat > midiClipDur) return null;
+                                const noteLeft = relBeat * pixelsPerBeat;
+                                const noteWidth = Math.max(3, n.durationBeats * pixelsPerBeat);
+                                const noteTop = Math.max(4, Math.min(84, 100 - ((n.pitch - 36) / 48) * 100));
+
+                                return (
+                                  <div
+                                    key={n.id}
+                                    className="absolute h-1.5 rounded-xs shadow-xs"
+                                    style={{
+                                      left: `${noteLeft}px`,
+                                      width: `${noteWidth}px`,
+                                      top: `${noteTop}%`,
+                                      backgroundColor: track.color,
+                                    }}
+                                  />
+                                );
+                              })
+                            ) : (
+                              <div className="h-full flex items-center justify-center text-[8px] font-mono text-[#6c7d74] italic">
+                                {isEmptyTrack ? 'Double click to write notes' : 'Empty MIDI clip'}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Left Trim Handle */}
+                          <div
+                            onMouseDown={(e) => {
+                              e.stopPropagation();
+                              setResizingClip({
+                                trackId: track.id,
+                                edge: 'left',
+                                initialStartBeat: midiClipStart,
+                                initialDurationBeats: midiClipDur,
+                                startX: e.clientX,
+                              });
+                            }}
+                            className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize hover:bg-white/40 active:bg-white/80 transition-colors z-20"
+                            title="Trim / Move Start"
+                          />
+
+                          {/* Right Trim Handle */}
+                          <div
+                            onMouseDown={(e) => {
+                              e.stopPropagation();
+                              setResizingClip({
+                                trackId: track.id,
+                                edge: 'right',
+                                initialStartBeat: midiClipStart,
+                                initialDurationBeats: midiClipDur,
+                                startX: e.clientX,
+                              });
+                            }}
+                            className="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize hover:bg-white/40 active:bg-white/80 transition-colors z-20"
+                            title="Stretch / Extend End"
+                          />
                         </div>
-                      )}
-                    </div>
+                      );
+                    })()
                   )}
                 </div>
 

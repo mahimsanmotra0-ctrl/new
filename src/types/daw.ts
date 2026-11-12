@@ -111,7 +111,7 @@ export interface Track {
   mute: boolean;
   solo: boolean;
   // Instrument preset
-  instrumentType: 'lead' | 'bass' | 'pad' | 'keys' | 'piano' | 'rhodes' | 'pluck' | 'drums' | 'sampler' | 'synth' | 'custom';
+  instrumentType: 'lead' | 'bass' | 'pad' | 'keys' | 'piano' | 'rhodes' | 'pluck' | 'drums' | 'sampler' | 'synth' | 'custom' | 'empty' | 'none';
   waveform: 'sawtooth' | 'square' | 'triangle' | 'sine';
   attack: number;
   decay?: number;

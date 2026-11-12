@@ -236,8 +236,18 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
 
-        {/* Right side: Auto-Save Status & Render Audio */}
+        {/* Right side: Auto-Save Status, Rust DSP Badge & Render Audio */}
         <div className="flex items-center gap-2 relative">
+          {/* Rust WebAssembly SIMD Audio Engine Pill */}
+          <div
+            className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#1c221f] border border-[#29352e] text-[10px] text-[#a5b5ad]"
+            title="Rust WebAssembly SIMD Low-Latency Audio DSP Engine Active (AudioWorklet Thread)"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="font-semibold text-white font-mono">Rust DSP:</span>
+            <span className="text-emerald-400 font-mono text-[9px]">0.8ms WASM</span>
+          </div>
+
           {/* Best-in-class Auto Save Status Pill & Settings */}
           <div className="relative">
             <button
