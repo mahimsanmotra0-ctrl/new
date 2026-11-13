@@ -13,10 +13,29 @@ import {
   createDefaultSynthInstrumentSettings,
   isSynthInstrumentId,
 } from './synthInstruments';
+import {
+  GROUP_D_ORCHESTRA_INSTRUMENTS,
+  createDefaultOrchestraInstrumentSettings,
+  isOrchestraInstrumentId,
+} from './orchestraInstruments';
+import {
+  GROUP_E_DRUM_VOCAL_INSTRUMENTS,
+  createDefaultDrumVocalInstrumentSettings,
+  isDrumVocalInstrumentId,
+} from './drumVocalInstruments';
+import {
+  AETHER_WAVE_CATALOG_ITEM,
+  createDefaultAetherKeySettings,
+  isAetherWaveInstrumentId,
+} from './aetherWave';
 
 export interface KeyInstrumentCatalogItem {
   id: KeyInstrumentId;
-  group: 'Group A: Keys & Pianos' | 'Group C: Synths & Leads';
+  group:
+    | 'Group A: Keys & Pianos'
+    | 'Group C: Synths & Leads'
+    | 'Group D: Guitars, Strings & Orchestra'
+    | 'Group E: Drums, Vocals & Loops';
   name: string;
   subtitle: string;
   instrumentType: Track['instrumentType'];
@@ -124,6 +143,15 @@ export function createDefaultKeyInstrumentSettings(id: KeyInstrumentId): KeyInst
   if (isSynthInstrumentId(id)) {
     return createDefaultSynthInstrumentSettings(id);
   }
+  if (isOrchestraInstrumentId(id)) {
+    return createDefaultOrchestraInstrumentSettings(id);
+  }
+  if (isDrumVocalInstrumentId(id)) {
+    return createDefaultDrumVocalInstrumentSettings(id);
+  }
+  if (isAetherWaveInstrumentId(id)) {
+    return createDefaultAetherKeySettings();
+  }
   switch (id) {
     case 'grand_piano':
       return {
@@ -164,9 +192,12 @@ export function createDefaultKeyInstrumentSettings(id: KeyInstrumentId): KeyInst
 
 export function getKeyInstrumentCatalogItem(id?: KeyInstrumentId): KeyInstrumentCatalogItem | undefined {
   if (!id) return undefined;
+  if (isAetherWaveInstrumentId(id)) return AETHER_WAVE_CATALOG_ITEM;
   return (
     GROUP_A_KEY_INSTRUMENTS.find((item) => item.id === id) ||
-    GROUP_C_SYNTH_INSTRUMENTS.find((item) => item.id === id)
+    GROUP_C_SYNTH_INSTRUMENTS.find((item) => item.id === id) ||
+    GROUP_D_ORCHESTRA_INSTRUMENTS.find((item) => item.id === id) ||
+    GROUP_E_DRUM_VOCAL_INSTRUMENTS.find((item) => item.id === id)
   );
 }
 

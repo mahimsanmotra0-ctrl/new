@@ -27,8 +27,17 @@ import {
   Square,
   Bookmark,
   FolderOpen,
+  Power,
 } from 'lucide-react';
-import { KeyInstrumentId, KeyInstrumentSettings, Track } from '../types/daw';
+import {
+  KeyInstrumentId,
+  KeyInstrumentSettings,
+  MasterFxCardNode,
+  MasterFxCategory,
+  MasterFxChainNode,
+  MasterFxId,
+  Track,
+} from '../types/daw';
 import { RotaryKnob } from './RotaryKnob';
 import { CustomSamplerPreset, getCustomSamplerPresets } from '../utils/presets';
 import {
@@ -36,6 +45,15 @@ import {
   KeyInstrumentCatalogItem,
   createDefaultKeyInstrumentSettings,
 } from '../utils/keyInstruments';
+import { GROUP_C_SYNTH_INSTRUMENTS, isSynthInstrumentId } from '../utils/synthInstruments';
+import { GROUP_D_ORCHESTRA_INSTRUMENTS, isOrchestraInstrumentId } from '../utils/orchestraInstruments';
+import { GROUP_E_DRUM_VOCAL_INSTRUMENTS, isDrumVocalInstrumentId } from '../utils/drumVocalInstruments';
+import { AETHER_WAVE_CATALOG_ITEM, isAetherWaveInstrumentId } from '../utils/aetherWave';
+import {
+  MASTER_FX_CATALOG,
+  getCardActiveParams,
+  getMasterFxCatalogItem,
+} from '../utils/masterFxRack';
 import { SOUNDFONT_INSTRUMENTS, SoundfontInstrument, SoundfontManager } from '../audio/SoundfontManager';
 import {
   CATEGORIZED_SAMPLE_LIBRARY,
@@ -60,7 +78,7 @@ interface SideDashboardProps {
   onAddInstrumentTrack?: (preset: {
     name: string;
     type: 'midi' | 'audio';
-    instrumentType: 'piano' | 'rhodes' | 'pluck' | 'harpsichord' | 'organ' | 'lead' | 'bass' | 'pad' | 'drums' | 'sampler' | 'synth' | 'custom';
+    instrumentType: 'piano' | 'rhodes' | 'pluck' | 'harpsichord' | 'organ' | 'guitar' | 'strings' | 'brass' | 'lead' | 'bass' | 'pad' | 'drums' | 'vocal' | 'sampler' | 'synth' | 'custom';
     color: string;
     keyInstrumentId?: KeyInstrumentId;
     instrumentSettings?: KeyInstrumentSettings;
@@ -71,8 +89,54 @@ interface SideDashboardProps {
     filterCutoff?: number;
     samplerPreset?: CustomSamplerPreset;
   }) => void;
+  onAddMasterFxEffect?: (effectId: MasterFxId) => void;
+  onInspectTrackFx?: (trackId: string, fxInstanceId: string) => void;
   onDeleteSelectedTrack: (trackId: string) => void;
   onUpdateTrack: (trackId: string, updates: Partial<Track>) => void;
+}
+
+function flattenTrackFxCards(chain?: MasterFxChainNode[]): Array<{ card: MasterFxCardNode; rackName?: string }> {
+  if (!chain || chain.length === 0) return [];
+  const list: Array<{ card: MasterFxCardNode; rackName?: string }> = [];
+  for (const node of chain) {
+    if (node.kind === 'effect') {
+      list.push({ card: node });
+    } else if (node.kind === 'rack') {
+      for (const child of node.children) {
+        list.push({ card: child, rackName: node.name });
+      }
+    }
+  }
+  return list;
+}
+
+function toggleFxCardBypassInChain(chain: MasterFxChainNode[], instanceId: string): MasterFxChainNode[] {
+  return chain.map((node) => {
+    if (node.kind === 'effect') {
+      return node.instanceId === instanceId ? { ...node, enabled: !node.enabled } : node;
+    }
+    return {
+      ...node,
+      children: node.children.map((c) =>
+        c.instanceId === instanceId ? { ...c, enabled: !c.enabled } : c
+      ),
+    };
+  });
+}
+
+function removeFxCardInChain(chain: MasterFxChainNode[], instanceId: string): MasterFxChainNode[] {
+  const next: MasterFxChainNode[] = [];
+  for (const node of chain) {
+    if (node.kind === 'effect') {
+      if (node.instanceId !== instanceId) next.push(node);
+    } else {
+      const remaining = node.children.filter((c) => c.instanceId !== instanceId);
+      if (remaining.length > 0) {
+        next.push({ ...node, children: remaining });
+      }
+    }
+  }
+  return next;
 }
 
 export const SideDashboard: React.FC<SideDashboardProps> = ({
@@ -82,13 +146,15 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   onAddSampleItemTrack,
   onAddUserSampleTrack,
   onAddInstrumentTrack,
+  onAddMasterFxEffect,
+  onInspectTrackFx,
   onDeleteSelectedTrack,
   onUpdateTrack,
 }) => {
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
 
-  // 3 Primary Library Sections: Instruments, Loops & Samples, My Library
-  const [libraryTab, setLibraryTab] = useState<'instruments' | 'samples' | 'mylibrary'>('instruments');
+  // 4 Primary Library Sections: Instruments, Loops & Sounds, FX Effects, My Library
+  const [libraryTab, setLibraryTab] = useState<'instruments' | 'samples' | 'fx' | 'mylibrary'>('instruments');
   const [instrumentCategoryFilter, setInstrumentCategoryFilter] = useState<string>('All');
   const [sampleCategoryFilter, setSampleCategoryFilter] = useState<string>('Loops');
 
@@ -261,9 +327,21 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
     });
   };
 
-  // Preview Group A Keys & Pianos instrument C4
+  // Preview Group A (audio) or Group C/D/E/Aether Wave (visual-only dummy preview, no sound)
   const handleAuditionKeyInstrument = async (item: KeyInstrumentCatalogItem) => {
     stopAudition();
+    if (
+      isSynthInstrumentId(item.id) ||
+      isOrchestraInstrumentId(item.id) ||
+      isDrumVocalInstrumentId(item.id) ||
+      isAetherWaveInstrumentId(item.id)
+    ) {
+      setAuditioningInstId(item.id);
+      setTimeout(() => {
+        setAuditioningInstId((curr) => (curr === item.id ? null : curr));
+      }, 600);
+      return;
+    }
     await audioEngine.initContext();
     const ctx = audioEngine.getContext();
     if (!ctx) return;
@@ -280,15 +358,26 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   };
 
   const handleAddKeyInstrumentTrack = (item: KeyInstrumentCatalogItem) => {
+    const resolvedType =
+      item.instrumentType === 'harpsichord' ||
+      item.instrumentType === 'organ' ||
+      item.instrumentType === 'rhodes' ||
+      item.instrumentType === 'piano' ||
+      item.instrumentType === 'lead' ||
+      item.instrumentType === 'synth' ||
+      item.instrumentType === 'pluck' ||
+      item.instrumentType === 'pad' ||
+      item.instrumentType === 'guitar' ||
+      item.instrumentType === 'strings' ||
+      item.instrumentType === 'brass' ||
+      item.instrumentType === 'drums' ||
+      item.instrumentType === 'vocal'
+        ? item.instrumentType
+        : 'piano';
     onAddInstrumentTrack?.({
       name: item.name,
       type: 'midi',
-      instrumentType:
-        item.instrumentType === 'harpsichord' || item.instrumentType === 'organ'
-          ? item.instrumentType
-          : item.instrumentType === 'rhodes'
-          ? 'rhodes'
-          : 'piano',
+      instrumentType: resolvedType,
       color: item.color,
       keyInstrumentId: item.id,
       instrumentSettings: createDefaultKeyInstrumentSettings(item.id),
@@ -483,12 +572,13 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
           }}
         />
 
-        {/* 3 CLEAN LIBRARY TABS: INSTRUMENTS, LOOPS & SAMPLES, MY LIBRARY */}
+        {/* 4 CLEAN LIBRARY TABS: INSTRUMENTS, LOOPS & SOUNDS, FX EFFECTS, MY LIBRARY */}
         <div className="space-y-2 pt-1 border-t border-[#232b26]">
-          <div className="flex items-center gap-1 bg-[#131615] p-0.5 rounded border border-[#232b26] text-[8.5px] font-mono">
+          <div className="grid grid-cols-2 gap-1 bg-[#131615] p-1 rounded border border-[#232b26] text-[8.5px] font-mono">
             <button
+              data-testid="browser-tab-instruments"
               onClick={() => setLibraryTab('instruments')}
-              className={`flex-1 py-1 rounded text-center uppercase font-bold transition-colors ${
+              className={`py-1 px-1.5 rounded text-center uppercase font-bold transition-colors cursor-pointer ${
                 libraryTab === 'instruments'
                   ? 'bg-[#57d99f] text-[#0d1410] shadow-xs'
                   : 'text-[#7e8f86] hover:text-[#cfdad4]'
@@ -497,25 +587,40 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               Instruments
             </button>
             <button
+              data-testid="browser-tab-samples"
               onClick={() => setLibraryTab('samples')}
-              className={`flex-1 py-1 rounded text-center uppercase font-bold transition-colors ${
+              className={`py-1 px-1.5 rounded text-center uppercase font-bold transition-colors cursor-pointer ${
                 libraryTab === 'samples'
                   ? 'bg-[#57d99f] text-[#0d1410] shadow-xs'
                   : 'text-[#7e8f86] hover:text-[#cfdad4]'
               }`}
             >
-              Loops & Sounds
+              Loops &amp; Sounds
             </button>
             <button
+              data-testid="browser-tab-fx"
+              onClick={() => setLibraryTab('fx')}
+              className={`py-1 px-1.5 rounded text-center uppercase font-bold transition-colors flex items-center justify-center gap-1 cursor-pointer ${
+                libraryTab === 'fx'
+                  ? 'bg-[#57d99f] text-[#0d1410] shadow-xs'
+                  : 'text-[#7e8f86] hover:text-[#cfdad4]'
+              }`}
+              title="12 Core Studio FX Effects (Drag onto any clip, track, or FX Device Strip)"
+            >
+              <Sparkles className="w-2.5 h-2.5 shrink-0" />
+              <span>FX Effects</span>
+            </button>
+            <button
+              data-testid="browser-tab-mylibrary"
               onClick={() => setLibraryTab('mylibrary')}
-              className={`flex-1 py-1 rounded text-center uppercase font-bold transition-colors flex items-center justify-center gap-0.5 ${
+              className={`py-1 px-1.5 rounded text-center uppercase font-bold transition-colors flex items-center justify-center gap-1 cursor-pointer ${
                 libraryTab === 'mylibrary'
                   ? 'bg-[#60a5fa] text-[#0d1410] shadow-xs'
                   : 'text-[#7e8f86] hover:text-[#cfdad4]'
               }`}
               title="Permanent Custom Sample Library (Persists across all projects)"
             >
-              <Bookmark className="w-2.5 h-2.5" />
+              <Bookmark className="w-2.5 h-2.5 shrink-0" />
               <span>My Library</span>
             </button>
           </div>
@@ -629,6 +734,41 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     </div>
                     <Plus className="w-3 h-3 shrink-0" />
                   </button>
+
+                  <button
+                    data-testid="add-aether-wave-btn"
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(
+                        'application/json',
+                        JSON.stringify({
+                          dragKind: 'instrument',
+                          name: AETHER_WAVE_CATALOG_ITEM.name,
+                          type: 'midi',
+                          instrumentType: 'synth',
+                          keyInstrumentId: AETHER_WAVE_CATALOG_ITEM.id,
+                          instrumentSettings: createDefaultKeyInstrumentSettings(
+                            AETHER_WAVE_CATALOG_ITEM.id
+                          ),
+                          waveform: AETHER_WAVE_CATALOG_ITEM.waveform,
+                          attack: AETHER_WAVE_CATALOG_ITEM.attack,
+                          release: AETHER_WAVE_CATALOG_ITEM.release,
+                          filterCutoff: AETHER_WAVE_CATALOG_ITEM.filterCutoff,
+                          color: AETHER_WAVE_CATALOG_ITEM.color,
+                        })
+                      );
+                      e.dataTransfer.setData('text/plain', AETHER_WAVE_CATALOG_ITEM.name);
+                    }}
+                    onClick={() => handleAddKeyInstrumentTrack(AETHER_WAVE_CATALOG_ITEM)}
+                    className="p-2 rounded bg-[#14211b] hover:bg-[#1b2e25] border border-[#2a4a3a] text-[#57d99f] font-bold flex items-center justify-between transition-colors shadow-xs cursor-grab active:cursor-grabbing"
+                    title="Flagship Master Wavetable Synth (3 Osc + Dual Filter + Drag-Drop Matrix)"
+                  >
+                    <div className="flex items-center gap-1.5 truncate">
+                      <Sparkles className="w-3 h-3 shrink-0 text-[#57d99f]" />
+                      <span className="truncate">+ Aether Wave (Synth)</span>
+                    </div>
+                    <Plus className="w-3 h-3 shrink-0" />
+                  </button>
                 </div>
               </div>
 
@@ -721,6 +861,276 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   })}
                 </div>
               </div>
+
+              {/* Group C: Synths & Leads (UI Preview · No Audio) */}
+              <div
+                data-testid="instrument-group-c"
+                className="p-2.5 rounded bg-[#141816] border border-[#232e27] space-y-2"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[9.5px] font-bold text-[#e6ece9] tracking-wide truncate">
+                    Group C: Synths &amp; Leads
+                  </span>
+                  <span className="text-[8px] font-mono text-[#7e8f86] shrink-0">
+                    {GROUP_C_SYNTH_INSTRUMENTS.length} · UI
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  {GROUP_C_SYNTH_INSTRUMENTS.map((item) => {
+                    const isPulsing = auditioningInstId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        draggable
+                        data-testid={`instrument-item-${item.id}`}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData(
+                            'application/json',
+                            JSON.stringify({
+                              dragKind: 'instrument',
+                              name: item.name,
+                              type: 'midi',
+                              instrumentType: item.instrumentType,
+                              keyInstrumentId: item.id,
+                              instrumentSettings: createDefaultKeyInstrumentSettings(item.id),
+                              waveform: item.waveform,
+                              attack: item.attack,
+                              release: item.release,
+                              filterCutoff: item.filterCutoff,
+                              color: item.color,
+                            })
+                          );
+                          e.dataTransfer.setData('text/plain', item.name);
+                        }}
+                        className="p-1.5 rounded bg-[#181d1a] hover:bg-[#1f2722] border border-[#27332c] flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing transition-colors"
+                        title={`Click + to open ${item.name} UI Preview or drag onto timeline`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => handleAuditionKeyInstrument(item)}
+                            className={`w-5 h-5 rounded flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                              isPulsing
+                                ? 'bg-[#57d99f] text-stone-950'
+                                : 'bg-[#202924] text-[#90a399] hover:text-[#57d99f]'
+                            }`}
+                            title={`${item.name} UI Preview (no sound)`}
+                          >
+                            <Sparkles className="w-2.5 h-2.5" />
+                          </button>
+
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className="w-1.5 h-1.5 rounded-xs shrink-0"
+                                style={{ backgroundColor: item.color }}
+                              />
+                              <span className="text-[10px] font-semibold text-[#e6ece9] truncate">
+                                {item.name}
+                              </span>
+                            </div>
+                            <div className="text-[8px] font-mono text-[#7a8b82] truncate">
+                              {item.subtitle}
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          data-testid={`add-instrument-${item.id}`}
+                          onClick={() => handleAddKeyInstrumentTrack(item)}
+                          className="px-2 py-1 rounded bg-[#1f2923] hover:bg-[#57d99f] hover:text-stone-950 text-[#57d99f] font-bold text-[8.5px] flex items-center gap-0.5 transition-colors shrink-0 whitespace-nowrap cursor-pointer"
+                          title={`Add ${item.name} UI track (no sound)`}
+                        >
+                          <Plus className="w-2.5 h-2.5" />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Group D: Guitars, Strings & Orchestra (UI Preview · No Audio) */}
+              <div
+                data-testid="instrument-group-d"
+                className="p-2.5 rounded bg-[#141816] border border-[#232e27] space-y-2"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[9.5px] font-bold text-[#e6ece9] tracking-wide truncate">
+                    Group D: Guitars, Strings &amp; Orchestra
+                  </span>
+                  <span className="text-[8px] font-mono text-[#7e8f86] shrink-0">
+                    {GROUP_D_ORCHESTRA_INSTRUMENTS.length} · UI
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  {GROUP_D_ORCHESTRA_INSTRUMENTS.map((item) => {
+                    const isPulsing = auditioningInstId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        draggable
+                        data-testid={`instrument-item-${item.id}`}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData(
+                            'application/json',
+                            JSON.stringify({
+                              dragKind: 'instrument',
+                              name: item.name,
+                              type: 'midi',
+                              instrumentType: item.instrumentType,
+                              keyInstrumentId: item.id,
+                              instrumentSettings: createDefaultKeyInstrumentSettings(item.id),
+                              waveform: item.waveform,
+                              attack: item.attack,
+                              release: item.release,
+                              filterCutoff: item.filterCutoff,
+                              color: item.color,
+                            })
+                          );
+                          e.dataTransfer.setData('text/plain', item.name);
+                        }}
+                        className="p-1.5 rounded bg-[#181d1a] hover:bg-[#1f2722] border border-[#27332c] flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing transition-colors"
+                        title={`Click + to open ${item.name} UI Preview or drag onto timeline`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => handleAuditionKeyInstrument(item)}
+                            className={`w-5 h-5 rounded flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                              isPulsing
+                                ? 'bg-[#57d99f] text-stone-950'
+                                : 'bg-[#202924] text-[#90a399] hover:text-[#57d99f]'
+                            }`}
+                            title={`${item.name} UI Preview (no sound)`}
+                          >
+                            <Sparkles className="w-2.5 h-2.5" />
+                          </button>
+
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className="w-1.5 h-1.5 rounded-xs shrink-0"
+                                style={{ backgroundColor: item.color }}
+                              />
+                              <span className="text-[10px] font-semibold text-[#e6ece9] truncate">
+                                {item.name}
+                              </span>
+                            </div>
+                            <div className="text-[8px] font-mono text-[#7a8b82] truncate">
+                              {item.subtitle}
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          data-testid={`add-instrument-${item.id}`}
+                          onClick={() => handleAddKeyInstrumentTrack(item)}
+                          className="px-2 py-1 rounded bg-[#1f2923] hover:bg-[#57d99f] hover:text-stone-950 text-[#57d99f] font-bold text-[8.5px] flex items-center gap-0.5 transition-colors shrink-0 whitespace-nowrap cursor-pointer"
+                          title={`Add ${item.name} UI track (no sound)`}
+                        >
+                          <Plus className="w-2.5 h-2.5" />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Group E: Vocals & Loops (UI Preview · No Audio) */}
+              <div
+                data-testid="instrument-group-e"
+                className="p-2.5 rounded bg-[#141816] border border-[#232e27] space-y-2"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[9.5px] font-bold text-[#e6ece9] tracking-wide truncate">
+                    Group E: Vocals &amp; Loops
+                  </span>
+                  <span className="text-[8px] font-mono text-[#7e8f86] shrink-0">
+                    {GROUP_E_DRUM_VOCAL_INSTRUMENTS.length} · UI
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  {GROUP_E_DRUM_VOCAL_INSTRUMENTS.map((item) => {
+                    const isPulsing = auditioningInstId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        draggable
+                        data-testid={`instrument-item-${item.id}`}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData(
+                            'application/json',
+                            JSON.stringify({
+                              dragKind: 'instrument',
+                              name: item.name,
+                              type: 'midi',
+                              instrumentType: item.instrumentType,
+                              keyInstrumentId: item.id,
+                              instrumentSettings: createDefaultKeyInstrumentSettings(item.id),
+                              waveform: item.waveform,
+                              attack: item.attack,
+                              release: item.release,
+                              filterCutoff: item.filterCutoff,
+                              color: item.color,
+                            })
+                          );
+                          e.dataTransfer.setData('text/plain', item.name);
+                        }}
+                        className="p-1.5 rounded bg-[#181d1a] hover:bg-[#1f2722] border border-[#27332c] flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing transition-colors"
+                        title={`Click + to open ${item.name} UI Preview or drag onto timeline`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => handleAuditionKeyInstrument(item)}
+                            className={`w-5 h-5 rounded flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                              isPulsing
+                                ? 'bg-[#57d99f] text-stone-950'
+                                : 'bg-[#202924] text-[#90a399] hover:text-[#57d99f]'
+                            }`}
+                            title={`${item.name} UI Preview (no sound)`}
+                          >
+                            <Sparkles className="w-2.5 h-2.5" />
+                          </button>
+
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className="w-1.5 h-1.5 rounded-xs shrink-0"
+                                style={{ backgroundColor: item.color }}
+                              />
+                              <span className="text-[10px] font-semibold text-[#e6ece9] truncate">
+                                {item.name}
+                              </span>
+                            </div>
+                            <div className="text-[8px] font-mono text-[#7a8b82] truncate">
+                              {item.subtitle}
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          data-testid={`add-instrument-${item.id}`}
+                          onClick={() => handleAddKeyInstrumentTrack(item)}
+                          className="px-2 py-1 rounded bg-[#1f2923] hover:bg-[#57d99f] hover:text-stone-950 text-[#57d99f] font-bold text-[8.5px] flex items-center gap-0.5 transition-colors shrink-0 whitespace-nowrap cursor-pointer"
+                          title={`Add ${item.name} UI track (no sound)`}
+                        >
+                          <Plus className="w-2.5 h-2.5" />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
 
@@ -796,6 +1206,87 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   );
                 })}
               </div>
+            </div>
+          )}
+
+          {/* TAB 2.5: FX EFFECTS (12 Core Effects Categorized) */}
+          {libraryTab === 'fx' && (
+            <div data-testid="browser-fx-effects-list" className="space-y-2.5">
+              <div className="p-2 rounded bg-[#141816] border border-[#24322b] text-[8px] font-mono text-[#9db2a7] leading-relaxed">
+                Drag onto any <span className="text-[#57d99f] font-bold">Audio/MIDI clip</span> or track lane, then click the effect in <span className="text-[#e6ece9] font-bold">Selected Track</span> to open its strip below.
+              </div>
+
+              {(
+                [
+                  { cat: 'Dynamics & EQ' as MasterFxCategory, title: 'A. Dynamics & EQ' },
+                  { cat: 'Distortion & Saturation' as MasterFxCategory, title: 'B. Distortion & Saturation' },
+                  { cat: 'Time, Space & Modulation' as MasterFxCategory, title: 'C. Time, Space & Modulation' },
+                ] as const
+              ).map((group) => {
+                const items = MASTER_FX_CATALOG.filter((fx) => fx.category === group.cat);
+                return (
+                  <div
+                    key={group.cat}
+                    className="p-2 rounded bg-[#141816] border border-[#232e27] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[9px] font-bold text-[#e6ece9] tracking-wide">
+                        {group.title}
+                      </span>
+                      <span className="text-[8px] font-mono text-[#7a8b82]">{items.length}</span>
+                    </div>
+
+                    <div className="space-y-1">
+                      {items.map((fx) => (
+                        <div
+                          key={fx.id}
+                          draggable
+                          data-testid={`fx-browser-item-${fx.id}`}
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData(
+                              'application/json',
+                              JSON.stringify({
+                                dragKind: 'masterFx',
+                                effectId: fx.id,
+                                name: fx.name,
+                              })
+                            );
+                            e.dataTransfer.setData('text/plain', fx.name);
+                          }}
+                          className="p-1.5 rounded bg-[#181d1a] hover:bg-[#1f2722] border border-[#27332c] flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing transition-colors"
+                          title={`Drag ${fx.name} onto any clip or track lane`}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: fx.accentColor }}
+                            />
+                            <div className="min-w-0">
+                              <div className="text-[9px] font-semibold text-[#e6ece9] truncate">
+                                {fx.name}
+                              </div>
+                              <div className="text-[7.5px] font-mono text-[#7a8b82] truncate">
+                                {fx.subtitle}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            data-testid={`add-fx-${fx.id}`}
+                            onClick={() => onAddMasterFxEffect?.(fx.id)}
+                            className="px-1.5 py-0.5 rounded bg-[#1c2922] hover:bg-[#57d99f] hover:text-stone-950 border border-[#2d4638] text-[#57d99f] font-bold text-[8px] flex items-center gap-0.5 shrink-0 cursor-pointer transition-colors"
+                            title={`Insert ${fx.name} onto track FX Rack`}
+                          >
+                            <Plus className="w-2.5 h-2.5" />
+                            <span>Add</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -947,6 +1438,115 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 </span>
               </div>
             </div>
+
+            {/* APPLIED FX LIST FOR SELECTED TRACK (Click any item to inspect in bottom FX Strip) */}
+            {(() => {
+              const appliedCards = flattenTrackFxCards(selectedTrack.masterFxChain);
+              return (
+                <div
+                  data-testid="selected-track-applied-fx"
+                  className="p-2 bg-[#141715] border border-[#242e28] rounded space-y-1.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[9.5px] uppercase font-bold text-[#9be28f] tracking-wider">
+                      Applied FX
+                    </span>
+                    <span className="text-[8px] font-mono text-[#7a8b82] tabular-nums">
+                      {appliedCards.length} active
+                    </span>
+                  </div>
+
+                  {appliedCards.length === 0 ? (
+                    <div className="text-[8.5px] font-mono text-[#6c7d74] py-1">
+                      Drop any FX onto a clip or track lane to apply it here.
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {appliedCards.map(({ card, rackName }) => {
+                        const catalog = getMasterFxCatalogItem(card.effectId);
+                        const params = getCardActiveParams(card);
+                        const mixVal = Math.round(params.mixPct ?? 100);
+                        return (
+                          <div
+                            key={card.instanceId}
+                            role="button"
+                            tabIndex={0}
+                            data-testid={`selected-track-fx-item-${card.effectId}`}
+                            onClick={() => onInspectTrackFx?.(selectedTrack.id, card.instanceId)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                onInspectTrackFx?.(selectedTrack.id, card.instanceId);
+                              }
+                            }}
+                            className={`px-1.5 py-1 rounded border flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
+                              card.enabled
+                                ? 'bg-[#181d1a] hover:bg-[#1f2823] border-[#29362e]'
+                                : 'bg-[#121514] hover:bg-[#181c1a] border-[#212824] opacity-60'
+                            }`}
+                            title="Click to open and inspect this effect in the bottom FX Strip"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: catalog.accentColor }}
+                              />
+                              <div className="min-w-0">
+                                <div className="text-[9.5px] font-semibold text-[#e6ece9] truncate">
+                                  {catalog.name}
+                                </div>
+                                <div className="text-[7.5px] font-mono text-[#7a8b82] truncate">
+                                  {rackName ? `${rackName} · ` : ''}Mix {mixVal}%
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onUpdateTrack(selectedTrack.id, {
+                                    masterFxChain: toggleFxCardBypassInChain(
+                                      selectedTrack.masterFxChain || [],
+                                      card.instanceId
+                                    ),
+                                  });
+                                }}
+                                className={`w-5 h-5 rounded flex items-center justify-center border transition-colors ${
+                                  card.enabled
+                                    ? 'bg-[#1d2b23] border-[#355644] text-[#57d99f]'
+                                    : 'bg-[#161a18] border-[#27312b] text-[#6a7a72]'
+                                }`}
+                                title={card.enabled ? 'Bypass effect' : 'Enable effect'}
+                              >
+                                <Power className="w-2.5 h-2.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onUpdateTrack(selectedTrack.id, {
+                                    masterFxChain: removeFxCardInChain(
+                                      selectedTrack.masterFxChain || [],
+                                      card.instanceId
+                                    ),
+                                  });
+                                }}
+                                className="w-5 h-5 rounded flex items-center justify-center border border-[#27312b] bg-[#161a18] text-[#7a8b82] hover:text-red-400 hover:border-red-500/40 transition-colors"
+                                title="Remove effect"
+                              >
+                                <Trash2 className="w-2.5 h-2.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* 10+ DIRECT SOUND SHAPING ROTARY KNOBS (NO CLUNKY VST EFFECTS RACK) */}
             <div className="space-y-1.5 pt-1">

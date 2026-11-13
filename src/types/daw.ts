@@ -121,7 +121,15 @@ export type KeyInstrumentId =
   | 'analog_poly'
   | 'fm_crystal_bell'
   | 'warm_ambient_pad'
-  | 'chiptune_retro';
+  | 'chiptune_retro'
+  | 'acoustic_steel_guitar'
+  | 'clean_electric_guitar'
+  | 'orchestral_string_ensemble'
+  | 'solo_violin_cello'
+  | 'symphonic_brass_section'
+  | 'world_plucks'
+  | 'vocal_chop_slicer'
+  | 'aether_wave';
 
 export type VelocityCurveMode = 'Linear' | 'Soft' | 'Hard' | 'Compressed';
 export type LidPosition = 'Closed' | 'Half' | 'Full';
@@ -137,6 +145,20 @@ export type AnalogLfoTarget =
   | 'Amp Tremolo'
   | 'Osc 2 Detune';
 export type ChiptuneArpMode = 'Up' | 'Down' | 'Random';
+
+export type GuitarPickupMode = 'Neck' | 'Both' | 'Bridge';
+export type SoloStringVoice = 'Violin' | 'Cello';
+export type WorldPluckVoice = 'Sitar' | 'Koto' | 'Kalimba';
+
+export type VocalSliceGrid = '1/8' | '1/16';
+
+export interface VocalSliceRegion {
+  id: string;
+  label: string;
+  color: string;
+  reverse: boolean;
+  pitchShiftSt?: number;
+}
 
 export interface KeyInstrumentSettings {
   // Grand Piano
@@ -192,6 +214,303 @@ export interface KeyInstrumentSettings {
   bitcrushBits?: number; // 2..8 bits
   arpMode?: ChiptuneArpMode;
   chipSteps?: boolean[]; // 16-step sequencer LED states
+  // Group D: Acoustic Steel Guitar
+  bodyResonancePct?: number; // 0..100
+  pickAttackBrightness?: number; // 0..100
+  stringSqueakVol?: number; // 0..100
+  releaseDampingPct?: number; // 0..100
+  // Group D: Clean Electric Guitar
+  ampPickup?: GuitarPickupMode;
+  springReverbMix?: number; // 0..100
+  ampBass?: number; // 0..10
+  ampMid?: number; // 0..10
+  ampTreble?: number; // 0..10
+  // Group D: Orchestral String Ensemble
+  swellAttackSec?: number; // 0.05..4.0 sec
+  ensembleStereoWidth?: number; // 0..100
+  warmthTiltDb?: number; // -6..+6 dB
+  bowFrictionNoise?: number; // 0..100
+  ccExpression?: number; // 0..127
+  // Group D: Solo Violin / Cello
+  soloVoice?: SoloStringVoice;
+  vibratoRateHz?: number; // 1.0..9.0 Hz
+  vibratoDepthCents?: number; // 0..60 cents
+  bowPressurePct?: number; // 0..100
+  portamentoMs?: number; // 0..450 ms
+  // Group D: Symphonic Brass Section
+  brassAttackSnap?: number; // 0..100
+  brillianceEdgePct?: number; // 0..100
+  roomMicDistance?: number; // 0..100
+  brassReleaseSec?: number; // 0.05..2.5 sec
+  // Group D: World Plucks (Sitar / Koto / Kalimba)
+  worldVoice?: WorldPluckVoice;
+  bridgeBuzzPct?: number; // 0..100
+  pitchBendRangeSt?: number; // 1..12 semitones
+  worldDecaySec?: number; // 0.2..6.0 sec
+  sympatheticResonanceMix?: number; // 0..100
+  // Group E: Vocal Chop & Loop Slicer
+  vocalSampleName?: string;
+  vocalPeaks?: number[];
+  vocalTotalBeats?: number; // e.g. 4 beats (1 bar)
+  vocalGridSnap?: VocalSliceGrid;
+  vocalSliceMarkers?: number[]; // normalized 0..1 interior transient positions (sorted)
+  vocalSlices?: VocalSliceRegion[]; // markers.length + 1 regions
+  selectedVocalSliceIndex?: number;
+  vocalBpmSync?: boolean;
+  vocalPitchSemitones?: number; // -12..+12
+  vocalFormantSemitones?: number; // -12..+12
+  vocalCrossfadeMs?: number; // 0..50 ms
+  // Flagship Master Synth: Aether Wave
+  aetherWave?: AetherWaveSettings;
+}
+
+export type AetherTab = 'OSC' | 'MATRIX' | 'FX' | 'ADV';
+
+export type AetherWarpMode =
+  | 'Off'
+  | 'Sync'
+  | 'FM'
+  | 'Bend +'
+  | 'Bend -'
+  | 'PWM'
+  | 'Harmonic Stretch';
+
+export type AetherFilterModel =
+  | 'Analog LP 12dB'
+  | 'Analog LP 24dB'
+  | 'High-Pass'
+  | 'Band-Pass'
+  | 'Notch'
+  | 'Comb Filter'
+  | 'Formant (A-E-I-O-U)';
+
+export type AetherNoiseType =
+  | 'Tape Hiss'
+  | 'Vinyl Crackle'
+  | 'Attack Transient'
+  | 'Pure Sub Sine';
+
+export type AetherLfoSyncRate = '1/1' | '1/2' | '1/4' | '1/8' | '1/16' | '1/16T';
+export type AetherLfoMode = 'Trigger' | 'Envelope' | 'Sync';
+
+export type AetherModSourceId =
+  | 'env_1'
+  | 'env_2'
+  | 'env_3'
+  | 'lfo_1'
+  | 'lfo_2'
+  | 'lfo_3'
+  | 'lfo_4'
+  | 'macro_1'
+  | 'macro_2'
+  | 'macro_3'
+  | 'macro_4';
+
+export type AetherModTargetId =
+  | 'osc1_pos'
+  | 'osc1_warp'
+  | 'osc1_detune'
+  | 'osc1_level'
+  | 'osc2_pos'
+  | 'osc2_warp'
+  | 'osc2_detune'
+  | 'osc2_level'
+  | 'osc3_pos'
+  | 'osc3_warp'
+  | 'osc3_detune'
+  | 'osc3_level'
+  | 'noise_level'
+  | 'f1_cutoff'
+  | 'f1_res'
+  | 'f1_drive'
+  | 'f1_mix'
+  | 'f2_cutoff'
+  | 'f2_res'
+  | 'f2_drive'
+  | 'f2_mix';
+
+export interface AetherOscState {
+  enabled: boolean;
+  wavetableName: string;
+  position: number; // 0..100 (Sine -> Jagged harmonics)
+  warpMode: AetherWarpMode;
+  warpAmount: number; // 0..100
+  unisonVoices: number; // 1..16
+  unisonDetune: number; // 0..100
+  level: number; // 0..100
+  pan: number; // -1..+1
+  semitone: number; // -24..+24
+}
+
+export interface AetherFilterState {
+  enabled: boolean;
+  model: AetherFilterModel;
+  cutoffHz: number; // 20..18000
+  resonance: number; // 0..100
+  drive: number; // 0..100
+  keytrackPct: number; // 0..100
+  mix: number; // 0..100
+  routes: {
+    osc1: boolean;
+    osc2: boolean;
+    osc3: boolean;
+    smp: boolean;
+    serial1To2?: boolean;
+  };
+}
+
+export interface AetherEnvelopeState {
+  id: 'env_1' | 'env_2' | 'env_3';
+  label: string;
+  delaySec: number; // 0..1.5
+  attackSec: number; // 0.002..4.0
+  holdSec: number; // 0..2.0
+  decaySec: number; // 0.01..4.0
+  sustainPct: number; // 0..100
+  releaseSec: number; // 0.01..5.0
+  attackCurve: number; // -1..+1
+  decayCurve: number; // -1..+1
+}
+
+export interface AetherLfoState {
+  id: 'lfo_1' | 'lfo_2' | 'lfo_3' | 'lfo_4';
+  label: string;
+  rateSync: AetherLfoSyncRate;
+  mode: AetherLfoMode;
+  points: Array<{ x: number; y: number }>; // normalized 0..1 points
+}
+
+export interface AetherModRoute {
+  id: string;
+  source: AetherModSourceId;
+  target: AetherModTargetId;
+  amount: number; // -1..+1
+  bipolar: boolean;
+  enabled: boolean;
+}
+
+export interface AetherFxModuleState {
+  chorusEnabled: boolean;
+  chorusMix: number;
+  ottEnabled: boolean;
+  ottDepth: number;
+  distEnabled: boolean;
+  distDrive: number;
+  delayEnabled: boolean;
+  delayMix: number;
+  reverbEnabled: boolean;
+  reverbMix: number;
+  eqEnabled: boolean;
+  eqHighGainDb: number;
+}
+
+export type MasterFxId =
+  | 'parametric_eq'
+  | 'dynamic_compressor'
+  | 'multiband_dynamics'
+  | 'brickwall_limiter'
+  | 'multimode_distortion'
+  | 'tape_saturator'
+  | 'bitcrusher'
+  | 'algorithmic_reverb'
+  | 'pingpong_delay'
+  | 'hyper_dimension'
+  | 'chorus_phaser'
+  | 'stereo_imager';
+
+export type MasterFxCategory =
+  | 'Dynamics & EQ'
+  | 'Distortion & Saturation'
+  | 'Time, Space & Modulation';
+
+export interface EqBandState {
+  id: 1 | 2 | 3 | 4;
+  enabled: boolean;
+  freqHz: number; // 20..20000
+  gainDb: number; // -18..+18
+  q: number; // 0.3..12
+  type: 'lowshelf' | 'peaking' | 'highshelf';
+}
+
+export interface MasterFxCardState {
+  instanceId: string;
+  effectId: MasterFxId;
+  enabled: boolean;
+  collapsed: boolean;
+  presetName: string;
+  inputGainDb: number; // -24..+24
+  outputGainDb: number; // -24..+24
+  mix: number; // 0..100
+  activeSlot: 'A' | 'B';
+  paramsA: Record<string, number | boolean | string>;
+  paramsB: Record<string, number | boolean | string>;
+  eqBandsA?: EqBandState[];
+  eqBandsB?: EqBandState[];
+}
+
+export interface MasterFxCardNode extends MasterFxCardState {
+  kind: 'effect';
+}
+
+export interface MasterFxMacroAssignment {
+  cardInstanceId: string;
+  paramKey: string;
+  amount: number; // -1..+1 scaled across range
+}
+
+export interface MasterFxMacroKnob {
+  id: 'macro_1' | 'macro_2' | 'macro_3' | 'macro_4';
+  label: string;
+  value: number; // 0..100
+  mappings: MasterFxMacroAssignment[];
+}
+
+export interface MasterFxRackGroup {
+  kind: 'rack';
+  instanceId: string;
+  name: string;
+  enabled: boolean;
+  collapsed: boolean;
+  parallelMix: number; // 0..100 Dry/Parallel Wet chain mixer
+  macros: [MasterFxMacroKnob, MasterFxMacroKnob, MasterFxMacroKnob, MasterFxMacroKnob];
+  children: MasterFxCardNode[];
+}
+
+export type MasterFxChainNode = MasterFxCardNode | MasterFxRackGroup;
+
+export interface AetherWaveSettings {
+  activeTab: AetherTab;
+  patchName: string;
+  oscs: [AetherOscState, AetherOscState, AetherOscState];
+  noise: {
+    enabled: boolean;
+    type: AetherNoiseType;
+    level: number; // 0..100
+    tone: number; // 0..100
+    toFilter1: boolean;
+  };
+  filters: [AetherFilterState, AetherFilterState];
+  envelopes: [AetherEnvelopeState, AetherEnvelopeState, AetherEnvelopeState];
+  selectedEnvIndex: number;
+  lfos: [AetherLfoState, AetherLfoState, AetherLfoState, AetherLfoState];
+  selectedLfoIndex: number;
+  macros: [
+    { id: 'macro_1'; label: string; value: number },
+    { id: 'macro_2'; label: string; value: number },
+    { id: 'macro_3'; label: string; value: number },
+    { id: 'macro_4'; label: string; value: number },
+  ];
+  modRoutes: AetherModRoute[];
+  fx: AetherFxModuleState;
+  fxChain?: MasterFxChainNode[];
+  adv: {
+    oversampling: '1x' | '2x' | '4x';
+    polyphony: number;
+    voiceMode: 'Poly' | 'Mono' | 'Legato';
+    interpolation: 'Linear' | 'Cubic' | 'Spectral';
+    stereoWidthPct: number;
+    pitchBendRangeSt: number;
+  };
 }
 
 export interface Track {
@@ -204,7 +523,7 @@ export interface Track {
   mute: boolean;
   solo: boolean;
   // Instrument preset
-  instrumentType: 'lead' | 'bass' | 'pad' | 'keys' | 'piano' | 'rhodes' | 'pluck' | 'harpsichord' | 'organ' | 'drums' | 'sampler' | 'synth' | 'custom' | 'empty' | 'none';
+  instrumentType: 'lead' | 'bass' | 'pad' | 'keys' | 'piano' | 'rhodes' | 'pluck' | 'harpsichord' | 'organ' | 'guitar' | 'strings' | 'brass' | 'drums' | 'vocal' | 'sampler' | 'synth' | 'custom' | 'empty' | 'none';
   keyInstrumentId?: KeyInstrumentId;
   instrumentSettings?: KeyInstrumentSettings;
   waveform: 'sawtooth' | 'square' | 'triangle' | 'sine';
@@ -229,6 +548,8 @@ export interface Track {
   trackHeight?: number;
   // Simple FX
   fx: TrackEffects;
+  // Unified Master FX Rack Device Strip Chain
+  masterFxChain?: MasterFxChainNode[];
   // VST Plugins (Inserts & Instrument)
   vstPlugins?: VstPluginInstance[];
   activeVstInstrument?: VstPluginInstance;

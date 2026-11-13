@@ -16,6 +16,7 @@ import {
   DrumPad,
   KeyInstrumentId,
   KeyInstrumentSettings,
+  MasterFxId,
   MidiClipData,
   MidiNote,
   ProjectState,
@@ -24,6 +25,7 @@ import {
   VstPluginInstance,
 } from './types/daw';
 import { createDefaultDrumPads, createDefaultProject, MINT_MOCHA_COLORS } from './utils/defaults';
+import { createMasterFxCard } from './utils/masterFxRack';
 import { TopBar } from './components/TopBar';
 import { SideDashboard } from './components/SideDashboard';
 import {
@@ -64,6 +66,7 @@ import {
   sliceAudioClipRange,
   sliceMidiClipAndNotes,
 } from './utils/timelineClips';
+import { StereoLevels, stepMeterBallistics } from './utils/trackMetering';
 
 export default function App() {
   const [project, setProject] = useState<ProjectState>(() => {
@@ -101,11 +104,15 @@ export default function App() {
   const [barNumber, setBarNumber] = useState<number>(1);
   const [quarterBeat, setQuarterBeat] = useState<number>(1);
   const [sixteenth, setSixteenth] = useState<number>(1);
-  const [masterLevels, setMasterLevels] = useState<{ left: number; right: number }>({ left: 0, right: 0 });
+  const [masterLevels, setMasterLevels] = useState<StereoLevels>({ left: 0, right: 0 });
+  const [trackLevels, setTrackLevels] = useState<Record<string, StereoLevels>>({});
+  const masterLevelsRef = useRef<StereoLevels>({ left: 0, right: 0 });
+  const trackLevelsRef = useRef<Record<string, StereoLevels>>({});
   const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
   const [openPianoRollSignal, setOpenPianoRollSignal] = useState<{
     trackId: string;
-    openTab?: 'piano';
+    openTab?: 'piano' | 'fx';
+    fxInstanceId?: string;
     seq: number;
   }>({ trackId: '', openTab: 'piano', seq: 0 });
 
@@ -255,12 +262,40 @@ export default function App() {
     };
 
     const vuInterval = setInterval(() => {
-      if (audioEngine.isRunning()) {
-        setMasterLevels(audioEngine.getMasterPeakLevels());
-      } else {
-        setMasterLevels({ left: 0, right: 0 });
+      const hasCtx = Boolean(audioEngine.getContext());
+      const tracks = projectRef.current.tracks;
+
+      const rawMaster = hasCtx ? audioEngine.getMasterPeakLevels() : { left: 0, right: 0 };
+      const nextMaster = stepMeterBallistics(masterLevelsRef.current, rawMaster, 0.55);
+      if (
+        nextMaster.left !== masterLevelsRef.current.left ||
+        nextMaster.right !== masterLevelsRef.current.right
+      ) {
+        masterLevelsRef.current = nextMaster;
+        setMasterLevels(nextMaster);
       }
-    }, 80);
+
+      const rawTracks = hasCtx ? audioEngine.getTrackPeakLevels(tracks) : {};
+      const nextTracks: Record<string, StereoLevels> = {};
+      let trackLevelsChanged = false;
+
+      for (const t of tracks) {
+        const prev = trackLevelsRef.current[t.id] || { left: 0, right: 0 };
+        const target = rawTracks[t.id] || { left: 0, right: 0 };
+        const stepped = stepMeterBallistics(prev, target, 0.55);
+        nextTracks[t.id] = stepped;
+        if (stepped.left !== prev.left || stepped.right !== prev.right) {
+          trackLevelsChanged = true;
+        }
+      }
+      if (
+        trackLevelsChanged ||
+        Object.keys(trackLevelsRef.current).length !== tracks.length
+      ) {
+        trackLevelsRef.current = nextTracks;
+        setTrackLevels(nextTracks);
+      }
+    }, 50);
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -510,7 +545,7 @@ export default function App() {
   const handleAddInstrumentTrack = (preset: {
     name: string;
     type: 'midi' | 'audio';
-    instrumentType: 'piano' | 'rhodes' | 'pluck' | 'harpsichord' | 'organ' | 'lead' | 'bass' | 'pad' | 'drums' | 'sampler' | 'synth' | 'custom';
+    instrumentType: 'piano' | 'rhodes' | 'pluck' | 'harpsichord' | 'organ' | 'guitar' | 'strings' | 'brass' | 'lead' | 'bass' | 'pad' | 'drums' | 'vocal' | 'sampler' | 'synth' | 'custom';
     color: string;
     keyInstrumentId?: KeyInstrumentId;
     instrumentSettings?: KeyInstrumentSettings;
@@ -526,7 +561,7 @@ export default function App() {
     audioEngine.initContext();
     const nextNum = project.tracks.length + 1;
 
-    if (preset.instrumentType === 'sampler') {
+    if (preset.instrumentType === 'sampler' && !preset.keyInstrumentId) {
       const samplerPreset = preset.samplerPreset;
 
       const newTrack: Track = {
@@ -914,6 +949,95 @@ export default function App() {
     if (def) {
       handleAddVstEffectToTrack(trackId, def);
     }
+  };
+
+  const handleAddMasterFxEffect = (
+    effectId: MasterFxId,
+    targetTrackId?: string,
+    options?: { openDeck?: boolean }
+  ) => {
+    const newCard = createMasterFxCard(effectId);
+    const shouldOpenDeck = options?.openDeck ?? true;
+    pushUndoSnapshot();
+
+    const current = projectRef.current;
+    const explicitTarget =
+      targetTrackId && targetTrackId !== '__new__'
+        ? current.tracks.find((t) => t.id === targetTrackId)
+        : undefined;
+    const fallbackTarget =
+      explicitTarget ||
+      current.tracks.find((t) => t.id === current.selectedTrackId) ||
+      current.tracks[0];
+
+    if (!fallbackTarget || targetTrackId === '__new__') {
+      const newTrackId = `trk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      const palette = Object.values(MINT_MOCHA_COLORS);
+      const color = palette[current.tracks.length % palette.length];
+      const newTrack: Track = {
+        id: newTrackId,
+        name: `${current.tracks.length + 1} Synth`,
+        type: 'midi',
+        color,
+        volume: 0.85,
+        pan: 0,
+        mute: false,
+        solo: false,
+        instrumentType: 'synth',
+        waveform: 'sawtooth',
+        attack: 0.01,
+        release: 0.35,
+        fx: { filterCutoff: 12000, reverbMix: 0.15 },
+        masterFxChain: [newCard],
+        notes: [],
+        midiClips: [{ id: `mclip_${Date.now()}`, name: 'Synth MIDI', startBeat: 0, durationBeats: 16 }],
+        clipStartBeat: 0,
+        clipDurationBeats: 16,
+      };
+      setProject((p) => ({
+        ...p,
+        selectedTrackId: newTrackId,
+        tracks: [...p.tracks, newTrack],
+      }));
+      if (shouldOpenDeck) {
+        setOpenPianoRollSignal((prev) => ({
+          trackId: newTrackId,
+          openTab: 'fx',
+          fxInstanceId: newCard.instanceId,
+          seq: prev.seq + 1,
+        }));
+      }
+      return;
+    }
+
+    const resolvedId = fallbackTarget.id;
+    setProject((p) => ({
+      ...p,
+      selectedTrackId: resolvedId,
+      tracks: p.tracks.map((t) =>
+        t.id === resolvedId
+          ? { ...t, masterFxChain: [...(t.masterFxChain || []), newCard] }
+          : t
+      ),
+    }));
+    if (shouldOpenDeck) {
+      setOpenPianoRollSignal((prev) => ({
+        trackId: resolvedId,
+        openTab: 'fx',
+        fxInstanceId: newCard.instanceId,
+        seq: prev.seq + 1,
+      }));
+    }
+  };
+
+  const handleInspectTrackFx = (trackId: string, fxInstanceId: string) => {
+    setProject((p) => ({ ...p, selectedTrackId: trackId }));
+    setOpenPianoRollSignal((prev) => ({
+      trackId,
+      openTab: 'fx',
+      fxInstanceId,
+      seq: prev.seq + 1,
+    }));
   };
 
   const handleOpenVstWindow = (instance: VstPluginInstance, trackName: string, trackId: string) => {
@@ -1986,7 +2110,12 @@ export default function App() {
       return;
     }
 
-    // 2. Dropped VST effect
+    // 2. Dropped VST effect or Master FX card
+    if (payload.kind === 'masterFx' && payload.masterFxId) {
+      handleAddMasterFxEffect(payload.masterFxId, targetTrackId, { openDeck: false });
+      return;
+    }
+
     if (payload.kind === 'vst' && payload.vstPluginId && targetTrackId !== '__new__') {
       handleDropVstEffect(targetTrackId, payload.vstPluginId);
       return;
@@ -2414,6 +2543,8 @@ export default function App() {
           onAddSampleItemTrack={handleAddSampleItemTrack}
           onAddUserSampleTrack={handleAddUserSampleTrack}
           onAddInstrumentTrack={handleAddInstrumentTrack}
+          onAddMasterFxEffect={(fxId) => handleAddMasterFxEffect(fxId)}
+          onInspectTrackFx={handleInspectTrackFx}
           onDeleteSelectedTrack={handleDeleteTrack}
           onUpdateTrack={handleUpdateTrack}
         />
@@ -2460,6 +2591,7 @@ export default function App() {
           masterVolume={project.masterVolume}
           onMasterVolumeChange={(vol) => setProject((p) => ({ ...p, masterVolume: vol }))}
           masterLevels={masterLevels}
+          trackLevels={trackLevels}
           onDropVstEffect={handleDropVstEffect}
           onDropAssetOnTrack={handleDropAssetOnTrack}
           onMoveClip={handleMoveClip}
@@ -2490,6 +2622,7 @@ export default function App() {
         onSwitchKit={handleSwitchDrumKit}
         currentBeat={currentBeat}
         isPlaying={isPlaying}
+        trackLevels={trackLevels}
         bpm={project.bpm}
         openSignal={openPianoRollSignal}
       />

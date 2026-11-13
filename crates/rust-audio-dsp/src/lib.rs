@@ -564,9 +564,9 @@ impl RustAudioDspEngine {
             if bus.mute || bus.volume <= 0.0001 {
                 continue;
             }
-            let pan_norm = (bus.pan + 1.0) * 0.5;
-            let gain_l = bus.volume * (1.0 - pan_norm * 0.5);
-            let gain_r = bus.volume * (0.5 + pan_norm * 0.5);
+            let pan_norm = ((bus.pan + 1.0) * 0.5).clamp(0.0, 1.0);
+            let gain_l = bus.volume * (1.0 - pan_norm).sqrt();
+            let gain_r = bus.volume * pan_norm.sqrt();
 
             for f in 0..frame_count {
                 self.out_left[f] += bus.buf_left[f] * gain_l;

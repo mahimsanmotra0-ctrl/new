@@ -14,6 +14,9 @@ class DawDspProcessor extends AudioWorkletProcessor {
     this.wasmMemory = null;
     this.outLeftView = null;
     this.outRightView = null;
+    this.trackBusView = null;
+    this.peakTick = 0;
+    this.wasPeakActive = false;
 
     this.port.onmessage = (event) => {
       const data = event.data;
@@ -30,6 +33,7 @@ class DawDspProcessor extends AudioWorkletProcessor {
                 this.wasmMemory = this.wasmExports.memory;
                 this.outLeftView = new Float32Array(this.wasmMemory.buffer, 0, 128);
                 this.outRightView = new Float32Array(this.wasmMemory.buffer, 512, 128);
+                this.trackBusView = new Float32Array(this.wasmMemory.buffer, 4096, 16 * 8);
                 this.port.postMessage({ type: 'wasm-ready', sampleRate: sr });
               })
               .catch(() => {
@@ -172,6 +176,24 @@ class DawDspProcessor extends AudioWorkletProcessor {
       this.wasmExports.process(blockSize);
       channelLeft.set(this.outLeftView.subarray(0, blockSize));
       channelRight.set(this.outRightView.subarray(0, blockSize));
+
+      if (this.trackBusView) {
+        this.peakTick = (this.peakTick + 1) & 3;
+        if (this.peakTick === 0) {
+          let anyActive = false;
+          const peaks = [];
+          for (let i = 0; i < 16; i++) {
+            const pkL = this.trackBusView[i * 8 + 5];
+            const pkR = this.trackBusView[i * 8 + 6];
+            if (pkL > 0.0005 || pkR > 0.0005) anyActive = true;
+            peaks.push(pkL, pkR);
+          }
+          if (anyActive || this.wasPeakActive) {
+            this.wasPeakActive = anyActive;
+            this.port.postMessage({ type: 'track-peaks', peaks });
+          }
+        }
+      }
       return true;
     }
 

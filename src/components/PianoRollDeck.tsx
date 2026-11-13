@@ -14,12 +14,22 @@ import {
   Ghost,
   SlidersHorizontal,
 } from 'lucide-react';
-import { DrumPad, MidiNote, Track } from '../types/daw';
+import { DrumPad, MasterFxChainNode, MidiNote, Track } from '../types/daw';
+import { StereoLevels } from '../utils/trackMetering';
 import { AudioEngine } from '../audio/AudioEngine';
 import { DrumRackDeck } from './DrumRackDeck';
 import { SimplerDeck } from './SimplerDeck';
 import { KeyInstrumentFaceplate, NoteActivityPing } from './KeyInstrumentFaceplate';
+import { SynthInstrumentFaceplate } from './SynthInstrumentFaceplate';
+import { OrchestraInstrumentFaceplate } from './OrchestraInstrumentFaceplate';
+import { DrumVocalInstrumentFaceplate } from './DrumVocalInstrumentFaceplate';
+import { AetherWaveFaceplate } from './AetherWaveFaceplate';
+import { MasterFxDeviceStrip } from './MasterFxDeviceStrip';
 import { getKeyInstrumentCatalogItem } from '../utils/keyInstruments';
+import { isSynthInstrumentId } from '../utils/synthInstruments';
+import { isOrchestraInstrumentId } from '../utils/orchestraInstruments';
+import { isDrumVocalInstrumentId } from '../utils/drumVocalInstruments';
+import { isAetherWaveInstrumentId } from '../utils/aetherWave';
 import { exportTrackToMidiFile } from '../utils/midiExport';
 import { clampVelocity, quantizeMidiNotes } from '../utils/timelineClips';
 import {
@@ -56,8 +66,9 @@ interface PianoRollDeckProps {
   onSwitchKit?: (kitName: '808' | '909' | 'acoustic' | 'lofi' | string, customPads?: DrumPad[]) => void;
   currentBeat?: number;
   isPlaying?: boolean;
+  trackLevels?: Record<string, StereoLevels>;
   bpm?: number;
-  openSignal?: { trackId: string; openTab?: 'piano'; seq: number };
+  openSignal?: { trackId: string; openTab?: 'piano' | 'fx'; fxInstanceId?: string; seq: number };
 }
 
 export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
@@ -76,12 +87,14 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   onSwitchKit,
   currentBeat = 0,
   isPlaying = false,
+  trackLevels,
   bpm = 120,
   openSignal,
 }) => {
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'piano' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes'>('piano');
+  const [activeTab, setActiveTab] = useState<'piano' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx'>('piano');
+  const [focusedFxInstanceId, setFocusedFxInstanceId] = useState<string | null>(null);
   const [lastNoteActivity, setLastNoteActivity] = useState<NoteActivityPing | null>(null);
   const [customDeckHeight, setCustomDeckHeight] = useState<number>(330);
   const [isDraggingDeckHeight, setIsDraggingDeckHeight] = useState<boolean>(false);
@@ -157,9 +170,12 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   const suppressNextClickRef = useRef<boolean>(false);
 
   const isSimplerTrack =
-    selectedTrack?.type !== 'audio' && selectedTrack?.instrumentType === 'sampler';
+    selectedTrack?.type !== 'audio' &&
+    selectedTrack?.instrumentType === 'sampler' &&
+    !selectedTrack?.keyInstrumentId;
   const isDrumTrack =
     selectedTrack?.type !== 'audio' &&
+    !selectedTrack?.keyInstrumentId &&
     (selectedTrack?.instrumentType === 'drums' ||
       Boolean(selectedTrack?.drumPads && selectedTrack.drumPads.length > 0));
   const isKeyInstrumentTrack =
@@ -283,11 +299,39 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     }
   }, [selectedTrack?.id, selectedTrack?.instrumentType, selectedTrack?.keyInstrumentId, isSimplerTrack, isDrumTrack, isKeyInstrumentTrack]);
 
-  // Explicit double-click on any track/clip opens Piano Roll directly
+  // Explicit double-click on any track/clip or click on Applied FX opens target tab & focuses FX card
   useEffect(() => {
     if (!openSignal || openSignal.seq <= 0) return;
     setIsMinimized(false);
     setActiveTab(openSignal.openTab || 'piano');
+    if (openSignal.fxInstanceId) {
+      setFocusedFxInstanceId(openSignal.fxInstanceId);
+      if (selectedTrack && selectedTrack.id === openSignal.trackId && selectedTrack.masterFxChain && onUpdateTrack) {
+        let changed = false;
+        const uncollapseNode = (nodes: MasterFxChainNode[]): MasterFxChainNode[] =>
+          nodes.map((node) => {
+            if (node.kind === 'effect') {
+              if (node.instanceId === openSignal.fxInstanceId && node.collapsed) {
+                changed = true;
+                return { ...node, collapsed: false };
+              }
+              return node;
+            }
+            const nextChildren = node.children.map((c) => {
+              if (c.instanceId === openSignal.fxInstanceId && c.collapsed) {
+                changed = true;
+                return { ...c, collapsed: false };
+              }
+              return c;
+            });
+            return { ...node, children: nextChildren };
+          });
+        const nextChain = uncollapseNode(selectedTrack.masterFxChain);
+        if (changed) {
+          onUpdateTrack(selectedTrack.id, { masterFxChain: nextChain });
+        }
+      }
+    }
   }, [openSignal?.seq]);
 
   // Full 6-octave chromatic range (C1 to C7 / 73 semitones: 24 to 96) so tall & fullscreen views fill cleanly
@@ -994,10 +1038,23 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <Music className="w-3 h-3" />
                 <span>Piano Roll Keys</span>
               </button>
+              <button
+                data-testid="tab-fx-rack"
+                onClick={() => setActiveTab('fx')}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors ${
+                  activeTab === 'fx'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#8e9e95] hover:text-white'
+                }`}
+                title="Track Master FX Device Strip"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>FX Rack{selectedTrack.masterFxChain?.length ? ` (${selectedTrack.masterFxChain.length})` : ''}</span>
+              </button>
             </div>
           )}
 
-          {/* 2. DRUM TRACK: Only 3 Options (Drum Lanes, Piano Keys, Pad) */}
+          {/* 2. DRUM TRACK: Drum Lanes, Piano Keys, Pad, FX Rack */}
           {isDrumTrack && (
             <div className="flex items-center gap-0.5 bg-[#1c221f] p-1 rounded border border-[#27322b] text-[10.5px] font-mono shrink-0">
               <button
@@ -1036,10 +1093,23 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <Layers className="w-3 h-3 shrink-0" />
                 <span>Pad</span>
               </button>
+              <button
+                data-testid="tab-fx-rack"
+                onClick={() => setActiveTab('fx')}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded whitespace-nowrap transition-colors ${
+                  activeTab === 'fx'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#8e9e95] hover:text-white'
+                }`}
+                title="Track Master FX Device Strip"
+              >
+                <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                <span>FX Rack{selectedTrack.masterFxChain?.length ? ` (${selectedTrack.masterFxChain.length})` : ''}</span>
+              </button>
             </div>
           )}
 
-          {/* 3. KEY INSTRUMENT TRACK: Instrument Faceplate or Piano Roll Keys */}
+          {/* 3. KEY INSTRUMENT TRACK: Instrument Faceplate, Piano Roll Keys, FX Rack */}
           {isKeyInstrumentTrack && (
             <div className="flex items-center gap-0.5 bg-[#1c221f] p-1 rounded border border-[#27322b] text-[10.5px] font-mono shrink-0">
               <button
@@ -1068,18 +1138,48 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <Music className="w-3 h-3 shrink-0" />
                 <span>Piano Roll Keys</span>
               </button>
+              <button
+                data-testid="tab-fx-rack"
+                onClick={() => setActiveTab('fx')}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded whitespace-nowrap transition-colors ${
+                  activeTab === 'fx'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#8e9e95] hover:text-white'
+                }`}
+                title="Track Master FX Device Strip"
+              >
+                <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                <span>FX Rack{selectedTrack.masterFxChain?.length ? ` (${selectedTrack.masterFxChain.length})` : ''}</span>
+              </button>
             </div>
           )}
 
-          {/* 4. STANDARD SYNTH / EMPTY TRACK: Piano Roll */}
+          {/* 4. STANDARD SYNTH / EMPTY / AUDIO TRACK: Piano Roll & FX Rack */}
           {!isSimplerTrack && !isDrumTrack && !isKeyInstrumentTrack && (
-            <div className="flex items-center bg-[#1c221f] p-1 rounded border border-[#27322b] text-[10.5px] font-mono shrink-0">
+            <div className="flex items-center gap-0.5 bg-[#1c221f] p-1 rounded border border-[#27322b] text-[10.5px] font-mono shrink-0">
               <button
                 onClick={() => setActiveTab('piano')}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded whitespace-nowrap bg-[#57d99f] text-stone-950 font-bold"
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded whitespace-nowrap transition-colors ${
+                  activeTab === 'piano'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#8e9e95] hover:text-white'
+                }`}
               >
                 <Music className="w-3 h-3 shrink-0" />
                 <span>Piano Roll Keys</span>
+              </button>
+              <button
+                data-testid="tab-fx-rack"
+                onClick={() => setActiveTab('fx')}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded whitespace-nowrap transition-colors ${
+                  activeTab === 'fx'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#8e9e95] hover:text-white'
+                }`}
+                title="Track Master FX Device Strip"
+              >
+                <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                <span>FX Rack{selectedTrack.masterFxChain?.length ? ` (${selectedTrack.masterFxChain.length})` : ''}</span>
               </button>
             </div>
           )}
@@ -1460,13 +1560,47 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       {!isMinimized && (
         <div className="flex-1 flex overflow-hidden min-h-0">
           {activeTab === 'instrument' && isKeyInstrumentTrack ? (
-            <KeyInstrumentFaceplate
-              track={selectedTrack}
-              bpm={bpm}
-              onUpdateTrack={(trackId, updates) => onUpdateTrack?.(trackId, updates)}
-              onOpenPianoRoll={() => setActiveTab('piano')}
-              lastNoteEvent={lastNoteActivity}
-            />
+            isAetherWaveInstrumentId(selectedTrack.keyInstrumentId) ? (
+              <AetherWaveFaceplate
+                track={selectedTrack}
+                bpm={bpm}
+                isPlaying={isPlaying}
+                onUpdateTrack={(trackId, updates) => onUpdateTrack?.(trackId, updates)}
+                onOpenPianoRoll={() => setActiveTab('piano')}
+                lastNoteEvent={lastNoteActivity}
+              />
+            ) : isSynthInstrumentId(selectedTrack.keyInstrumentId) ? (
+              <SynthInstrumentFaceplate
+                track={selectedTrack}
+                bpm={bpm}
+                onUpdateTrack={(trackId, updates) => onUpdateTrack?.(trackId, updates)}
+                onOpenPianoRoll={() => setActiveTab('piano')}
+                lastNoteEvent={lastNoteActivity}
+              />
+            ) : isOrchestraInstrumentId(selectedTrack.keyInstrumentId) ? (
+              <OrchestraInstrumentFaceplate
+                track={selectedTrack}
+                onUpdateTrack={(trackId, updates) => onUpdateTrack?.(trackId, updates)}
+                onOpenPianoRoll={() => setActiveTab('piano')}
+                lastNoteEvent={lastNoteActivity}
+              />
+            ) : isDrumVocalInstrumentId(selectedTrack.keyInstrumentId) ? (
+              <DrumVocalInstrumentFaceplate
+                track={selectedTrack}
+                bpm={bpm}
+                onUpdateTrack={(trackId, updates) => onUpdateTrack?.(trackId, updates)}
+                onOpenPianoRoll={() => setActiveTab('piano')}
+                lastNoteEvent={lastNoteActivity}
+              />
+            ) : (
+              <KeyInstrumentFaceplate
+                track={selectedTrack}
+                bpm={bpm}
+                onUpdateTrack={(trackId, updates) => onUpdateTrack?.(trackId, updates)}
+                onOpenPianoRoll={() => setActiveTab('piano')}
+                lastNoteEvent={lastNoteActivity}
+              />
+            )
           ) : activeTab === 'simpler' && isSimplerTrack ? (
             <SimplerDeck
               selectedTrack={selectedTrack}
@@ -1482,6 +1616,28 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               onOpenDrumRoll={() => setActiveTab('drumlanes')}
               isRecording={isRecording}
               onLiveRecordHit={(pad) => onLiveRecordNote?.(36 + pad.id, 0.25)}
+            />
+          ) : activeTab === 'fx' ? (
+            <MasterFxDeviceStrip
+              chain={selectedTrack.masterFxChain || []}
+              onChangeChain={(nextChain) =>
+                onUpdateTrack?.(selectedTrack.id, { masterFxChain: nextChain })
+              }
+              contextLabel={`${selectedTrack.name} · Track FX Device Strip`}
+              accentColor={selectedTrack.color || '#57d99f'}
+              isPlaying={isPlaying}
+              signalLevel={
+                isPlaying && trackLevels?.[selectedTrack.id]
+                  ? Math.min(
+                      1,
+                      Math.max(
+                        trackLevels[selectedTrack.id].left,
+                        trackLevels[selectedTrack.id].right
+                      ) / 100
+                    )
+                  : 0
+              }
+              focusedInstanceId={focusedFxInstanceId}
             />
           ) : (
             /* Endless Step Sequencer Grid (Drum Lanes OR Chromatic Piano Roll) */

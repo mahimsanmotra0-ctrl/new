@@ -24,7 +24,6 @@ import {
   svfParamsToNormalizedCoords,
 } from '../utils/synthInstruments';
 import { getKeyInstrumentCatalogItem } from '../utils/keyInstruments';
-import { AudioEngine } from '../audio/AudioEngine';
 
 export interface SynthNotePing {
   pitch: number;
@@ -55,8 +54,6 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
     ...(track.instrumentSettings || {}),
   };
 
-  const audioEngine = AudioEngine.getInstance();
-
   const [animTimeSec, setAnimTimeSec] = useState<number>(0);
   const [pluckTimestampMs, setPluckTimestampMs] = useState<number>(() => Date.now());
   const [activeChipStep, setActiveChipStep] = useState<number>(0);
@@ -71,25 +68,23 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
     }
   }, [lastNoteEvent]);
 
-  // Real-time visual animation loop tailored per synth
+  // Smooth ~20fps visual animation loop tailored per synth
   useEffect(() => {
-    let rafId: number | null = null;
-    const startMs = performance.now();
-
     if (
-      instrumentId === 'supersaw_lead' ||
-      instrumentId === 'fm_crystal_bell' ||
-      instrumentId === 'warm_ambient_pad'
+      instrumentId !== 'supersaw_lead' &&
+      instrumentId !== 'fm_crystal_bell' &&
+      instrumentId !== 'warm_ambient_pad'
     ) {
-      const tick = (nowMs: number) => {
-        setAnimTimeSec((nowMs - startMs) / 1000);
-        rafId = requestAnimationFrame(tick);
-      };
-      rafId = requestAnimationFrame(tick);
+      return;
     }
 
+    const startMs = performance.now();
+    const timerId = window.setInterval(() => {
+      setAnimTimeSec((performance.now() - startMs) / 1000);
+    }, 48);
+
     return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      window.clearInterval(timerId);
     };
   }, [instrumentId]);
 
@@ -120,13 +115,10 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
   const triggerPreviewNote = () => {
     setPluckTimestampMs(Date.now());
     setIsHoldingPreview(true);
-    audioEngine.initContext();
-    audioEngine.noteOn(60, 108, track);
   };
 
   const releasePreviewNote = () => {
     setIsHoldingPreview(false);
-    audioEngine.noteOff(60, track.id);
   };
 
   const handleResetDefaults = () => {
@@ -156,6 +148,9 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
         <span className="text-[#8e9e95] font-mono text-[10px] hidden sm:inline truncate">
           {subtitleText}
         </span>
+        <span className="px-1.5 py-0.5 rounded bg-[#1b221e] border border-[#2a3830] text-[9px] font-mono text-[#8ea89a] whitespace-nowrap shrink-0">
+          UI Preview · No Audio
+        </span>
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
@@ -167,11 +162,15 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
           onPointerLeave={() => {
             if (isHoldingPreview) releasePreviewNote();
           }}
-          className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#1d2622] hover:bg-[#27352e] text-[#e6ece9] border border-[#2f4237] font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-          title="Hold to audition instrument tone"
+          className={`flex items-center gap-1 px-2.5 py-1 rounded border font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+            isHoldingPreview
+              ? 'bg-[#2a3a31] border-[#57d99f] text-[#57d99f]'
+              : 'bg-[#1d2622] hover:bg-[#27352e] text-[#e6ece9] border-[#2f4237]'
+          }`}
+          title="Pulse synth visual response (UI Preview only — no audio)"
         >
-          <Volume2 className="w-3 h-3 text-[#57d99f]" />
-          <span>Audition C4</span>
+          <Sparkles className="w-3 h-3 text-[#57d99f]" />
+          <span>Pulse Visual</span>
         </button>
 
         <button

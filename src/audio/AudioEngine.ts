@@ -7,6 +7,15 @@ import { AudioClipData, DrumPad, ProjectState, Track } from '../types/daw';
 import { SoundfontManager } from './SoundfontManager';
 import { EffectNodeChain, MODULAR_EFFECTS_REGISTRY } from './ModularEffectsRack';
 import { getTrackAudioClips } from '../utils/timelineClips';
+import { isSynthInstrumentId } from '../utils/synthInstruments';
+import { isOrchestraInstrumentId } from '../utils/orchestraInstruments';
+import { isDrumVocalInstrumentId } from '../utils/drumVocalInstruments';
+import { isAetherWaveInstrumentId } from '../utils/aetherWave';
+import {
+  StereoLevels,
+  computePeakFromSamples,
+  peakToMeterPercent,
+} from '../utils/trackMetering';
 
 export class AudioEngine {
   private static instance: AudioEngine;
@@ -15,19 +24,28 @@ export class AudioEngine {
   private workletNode: AudioWorkletNode | null = null;
   private masterGain: GainNode | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
-  private masterAnalyser: AnalyserNode | null = null;
+  private masterSplitter: ChannelSplitterNode | null = null;
+  private masterAnalyserL: AnalyserNode | null = null;
+  private masterAnalyserR: AnalyserNode | null = null;
+  private masterSampleBuf: Float32Array<ArrayBuffer> = new Float32Array(256);
+  private trackSampleBuf: Float32Array<ArrayBuffer> = new Float32Array(256);
+  private wasmTrackPeaks: Float32Array = new Float32Array(32);
+  private wasmPeakUpdatedAt: number = 0;
   private playbackStartTime: number = 0;
   private startPlaybackBeat: number = 0;
   private pendingTracks: Map<string, Track> = new Map();
   public onContextInitialized?: (ctx: AudioContext) => void;
 
-  // Track nodes: trackId -> { input, output, panner, filter, driveGain, shaper, delay, delayFeedback, delayGain, reverb, reverbGain, compressor }
+  // Track nodes: trackId -> { input, output, panner, splitter, analyserL, analyserR, ... }
   private trackNodes: Map<
     string,
     {
       input: GainNode;
       output: GainNode;
       panner: StereoPannerNode;
+      splitter: ChannelSplitterNode;
+      analyserL: AnalyserNode;
+      analyserR: AnalyserNode;
       filter: BiquadFilterNode;
       driveGain: GainNode;
       shaper: WaveShaperNode;
@@ -131,6 +149,14 @@ export class AudioEngine {
       node.port.onmessage = (ev) => {
         const msg = ev.data;
         if (!msg) return;
+        if (msg.type === 'track-peaks' && Array.isArray(msg.peaks)) {
+          const len = Math.min(32, msg.peaks.length);
+          for (let i = 0; i < len; i++) {
+            this.wasmTrackPeaks[i] = msg.peaks[i] || 0;
+          }
+          this.wasmPeakUpdatedAt = performance.now();
+          return;
+        }
         if (msg.type === 'wasm-ready') {
           this.isWasmActive = true;
           this.onEngineStatusChange?.(this.getEngineStatus());
@@ -218,13 +244,19 @@ export class AudioEngine {
       this.masterLimiter.attack.setValueAtTime(0.002, this.ctx.currentTime);
       this.masterLimiter.release.setValueAtTime(0.08, this.ctx.currentTime);
 
-      this.masterAnalyser = this.ctx.createAnalyser();
-      this.masterAnalyser.fftSize = 256;
-      this.masterAnalyser.smoothingTimeConstant = 0.8;
+      this.masterSplitter = this.ctx.createChannelSplitter(2);
+      this.masterAnalyserL = this.ctx.createAnalyser();
+      this.masterAnalyserL.fftSize = 256;
+      this.masterAnalyserL.smoothingTimeConstant = 0.55;
+      this.masterAnalyserR = this.ctx.createAnalyser();
+      this.masterAnalyserR.fftSize = 256;
+      this.masterAnalyserR.smoothingTimeConstant = 0.55;
 
       this.masterGain.connect(this.masterLimiter);
-      this.masterLimiter.connect(this.masterAnalyser);
-      this.masterAnalyser.connect(this.ctx.destination);
+      this.masterLimiter.connect(this.ctx.destination);
+      this.masterLimiter.connect(this.masterSplitter);
+      this.masterSplitter.connect(this.masterAnalyserL, 0);
+      this.masterSplitter.connect(this.masterAnalyserR, 1);
 
       this.initNoiseBuffer();
       this.initReverbImpulse();
@@ -556,21 +588,70 @@ export class AudioEngine {
     }
   }
 
-  public getMasterPeakLevels(): { left: number; right: number } {
-    if (!this.masterAnalyser) return { left: 0, right: 0 };
-    const data = new Uint8Array(this.masterAnalyser.frequencyBinCount);
-    this.masterAnalyser.getByteTimeDomainData(data);
-
+  private readAnalyserPeak(analyser: AnalyserNode | null, scratch: Float32Array<ArrayBuffer>): number {
+    if (!analyser) return 0;
+    if (typeof analyser.getFloatTimeDomainData === 'function') {
+      const len = Math.min(scratch.length, analyser.fftSize);
+      const view = len === scratch.length ? scratch : new Float32Array(len);
+      analyser.getFloatTimeDomainData(view);
+      return computePeakFromSamples(view);
+    }
+    const byteData = new Uint8Array(analyser.frequencyBinCount);
+    analyser.getByteTimeDomainData(byteData);
     let maxVal = 0;
-    for (let i = 0; i < data.length; i++) {
-      const val = Math.abs(data[i] - 128);
+    for (let i = 0; i < byteData.length; i++) {
+      const val = Math.abs(byteData[i] - 128) / 128;
       if (val > maxVal) maxVal = val;
     }
-    const peak = maxVal / 128;
+    return maxVal;
+  }
+
+  public getMasterPeakLevels(): StereoLevels {
+    if (!this.masterAnalyserL || !this.masterAnalyserR) return { left: 0, right: 0 };
+    const peakL = this.readAnalyserPeak(this.masterAnalyserL, this.masterSampleBuf);
+    const peakR = this.readAnalyserPeak(this.masterAnalyserR, this.masterSampleBuf);
     return {
-      left: Math.min(100, Math.round(peak * 100)),
-      right: Math.min(100, Math.round(peak * 96)),
+      left: peakToMeterPercent(peakL),
+      right: peakToMeterPercent(peakR),
     };
+  }
+
+  public getTrackPeakLevels(tracks: Track[]): Record<string, StereoLevels> {
+    const out: Record<string, StereoLevels> = {};
+    const hasSolo = tracks.some((t) => t.solo);
+    const hasFreshWasm = performance.now() - this.wasmPeakUpdatedAt < 250;
+
+    for (const track of tracks) {
+      const effectiveMute = track.mute || (hasSolo && !track.solo);
+      if (effectiveMute) {
+        out[track.id] = { left: 0, right: 0 };
+        continue;
+      }
+
+      let peakL = 0;
+      let peakR = 0;
+
+      const nodes = this.trackNodes.get(track.id);
+      if (nodes) {
+        peakL = Math.max(peakL, this.readAnalyserPeak(nodes.analyserL, this.trackSampleBuf));
+        peakR = Math.max(peakR, this.readAnalyserPeak(nodes.analyserR, this.trackSampleBuf));
+      }
+
+      if (hasFreshWasm) {
+        const busIdx = this.trackBusIndices.get(track.id);
+        if (busIdx !== undefined) {
+          peakL = Math.max(peakL, this.wasmTrackPeaks[busIdx * 2] || 0);
+          peakR = Math.max(peakR, this.wasmTrackPeaks[busIdx * 2 + 1] || 0);
+        }
+      }
+
+      out[track.id] = {
+        left: peakToMeterPercent(peakL),
+        right: peakToMeterPercent(peakR),
+      };
+    }
+
+    return out;
   }
 
   public registerTrack(track: Track) {
@@ -650,13 +731,27 @@ export class AudioEngine {
       // Compressor Dry to Output
       compressor.connect(output);
 
+      const splitter = this.ctx.createChannelSplitter(2);
+      const analyserL = this.ctx.createAnalyser();
+      analyserL.fftSize = 256;
+      analyserL.smoothingTimeConstant = 0.45;
+      const analyserR = this.ctx.createAnalyser();
+      analyserR.fftSize = 256;
+      analyserR.smoothingTimeConstant = 0.45;
+
       output.connect(panner);
       panner.connect(this.masterGain);
+      panner.connect(splitter);
+      splitter.connect(analyserL, 0);
+      splitter.connect(analyserR, 1);
 
       nodes = {
         input,
         output,
         panner,
+        splitter,
+        analyserL,
+        analyserR,
         filter,
         driveGain,
         shaper,
@@ -713,7 +808,13 @@ export class AudioEngine {
     this.pendingTracks.delete(trackId);
     const nodes = this.trackNodes.get(trackId);
     if (nodes) {
-      nodes.output.disconnect();
+      try {
+        nodes.output.disconnect();
+        nodes.panner.disconnect();
+        nodes.splitter.disconnect();
+      } catch {
+        // ignore
+      }
       this.trackNodes.delete(trackId);
     }
   }
@@ -727,6 +828,16 @@ export class AudioEngine {
    * Polyphonic Note Synthesis & Real Instruments (Piano, Rhodes, Pluck, Lead, Bass, Pad)
    */
   public noteOn(pitch: number, velocity: number = 100, track: Track, time: number = 0) {
+    // Group C, Group D, Group E, and Aether Wave are UI preview instruments (no sound for now)
+    if (
+      isSynthInstrumentId(track.keyInstrumentId) ||
+      isOrchestraInstrumentId(track.keyInstrumentId) ||
+      isDrumVocalInstrumentId(track.keyInstrumentId) ||
+      isAetherWaveInstrumentId(track.keyInstrumentId)
+    ) {
+      return;
+    }
+
     // Empty MIDI tracks hold notes for editing & MIDI export but remain silent until an instrument/sampler is loaded
     const isExplicitlyEmpty =
       (track.instrumentType === 'empty' || track.instrumentType === 'none') &&
@@ -2561,6 +2672,13 @@ export class AudioEngine {
             src.stop(Math.min(totalDurationSec, relStart + playSec + 0.01));
           });
         }
+      } else if (
+        isSynthInstrumentId(track.keyInstrumentId) ||
+        isOrchestraInstrumentId(track.keyInstrumentId) ||
+        isDrumVocalInstrumentId(track.keyInstrumentId) ||
+        isAetherWaveInstrumentId(track.keyInstrumentId)
+      ) {
+        // Group C, Group D, Group E & Aether Wave preview instruments intentionally render silent
       } else {
         // Polyphonic synthesizer / Piano / Rhodes / Pluck / Lead / Bass / Pad offline render
         clipNotes.forEach((note) => {

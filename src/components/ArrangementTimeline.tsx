@@ -11,7 +11,7 @@
  */
 
 import React, { useRef, useState, useEffect, useLayoutEffect, useCallback } from 'react';
-import { AudioClipData, GridDivision, MidiClipData, Track } from '../types/daw';
+import { AudioClipData, GridDivision, MasterFxId, MidiClipData, Track } from '../types/daw';
 import {
   Trash2,
   Volume2,
@@ -46,6 +46,7 @@ import {
   computeTimelineRulerTicks,
   getClipCanvasBucketWindow,
 } from '../utils/waveformGeometry';
+import { StereoLevels, describePanAudioRouting } from '../utils/trackMetering';
 
 export const MIN_PX_PER_BAR = 40;
 export const MAX_PX_PER_BAR = 4_194_304;
@@ -68,12 +69,13 @@ export interface RenderClipInPlaceTarget {
 }
 
 export interface DroppedAssetPayload {
-  kind: 'file' | 'sample' | 'userSample' | 'instrument' | 'vst';
+  kind: 'file' | 'sample' | 'userSample' | 'instrument' | 'vst' | 'masterFx';
   file?: File;
   sampleItem?: any;
   userSample?: any;
   instrumentPreset?: any;
   vstPluginId?: string;
+  masterFxId?: MasterFxId;
 }
 
 interface ArrangementTimelineProps {
@@ -93,6 +95,7 @@ interface ArrangementTimelineProps {
   masterVolume: number;
   onMasterVolumeChange: (vol: number) => void;
   masterLevels: { left: number; right: number };
+  trackLevels?: Record<string, StereoLevels>;
   onDropVstEffect?: (trackId: string, vstPluginId: string) => void;
   onDropAssetOnTrack?: (
     targetTrackId: string | '__new__',
@@ -166,6 +169,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   masterVolume,
   onMasterVolumeChange,
   masterLevels,
+  trackLevels = {},
   onDropVstEffect,
   onDropAssetOnTrack,
   onMoveClip,
@@ -1316,6 +1320,13 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
           });
           return;
         }
+        if (parsed?.dragKind === 'masterFx' && parsed.effectId) {
+          await onDropAssetOnTrack?.(targetTrackId, dropBeat, {
+            kind: 'masterFx',
+            masterFxId: parsed.effectId as MasterFxId,
+          });
+          return;
+        }
         if (parsed && parsed.name) {
           await onDropAssetOnTrack?.(targetTrackId, dropBeat, {
             kind: 'sample',
@@ -1957,8 +1968,13 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                   e.dataTransfer.dropEffect = 'copy';
                   if (dragOverTarget !== track.id) setDragOverTarget(track.id);
                 }}
-                onDragLeave={() => {
-                  if (dragOverTarget === track.id) setDragOverTarget(null);
+                onDragLeave={(e) => {
+                  if (
+                    dragOverTarget === track.id &&
+                    !e.currentTarget.contains(e.relatedTarget as Node)
+                  ) {
+                    setDragOverTarget(null);
+                  }
                 }}
                 onDrop={(e) => handleDropOnTarget(e, track.id)}
                 className={`border-b flex items-stretch transition-colors cursor-pointer relative select-none ${
@@ -2097,6 +2113,12 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         data-testid={`audio-clip-${clip.id}`}
                         data-selected={isWholeClipSelected || isClipSelected ? 'true' : 'false'}
                         onClick={(e) => e.stopPropagation()}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'copy';
+                          if (dragOverTarget !== track.id) setDragOverTarget(track.id);
+                        }}
+                        onDrop={(e) => handleDropOnTarget(e, track.id)}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
                           onSelectTrack(track.id);
@@ -2104,12 +2126,15 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         }}
                         className={`absolute rounded border overflow-hidden flex flex-col justify-between shadow-sm group select-none transition-shadow hover:shadow-md z-20 ${
                           hasBothKinds ? 'top-1 h-[calc(50%-3px)]' : 'top-1 bottom-1'
-                        } ${isMergeTarget || isWholeClipSelected ? 'ring-2 ring-[#57d99f]' : ''}`}
+                        } ${isMergeTarget || isWholeClipSelected || isExternalDropHover ? 'ring-2 ring-[#57d99f]' : ''}`}
                         style={{
                           left: `${clipDomLeft}px`,
                           width: `${clipDomWidth}px`,
                           backgroundColor: '#0e1110',
-                          borderColor: isMergeTarget || isWholeClipSelected ? '#57d99f' : track.color,
+                          borderColor:
+                            isMergeTarget || isWholeClipSelected || isExternalDropHover
+                              ? '#57d99f'
+                              : track.color,
                         }}
                       >
                         {/* Clip Header: Drag to move whole clip horizontally or to any lane; click to select */}
@@ -2420,6 +2445,12 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         data-testid={`midi-clip-${clip.id}`}
                         data-selected={isWholeMidiClipSelected || isClipSelected ? 'true' : 'false'}
                         onClick={(e) => e.stopPropagation()}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'copy';
+                          if (dragOverTarget !== track.id) setDragOverTarget(track.id);
+                        }}
+                        onDrop={(e) => handleDropOnTarget(e, track.id)}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
                           onSelectTrack(track.id);
@@ -2427,13 +2458,13 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         }}
                         className={`absolute rounded border overflow-hidden flex flex-col justify-between shadow-sm group select-none transition-shadow hover:shadow-md z-20 ${
                           hasBothKinds ? 'bottom-1 h-[calc(50%-3px)]' : 'top-1 bottom-1'
-                        } ${isMidiMergeTarget || isWholeMidiClipSelected ? 'ring-2 ring-[#57d99f]' : ''}`}
+                        } ${isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover ? 'ring-2 ring-[#57d99f]' : ''}`}
                         style={{
                           left: `${midiClipLeftPx + midiRenderStart - windowOriginPx}px`,
                           width: `${Math.max(4, midiRenderEnd - midiRenderStart)}px`,
                           backgroundColor: '#111513',
                           borderColor:
-                            isMidiMergeTarget || isWholeMidiClipSelected
+                            isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover
                               ? '#57d99f'
                               : clip.color || track.color,
                         }}
@@ -2685,123 +2716,216 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                 </div>
 
                 {/* STICKY RIGHTMOST TRACK CONTROLS */}
-                {isTrackControlsMinimized ? (
-                  <div
-                    className="sticky right-0 w-9 border-l border-[#252c28] py-1 flex flex-col items-center justify-between shrink-0 bg-[#181c1a] z-30 shadow-[-4px_0_12px_rgba(0,0,0,0.5)] overflow-hidden"
-                    style={{ borderRight: `3px solid ${track.color}` }}
-                  >
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0 mt-0.5"
-                      style={{ backgroundColor: track.color }}
-                      title={track.name}
-                    />
-                    <div className="flex flex-col items-center gap-1 my-auto">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onUpdateTrack(track.id, { solo: !track.solo });
-                        }}
-                        className={`w-5 h-4 text-[8px] font-bold rounded flex items-center justify-center transition-colors ${
-                          track.solo
-                            ? 'bg-blue-400 text-stone-950'
-                            : 'bg-[#222825] text-[#8e9e95] hover:text-white'
-                        }`}
+                {(() => {
+                  const hasSoloTrack = tracks.some((t) => t.solo);
+                  const isEffectivelyMuted = track.mute || (hasSoloTrack && !track.solo);
+                  const rawLevel = trackLevels[track.id] || { left: 0, right: 0 };
+                  const meterLevel = isEffectivelyMuted ? { left: 0, right: 0 } : rawLevel;
+                  const panRoutingText = describePanAudioRouting(track.pan, meterLevel, isEffectivelyMuted);
+                  const volumeFaderPct = Math.max(0, Math.min(100, (track.volume / 1.2) * 100));
+                  const hasActiveSignal = meterLevel.left > 1 || meterLevel.right > 1;
+
+                  if (isTrackControlsMinimized) {
+                    return (
+                      <div
+                        className="sticky right-0 w-9 border-l border-[#252c28] py-1 flex flex-col items-center justify-between shrink-0 bg-[#181c1a] z-30 shadow-[-4px_0_12px_rgba(0,0,0,0.5)] overflow-hidden"
+                        style={{ borderRight: `3px solid ${track.color}` }}
                       >
-                        S
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onUpdateTrack(track.id, { mute: !track.mute });
-                        }}
-                        className={`w-5 h-4 text-[8px] font-bold rounded flex items-center justify-center transition-colors ${
-                          track.mute
-                            ? 'bg-red-500 text-white'
-                            : 'bg-[#222825] text-[#8e9e95] hover:text-white'
-                        }`}
-                      >
-                        M
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div
-                    className="sticky right-0 w-64 border-l border-[#252c28] p-2 flex flex-col justify-between shrink-0 bg-[#181c1a] z-30 shadow-[-4px_0_12px_rgba(0,0,0,0.5)] overflow-hidden"
-                    style={{ borderRight: `4px solid ${track.color}` }}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <div className="flex items-center gap-1.5 overflow-hidden">
                         <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          className="w-2 h-2 rounded-full shrink-0 mt-0.5"
                           style={{ backgroundColor: track.color }}
+                          title={track.name}
                         />
-                        <span className="text-xs font-bold text-[#e6ece9] truncate">
-                          {track.name}
-                        </span>
+                        <div
+                          data-testid={`track-meter-mini-${track.id}`}
+                          className="flex items-end gap-0.5 h-5 w-4 px-0.5 bg-[#0f1311] rounded-xs border border-[#232b26] py-0.5"
+                          title={`L: ${meterLevel.left}% R: ${meterLevel.right}% (${panRoutingText})`}
+                        >
+                          <div className="flex-1 h-full flex items-end bg-[#161b18] rounded-[1px] overflow-hidden">
+                            <div
+                              className="w-full bg-gradient-to-t from-[#57d99f] via-[#9be28f] to-red-500 transition-all duration-75"
+                              style={{ height: `${meterLevel.left}%` }}
+                            />
+                          </div>
+                          <div className="flex-1 h-full flex items-end bg-[#161b18] rounded-[1px] overflow-hidden">
+                            <div
+                              className="w-full bg-gradient-to-t from-[#57d99f] via-[#9be28f] to-red-500 transition-all duration-75"
+                              style={{ height: `${meterLevel.right}%` }}
+                            />
+                          </div>
+                        </div>
+                        <div className="flex flex-col items-center gap-0.5">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onUpdateTrack(track.id, { solo: !track.solo });
+                            }}
+                            className={`w-5 h-3.5 text-[8px] font-bold rounded flex items-center justify-center transition-colors ${
+                              track.solo
+                                ? 'bg-blue-400 text-stone-950'
+                                : 'bg-[#222825] text-[#8e9e95] hover:text-white'
+                            }`}
+                          >
+                            S
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onUpdateTrack(track.id, { mute: !track.mute });
+                            }}
+                            className={`w-5 h-3.5 text-[8px] font-bold rounded flex items-center justify-center transition-colors ${
+                              track.mute
+                                ? 'bg-red-500 text-white'
+                                : 'bg-[#222825] text-[#8e9e95] hover:text-white'
+                            }`}
+                          >
+                            M
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1">
-                        <span className="text-[9px] font-mono uppercase bg-[#141615] px-1 py-0.5 rounded text-[#6c7d74]">
-                          {track.instrumentType || track.type}
-                        </span>
+                    );
+                  }
+
+                  return (
+                    <div
+                      className="sticky right-0 w-64 border-l border-[#252c28] p-2 flex flex-col justify-between shrink-0 bg-[#181c1a] z-30 shadow-[-4px_0_12px_rgba(0,0,0,0.5)] overflow-hidden"
+                      style={{ borderRight: `4px solid ${track.color}` }}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5 overflow-hidden">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: track.color }}
+                          />
+                          <span className="text-xs font-bold text-[#e6ece9] truncate">
+                            {track.name}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span
+                            data-testid={`track-pan-routing-${track.id}`}
+                            className={`text-[8px] font-mono px-1 py-0.5 rounded border whitespace-nowrap ${
+                              isEffectivelyMuted
+                                ? 'bg-red-950/50 border-red-500/40 text-red-300'
+                                : hasActiveSignal
+                                ? 'bg-[#14231b] border-[#57d99f]/50 text-[#57d99f]'
+                                : 'bg-[#131715] border-[#252e29] text-[#7e8f86]'
+                            }`}
+                            title="Real-time stereo audio routing according to applied panning"
+                          >
+                            {panRoutingText}
+                          </span>
+                          {Boolean(track.masterFxChain && track.masterFxChain.length > 0) && (
+                            <span
+                              data-testid={`track-fx-badge-${track.id}`}
+                              className="text-[8px] font-mono font-bold px-1 py-0.5 rounded bg-[#14231b] border border-[#2d4a3a] text-[#57d99f]"
+                              title={`${track.masterFxChain!.length} FX node(s) applied`}
+                            >
+                              FX {track.masterFxChain!.length}
+                            </span>
+                          )}
+                          <span className="text-[9px] font-mono uppercase bg-[#141615] px-1 py-0.5 rounded text-[#6c7d74]">
+                            {track.instrumentType || track.type}
+                          </span>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteTrack(track.id);
+                            }}
+                            className="p-1 rounded text-[#6c7d74] hover:text-red-400 hover:bg-red-950/30 transition-colors"
+                            title="Delete Track"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 mt-0.5">
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            onDeleteTrack(track.id);
+                            onUpdateTrack(track.id, { solo: !track.solo });
                           }}
-                          className="p-1 rounded text-[#6c7d74] hover:text-red-400 hover:bg-red-950/30 transition-colors"
-                          title="Delete Track"
+                          className={`px-2 py-0.5 text-[10px] font-bold rounded transition-colors ${
+                            track.solo
+                              ? 'bg-blue-400 text-stone-950'
+                              : 'bg-[#252c28] text-[#a5b5ad] hover:text-white'
+                          }`}
                         >
-                          <Trash2 className="w-3 h-3" />
+                          S
                         </button>
-                      </div>
-                    </div>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUpdateTrack(track.id, { mute: !track.mute });
+                          }}
+                          className={`px-2 py-0.5 text-[10px] font-bold rounded transition-colors ${
+                            track.mute
+                              ? 'bg-red-500 text-white'
+                              : 'bg-[#252c28] text-[#a5b5ad] hover:text-white'
+                          }`}
+                        >
+                          M
+                        </button>
 
-                    <div className="flex items-center gap-1.5 mt-0.5">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onUpdateTrack(track.id, { solo: !track.solo });
-                        }}
-                        className={`px-2 py-0.5 text-[10px] font-bold rounded transition-colors ${
-                          track.solo
-                            ? 'bg-blue-400 text-stone-950'
-                            : 'bg-[#252c28] text-[#a5b5ad] hover:text-white'
-                        }`}
-                      >
-                        S
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onUpdateTrack(track.id, { mute: !track.mute });
-                        }}
-                        className={`px-2 py-0.5 text-[10px] font-bold rounded transition-colors ${
-                          track.mute
-                            ? 'bg-red-500 text-white'
-                            : 'bg-[#252c28] text-[#a5b5ad] hover:text-white'
-                        }`}
-                      >
-                        M
-                      </button>
+                        {/* Real-Time Stereo L/R Level Meter + Volume Fader Bar */}
+                        <div className="flex-1 flex items-center gap-1 ml-1" onClick={(e) => e.stopPropagation()}>
+                          <Volume2 className={`w-3 h-3 shrink-0 transition-colors ${hasActiveSignal ? 'text-[#57d99f]' : 'text-[#6c7d74]'}`} />
+                          <div
+                            data-testid={`track-meter-${track.id}`}
+                            data-left-level={meterLevel.left}
+                            data-right-level={meterLevel.right}
+                            className="relative flex-1 h-4 bg-[#101412] rounded-xs border border-[#252e29] overflow-hidden flex flex-col justify-center gap-[1px] px-0.5 py-[2px]"
+                            title={`${track.name} Volume (${Math.round(track.volume * 100)}%) • L: ${meterLevel.left}% R: ${meterLevel.right}% (${panRoutingText})`}
+                          >
+                            {/* Left Channel Meter */}
+                            <div className="relative w-full h-[5px] bg-[#171d1a] rounded-[1px] overflow-hidden flex items-center">
+                              <div
+                                data-testid={`track-meter-left-${track.id}`}
+                                className="h-full bg-gradient-to-r from-[#57d99f] via-[#9be28f] to-red-500 transition-all duration-75"
+                                style={{ width: `${meterLevel.left}%` }}
+                              />
+                              <span className="absolute left-0.5 text-[6.5px] leading-none font-mono text-white/50 pointer-events-none">
+                                L
+                              </span>
+                            </div>
+                            {/* Right Channel Meter */}
+                            <div className="relative w-full h-[5px] bg-[#171d1a] rounded-[1px] overflow-hidden flex items-center">
+                              <div
+                                data-testid={`track-meter-right-${track.id}`}
+                                className="h-full bg-gradient-to-r from-[#57d99f] via-[#9be28f] to-red-500 transition-all duration-75"
+                                style={{ width: `${meterLevel.right}%` }}
+                              />
+                              <span className="absolute left-0.5 text-[6.5px] leading-none font-mono text-white/50 pointer-events-none">
+                                R
+                              </span>
+                            </div>
 
-                      <div className="flex-1 flex items-center gap-1 ml-1" onClick={(e) => e.stopPropagation()}>
-                        <Volume2 className="w-3 h-3 text-[#6c7d74] shrink-0" />
-                        <input
-                          type="range"
-                          min={0}
-                          max={1.2}
-                          step={0.01}
-                          value={track.volume}
-                          onChange={(e) =>
-                            onUpdateTrack(track.id, { volume: parseFloat(e.target.value) })
-                          }
-                          className="w-full h-1 bg-[#252c28] rounded appearance-none cursor-pointer accent-[#57d99f]"
-                        />
-                        <span className="text-[9px] font-mono text-[#8e9e95] w-6 text-right">
-                          {Math.round(track.volume * 100)}%
-                        </span>
+                            {/* Volume Fader Handle Marker */}
+                            <div
+                              className="absolute top-0 bottom-0 w-1 bg-[#e6ece9] shadow-[0_0_4px_rgba(0,0,0,0.8)] pointer-events-none -translate-x-1/2 rounded-[1px]"
+                              style={{ left: `${volumeFaderPct}%` }}
+                            />
+
+                            {/* Accessible Transparent Range Input */}
+                            <input
+                              type="range"
+                              aria-label={`${track.name} Volume`}
+                              min={0}
+                              max={1.2}
+                              step={0.01}
+                              value={track.volume}
+                              onChange={(e) =>
+                                onUpdateTrack(track.id, { volume: parseFloat(e.target.value) })
+                              }
+                              className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-10"
+                            />
+                          </div>
+                          <span className="text-[9px] font-mono text-[#8e9e95] w-7 text-right tabular-nums">
+                            {Math.round(track.volume * 100)}%
+                          </span>
+                        </div>
                       </div>
-                    </div>
 
                     {!isCompact && (
                       <div
@@ -2856,7 +2980,8 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                       </div>
                     )}
                   </div>
-                )}
+                  );
+                })()}
 
                 {/* Bottom Track Height Resizing Edge */}
                 <div

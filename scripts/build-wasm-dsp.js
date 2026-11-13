@@ -461,6 +461,11 @@ const watCode = `
     (local $outR_ptr i32)
     (local $curL f32)
     (local $curR f32)
+    (local $panNorm f32)
+    (local $pkL f32)
+    (local $pkR f32)
+    (local $absL f32)
+    (local $absR f32)
     (local $loopLen f64)
 
     (call $drain_commands)
@@ -472,6 +477,16 @@ const watCode = `
       (f32.store (i32.add (i32.const 512) (i32.mul (local.get $f) (i32.const 4))) (f32.const 0.0))
       (local.set $f (i32.add (local.get $f) (i32.const 1)))
       (br_if $clear_buf (i32.lt_u (local.get $f) (local.get $frames)))
+    )
+
+    ;; 1b. Clear per-track stereo block peak accumulators (offset +20 L, +24 R)
+    (local.set $f (i32.const 0))
+    (loop $clear_track_peaks
+      (local.set $tptr (i32.add (i32.const 4096) (i32.mul (local.get $f) (i32.const 32))))
+      (f32.store (i32.add (local.get $tptr) (i32.const 20)) (f32.const 0.0))
+      (f32.store (i32.add (local.get $tptr) (i32.const 24)) (f32.const 0.0))
+      (local.set $f (i32.add (local.get $f) (i32.const 1)))
+      (br_if $clear_track_peaks (i32.lt_u (local.get $f) (i32.const 16)))
     )
 
     ;; 2. Render active voices -> voice SVF filter -> track bus pan/vol/mute -> master sum
@@ -505,17 +520,21 @@ const watCode = `
           (local.set $svf1 (f32.load (i32.add (local.get $vptr) (i32.const 52))))
           (local.set $svf2 (f32.load (i32.add (local.get $vptr) (i32.const 56))))
 
-          ;; Constant-power pan + mute gain per track
+          ;; True constant-power pan + mute gain per track
           (if (local.get $t_mute)
             (then
               (local.set $gainL (f32.const 0.0))
               (local.set $gainR (f32.const 0.0))
             )
             (else
-              (local.set $gainL (f32.mul (local.get $t_vol) (f32.sub (f32.const 1.0) (f32.mul (f32.mul (f32.add (local.get $t_pan) (f32.const 1.0)) (f32.const 0.5)) (f32.const 0.5)))))
-              (local.set $gainR (f32.mul (local.get $t_vol) (f32.add (f32.const 0.5) (f32.mul (f32.mul (f32.add (local.get $t_pan) (f32.const 1.0)) (f32.const 0.5)) (f32.const 0.5)))))
+              (local.set $panNorm (f32.min (f32.const 1.0) (f32.max (f32.const 0.0) (f32.mul (f32.add (local.get $t_pan) (f32.const 1.0)) (f32.const 0.5)))))
+              (local.set $gainL (f32.mul (local.get $t_vol) (f32.sqrt (f32.sub (f32.const 1.0) (local.get $panNorm)))))
+              (local.set $gainR (f32.mul (local.get $t_vol) (f32.sqrt (local.get $panNorm))))
             )
           )
+
+          (local.set $pkL (f32.load (i32.add (local.get $tptr) (i32.const 20))))
+          (local.set $pkR (f32.load (i32.add (local.get $tptr) (i32.const 24))))
 
           (local.set $f (i32.const 0))
           (loop $frame_loop
@@ -575,6 +594,11 @@ const watCode = `
             (local.set $sampL (f32.mul (f32.mul (f32.mul (local.get $svf1) (local.get $env)) (f32.load (i32.add (local.get $vptr) (i32.const 12)))) (f32.mul (local.get $gainL) (f32.const 0.45))))
             (local.set $sampR (f32.mul (f32.mul (f32.mul (local.get $svf2) (local.get $env)) (f32.load (i32.add (local.get $vptr) (i32.const 12)))) (f32.mul (local.get $gainR) (f32.const 0.45))))
 
+            (local.set $absL (f32.abs (local.get $sampL)))
+            (local.set $absR (f32.abs (local.get $sampR)))
+            (if (f32.gt (local.get $absL) (local.get $pkL)) (then (local.set $pkL (local.get $absL))))
+            (if (f32.gt (local.get $absR) (local.get $pkR)) (then (local.set $pkR (local.get $absR))))
+
             (local.set $outL_ptr (i32.mul (local.get $f) (i32.const 4)))
             (local.set $outR_ptr (i32.add (i32.const 512) (local.get $outL_ptr)))
             (local.set $curL (f32.load (local.get $outL_ptr)))
@@ -592,6 +616,9 @@ const watCode = `
             (local.set $f (i32.add (local.get $f) (i32.const 1)))
             (br_if $frame_loop (i32.and (i32.lt_u (local.get $f) (local.get $frames)) (local.get $active)))
           )
+
+          (f32.store (i32.add (local.get $tptr) (i32.const 20)) (local.get $pkL))
+          (f32.store (i32.add (local.get $tptr) (i32.const 24)) (local.get $pkR))
 
           (i32.store (local.get $vptr) (local.get $active))
           (f32.store (i32.add (local.get $vptr) (i32.const 32)) (local.get $p1))
@@ -682,18 +709,21 @@ async function build() {
   } = instance.exports;
 
   init(48000.0);
-  set_track_bus(0, 0.9, -0.25, 0, 12000.0, 1.0);
+  set_track_bus(0, 0.9, -1.0, 0, 12000.0, 1.0);
   set_transport(1, 120.0, 0.0, 0.0, 16.0, 1);
   note_on_track(101, 0, 440.0, 0.85, 0, 0.005, 0.25, 12000.0);
   process(128);
 
-  const memView = new Float32Array(memory.buffer, 0, 128);
-  const hasNonZero = memView.some((v) => Math.abs(v) > 0.0001);
+  const memViewL = new Float32Array(memory.buffer, 0, 128);
+  const memViewR = new Float32Array(memory.buffer, 512, 128);
+  const trackBusView = new Float32Array(memory.buffer, 4096, 8);
+  const hasNonZeroL = memViewL.some((v) => Math.abs(v) > 0.0001);
+  const rightIsSilentWhenHardLeft = memViewR.every((v) => Math.abs(v) < 1e-6);
   const beatAfterBlock = get_transport_beat();
-  if (!hasNonZero || beatAfterBlock <= 0) {
-    throw new Error('WASM DSP self-test failed: expected non-zero audio and advancing transport');
+  if (!hasNonZeroL || !rightIsSilentWhenHardLeft || trackBusView[5] <= 0.0001 || trackBusView[6] > 1e-6 || beatAfterBlock <= 0) {
+    throw new Error('WASM DSP self-test failed: expected stereo panned audio, track peak L>0 & R=0, and advancing transport');
   }
-  console.log('WASM DSP verification PASSED! beatAfterBlock:', beatAfterBlock.toFixed(6));
+  console.log('WASM DSP verification PASSED! beatAfterBlock:', beatAfterBlock.toFixed(6), 'track0PeakL:', trackBusView[5].toFixed(4));
 }
 
 build().catch((err) => {

@@ -21,6 +21,9 @@ interface RotaryKnobProps {
   labelClassName?: string;
   valueClassName?: string;
   formatValue?: (val: number) => string;
+  testId?: string;
+  compact?: boolean;
+  hideUnderText?: boolean;
   onChange: (val: number) => void;
 }
 
@@ -36,6 +39,9 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   labelClassName,
   valueClassName,
   formatValue,
+  testId,
+  compact = false,
+  hideUnderText = false,
   onChange,
 }) => {
   const knobRef = useRef<HTMLDivElement | null>(null);
@@ -43,6 +49,14 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   const [dragStartY, setDragStartY] = useState<number>(0);
   const [startVal, setStartVal] = useState<number>(value);
   const [isHovered, setIsHovered] = useState<boolean>(false);
+  const lastClientYRef = useRef<number>(0);
+  const liveValueRef = useRef<number>(value);
+
+  useEffect(() => {
+    if (!isDragging) {
+      liveValueRef.current = value;
+    }
+  }, [value, isDragging]);
 
   // Normalize 0 to 1
   const norm = Math.max(0, Math.min(1, (value - min) / (max - min)));
@@ -55,6 +69,8 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
     e.stopPropagation();
     setIsDragging(true);
     setDragStartY(e.clientY);
+    lastClientYRef.current = e.clientY;
+    liveValueRef.current = value;
     setStartVal(value);
   };
 
@@ -66,11 +82,15 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       if (!isDragging) return;
-      const deltaY = dragStartY - e.clientY;
-      const sensitivity = e.shiftKey ? 0.001 : 0.005;
+      const stepDeltaY = lastClientYRef.current - e.clientY;
+      lastClientYRef.current = e.clientY;
+      // Normal speed: 0.005 per px; Shift fine-tune: exact 0.1x speed (0.0005 per px)
+      const sensitivity = e.shiftKey ? 0.0005 : 0.005;
       const range = max - min;
-      let nextVal = startVal + deltaY * sensitivity * range;
+      const unquantized = Math.max(min, Math.min(max, liveValueRef.current + stepDeltaY * sensitivity * range));
+      liveValueRef.current = unquantized;
 
+      let nextVal = unquantized;
       // Quantize to step
       if (step) {
         nextVal = Math.round(nextVal / step) * step;
@@ -112,11 +132,12 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
       className="flex flex-col items-center select-none group relative cursor-ns-resize"
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      title={`${label}: ${displayString} (Drag up/down, Double-click to reset)`}
+      title={`${label}: ${displayString} (Drag up/down, Shift for 0.1x fine-tune, Double-click to reset)`}
     >
       {/* Knob Dial */}
       <div
         ref={knobRef}
+        data-testid={testId}
         onMouseDown={handleMouseDown}
         onDoubleClick={handleDoubleClick}
         className="relative flex items-center justify-center"
@@ -198,20 +219,24 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
       </div>
 
       {/* Under Label & Value */}
-      <span
-        className={`text-[8px] font-mono font-bold uppercase mt-0.5 leading-none whitespace-nowrap ${
-          size >= 36 ? 'tracking-tight' : 'tracking-tighter truncate max-w-[42px]'
-        } ${labelClassName || 'text-[#8a9b91]'}`}
-      >
-        {label}
-      </span>
-      <span
-        className={`text-[8.5px] font-mono leading-none mt-0.5 tabular-nums ${
-          valueClassName || 'text-[#57d99f]'
-        }`}
-      >
-        {displayString}
-      </span>
+      {!hideUnderText && (
+        <>
+          <span
+            className={`${compact ? 'text-[7px] mt-0 leading-[8px]' : 'text-[8px] mt-0.5 leading-none'} font-mono font-bold uppercase whitespace-nowrap ${
+              size >= 36 ? 'tracking-tight' : 'tracking-tighter truncate max-w-[42px]'
+            } ${labelClassName || 'text-[#8a9b91]'}`}
+          >
+            {label}
+          </span>
+          <span
+            className={`${compact ? 'text-[7.5px] mt-0 leading-[8.5px]' : 'text-[8.5px] mt-0.5 leading-none'} font-mono tabular-nums ${
+              valueClassName || 'text-[#57d99f]'
+            }`}
+          >
+            {displayString}
+          </span>
+        </>
+      )}
     </div>
   );
 };
