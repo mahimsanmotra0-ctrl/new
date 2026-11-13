@@ -111,6 +111,89 @@ export interface MidiClipData {
   color?: string;
 }
 
+export type KeyInstrumentId =
+  | 'grand_piano'
+  | 'upright_felt'
+  | 'electric_piano'
+  | 'harpsichord_clav'
+  | 'pipe_organ'
+  | 'supersaw_lead'
+  | 'analog_poly'
+  | 'fm_crystal_bell'
+  | 'warm_ambient_pad'
+  | 'chiptune_retro';
+
+export type VelocityCurveMode = 'Linear' | 'Soft' | 'Hard' | 'Compressed';
+export type LidPosition = 'Closed' | 'Half' | 'Full';
+export type TremoloRateDivision = '1/2' | '1/4' | '1/8D' | '1/8' | '1/16' | '1/32';
+export type PickupPosition = 'A' | 'B' | 'C';
+export type LeslieSpeed = 'Slow' | 'Fast';
+
+export type UnisonVoiceCount = 3 | 5 | 7 | 9;
+export type AnalogLfoTarget =
+  | 'Filter Cutoff'
+  | 'Osc Pitch'
+  | 'Pulse Width'
+  | 'Amp Tremolo'
+  | 'Osc 2 Detune';
+export type ChiptuneArpMode = 'Up' | 'Down' | 'Random';
+
+export interface KeyInstrumentSettings {
+  // Grand Piano
+  velocityCurve?: VelocityCurveMode;
+  hammerHardness?: number; // 0..100
+  lidPosition?: LidPosition;
+  // Upright Felt Piano
+  feltSoftness?: number; // 0..100
+  releaseNoiseVol?: number; // 0..100
+  flutterRate?: number; // 0.1..8.0 Hz
+  // Electric Piano (Rhodes/Wurlitzer)
+  epVoicing?: 'Tine' | 'Reed';
+  tremoloEnabled?: boolean;
+  tineBellBoost?: number; // 0..100
+  barkDrive?: number; // 0..100
+  tremoloRateDivision?: TremoloRateDivision;
+  tremoloDepth?: number; // 0..100
+  // Harpsichord / Clavinet
+  clavMode?: 'Harpsichord' | 'Clavinet';
+  pickupSelector?: PickupPosition;
+  releaseDampenerDecayMs?: number; // 10..900 ms
+  // Pipe & Drawbar Organ
+  drawbars?: number[]; // 9 harmonic drawbars, each discrete 0..8
+  leslieSpeed?: LeslieSpeed;
+  percussion3rd?: boolean;
+  overdriveGain?: number; // 0..100
+  // Group C: SuperSaw Lead
+  unisonVoices?: UnisonVoiceCount;
+  detuneSpread?: number; // 0..100
+  stereoSpread?: number; // 0..100
+  hpfCutoffHz?: number; // 20..600 Hz
+  // Group C: Analog Poly Synth
+  oscMix?: number; // 0 (Saw) .. 100 (Square)
+  svfCutoffHz?: number; // 40..18000 Hz
+  svfResonanceQ?: number; // 0.5..14.0 Q
+  envAttackSec?: number; // 0.002..2.5 sec
+  envDecaySec?: number; // 0.02..3.0 sec
+  envSustainPct?: number; // 0..100
+  envReleaseSec?: number; // 0.02..4.0 sec
+  lfoRoute?: AnalogLfoTarget;
+  // Group C: FM Crystal Bell / Pluck
+  fmRatio?: number; // 0.5..14.0
+  modDecayMs?: number; // 40..2500 ms
+  shimmerAirBoost?: number; // 0..100
+  pitchEnvDepth?: number; // -24..+24 st
+  // Group C: Warm Ambient Pad
+  padAttackSec?: number; // 0.1..10.0 sec
+  padLfoSweepHz?: number; // 0.05..2.5 Hz
+  chorusEnsembleMix?: number; // 0..100
+  airBoostDb?: number; // 0..12 dB
+  // Group C: Chiptune / 8-Bit Retro Synth
+  pwmDutyPct?: number; // 10..90%
+  bitcrushBits?: number; // 2..8 bits
+  arpMode?: ChiptuneArpMode;
+  chipSteps?: boolean[]; // 16-step sequencer LED states
+}
+
 export interface Track {
   id: string;
   name: string;
@@ -121,7 +204,9 @@ export interface Track {
   mute: boolean;
   solo: boolean;
   // Instrument preset
-  instrumentType: 'lead' | 'bass' | 'pad' | 'keys' | 'piano' | 'rhodes' | 'pluck' | 'drums' | 'sampler' | 'synth' | 'custom' | 'empty' | 'none';
+  instrumentType: 'lead' | 'bass' | 'pad' | 'keys' | 'piano' | 'rhodes' | 'pluck' | 'harpsichord' | 'organ' | 'drums' | 'sampler' | 'synth' | 'custom' | 'empty' | 'none';
+  keyInstrumentId?: KeyInstrumentId;
+  instrumentSettings?: KeyInstrumentSettings;
   waveform: 'sawtooth' | 'square' | 'triangle' | 'sine';
   attack: number;
   decay?: number;

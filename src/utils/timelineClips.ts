@@ -22,8 +22,87 @@ export function getGridStepBeats(division: GridDivision, pixelsPerBar: number = 
       if (pixelsPerBar < 52) return 4;
       if (pixelsPerBar < 84) return 1;
       if (pixelsPerBar < 150) return 0.5;
-      return 0.25;
+      if (pixelsPerBar < 340) return 0.25;
+      if (pixelsPerBar < 760) return 0.125;
+      if (pixelsPerBar < 1800) return 0.0625;
+      if (pixelsPerBar < 4000) return 0.03125;
+      if (pixelsPerBar < 12000) return 0.015625;
+      if (pixelsPerBar < 40000) return 0.0078125;
+      if (pixelsPerBar < 140000) return 0.00390625;
+      if (pixelsPerBar < 500000) return 0.0009765625;
+      return 0.000244140625;
   }
+}
+
+export function getAdaptiveGridLabel(stepBeats: number): string {
+  if (stepBeats >= 4) return '1B';
+  if (stepBeats >= 2) return '1/2';
+  if (stepBeats >= 1) return '1/4';
+  if (stepBeats >= 0.5) return '1/8';
+  if (stepBeats >= 0.25) return '1/16';
+  if (stepBeats >= 0.125) return '1/32';
+  if (stepBeats >= 0.0625) return '1/64';
+  if (stepBeats >= 0.03125) return '1/128';
+  if (stepBeats >= 0.015625) return '1/256';
+  if (stepBeats >= 0.0078125) return '1/512';
+  if (stepBeats >= 0.003) return '1/1k';
+  if (stepBeats >= 0.0009) return '1/4k';
+  return '1/16k';
+}
+
+export interface GridLineMarker {
+  beat: number;
+  kind: 'majorBar' | 'bar' | 'beat' | 'sub';
+}
+
+/**
+ * Computes exact timeline-aligned bar, beat, and subdivision grid lines within [startBeat, endBeat]
+ * while automatically keeping line count bounded even at extreme sample-level zoom.
+ */
+export function getVisibleGridLines(
+  startBeat: number,
+  endBeat: number,
+  stepBeats: number,
+  pixelsPerBeat: number,
+  options?: { excludeStart?: boolean; excludeEnd?: boolean; maxLines?: number }
+): GridLineMarker[] {
+  const safeStart = Math.max(0, startBeat);
+  const safeEnd = Math.max(safeStart, endBeat);
+  const span = safeEnd - safeStart;
+  if (span <= 1e-6 || pixelsPerBeat <= 0) return [];
+
+  const maxLines = options?.maxLines ?? 450;
+  let effectiveStep = Math.max(0.000244140625, stepBeats || 0.25);
+
+  while (
+    effectiveStep < 16 &&
+    (span / effectiveStep > maxLines || effectiveStep * pixelsPerBeat < 3)
+  ) {
+    effectiveStep *= 2;
+  }
+
+  const lines: GridLineMarker[] = [];
+  const startEps = options?.excludeStart ? 1e-5 : -1e-6;
+  const endEps = options?.excludeEnd ? -1e-5 : 1e-6;
+
+  const firstIdx = Math.ceil((safeStart + startEps) / effectiveStep);
+  const lastIdx = Math.floor((safeEnd + endEps) / effectiveStep);
+
+  for (let idx = firstIdx; idx <= lastIdx; idx++) {
+    const beat = Number((idx * effectiveStep).toFixed(6));
+    if (beat < 0) continue;
+    const isBar = Math.abs(beat / 4 - Math.round(beat / 4)) < 1e-5;
+    let kind: GridLineMarker['kind'] = 'sub';
+    if (isBar) {
+      const barBoundary = Math.round(beat / 4);
+      kind = barBoundary % 4 === 0 ? 'majorBar' : 'bar';
+    } else if (Math.abs(beat - Math.round(beat)) < 1e-5) {
+      kind = 'beat';
+    }
+    lines.push({ beat, kind });
+  }
+
+  return lines;
 }
 
 export function getGridSubdivisionsPerBar(division: GridDivision, pixelsPerBar: number = 84): number {
@@ -34,6 +113,39 @@ export function getGridSubdivisionsPerBar(division: GridDivision, pixelsPerBar: 
 export function snapBeatToGrid(beat: number, stepBeats: number): number {
   if (stepBeats <= 0) return Math.max(0, beat);
   return Math.max(0, Math.round(beat / stepBeats) * stepBeats);
+}
+
+/**
+ * Quantizes MIDI notes cleanly onto the specified beat grid division while preserving
+ * duration (minimum 0.0625 beats) and clamping starts >= 0.
+ */
+export function quantizeMidiNotes(
+  notes: MidiNote[],
+  gridStepBeats: number,
+  targetNoteIds?: string[] | Set<string>
+): MidiNote[] {
+  if (!Array.isArray(notes) || notes.length === 0 || gridStepBeats <= 0) {
+    return notes;
+  }
+  const filterSet =
+    targetNoteIds instanceof Set
+      ? targetNoteIds
+      : Array.isArray(targetNoteIds)
+      ? new Set(targetNoteIds)
+      : null;
+
+  return notes.map((note) => {
+    if (filterSet && !filterSet.has(note.id)) return note;
+    const snappedStart = Math.max(
+      0,
+      Number((Math.round(note.startBeat / gridStepBeats) * gridStepBeats).toFixed(6))
+    );
+    return {
+      ...note,
+      startBeat: snappedStart,
+      durationBeats: Math.max(0.0625, note.durationBeats),
+    };
+  });
 }
 
 export function getTrackAudioClips(track: Track): AudioClipData[] {

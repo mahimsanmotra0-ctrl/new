@@ -8,7 +8,7 @@
  * - Windowed viewport [viewStart..viewEnd] rendering so 1x..64x zoom never blurs
  */
 
-import React, { useEffect, useRef } from 'react';
+import React, { useLayoutEffect, useRef } from 'react';
 import { AudioEngine } from '../audio/AudioEngine';
 import { DrumPad } from '../types/daw';
 import { computeChannelWaveformGeometry } from '../utils/waveformGeometry';
@@ -48,7 +48,7 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -64,16 +64,19 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
       const effDprX = w * rawDpr > maxBackingWidth ? maxBackingWidth / w : rawDpr;
       const effDprY = rawDpr;
 
-      canvas.width = Math.max(16, Math.floor(w * effDprX));
-      canvas.height = Math.max(16, Math.floor(h * effDprY));
+      const nextW = Math.max(16, Math.floor(w * effDprX));
+      const nextH = Math.max(16, Math.floor(h * effDprY));
+      if (canvas.width !== nextW) canvas.width = nextW;
+      if (canvas.height !== nextH) canvas.height = nextH;
+
       ctx.resetTransform?.();
       ctx.scale(canvas.width / w, canvas.height / h);
       ctx.clearRect(0, 0, w, h);
 
-      // Subtle vertical grid lines (matches detailed Ableton waveform grid aesthetic)
+      // Subtle vertical grid lines (inside Simpler / Drum Rack views)
       const verticalLines = gridLines > 0 ? gridLines : beats > 1 && w > 56 ? Math.min(32, Math.floor(beats)) : 0;
       if (verticalLines > 0) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
         ctx.lineWidth = 1;
         const stepX = w / verticalLines;
         ctx.beginPath();
@@ -88,12 +91,12 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
       const safeTrimStart = Math.max(0, Math.min(0.9999, trimStart));
       const safeTrimEnd = Math.max(safeTrimStart + 0.0001, Math.min(1, trimEnd));
       const safeViewStart = Math.max(0, Math.min(0.99999, sliceView ? safeTrimStart : viewStart));
-      const safeViewEnd = Math.max(safeViewStart + 0.000005, Math.min(1, sliceView ? safeTrimEnd : viewEnd));
+      const safeViewEnd = Math.max(safeViewStart + 0.000001, Math.min(1, sliceView ? safeTrimEnd : viewEnd));
 
       const pcm = AudioEngine.getInstance().getWaveformChannels(bufferId, drumPad);
 
       if (pcm && pcm.channels.length > 0 && pcm.channels[0].length > 0) {
-        const chCount = h >= 44 && pcm.channels.length >= 2 ? 2 : 1;
+        const chCount = h >= 40 && pcm.channels.length >= 2 ? 2 : 1;
         const laneH = h / chCount;
         canvas.dataset.channels = String(chCount);
 
@@ -101,16 +104,16 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
           const channelData = pcm.channels[ch];
           const laneTop = ch * laneH;
           const midY = laneTop + laneH / 2;
-          const ampScale = laneH * (chCount === 2 ? 0.42 : 0.44);
+          const ampScale = laneH * (chCount === 2 ? 0.44 : 0.45);
 
           const sampleFrom = safeViewStart * channelData.length;
           const sampleTo = safeViewEnd * channelData.length;
           const geom = computeChannelWaveformGeometry(channelData, sampleFrom, sampleTo, w);
           canvas.dataset.renderMode = geom.mode;
-          canvas.dataset.samplesPerPx = geom.samplesPerPixel.toFixed(3);
+          canvas.dataset.samplesPerPx = geom.samplesPerPixel.toFixed(4);
 
-          // Zero-crossing horizontal centerline per channel
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+          // Crisp zero-crossing horizontal centerline per channel
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.20)';
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(0, Math.round(midY) + 0.5);
@@ -118,7 +121,7 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
           ctx.stroke();
 
           if (chCount === 2 && ch === 0) {
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)';
             ctx.beginPath();
             ctx.moveTo(0, Math.round(laneH) + 0.5);
             ctx.lineTo(w, Math.round(laneH) + 0.5);
@@ -138,16 +141,18 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
 
             ctx.strokeStyle = color;
             ctx.lineWidth =
-              geom.samplesPerPixel <= 0.35
-                ? 2.0
-                : Math.max(1.35, Math.min(2.0, w / Math.max(1, pts.length * 1.4)));
+              geom.samplesPerPixel <= 0.15
+                ? 2.2
+                : geom.samplesPerPixel <= 0.45
+                ? 1.9
+                : Math.max(1.35, Math.min(1.9, w / Math.max(1, pts.length * 1.4)));
             ctx.lineJoin = 'round';
             ctx.lineCap = 'round';
 
             ctx.beginPath();
             ctx.moveTo(pts[0].x, pts[0].y);
 
-            if (geom.samplesPerPixel <= 0.45 && pts.length >= 3) {
+            if (geom.samplesPerPixel <= 0.75 && pts.length >= 3) {
               // Smooth Catmull-Rom spline through PCM sample nodes down to flattest sample zoom
               for (let i = 0; i < pts.length - 1; i++) {
                 const p0 = pts[Math.max(0, i - 1)];
@@ -167,16 +172,16 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
             }
             ctx.stroke();
 
-            // Soft translucent fill down to zero-crossing baseline
+            // Rich translucent fill down to zero-crossing baseline
             ctx.lineTo(pts[pts.length - 1].x, midY);
             ctx.lineTo(pts[0].x, midY);
             ctx.closePath();
-            ctx.fillStyle = `${color}20`;
+            ctx.fillStyle = `${color}3a`;
             ctx.fill();
 
-            // Show subtle sample node dots when zoomed down to <= 0.08 samples/px (12+ px/sample)
-            if (geom.samplesPerPixel <= 0.08 && h >= 48) {
-              ctx.fillStyle = '#e6ece9';
+            // Crisp sample node markers when zoomed down to <= 0.14 samples/px (7+ px/sample)
+            if (geom.samplesPerPixel <= 0.14 && h >= 36) {
+              ctx.fillStyle = '#e9f2ed';
               for (let i = 0; i < pts.length; i++) {
                 if (pts[i].x < -4 || pts[i].x > w + 4) continue;
                 ctx.beginPath();
@@ -187,37 +192,44 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
 
             ctx.restore();
           } else if (geom.mins && geom.maxs && geom.mins.length > 0) {
-            // Unified crisp contour + balanced translucent body across Simpler, Drum Rack & Timeline
+            // Bold solid high-contrast PCM silhouette matching Ableton/Simpler/Drum Rack detail
             const cols = geom.mins.length;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, laneTop, w, laneH);
+            ctx.clip();
+
             ctx.beginPath();
             for (let x = 0; x < cols; x++) {
-              const px = (x / Math.max(1, cols - 1)) * w;
+              const px = cols === 1 ? w * 0.5 : (x / (cols - 1)) * w;
               const topY = midY - geom.maxs[x] * ampScale;
               if (x === 0) ctx.moveTo(px, topY);
               else ctx.lineTo(px, topY);
             }
             for (let x = cols - 1; x >= 0; x--) {
-              const px = (x / Math.max(1, cols - 1)) * w;
+              const px = cols === 1 ? w * 0.5 : (x / (cols - 1)) * w;
               const botY = midY - geom.mins[x] * ampScale;
               ctx.lineTo(px, botY);
             }
             ctx.closePath();
 
-            ctx.fillStyle = `${color}7a`;
+            ctx.fillStyle = `${color}eb`;
             ctx.fill();
             ctx.strokeStyle = color;
-            ctx.lineWidth = 1.15;
+            ctx.lineWidth = 1;
+            ctx.lineJoin = 'round';
             ctx.stroke();
+            ctx.restore();
           }
 
           if (showChannelLabels && chCount === 2) {
-            ctx.fillStyle = 'rgba(255,255,255,0.48)';
+            ctx.fillStyle = 'rgba(255,255,255,0.52)';
             ctx.font = 'bold 9px monospace';
-            ctx.fillText(ch === 0 ? 'L' : 'R', 7, laneTop + laneH - 6);
+            ctx.fillText(ch === 0 ? 'L' : 'R', 7, laneTop + laneH - 5);
           }
         }
       } else if (peaks && peaks.length > 0) {
-        // Fallback peak array rendering when AudioBuffer isn't decoded yet (e.g. remote placeholder)
+        // Fallback peak array rendering when AudioBuffer isn't decoded yet
         canvas.dataset.channels = '1';
         canvas.dataset.renderMode = 'peaks';
         const midY = h / 2;
@@ -227,7 +239,7 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
         const count = slice.length;
         const step = w / Math.max(1, count - 1);
 
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.20)';
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(0, Math.round(midY) + 0.5);
@@ -245,7 +257,7 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
           ctx.lineTo(i * step, midY + val * (h * 0.44));
         }
         ctx.closePath();
-        ctx.fillStyle = `${color}bb`;
+        ctx.fillStyle = `${color}e0`;
         ctx.fill();
         ctx.strokeStyle = color;
         ctx.lineWidth = 1;
@@ -269,7 +281,7 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
         const startInView = (safeTrimStart - safeViewStart) / viewSpan;
         const endInView = (safeTrimEnd - safeViewStart) / viewSpan;
 
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.54)';
         if (startInView > 0) {
           const cutX = Math.min(w, startInView * w);
           ctx.fillRect(0, 0, cutX, h);
@@ -283,13 +295,28 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
 
     render();
 
+    const unsubscribeBuffer = AudioEngine.getInstance().subscribeBufferLoaded((loadedId) => {
+      if (!bufferId || loadedId === bufferId) {
+        render();
+      }
+    });
+
     let observer: ResizeObserver | null = null;
+    let resizeRaf: number | null = null;
     if (typeof ResizeObserver !== 'undefined' && canvas) {
-      observer = new ResizeObserver(() => render());
+      observer = new ResizeObserver(() => {
+        if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
+        resizeRaf = requestAnimationFrame(() => {
+          resizeRaf = null;
+          render();
+        });
+      });
       observer.observe(canvas);
     }
 
     return () => {
+      unsubscribeBuffer();
+      if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
       if (observer) observer.disconnect();
     };
   }, [

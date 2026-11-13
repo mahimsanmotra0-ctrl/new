@@ -1,11 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildChannelMipmapPyramid,
+  buildPianoRollGridBackground,
+  computeAnchoredAxisZoom,
+  computeAnchoredTimelineWindow,
   computeChannelWaveformGeometry,
   computeDragZoomLevel,
   computePanViewport,
+  computePianoRollBeatFromOffset,
+  computeSmoothWheelZoomFactor,
   computeTimelineRulerTicks,
   computeZoomViewport,
+  getClipCanvasBucketWindow,
 } from './waveformGeometry';
 
 test('computeDragZoomLevel zooms in smoothly on downward drag and out on upward drag', () => {
@@ -13,7 +20,7 @@ test('computeDragZoomLevel zooms in smoothly on downward drag and out on upward 
     startZoom: 200,
     deltaY: 120,
     minZoom: 40,
-    maxZoom: 262144,
+    maxZoom: 4_194_304,
   });
   assert.ok(zIn > 200);
 
@@ -21,7 +28,7 @@ test('computeDragZoomLevel zooms in smoothly on downward drag and out on upward 
     startZoom: 200,
     deltaY: -120,
     minZoom: 40,
-    maxZoom: 262144,
+    maxZoom: 4_194_304,
   });
   assert.ok(zOut < 200);
   assert.ok(zOut >= 40);
@@ -94,6 +101,62 @@ test('computeChannelWaveformGeometry preserves signed min/max asymmetry when zoo
   assert.ok(geom.mins[50] <= -0.79);
 });
 
+test('cached mipmap pyramid computes exact min/max bounds across large PCM buffers', () => {
+  const len = 100_000;
+  const samples = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    samples[i] = Math.sin(i * 0.013) * 0.5;
+  }
+  // Inject sharp transient spikes at arbitrary unaligned offsets
+  samples[34_567] = 0.98;
+  samples[78_912] = -0.96;
+
+  const pyramid = buildChannelMipmapPyramid(samples);
+  assert.ok(pyramid.b1Max.length > 0 && pyramid.b3Max.length > 0);
+
+  const geom = computeChannelWaveformGeometry(samples, 1234, 99876, 300);
+  assert.equal(geom.mode, 'envelope');
+  assert.ok(geom.maxs && geom.mins);
+  assert.ok(Math.max(...geom.maxs) >= 0.97);
+  assert.ok(Math.min(...geom.mins) <= -0.95);
+});
+
+test('getClipCanvasBucketWindow stabilizes canvas slice across incremental scroll updates', () => {
+  const small = getClipCanvasBucketWindow(1800, 100, 50, 1000);
+  assert.equal(small.hasWindow, true);
+  assert.equal(small.startPx, 0);
+  assert.equal(small.endPx, 1800);
+
+  const b1 = getClipCanvasBucketWindow(50_000, 0, 10_000, 1000);
+  const b2 = getClipCanvasBucketWindow(50_000, 0, 10_040, 1000);
+  assert.equal(b1.hasWindow, true);
+  assert.equal(b1.startPx, b2.startPx);
+  assert.equal(b1.endPx, b2.endPx);
+});
+
+test('computeAnchoredTimelineWindow keeps DOM bounded while preserving exact world scroll position', () => {
+  const normal = computeAnchoredTimelineWindow({
+    worldScrollLeft: 1200,
+    worldWidth: 100_000,
+    maxDomWidth: 10_000_000,
+    viewportWidth: 1000,
+  });
+  assert.equal(normal.windowOriginPx, 0);
+  assert.equal(normal.localScrollLeft, 1200);
+
+  const deepWorldWidth = 64 * 4_194_304;
+  const targetWorldScroll = 42_000_000;
+  const deep = computeAnchoredTimelineWindow({
+    worldScrollLeft: targetWorldScroll,
+    worldWidth: deepWorldWidth,
+    maxDomWidth: 10_000_000,
+    viewportWidth: 1000,
+  });
+  assert.equal(deep.domWidth, 10_000_000);
+  assert.ok(Math.abs(deep.windowOriginPx + deep.localScrollLeft - targetWorldScroll) < 1e-6);
+  assert.ok(deep.localScrollLeft > 1_000_000 && deep.localScrollLeft < 9_000_000);
+});
+
 test('computeTimelineRulerTicks formats sub-millisecond, ms, and seconds across zoom levels', () => {
   const subMsTicks = computeTimelineRulerTicks(0.012, 0.0125, 8);
   assert.ok(subMsTicks.length >= 3);
@@ -106,3 +169,64 @@ test('computeTimelineRulerTicks formats sub-millisecond, ms, and seconds across 
   const secTicks = computeTimelineRulerTicks(0, 16, 8);
   assert.ok(secTicks.some((t) => t.label.endsWith('s')));
 });
+
+test('computeSmoothWheelZoomFactor scales continuously for trackpads and line-mode mice', () => {
+  const trackpadIn = computeSmoothWheelZoomFactor(-12, 0);
+  const trackpadOut = computeSmoothWheelZoomFactor(12, 0);
+  assert.ok(trackpadIn > 1 && trackpadIn < 1.15);
+  assert.ok(trackpadOut < 1 && trackpadOut > 0.85);
+  assert.ok(Math.abs(trackpadIn * trackpadOut - 1) < 1e-9);
+
+  const lineModeIn = computeSmoothWheelZoomFactor(-3, 1);
+  assert.ok(lineModeIn > trackpadIn);
+});
+
+test('computeAnchoredAxisZoom preserves cursor unit coordinate when zooming piano roll steps or rows', () => {
+  const res = computeAnchoredAxisZoom({
+    currentScale: 24,
+    nextScale: 48.5,
+    minScale: 6,
+    maxScale: 120,
+    currentScrollPx: 300,
+    anchorViewportOffsetPx: 240,
+  });
+  const unitBefore = (300 + 240) / 24;
+  const unitAfter = (res.nextScrollPx + 240) / res.scale;
+  assert.ok(Math.abs(unitAfter - unitBefore) < 1e-6);
+  assert.equal(res.scale, 48.5);
+});
+
+test('computePianoRollBeatFromOffset maps pointer offsets cleanly to snapped beats across zooms', () => {
+  assert.equal(
+    computePianoRollBeatFromOffset({ offsetPx: 50, stepPixelWidth: 24, noteDuration: 0.25 }),
+    0.5
+  );
+  assert.equal(
+    computePianoRollBeatFromOffset({ offsetPx: 100, stepPixelWidth: 48, noteDuration: 0.25 }),
+    0.5
+  );
+  assert.equal(
+    computePianoRollBeatFromOffset({ offsetPx: 30, stepPixelWidth: 48, noteDuration: 0.125 }),
+    0.125
+  );
+});
+
+test('buildPianoRollGridBackground omits tiny overlapping subdivision lines when zoomed far out', () => {
+  const zoomedOut = buildPianoRollGridBackground({
+    stepPixelWidth: 4,
+    noteDuration: 0.125,
+    variant: 'chromatic',
+    isCKey: true,
+  });
+  assert.equal(zoomedOut.backgroundColor, '#17201b');
+  assert.ok(!zoomedOut.backgroundImage.includes('#1b221e'));
+
+  const zoomedIn = buildPianoRollGridBackground({
+    stepPixelWidth: 36,
+    noteDuration: 0.25,
+    variant: 'drum',
+  });
+  assert.ok(zoomedIn.backgroundImage.includes('#1b221e'));
+  assert.ok(zoomedIn.backgroundImage.includes('rgba(255,255,255,0.015)'));
+});
+

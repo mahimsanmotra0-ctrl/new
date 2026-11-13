@@ -18,6 +18,9 @@ import {
   findContactedResizeNeighbors,
   mergeExtendedMidiClips,
   mergeExtendedAudioClips,
+  getAdaptiveGridLabel,
+  getVisibleGridLines,
+  quantizeMidiNotes,
 } from './timelineClips';
 import { AudioClipData, MidiClipData, MidiNote, Track } from '../types/daw';
 
@@ -392,6 +395,57 @@ test('mergeExtendedAudioClips combines same-buffer and cross-buffer audio clips 
   assert.equal(resDiff.clips.length, 1);
   assert.equal(resDiff.clips[0].durationBeats, 8);
 });
+
+test('adaptive grid adapts smoothly across zoom levels and keeps visible grid lines bounded', () => {
+  assert.equal(getGridStepBeats('adaptive', 40), 4);
+  assert.equal(getGridStepBeats('adaptive', 68), 1);
+  assert.equal(getGridStepBeats('adaptive', 84), 0.5);
+  assert.equal(getGridStepBeats('adaptive', 200), 0.25);
+  assert.equal(getGridStepBeats('adaptive', 500), 0.125);
+  assert.equal(getGridStepBeats('adaptive', 1200), 0.0625);
+  assert.equal(getGridStepBeats('adaptive', 2400), 0.03125);
+  assert.equal(getGridStepBeats('adaptive', 8000), 0.015625);
+
+  assert.equal(getAdaptiveGridLabel(4), '1B');
+  assert.equal(getAdaptiveGridLabel(0.5), '1/8');
+  assert.equal(getAdaptiveGridLabel(0.0625), '1/64');
+
+  const clipLines = getVisibleGridLines(4, 8, 1, 21, { excludeStart: true, excludeEnd: true });
+  assert.deepEqual(
+    clipLines.map((l) => l.beat),
+    [5, 6, 7]
+  );
+
+  // Even at extreme zoom with tiny step, line count stays bounded and aligned
+  const denseLines = getVisibleGridLines(0, 64, 0.015625, 25, { maxLines: 200 });
+  assert.ok(denseLines.length > 0 && denseLines.length <= 200);
+});
+
+test('quantizeMidiNotes snaps off-grid notes across all or targeted notes while clamping >= 0', () => {
+  const offGrid: MidiNote[] = [
+    { id: 'n1', pitch: 60, startBeat: 0.11, durationBeats: 0.5, velocity: 100 },
+    { id: 'n2', pitch: 64, startBeat: 1.38, durationBeats: 0.25, velocity: 90 },
+    { id: 'n3', pitch: 67, startBeat: 2.89, durationBeats: 0.5, velocity: 110 },
+  ];
+
+  const allQuantized = quantizeMidiNotes(offGrid, 0.25);
+  assert.deepEqual(
+    allQuantized.map((n) => n.startBeat),
+    [0, 1.5, 3]
+  );
+
+  const halfBeatQuantized = quantizeMidiNotes(offGrid, 0.5);
+  assert.deepEqual(
+    halfBeatQuantized.map((n) => n.startBeat),
+    [0, 1.5, 3]
+  );
+
+  const singleTargeted = quantizeMidiNotes(offGrid, 0.25, ['n2']);
+  assert.equal(singleTargeted[0].startBeat, 0.11);
+  assert.equal(singleTargeted[1].startBeat, 1.5);
+  assert.equal(singleTargeted[2].startBeat, 2.89);
+});
+
 
 
 

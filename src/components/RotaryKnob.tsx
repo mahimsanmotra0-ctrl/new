@@ -18,6 +18,8 @@ interface RotaryKnobProps {
   defaultValue?: number;
   size?: number;
   color?: string;
+  labelClassName?: string;
+  valueClassName?: string;
   formatValue?: (val: number) => string;
   onChange: (val: number) => void;
 }
@@ -31,6 +33,8 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   defaultValue = 0,
   size = 28,
   color = '#57d99f',
+  labelClassName,
+  valueClassName,
   formatValue,
   onChange,
 }) => {
@@ -194,10 +198,18 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
       </div>
 
       {/* Under Label & Value */}
-      <span className="text-[8px] font-mono font-bold text-[#8a9b91] uppercase mt-0.5 tracking-tighter truncate max-w-[42px] leading-none">
+      <span
+        className={`text-[8px] font-mono font-bold uppercase mt-0.5 leading-none whitespace-nowrap ${
+          size >= 36 ? 'tracking-tight' : 'tracking-tighter truncate max-w-[42px]'
+        } ${labelClassName || 'text-[#8a9b91]'}`}
+      >
         {label}
       </span>
-      <span className="text-[8px] font-mono text-[#57d99f] leading-none mt-0.5">
+      <span
+        className={`text-[8.5px] font-mono leading-none mt-0.5 tabular-nums ${
+          valueClassName || 'text-[#57d99f]'
+        }`}
+      >
         {displayString}
       </span>
     </div>

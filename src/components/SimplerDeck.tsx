@@ -35,6 +35,7 @@ import {
 import {
   computeDragZoomLevel,
   computePanViewport,
+  computeSmoothWheelZoomFactor,
   computeTimelineRulerTicks,
   computeZoomViewport,
 } from '../utils/waveformGeometry';
@@ -141,22 +142,95 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
     };
   }, [audioEngine]);
 
+  const rulerRafRef = useRef<number | null>(null);
+  const wheelRafRef = useRef<number | null>(null);
+  const wheelPendingRef = useRef<{ factor: number; frac: number; panDeltaNorm: number } | null>(null);
+  const liveZoomRef = useRef({ zoomLevel: 1, viewStart: 0, viewSpan: 1, maxZoom: 4096 });
+  liveZoomRef.current = { zoomLevel, viewStart: clampedViewStart, viewSpan, maxZoom };
+
   // Apply new zoom level while keeping focal fraction centered
   const applyZoom = useCallback(
     (nextZoomRaw: number, anchorFractionInView: number = 0.5) => {
-      const nextZoom = Math.max(MIN_ZOOM, Math.min(maxZoom, nextZoomRaw));
+      const cur = liveZoomRef.current;
+      const nextZoom = Math.max(MIN_ZOOM, Math.min(cur.maxZoom, nextZoomRaw));
       const next = computeZoomViewport({
-        currentViewStart: clampedViewStart,
-        currentViewSpan: viewSpan,
+        currentViewStart: cur.viewStart,
+        currentViewSpan: cur.viewSpan,
         nextZoom,
         anchorFractionInView,
-        maxZoom,
+        maxZoom: cur.maxZoom,
       });
+      liveZoomRef.current.zoomLevel = nextZoom;
+      liveZoomRef.current.viewStart = next.viewStart;
+      liveZoomRef.current.viewSpan = next.viewSpan;
       setZoomLevel(nextZoom);
       setViewStart(next.viewStart);
     },
-    [clampedViewStart, viewSpan, maxZoom]
+    []
   );
+
+  // Non-passive rAF-coalesced Ctrl/Cmd+Wheel cursor-anchored zoom & smooth horizontal waveform pan
+  useEffect(() => {
+    const el = waveformRef.current;
+    if (!el) return;
+
+    const flushWheel = () => {
+      wheelRafRef.current = null;
+      const pending = wheelPendingRef.current;
+      wheelPendingRef.current = null;
+      if (!pending) return;
+      if (Math.abs(pending.factor - 1) > 1e-6) {
+        applyZoom(liveZoomRef.current.zoomLevel * pending.factor, pending.frac);
+      } else if (Math.abs(pending.panDeltaNorm) > 1e-9) {
+        const cur = liveZoomRef.current;
+        setViewStart((prev) =>
+          Math.max(0, Math.min(Math.max(0, 1 - cur.viewSpan), prev + pending.panDeltaNorm))
+        );
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      const cur = liveZoomRef.current;
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const rect = el.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        const factor = computeSmoothWheelZoomFactor(e.deltaY, e.deltaMode, 0.005);
+        if (wheelPendingRef.current) {
+          wheelPendingRef.current.factor *= factor;
+          wheelPendingRef.current.frac = frac;
+        } else {
+          wheelPendingRef.current = { factor, frac, panDeltaNorm: 0 };
+        }
+        if (wheelRafRef.current === null) {
+          wheelRafRef.current = requestAnimationFrame(flushWheel);
+        }
+      } else if (cur.zoomLevel > 1.001 && (Math.abs(e.deltaX) > 0 || e.shiftKey)) {
+        e.preventDefault();
+        const rawDelta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        const unitScale = e.deltaMode === 1 ? 20 : 1;
+        const shift = rawDelta * unitScale * 0.0009 * cur.viewSpan;
+        if (wheelPendingRef.current) {
+          wheelPendingRef.current.panDeltaNorm += shift;
+        } else {
+          wheelPendingRef.current = { factor: 1, frac: 0.5, panDeltaNorm: shift };
+        }
+        if (wheelRafRef.current === null) {
+          wheelRafRef.current = requestAnimationFrame(flushWheel);
+        }
+      }
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      if (wheelRafRef.current !== null) {
+        cancelAnimationFrame(wheelRafRef.current);
+        wheelRafRef.current = null;
+      }
+      wheelPendingRef.current = null;
+    };
+  }, [applyZoom]);
 
   // Play sample cleanly from any normalized [fromNorm .. toNorm] segment and sweep playhead
   const startAuditionFrom = useCallback(
@@ -249,8 +323,43 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
     [clampedViewStart, viewSpan]
   );
 
-  // Global mouse listeners for trim flag drag, waveform selection drag, and ruler zoom/click-to-play
+  // Global mouse listeners for trim flag drag, waveform selection drag, and rAF ruler zoom/click-to-play
   useEffect(() => {
+    let rulerHasDraggedLive = Boolean(rulerDrag?.hasDragged);
+    let latestRulerX = rulerDrag?.startX ?? 0;
+    let latestRulerY = rulerDrag?.startY ?? 0;
+
+    const flushRulerZoom = () => {
+      rulerRafRef.current = null;
+      if (!rulerDrag) return;
+      const dx = latestRulerX - rulerDrag.startX;
+      const dy = latestRulerY - rulerDrag.startY;
+      const curMaxZoom = liveZoomRef.current.maxZoom;
+      const nextZoom = computeDragZoomLevel({
+        startZoom: rulerDrag.startZoom,
+        deltaY: dy,
+        minZoom: MIN_ZOOM,
+        maxZoom: curMaxZoom,
+        sensitivity: 0.016,
+      });
+      const startSpan = 1 / Math.max(MIN_ZOOM, rulerDrag.startZoom);
+      const zoomed = computeZoomViewport({
+        currentViewStart: rulerDrag.startViewStart,
+        currentViewSpan: startSpan,
+        nextZoom,
+        anchorFractionInView: rulerDrag.anchorFraction,
+        maxZoom: curMaxZoom,
+      });
+      const pannedStart = computePanViewport({
+        startViewStart: zoomed.viewStart,
+        viewSpan: zoomed.viewSpan,
+        deltaX: dx,
+        viewportWidthPx: rulerDrag.rulerWidth,
+      });
+      setZoomLevel(nextZoom);
+      setViewStart(pannedStart);
+    };
+
     const handleMouseMove = (e: MouseEvent) => {
       if (draggingHandle && waveformRef.current) {
         const norm = clientXToBufferNorm(e.clientX, waveformRef.current);
@@ -284,40 +393,25 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
       }
 
       if (rulerDrag) {
-        const dx = e.clientX - rulerDrag.startX;
-        const dy = e.clientY - rulerDrag.startY;
-        if (Math.abs(dx) >= 4 || Math.abs(dy) >= 4 || rulerDrag.hasDragged) {
-          if (!rulerDrag.hasDragged) {
-            setRulerDrag((prev) => (prev ? { ...prev, hasDragged: true } : prev));
-          }
-          const nextZoom = computeDragZoomLevel({
-            startZoom: rulerDrag.startZoom,
-            deltaY: dy,
-            minZoom: MIN_ZOOM,
-            maxZoom,
-            sensitivity: 0.016,
-          });
-          const startSpan = 1 / Math.max(MIN_ZOOM, rulerDrag.startZoom);
-          const zoomed = computeZoomViewport({
-            currentViewStart: rulerDrag.startViewStart,
-            currentViewSpan: startSpan,
-            nextZoom,
-            anchorFractionInView: rulerDrag.anchorFraction,
-            maxZoom,
-          });
-          const pannedStart = computePanViewport({
-            startViewStart: zoomed.viewStart,
-            viewSpan: zoomed.viewSpan,
-            deltaX: dx,
-            viewportWidthPx: rulerDrag.rulerWidth,
-          });
-          setZoomLevel(nextZoom);
-          setViewStart(pannedStart);
+        latestRulerX = e.clientX;
+        latestRulerY = e.clientY;
+        const dx = latestRulerX - rulerDrag.startX;
+        const dy = latestRulerY - rulerDrag.startY;
+        if (!rulerHasDraggedLive && (Math.abs(dx) >= 4 || Math.abs(dy) >= 4)) {
+          rulerHasDraggedLive = true;
+          setRulerDrag((prev) => (prev ? { ...prev, hasDragged: true } : prev));
+        }
+        if (rulerHasDraggedLive && rulerRafRef.current === null) {
+          rulerRafRef.current = requestAnimationFrame(flushRulerZoom);
         }
       }
     };
 
     const handleMouseUp = () => {
+      if (rulerRafRef.current !== null) {
+        cancelAnimationFrame(rulerRafRef.current);
+        rulerRafRef.current = null;
+      }
       if (draggingHandle) setDraggingHandle(null);
       if (waveformDrag) {
         if (!waveformDrag.hasDragged) {
@@ -328,7 +422,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
         setWaveformDrag(null);
       }
       if (rulerDrag) {
-        if (!rulerDrag.hasDragged) {
+        if (!rulerHasDraggedLive) {
           // Click anywhere on Simpler timeline ruler plays from that exact clicked point
           const targetEnd = rulerDrag.clickNorm < trimEnd ? trimEnd : 1;
           void startAuditionFrom(rulerDrag.clickNorm, targetEnd);
@@ -342,6 +436,10 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
       window.addEventListener('mouseup', handleMouseUp);
     }
     return () => {
+      if (rulerRafRef.current !== null) {
+        cancelAnimationFrame(rulerRafRef.current);
+        rulerRafRef.current = null;
+      }
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
@@ -354,7 +452,6 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
     selectedTrack.id,
     trimStart,
     trimEnd,
-    maxZoom,
     startAuditionFrom,
   ]);
 
@@ -798,6 +895,39 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
           data-testid="simpler-waveform"
           onMouseDown={(e) => {
             if (!waveformRef.current) return;
+            if (e.button === 1 || (e.button === 0 && e.altKey)) {
+              e.preventDefault();
+              e.stopPropagation();
+              const startX = e.clientX;
+              const startView = liveZoomRef.current.viewStart;
+              const span = liveZoomRef.current.viewSpan;
+              const width = Math.max(1, waveformRef.current.getBoundingClientRect().width);
+              let rafId: number | null = null;
+              let latestX = startX;
+              const flushPan = () => {
+                rafId = null;
+                setViewStart(
+                  computePanViewport({
+                    startViewStart: startView,
+                    viewSpan: span,
+                    deltaX: latestX - startX,
+                    viewportWidthPx: width,
+                  })
+                );
+              };
+              const onMove = (ev: MouseEvent) => {
+                latestX = ev.clientX;
+                if (rafId === null) rafId = requestAnimationFrame(flushPan);
+              };
+              const onUp = () => {
+                if (rafId !== null) cancelAnimationFrame(rafId);
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+              };
+              window.addEventListener('mousemove', onMove);
+              window.addEventListener('mouseup', onUp);
+              return;
+            }
             const norm = clientXToBufferNorm(e.clientX, waveformRef.current);
             setWaveformDrag({
               startX: e.clientX,
@@ -805,20 +935,8 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
               hasDragged: false,
             });
           }}
-          onWheel={(e) => {
-            if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && e.ctrlKey) {
-              e.preventDefault();
-              const rect = e.currentTarget.getBoundingClientRect();
-              const frac = (e.clientX - rect.left) / Math.max(1, rect.width);
-              const factor = e.deltaY > 0 ? 0.85 : 1.18;
-              applyZoom(zoomLevel * factor, frac);
-            } else if (zoomLevel > 1) {
-              const delta = (e.deltaX || e.deltaY) * 0.0008 * viewSpan;
-              setViewStart((prev) => Math.max(0, Math.min(1 - viewSpan, prev + delta)));
-            }
-          }}
           className="flex-1 min-h-0 relative bg-[#111513] border-x border-b border-[#232d27] rounded-b cursor-pointer overflow-hidden select-none"
-          title="Click anywhere to play from there • Drag across waveform or drag START/END flags to select portion (no crop needed)"
+          title="Click anywhere to play • Drag to select portion • Ctrl+Wheel zoom / Middle or Alt+drag pan"
         >
           {/* High-Detail Windowed Stereo/Mono CanvasWaveform */}
           <div className="absolute inset-0 pointer-events-none">

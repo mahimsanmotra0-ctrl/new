@@ -14,6 +14,8 @@ import { AudioEngine } from './audio/AudioEngine';
 import {
   AudioClipData,
   DrumPad,
+  KeyInstrumentId,
+  KeyInstrumentSettings,
   MidiClipData,
   MidiNote,
   ProjectState,
@@ -56,6 +58,7 @@ import {
   mergeExtendedAudioClips,
   mergeExtendedMidiClips,
   moveMidiClipWithNotes,
+  quantizeMidiNotes,
   resolveNonOverlappingAudioClips,
   resolveNonOverlappingMidiClipsAndNotes,
   sliceAudioClipRange,
@@ -151,6 +154,7 @@ export default function App() {
     audioEngine.onContextInitialized = () => {
       void restoreUserCustomSamplesToAudioEngine();
     };
+    audioEngine.onBeforePlayback = () => restoreUserCustomSamplesToAudioEngine();
     void restoreUserCustomSamplesToAudioEngine();
   }, [audioEngine]);
 
@@ -286,6 +290,7 @@ export default function App() {
 
       if (e.code === 'Space') {
         e.preventDefault();
+        if (e.repeat) return;
         handleTogglePlay();
       } else if (e.key === 'r' || e.key === 'R') {
         setIsRecording((rec) => !rec);
@@ -501,12 +506,14 @@ export default function App() {
     }
   };
 
-  // Add Built-in Real Instrument Track (Soundfonts 30+, Piano, Rhodes, Pluck, Lead, Bass, Pad, 808 Drums, Simpler)
+  // Add Built-in Real Instrument Track (Soundfonts 30+, Group A Keys & Pianos, Piano, Rhodes, Pluck, Lead, Bass, Pad, 808 Drums, Simpler)
   const handleAddInstrumentTrack = (preset: {
     name: string;
     type: 'midi' | 'audio';
-    instrumentType: 'piano' | 'rhodes' | 'pluck' | 'lead' | 'bass' | 'pad' | 'drums' | 'sampler' | 'synth' | 'custom';
+    instrumentType: 'piano' | 'rhodes' | 'pluck' | 'harpsichord' | 'organ' | 'lead' | 'bass' | 'pad' | 'drums' | 'sampler' | 'synth' | 'custom';
     color: string;
+    keyInstrumentId?: KeyInstrumentId;
+    instrumentSettings?: KeyInstrumentSettings;
     soundfontInstrumentId?: string;
     waveform?: 'sawtooth' | 'square' | 'triangle' | 'sine';
     attack?: number;
@@ -627,6 +634,8 @@ export default function App() {
       mute: false,
       solo: false,
       instrumentType: preset.instrumentType,
+      keyInstrumentId: preset.keyInstrumentId,
+      instrumentSettings: preset.instrumentSettings,
       soundfontInstrumentId: preset.soundfontInstrumentId,
       waveform,
       attack,
@@ -635,6 +644,12 @@ export default function App() {
         reverbMix,
         filterCutoff,
         pitchSemitones: 0,
+        drive:
+          preset.keyInstrumentId === 'pipe_organ'
+            ? 0.28
+            : preset.keyInstrumentId === 'electric_piano'
+            ? 0.24
+            : 0,
       },
       notes: preset.instrumentType === 'drums'
         ? [
@@ -987,6 +1002,26 @@ export default function App() {
       tracks: p.tracks.map((t) =>
         t.id === p.selectedTrackId ? { ...t, notes: [] } : t
       ),
+    }));
+  };
+
+  const handleQuantizeTrackNotes = (trackId: string, gridStepBeats: number) => {
+    if (gridStepBeats <= 0) return;
+    pushUndoSnapshot();
+    setProject((p) => ({
+      ...p,
+      tracks: p.tracks.map((t) => {
+        if (t.id !== trackId) return t;
+        const quantizedNotes = quantizeMidiNotes(t.notes || [], gridStepBeats);
+        const nextClips = ensureTrackMidiClipsCoverNotes(t, quantizedNotes);
+        return {
+          ...t,
+          notes: quantizedNotes,
+          midiClips: nextClips,
+          clipStartBeat: nextClips[0]?.startBeat ?? t.clipStartBeat ?? 0,
+          clipDurationBeats: nextClips[0]?.durationBeats ?? t.clipDurationBeats ?? 16,
+        };
+      }),
     }));
   };
 
@@ -1909,9 +1944,27 @@ export default function App() {
           const fallbackPeaks =
             t.samplePeaks || t.audioClip?.peaks || t.audioClips?.[0]?.peaks;
 
+          const droppedAny = inst as typeof inst & {
+            keyInstrumentId?: KeyInstrumentId;
+            instrumentSettings?: KeyInstrumentSettings;
+          };
+
           return {
             ...t,
             instrumentType: nextInstType,
+            keyInstrumentId:
+              droppedAny.keyInstrumentId !== undefined
+                ? droppedAny.keyInstrumentId
+                : nextInstType === 'drums' || nextInstType === 'sampler'
+                ? undefined
+                : t.keyInstrumentId,
+            instrumentSettings:
+              droppedAny.instrumentSettings !== undefined
+                ? droppedAny.instrumentSettings
+                : nextInstType === 'drums' || nextInstType === 'sampler'
+                ? undefined
+                : t.instrumentSettings,
+            soundfontInstrumentId: inst.soundfontInstrumentId ?? t.soundfontInstrumentId,
             waveform: inst.waveform || t.waveform,
             attack: inst.attack ?? t.attack,
             release: inst.release ?? t.release,
@@ -2430,6 +2483,7 @@ export default function App() {
         onAddNote={handleAddNote}
         onDeleteNote={handleDeleteNote}
         onClearNotes={handleClearNotes}
+        onQuantizeNotes={handleQuantizeTrackNotes}
         onUpdateTrack={handleUpdateTrack}
         isRecording={isRecording}
         onLiveRecordNote={handleLiveRecordNote}

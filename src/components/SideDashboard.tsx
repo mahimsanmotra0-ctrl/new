@@ -28,9 +28,14 @@ import {
   Bookmark,
   FolderOpen,
 } from 'lucide-react';
-import { Track } from '../types/daw';
+import { KeyInstrumentId, KeyInstrumentSettings, Track } from '../types/daw';
 import { RotaryKnob } from './RotaryKnob';
 import { CustomSamplerPreset, getCustomSamplerPresets } from '../utils/presets';
+import {
+  GROUP_A_KEY_INSTRUMENTS,
+  KeyInstrumentCatalogItem,
+  createDefaultKeyInstrumentSettings,
+} from '../utils/keyInstruments';
 import { SOUNDFONT_INSTRUMENTS, SoundfontInstrument, SoundfontManager } from '../audio/SoundfontManager';
 import {
   CATEGORIZED_SAMPLE_LIBRARY,
@@ -55,8 +60,10 @@ interface SideDashboardProps {
   onAddInstrumentTrack?: (preset: {
     name: string;
     type: 'midi' | 'audio';
-    instrumentType: 'piano' | 'rhodes' | 'pluck' | 'lead' | 'bass' | 'pad' | 'drums' | 'sampler' | 'synth' | 'custom';
+    instrumentType: 'piano' | 'rhodes' | 'pluck' | 'harpsichord' | 'organ' | 'lead' | 'bass' | 'pad' | 'drums' | 'sampler' | 'synth' | 'custom';
     color: string;
+    keyInstrumentId?: KeyInstrumentId;
+    instrumentSettings?: KeyInstrumentSettings;
     soundfontInstrumentId?: string;
     waveform?: 'sawtooth' | 'square' | 'triangle' | 'sine';
     attack?: number;
@@ -136,6 +143,9 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
     await audioEngine.initContext();
     const ctx = audioEngine.getContext();
     if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
 
     try {
       const buffer = generateSampleAudioBuffer(ctx, sample);
@@ -172,6 +182,9 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
     await audioEngine.initContext();
     const ctx = audioEngine.getContext();
     if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
 
     try {
       let buffer = audioEngine.getAudioBuffer(smp.bufferId);
@@ -211,6 +224,9 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
     await audioEngine.initContext();
     const ctx = audioEngine.getContext();
     if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
 
     setAuditioningInstId(inst.id);
     const sfm = SoundfontManager.getInstance();
@@ -242,6 +258,45 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
       attack: inst.attack ?? 0.01,
       release: inst.release ?? 0.35,
       filterCutoff: inst.filterCutoff ?? 10000,
+    });
+  };
+
+  // Preview Group A Keys & Pianos instrument C4
+  const handleAuditionKeyInstrument = async (item: KeyInstrumentCatalogItem) => {
+    stopAudition();
+    await audioEngine.initContext();
+    const ctx = audioEngine.getContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    setAuditioningInstId(item.id);
+    if (item.soundfontInstrumentId) {
+      SoundfontManager.getInstance().previewNote(ctx, item.soundfontInstrumentId, 60, 0.75, 0.85);
+    }
+    setTimeout(() => {
+      setAuditioningInstId((curr) => (curr === item.id ? null : curr));
+    }, 750);
+  };
+
+  const handleAddKeyInstrumentTrack = (item: KeyInstrumentCatalogItem) => {
+    onAddInstrumentTrack?.({
+      name: item.name,
+      type: 'midi',
+      instrumentType:
+        item.instrumentType === 'harpsichord' || item.instrumentType === 'organ'
+          ? item.instrumentType
+          : item.instrumentType === 'rhodes'
+          ? 'rhodes'
+          : 'piano',
+      color: item.color,
+      keyInstrumentId: item.id,
+      instrumentSettings: createDefaultKeyInstrumentSettings(item.id),
+      soundfontInstrumentId: item.soundfontInstrumentId,
+      waveform: item.waveform,
+      attack: item.attack,
+      release: item.release,
+      filterCutoff: item.filterCutoff,
     });
   };
 
@@ -574,6 +629,96 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     </div>
                     <Plus className="w-3 h-3 shrink-0" />
                   </button>
+                </div>
+              </div>
+
+              {/* Group A: Keys & Pianos */}
+              <div className="p-2.5 rounded bg-[#141816] border border-[#232e27] space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[9.5px] font-bold text-[#e6ece9] tracking-wide">
+                    Group A: Keys &amp; Pianos
+                  </span>
+                  <span className="text-[8.5px] font-mono text-[#7e8f86]">5</span>
+                </div>
+
+                <div className="space-y-1.5">
+                  {GROUP_A_KEY_INSTRUMENTS.map((item) => {
+                    const isAuditioning = auditioningInstId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        draggable
+                        data-testid={`instrument-item-${item.id}`}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData(
+                            'application/json',
+                            JSON.stringify({
+                              dragKind: 'instrument',
+                              name: item.name,
+                              type: 'midi',
+                              instrumentType: item.instrumentType,
+                              keyInstrumentId: item.id,
+                              instrumentSettings: createDefaultKeyInstrumentSettings(item.id),
+                              soundfontInstrumentId: item.soundfontInstrumentId,
+                              waveform: item.waveform,
+                              attack: item.attack,
+                              release: item.release,
+                              filterCutoff: item.filterCutoff,
+                              color: item.color,
+                            })
+                          );
+                          e.dataTransfer.setData('text/plain', item.name);
+                        }}
+                        className="p-1.5 rounded bg-[#181d1a] hover:bg-[#1f2722] border border-[#27332c] flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing transition-colors"
+                        title={`Click + to add ${item.name} or drag onto any timeline track`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => handleAuditionKeyInstrument(item)}
+                            className={`w-5 h-5 rounded flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                              isAuditioning
+                                ? 'bg-[#57d99f] text-stone-950'
+                                : 'bg-[#202924] text-[#90a399] hover:text-[#57d99f]'
+                            }`}
+                            title={`Audition ${item.name}`}
+                          >
+                            {isAuditioning ? (
+                              <Square className="w-2.5 h-2.5" />
+                            ) : (
+                              <Play className="w-2.5 h-2.5" />
+                            )}
+                          </button>
+
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className="w-1.5 h-1.5 rounded-xs shrink-0"
+                                style={{ backgroundColor: item.color }}
+                              />
+                              <span className="text-[10px] font-semibold text-[#e6ece9] truncate">
+                                {item.name}
+                              </span>
+                            </div>
+                            <div className="text-[8px] font-mono text-[#7a8b82] truncate">
+                              {item.subtitle}
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          data-testid={`add-instrument-${item.id}`}
+                          onClick={() => handleAddKeyInstrumentTrack(item)}
+                          className="px-2 py-1 rounded bg-[#1f2923] hover:bg-[#57d99f] hover:text-stone-950 text-[#57d99f] font-bold text-[8.5px] flex items-center gap-0.5 transition-colors shrink-0 whitespace-nowrap cursor-pointer"
+                          title={`Add ${item.name} track`}
+                        >
+                          <Plus className="w-2.5 h-2.5" />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>

@@ -35,6 +35,7 @@ import {
 import {
   computeDragZoomLevel,
   computePanViewport,
+  computeSmoothWheelZoomFactor,
   computeTimelineRulerTicks,
   computeZoomViewport,
 } from '../utils/waveformGeometry';
@@ -280,25 +281,136 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
   const clampedPadViewStart = Math.max(0, Math.min(1 - padViewSpan, viewStart));
   const padViewEnd = Math.min(1, clampedPadViewStart + padViewSpan);
 
+  const padRulerRafRef = useRef<number | null>(null);
+  const padWheelRafRef = useRef<number | null>(null);
+  const padWheelPendingRef = useRef<{ factor: number; frac: number; panDeltaNorm: number } | null>(null);
+  const livePadZoomRef = useRef({ zoomLevel: 1, viewStart: 0, viewSpan: 1, maxPadZoom: 2048 });
+  livePadZoomRef.current = {
+    zoomLevel,
+    viewStart: clampedPadViewStart,
+    viewSpan: padViewSpan,
+    maxPadZoom,
+  };
+
   const applyPadZoom = useCallback(
     (nextZoomRaw: number, anchorFraction: number = 0.5) => {
-      const nextZoom = Math.max(1, Math.min(maxPadZoom, nextZoomRaw));
+      const cur = livePadZoomRef.current;
+      const nextZoom = Math.max(1, Math.min(cur.maxPadZoom, nextZoomRaw));
       const next = computeZoomViewport({
-        currentViewStart: clampedPadViewStart,
-        currentViewSpan: padViewSpan,
+        currentViewStart: cur.viewStart,
+        currentViewSpan: cur.viewSpan,
         nextZoom,
         anchorFractionInView: anchorFraction,
-        maxZoom: maxPadZoom,
+        maxZoom: cur.maxPadZoom,
       });
+      livePadZoomRef.current.zoomLevel = nextZoom;
+      livePadZoomRef.current.viewStart = next.viewStart;
+      livePadZoomRef.current.viewSpan = next.viewSpan;
       setZoomLevel(nextZoom);
       setViewStart(next.viewStart);
     },
-    [clampedPadViewStart, padViewSpan, maxPadZoom]
+    []
   );
 
-  // Interactive mouse dragging for waveform trim start / end markers + ruler vertical zoom
+  // Non-passive rAF-coalesced Ctrl/Cmd+Wheel cursor-anchored zoom & smooth horizontal waveform pan
+  useEffect(() => {
+    const el = waveformContainerRef.current;
+    if (!el) return;
+
+    const flushWheel = () => {
+      padWheelRafRef.current = null;
+      const pending = padWheelPendingRef.current;
+      padWheelPendingRef.current = null;
+      if (!pending) return;
+      if (Math.abs(pending.factor - 1) > 1e-6) {
+        applyPadZoom(livePadZoomRef.current.zoomLevel * pending.factor, pending.frac);
+      } else if (Math.abs(pending.panDeltaNorm) > 1e-9) {
+        const cur = livePadZoomRef.current;
+        setViewStart((prev) =>
+          Math.max(0, Math.min(Math.max(0, 1 - cur.viewSpan), prev + pending.panDeltaNorm))
+        );
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      const cur = livePadZoomRef.current;
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const rect = el.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        const factor = computeSmoothWheelZoomFactor(e.deltaY, e.deltaMode, 0.005);
+        if (padWheelPendingRef.current) {
+          padWheelPendingRef.current.factor *= factor;
+          padWheelPendingRef.current.frac = frac;
+        } else {
+          padWheelPendingRef.current = { factor, frac, panDeltaNorm: 0 };
+        }
+        if (padWheelRafRef.current === null) {
+          padWheelRafRef.current = requestAnimationFrame(flushWheel);
+        }
+      } else if (cur.zoomLevel > 1.001 && (Math.abs(e.deltaX) > 0 || e.shiftKey)) {
+        e.preventDefault();
+        const rawDelta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        const unitScale = e.deltaMode === 1 ? 20 : 1;
+        const shift = rawDelta * unitScale * 0.0009 * cur.viewSpan;
+        if (padWheelPendingRef.current) {
+          padWheelPendingRef.current.panDeltaNorm += shift;
+        } else {
+          padWheelPendingRef.current = { factor: 1, frac: 0.5, panDeltaNorm: shift };
+        }
+        if (padWheelRafRef.current === null) {
+          padWheelRafRef.current = requestAnimationFrame(flushWheel);
+        }
+      }
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      if (padWheelRafRef.current !== null) {
+        cancelAnimationFrame(padWheelRafRef.current);
+        padWheelRafRef.current = null;
+      }
+      padWheelPendingRef.current = null;
+    };
+  }, [applyPadZoom]);
+
+  // Interactive mouse dragging for waveform trim start / end markers + middle/Alt pan
   const handleWaveformMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!waveformContainerRef.current) return;
+    if (e.button === 1 || (e.button === 0 && e.altKey)) {
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startView = livePadZoomRef.current.viewStart;
+      const span = livePadZoomRef.current.viewSpan;
+      const width = Math.max(1, waveformContainerRef.current.getBoundingClientRect().width);
+      let rafId: number | null = null;
+      let latestX = startX;
+      const flushPan = () => {
+        rafId = null;
+        setViewStart(
+          computePanViewport({
+            startViewStart: startView,
+            viewSpan: span,
+            deltaX: latestX - startX,
+            viewportWidthPx: width,
+          })
+        );
+      };
+      const onMove = (ev: MouseEvent) => {
+        latestX = ev.clientX;
+        if (rafId === null) rafId = requestAnimationFrame(flushPan);
+      };
+      const onUp = () => {
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+      return;
+    }
     const rect = waveformContainerRef.current.getBoundingClientRect();
     const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
     const clickNorm = Math.max(0, Math.min(1, clampedPadViewStart + frac * padViewSpan));
@@ -316,32 +428,46 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
   };
 
   useEffect(() => {
+    let latestX = rulerZoomDrag?.startX ?? 0;
+    let latestY = rulerZoomDrag?.startY ?? 0;
+
+    const flushRulerZoom = () => {
+      padRulerRafRef.current = null;
+      if (!rulerZoomDrag) return;
+      const dx = latestX - rulerZoomDrag.startX;
+      const dy = latestY - rulerZoomDrag.startY;
+      const curMax = livePadZoomRef.current.maxPadZoom;
+      const nextZoom = computeDragZoomLevel({
+        startZoom: rulerZoomDrag.startZoom,
+        deltaY: dy,
+        minZoom: 1,
+        maxZoom: curMax,
+        sensitivity: 0.016,
+      });
+      const zoomed = computeZoomViewport({
+        currentViewStart: rulerZoomDrag.startViewStart,
+        currentViewSpan: 1 / Math.max(1, rulerZoomDrag.startZoom),
+        nextZoom,
+        anchorFractionInView: rulerZoomDrag.anchorFraction,
+        maxZoom: curMax,
+      });
+      const pannedStart = computePanViewport({
+        startViewStart: zoomed.viewStart,
+        viewSpan: zoomed.viewSpan,
+        deltaX: dx,
+        viewportWidthPx: rulerZoomDrag.rulerWidth,
+      });
+      setZoomLevel(nextZoom);
+      setViewStart(pannedStart);
+    };
+
     const handleMouseMove = (e: MouseEvent) => {
       if (rulerZoomDrag) {
-        const dx = e.clientX - rulerZoomDrag.startX;
-        const dy = e.clientY - rulerZoomDrag.startY;
-        const nextZoom = computeDragZoomLevel({
-          startZoom: rulerZoomDrag.startZoom,
-          deltaY: dy,
-          minZoom: 1,
-          maxZoom: maxPadZoom,
-          sensitivity: 0.016,
-        });
-        const zoomed = computeZoomViewport({
-          currentViewStart: rulerZoomDrag.startViewStart,
-          currentViewSpan: 1 / Math.max(1, rulerZoomDrag.startZoom),
-          nextZoom,
-          anchorFractionInView: rulerZoomDrag.anchorFraction,
-          maxZoom: maxPadZoom,
-        });
-        const pannedStart = computePanViewport({
-          startViewStart: zoomed.viewStart,
-          viewSpan: zoomed.viewSpan,
-          deltaX: dx,
-          viewportWidthPx: rulerZoomDrag.rulerWidth,
-        });
-        setZoomLevel(nextZoom);
-        setViewStart(pannedStart);
+        latestX = e.clientX;
+        latestY = e.clientY;
+        if (padRulerRafRef.current === null) {
+          padRulerRafRef.current = requestAnimationFrame(flushRulerZoom);
+        }
         return;
       }
 
@@ -359,6 +485,10 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
     };
 
     const handleMouseUp = () => {
+      if (padRulerRafRef.current !== null) {
+        cancelAnimationFrame(padRulerRafRef.current);
+        padRulerRafRef.current = null;
+      }
       setIsDraggingStart(false);
       setIsDraggingEnd(false);
       if (rulerZoomDrag) setRulerZoomDrag(null);
@@ -370,10 +500,14 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
     }
 
     return () => {
+      if (padRulerRafRef.current !== null) {
+        cancelAnimationFrame(padRulerRafRef.current);
+        padRulerRafRef.current = null;
+      }
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [isDraggingStart, isDraggingEnd, rulerZoomDrag, currentPad, clampedPadViewStart, padViewSpan, maxPadZoom]);
+  }, [isDraggingStart, isDraggingEnd, rulerZoomDrag, currentPad, clampedPadViewStart, padViewSpan]);
 
   const padRulerTicks = computeTimelineRulerTicks(
     clampedPadViewStart * padDurSec,
@@ -916,14 +1050,8 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
               ref={waveformContainerRef}
               data-testid="drum-pad-waveform"
               onMouseDown={handleWaveformMouseDown}
-              onWheel={(e) => {
-                if (zoomLevel > 1) {
-                  const delta = (e.deltaX || e.deltaY) * 0.0008 * padViewSpan;
-                  setViewStart((prev) => Math.max(0, Math.min(1 - padViewSpan, prev + delta)));
-                }
-              }}
               className="flex-1 min-h-0 bg-[#0e1110] border border-[#28332c] rounded-b relative cursor-crosshair overflow-hidden flex items-center justify-center group"
-              title="Click and drag to set start & end trim points"
+              title="Click and drag to set start & end trim points • Ctrl+Wheel zoom • Middle or Alt+drag pan"
             >
               {/* Genuine Stereo/Mono PCM Canvas Waveform */}
               <div className="absolute inset-0 pointer-events-none">

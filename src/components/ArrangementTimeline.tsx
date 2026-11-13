@@ -30,17 +30,26 @@ import { CanvasWaveform } from './CanvasWaveform';
 import {
   clampClipResizeBounds,
   findContactedResizeNeighbors,
+  getAdaptiveGridLabel,
   getGridStepBeats,
   getGridSubdivisionsPerBar,
   getNotesInClip,
   getTrackAudioClips,
   getTrackMidiClips,
+  getVisibleGridLines,
   snapBeatToGrid,
 } from '../utils/timelineClips';
-import { computeDragZoomLevel, computeTimelineRulerTicks } from '../utils/waveformGeometry';
+import {
+  computeAnchoredTimelineWindow,
+  computeDragZoomLevel,
+  computeSmoothWheelZoomFactor,
+  computeTimelineRulerTicks,
+  getClipCanvasBucketWindow,
+} from '../utils/waveformGeometry';
 
 export const MIN_PX_PER_BAR = 40;
-export const MAX_PX_PER_BAR = 262144;
+export const MAX_PX_PER_BAR = 4_194_304;
+const MAX_DOM_TIMELINE_PX = 10_000_000;
 
 export interface TimelineSelection {
   trackId: string;
@@ -174,10 +183,17 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   const rulerPlayheadRef = useRef<HTMLDivElement | null>(null);
   const timelinePlayheadRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollLeftRef = useRef<number | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const rulerRafRef = useRef<number | null>(null);
+  const wheelRafRef = useRef<number | null>(null);
+  const panRafRef = useRef<number | null>(null);
+  const lensRafRef = useRef<number | null>(null);
+  const wheelPendingRef = useRef<{ factor: number; clientX: number } | null>(null);
   const audioEngine = AudioEngine.getInstance();
 
   const [extraTimelineBars, setExtraTimelineBars] = useState<number>(0);
   const [pixelsPerBar, setPixelsPerBar] = useState<number>(84);
+  const [windowOriginPx, setWindowOriginPx] = useState<number>(0);
   const [gridDivision, setGridDivision] = useState<GridDivision>('adaptive');
   const [rulerMode, setRulerMode] = useState<'both' | 'seconds' | 'bars'>('both');
   const [isTrackControlsMinimized, setIsTrackControlsMinimized] = useState<boolean>(false);
@@ -193,30 +209,26 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     ])
   );
   const totalBars = Math.max(64, Math.ceil((furthestBeat + 32) / 4)) + extraTimelineBars;
-  // Cap total layout width well below Chromium's 33.5M px limit while preserving endless sample-level zoom
-  const safeTotalBars = Math.min(
-    totalBars,
-    Math.max(4, Math.floor(20_000_000 / Math.max(MIN_PX_PER_BAR, pixelsPerBar)))
-  );
-
   const pixelsPerBeat = pixelsPerBar / 4;
-  const timelinePixelWidth = safeTotalBars * pixelsPerBar;
+  const worldTimelineWidth = totalBars * pixelsPerBar;
+  const timelinePixelWidth = Math.min(worldTimelineWidth, MAX_DOM_TIMELINE_PX);
   const gridStepBeats = getGridStepBeats(gridDivision, pixelsPerBar);
   const subdivsPerBar = getGridSubdivisionsPerBar(gridDivision, pixelsPerBar);
 
-  // Visible bar window for zero-bloat ruler & grid rendering at up to 262,144 px/bar
-  const visBarStart = Math.max(0, Math.floor(scrollLeftPx / Math.max(1, pixelsPerBar)) - 1);
+  // Visible bar window in world coordinates (supports 4.19M px/bar without Chromium layout overflow)
+  const worldScrollLeftPx = windowOriginPx + scrollLeftPx;
+  const visBarStart = Math.max(0, Math.floor(worldScrollLeftPx / Math.max(1, pixelsPerBar)) - 1);
   const visBarEnd = Math.min(
-    safeTotalBars - 1,
-    Math.ceil((scrollLeftPx + viewportWidthPx) / Math.max(1, pixelsPerBar)) + 1
+    totalBars - 1,
+    Math.ceil((worldScrollLeftPx + viewportWidthPx) / Math.max(1, pixelsPerBar)) + 1
   );
 
-  const playheadX = currentBeat * pixelsPerBeat;
-  const loopStartX = loopStartBeat * pixelsPerBeat;
-  const loopEndX = loopEndBeat * pixelsPerBeat;
+  const playheadX = currentBeat * pixelsPerBeat - windowOriginPx;
+  const loopStartX = loopStartBeat * pixelsPerBeat - windowOriginPx;
+  const loopEndX = loopEndBeat * pixelsPerBeat - windowOriginPx;
   const loopWidth = Math.max(12, loopEndX - loopStartX);
 
-  const [globalTrackHeight, setGlobalTrackHeight] = useState<number>(80);
+  const [globalTrackHeight, setGlobalTrackHeight] = useState<number>(96);
   const [resizingTrack, setResizingTrack] = useState<{
     trackId: string;
     startY: number;
@@ -337,6 +349,99 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     [onRenderClipInPlace, isRenderingClip]
   );
 
+  // Pan / Hand-drag timeline navigation state (middle-click drag or Alt+drag)
+  const [panDrag, setPanDrag] = useState<{
+    startX: number;
+    startY: number;
+    startWorldScrollLeft: number;
+    startScrollTop: number;
+  } | null>(null);
+
+  const liveNavRef = useRef({
+    pixelsPerBar: 84,
+    windowOriginPx: 0,
+    totalBars: 64,
+    viewportWidthPx: 1100,
+    worldTimelineWidth: 64 * 84,
+    isTrackControlsMinimized: false,
+  });
+
+  liveNavRef.current = {
+    pixelsPerBar,
+    windowOriginPx,
+    totalBars,
+    viewportWidthPx,
+    worldTimelineWidth,
+    isTrackControlsMinimized,
+  };
+
+  const applyAnchoredZoom = useCallback(
+    (nextZoomRaw: number, anchorBeat: number, anchorViewportX: number) => {
+      const { totalBars: curBars, viewportWidthPx: curViewportW } = liveNavRef.current;
+      const nextZoom = Math.max(MIN_PX_PER_BAR, Math.min(MAX_PX_PER_BAR, nextZoomRaw));
+      const nextBeatPx = nextZoom / 4;
+      const nextWorldWidth = curBars * nextZoom;
+      const desiredWorldScroll = Math.max(0, anchorBeat * nextBeatPx - anchorViewportX);
+      const win = computeAnchoredTimelineWindow({
+        worldScrollLeft: desiredWorldScroll,
+        worldWidth: nextWorldWidth,
+        maxDomWidth: MAX_DOM_TIMELINE_PX,
+        viewportWidth: curViewportW,
+      });
+      liveNavRef.current.pixelsPerBar = nextZoom;
+      liveNavRef.current.windowOriginPx = win.windowOriginPx;
+      pendingScrollLeftRef.current = win.localScrollLeft;
+      setWindowOriginPx(win.windowOriginPx);
+      setPixelsPerBar(nextZoom);
+    },
+    []
+  );
+
+  const getSmartZoomAnchorBeat = useCallback(() => {
+    const safePxBeat = Math.max(1, pixelsPerBeat);
+    const visStartBeat = worldScrollLeftPx / safePxBeat;
+    const visEndBeat = (worldScrollLeftPx + viewportWidthPx) / safePxBeat;
+    const centerBeat = (visStartBeat + visEndBeat) * 0.5;
+
+    if (selection) {
+      return (selection.startBeat + selection.endBeat) * 0.5;
+    }
+
+    const allClips = tracks.flatMap((t) => [
+      ...getTrackAudioClips(t).map((c) => ({
+        start: c.startBeat || 0,
+        end: (c.startBeat || 0) + Math.max(0.05, c.durationBeats || 4),
+      })),
+      ...getTrackMidiClips(t).map((c) => ({
+        start: c.startBeat || 0,
+        end: (c.startBeat || 0) + Math.max(0.05, c.durationBeats || 16),
+      })),
+    ]);
+
+    if (allClips.some((c) => centerBeat >= c.start && centerBeat <= c.end)) {
+      return centerBeat;
+    }
+
+    if (selectedClip) {
+      const sEnd = selectedClip.startBeat + selectedClip.durationBeats;
+      if (sEnd >= visStartBeat && selectedClip.startBeat <= visEndBeat) {
+        return selectedClip.startBeat + Math.min(selectedClip.durationBeats * 0.35, 1.5);
+      }
+    }
+
+    const visibleClip = allClips.find((c) => c.end >= visStartBeat && c.start <= visEndBeat);
+    if (visibleClip) {
+      const clampedStart = Math.max(visStartBeat, visibleClip.start);
+      const clampedEnd = Math.min(visEndBeat, visibleClip.end);
+      return clampedStart + Math.min((clampedEnd - clampedStart) * 0.35, 1.5);
+    }
+
+    if (currentBeat >= visStartBeat && currentBeat <= visEndBeat) {
+      return currentBeat;
+    }
+    return centerBeat;
+  }, [pixelsPerBeat, worldScrollLeftPx, viewportWidthPx, selection, selectedClip, tracks, currentBeat]);
+
   useLayoutEffect(() => {
     if (pendingScrollLeftRef.current !== null && scrollContainerRef.current) {
       const target = Math.max(0, pendingScrollLeftRef.current);
@@ -344,17 +449,17 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
       scrollContainerRef.current.scrollLeft = target;
       setScrollLeftPx(scrollContainerRef.current.scrollLeft);
     }
-  }, [pixelsPerBar]);
+  }, [pixelsPerBar, windowOriginPx]);
 
-  // Helper: Resolve beat position at clientX inside the timeline canvas
+  // Helper: Resolve world beat position at clientX inside the timeline canvas
   const getBeatAtClientX = useCallback(
     (clientX: number) => {
       const rect = timelineCanvasRef.current?.getBoundingClientRect();
       if (!rect) return 0;
-      const rawX = clientX - rect.left;
-      return Math.max(0, rawX / pixelsPerBeat);
+      const rawDomX = clientX - rect.left;
+      return Math.max(0, (rawDomX + windowOriginPx) / pixelsPerBeat);
     },
-    [pixelsPerBeat]
+    [pixelsPerBeat, windowOriginPx]
   );
 
   // Helper: Detect which track row (or bottom '__new__' zone) is under cursor
@@ -385,7 +490,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     let animId: number;
     const renderPlayhead = () => {
       const exactBeat = audioEngine.getExactContinuousBeat();
-      const x = exactBeat * pixelsPerBeat;
+      const x = exactBeat * pixelsPerBeat - windowOriginPx;
       if (rulerPlayheadRef.current) {
         rulerPlayheadRef.current.style.transform = `translate3d(${x}px, 0, 0)`;
       }
@@ -396,7 +501,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     };
     animId = requestAnimationFrame(renderPlayhead);
     return () => cancelAnimationFrame(animId);
-  }, [pixelsPerBeat, audioEngine]);
+  }, [pixelsPerBeat, windowOriginPx, audioEngine]);
 
   // Keyboard shortcuts for clip selection (Split Ctrl+E, Delete, Escape)
   useEffect(() => {
@@ -779,27 +884,180 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     };
   }, [resizingTrack, onUpdateTrack]);
 
-  // Sync Overview Lens & Visible Window with Timeline Scroll
-  const updateViewportLens = useCallback(() => {
-    if (!scrollContainerRef.current) return;
+  // Sync Overview Lens & Visible Window with Timeline Scroll (rAF-throttled for 60fps silky smoothness)
+  const syncViewportNow = useCallback(() => {
     const container = scrollContainerRef.current;
-    const scrollLeft = container.scrollLeft;
+    if (!container) return;
+    let scrollLeft = container.scrollLeft;
     const visibleWidth = Math.max(100, container.clientWidth - (isTrackControlsMinimized ? 36 : 256));
 
+    // Seamlessly recenter virtual window when scrolling near edges during ultra-deep sample zoom
+    if (worldTimelineWidth > MAX_DOM_TIMELINE_PX) {
+      const nearLeft = scrollLeft < 400_000 && windowOriginPx > 0;
+      const nearRight =
+        scrollLeft > MAX_DOM_TIMELINE_PX - visibleWidth - 400_000 &&
+        windowOriginPx + MAX_DOM_TIMELINE_PX < worldTimelineWidth - 100;
+      if (nearLeft || nearRight) {
+        const worldScroll = windowOriginPx + scrollLeft;
+        const win = computeAnchoredTimelineWindow({
+          worldScrollLeft: worldScroll,
+          worldWidth: worldTimelineWidth,
+          maxDomWidth: MAX_DOM_TIMELINE_PX,
+          viewportWidth: visibleWidth,
+        });
+        pendingScrollLeftRef.current = win.localScrollLeft;
+        setWindowOriginPx(win.windowOriginPx);
+        scrollLeft = win.localScrollLeft;
+      }
+    } else if (windowOriginPx !== 0) {
+      setWindowOriginPx(0);
+    }
+
+    const worldScroll = windowOriginPx + scrollLeft;
     setScrollLeftPx(scrollLeft);
     setViewportWidthPx(visibleWidth);
 
-    const leftNorm = Math.max(0, Math.min(1, scrollLeft / Math.max(1, timelinePixelWidth)));
-    const widthNorm = Math.max(0.02, Math.min(1, visibleWidth / Math.max(1, timelinePixelWidth)));
-
+    const leftNorm = Math.max(0, Math.min(1, worldScroll / Math.max(1, worldTimelineWidth)));
+    const widthNorm = Math.max(0.015, Math.min(1, visibleWidth / Math.max(1, worldTimelineWidth)));
     setViewportLens({ leftNorm, widthNorm });
-  }, [timelinePixelWidth, isTrackControlsMinimized]);
+  }, [worldTimelineWidth, windowOriginPx, isTrackControlsMinimized]);
+
+  const updateViewportLens = useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      syncViewportNow();
+    });
+  }, [syncViewportNow]);
 
   useEffect(() => {
-    updateViewportLens();
+    syncViewportNow();
     window.addEventListener('resize', updateViewportLens);
-    return () => window.removeEventListener('resize', updateViewportLens);
-  }, [updateViewportLens]);
+    return () => {
+      window.removeEventListener('resize', updateViewportLens);
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    };
+  }, [syncViewportNow, updateViewportLens]);
+
+  // Smooth rAF-coalesced Wheel Zoom (Ctrl/Cmd+Wheel anchored under cursor) & Shift+Wheel Horizontal Pan
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    const flushWheelZoom = () => {
+      wheelRafRef.current = null;
+      const pending = wheelPendingRef.current;
+      wheelPendingRef.current = null;
+      const scroller = scrollContainerRef.current;
+      if (!pending || !scroller) return;
+
+      const {
+        pixelsPerBar: curZoom,
+        windowOriginPx: curOrigin,
+        isTrackControlsMinimized: minimized,
+      } = liveNavRef.current;
+      const rect = scroller.getBoundingClientRect();
+      const controlsW = minimized ? 36 : 256;
+      const timelineVisW = Math.max(100, rect.width - controlsW);
+      const anchorViewportX = Math.max(0, Math.min(timelineVisW, pending.clientX - rect.left));
+      const curBeatPx = Math.max(0.25, curZoom / 4);
+      const anchorBeat = Math.max(
+        0,
+        (curOrigin + scroller.scrollLeft + anchorViewportX) / curBeatPx
+      );
+      applyAnchoredZoom(curZoom * pending.factor, anchorBeat, anchorViewportX);
+    };
+
+    const handleWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const factor = computeSmoothWheelZoomFactor(e.deltaY, e.deltaMode, 0.005);
+        if (wheelPendingRef.current) {
+          wheelPendingRef.current.factor *= factor;
+          wheelPendingRef.current.clientX = e.clientX;
+        } else {
+          wheelPendingRef.current = { factor, clientX: e.clientX };
+        }
+        if (wheelRafRef.current === null) {
+          wheelRafRef.current = requestAnimationFrame(flushWheelZoom);
+        }
+      } else if (e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        const unitScale = e.deltaMode === 1 ? 24 : 1;
+        container.scrollLeft += e.deltaY * unitScale;
+      }
+    };
+
+    container.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      container.removeEventListener('wheel', handleWheel);
+      if (wheelRafRef.current !== null) {
+        cancelAnimationFrame(wheelRafRef.current);
+        wheelRafRef.current = null;
+      }
+      wheelPendingRef.current = null;
+    };
+  }, [applyAnchoredZoom]);
+
+  // Smooth rAF-coalesced Hand-Panning (Middle mouse drag or Alt+Left drag)
+  useEffect(() => {
+    if (!panDrag) return;
+    let latestX = panDrag.startX;
+    let latestY = panDrag.startY;
+
+    const flushPan = () => {
+      panRafRef.current = null;
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      const {
+        worldTimelineWidth: curWorldW,
+        viewportWidthPx: curViewW,
+        windowOriginPx: curOrigin,
+      } = liveNavRef.current;
+      const dx = latestX - panDrag.startX;
+      const dy = latestY - panDrag.startY;
+      const desiredWorldScroll = Math.max(0, panDrag.startWorldScrollLeft - dx);
+      if (curWorldW > MAX_DOM_TIMELINE_PX) {
+        const win = computeAnchoredTimelineWindow({
+          worldScrollLeft: desiredWorldScroll,
+          worldWidth: curWorldW,
+          maxDomWidth: MAX_DOM_TIMELINE_PX,
+          viewportWidth: curViewW,
+        });
+        if (Math.abs(win.windowOriginPx - curOrigin) > 100) {
+          pendingScrollLeftRef.current = win.localScrollLeft;
+          setWindowOriginPx(win.windowOriginPx);
+        } else {
+          container.scrollLeft = Math.max(0, desiredWorldScroll - curOrigin);
+        }
+      } else {
+        container.scrollLeft = desiredWorldScroll;
+      }
+      container.scrollTop = Math.max(0, panDrag.startScrollTop - dy);
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      latestX = e.clientX;
+      latestY = e.clientY;
+      if (panRafRef.current === null) {
+        panRafRef.current = requestAnimationFrame(flushPan);
+      }
+    };
+    const handleMouseUp = () => setPanDrag(null);
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      if (panRafRef.current !== null) {
+        cancelAnimationFrame(panRafRef.current);
+        panRafRef.current = null;
+      }
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [panDrag]);
 
   const handleOverviewMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!overviewRef.current || !scrollContainerRef.current) return;
@@ -819,8 +1077,17 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
         0,
         Math.min(1 - viewportLens.widthNorm, clickNorm - viewportLens.widthNorm / 2)
       );
-      scrollContainerRef.current.scrollLeft = targetLeftNorm * timelinePixelWidth;
-      const targetBeat = clickNorm * safeTotalBars * 4;
+      const targetWorldScroll = targetLeftNorm * worldTimelineWidth;
+      const win = computeAnchoredTimelineWindow({
+        worldScrollLeft: targetWorldScroll,
+        worldWidth: worldTimelineWidth,
+        maxDomWidth: MAX_DOM_TIMELINE_PX,
+        viewportWidth: viewportWidthPx,
+      });
+      pendingScrollLeftRef.current = win.localScrollLeft;
+      setWindowOriginPx(win.windowOriginPx);
+      scrollContainerRef.current.scrollLeft = win.localScrollLeft;
+      const targetBeat = clickNorm * totalBars * 4;
       onScrubTimeline(targetBeat);
       setIsDraggingLens(true);
       setLensDragStartX(e.clientX);
@@ -829,39 +1096,75 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   };
 
   useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
-      if (!isDraggingLens || !overviewRef.current || !scrollContainerRef.current) return;
+    if (!isDraggingLens) return;
+    let latestClientX = lensDragStartX;
+
+    const flushLens = () => {
+      lensRafRef.current = null;
+      if (!overviewRef.current || !scrollContainerRef.current) return;
       const rect = overviewRef.current.getBoundingClientRect();
-      const deltaX = e.clientX - lensDragStartX;
-      const deltaNorm = deltaX / rect.width;
+      const deltaX = latestClientX - lensDragStartX;
+      const deltaNorm = deltaX / Math.max(1, rect.width);
 
       const newLeftNorm = Math.max(
         0,
         Math.min(1 - viewportLens.widthNorm, lensInitialLeftNorm + deltaNorm)
       );
 
-      scrollContainerRef.current.scrollLeft = newLeftNorm * timelinePixelWidth;
+      const { worldTimelineWidth: curWorldW, viewportWidthPx: curViewW } = liveNavRef.current;
+      const targetWorldScroll = newLeftNorm * curWorldW;
+      if (curWorldW > MAX_DOM_TIMELINE_PX) {
+        const win = computeAnchoredTimelineWindow({
+          worldScrollLeft: targetWorldScroll,
+          worldWidth: curWorldW,
+          maxDomWidth: MAX_DOM_TIMELINE_PX,
+          viewportWidth: curViewW,
+        });
+        pendingScrollLeftRef.current = win.localScrollLeft;
+        setWindowOriginPx(win.windowOriginPx);
+        scrollContainerRef.current.scrollLeft = win.localScrollLeft;
+      } else {
+        scrollContainerRef.current.scrollLeft = targetWorldScroll;
+      }
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      latestClientX = e.clientX;
+      if (lensRafRef.current === null) {
+        lensRafRef.current = requestAnimationFrame(flushLens);
+      }
     };
 
     const handleMouseUp = () => {
-      if (isDraggingLens) setIsDraggingLens(false);
+      if (lensRafRef.current !== null) {
+        cancelAnimationFrame(lensRafRef.current);
+        lensRafRef.current = null;
+      }
+      setIsDraggingLens(false);
     };
 
-    if (isDraggingLens) {
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
-    }
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
 
     return () => {
+      if (lensRafRef.current !== null) {
+        cancelAnimationFrame(lensRafRef.current);
+        lensRafRef.current = null;
+      }
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [isDraggingLens, lensDragStartX, lensInitialLeftNorm, viewportLens.widthNorm, timelinePixelWidth]);
+  }, [
+    isDraggingLens,
+    lensDragStartX,
+    lensInitialLeftNorm,
+    viewportLens.widthNorm,
+  ]);
 
   // Ruler click-to-play, 2D hold-drag (vertical zoom + horizontal slide), & top-strip drag-to-loop
   const handleRulerMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const clickedBeat = Math.max(0, (e.clientX - rect.left) / pixelsPerBeat);
+    const clickedBeat = Math.max(0, (e.clientX - rect.left + windowOriginPx) / pixelsPerBeat);
 
     if (e.shiftKey || e.clientY - rect.top < 12) {
       setIsSelectingLoop(true);
@@ -882,6 +1185,25 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   };
 
   useEffect(() => {
+    let hasDraggedLive = Boolean(rulerInteract?.hasDragged);
+    let latestX = rulerInteract?.startX ?? 0;
+    let latestY = rulerInteract?.startY ?? 0;
+
+    const flushRulerDrag = () => {
+      rulerRafRef.current = null;
+      if (!rulerInteract) return;
+      const dx = latestX - rulerInteract.startX;
+      const dy = latestY - rulerInteract.startY;
+      const nextZoom = computeDragZoomLevel({
+        startZoom: rulerInteract.startZoom,
+        deltaY: dy,
+        minZoom: MIN_PX_PER_BAR,
+        maxZoom: MAX_PX_PER_BAR,
+        sensitivity: 0.017,
+      });
+      applyAnchoredZoom(nextZoom, rulerInteract.clickedBeat, rulerInteract.pointerOffsetX + dx);
+    };
+
     const handleMouseMove = (e: MouseEvent) => {
       if (isSelectingLoop) {
         const currentBeatVal = getBeatAtClientX(e.clientX);
@@ -895,40 +1217,28 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
       }
 
       if (rulerInteract) {
-        const dx = e.clientX - rulerInteract.startX;
-        const dy = e.clientY - rulerInteract.startY;
-        if (Math.abs(dx) >= 4 || Math.abs(dy) >= 4 || rulerInteract.hasDragged) {
-          if (!rulerInteract.hasDragged) {
-            setRulerInteract((prev) => (prev ? { ...prev, hasDragged: true } : prev));
-          }
-          const nextZoom = Math.round(
-            computeDragZoomLevel({
-              startZoom: rulerInteract.startZoom,
-              deltaY: dy,
-              minZoom: MIN_PX_PER_BAR,
-              maxZoom: MAX_PX_PER_BAR,
-              sensitivity: 0.015,
-            })
-          );
-          const nextPixelsPerBeat = nextZoom / 4;
-          const targetScrollLeft = Math.max(
-            0,
-            rulerInteract.clickedBeat * nextPixelsPerBeat - rulerInteract.pointerOffsetX - dx
-          );
-          pendingScrollLeftRef.current = targetScrollLeft;
-          setPixelsPerBar(nextZoom);
-          if (scrollContainerRef.current) {
-            scrollContainerRef.current.scrollLeft = targetScrollLeft;
-            setScrollLeftPx(scrollContainerRef.current.scrollLeft);
-          }
+        latestX = e.clientX;
+        latestY = e.clientY;
+        const dx = latestX - rulerInteract.startX;
+        const dy = latestY - rulerInteract.startY;
+        if (!hasDraggedLive && (Math.abs(dx) >= 4 || Math.abs(dy) >= 4)) {
+          hasDraggedLive = true;
+          setRulerInteract((prev) => (prev ? { ...prev, hasDragged: true } : prev));
+        }
+        if (hasDraggedLive && rulerRafRef.current === null) {
+          rulerRafRef.current = requestAnimationFrame(flushRulerDrag);
         }
       }
     };
 
     const handleMouseUp = () => {
+      if (rulerRafRef.current !== null) {
+        cancelAnimationFrame(rulerRafRef.current);
+        rulerRafRef.current = null;
+      }
       if (isSelectingLoop) setIsSelectingLoop(false);
       if (rulerInteract) {
-        if (!rulerInteract.hasDragged) {
+        if (!hasDraggedLive) {
           if (onPlayFromBeat) {
             onPlayFromBeat(rulerInteract.clickedBeat);
           } else {
@@ -945,6 +1255,10 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     }
 
     return () => {
+      if (rulerRafRef.current !== null) {
+        cancelAnimationFrame(rulerRafRef.current);
+        rulerRafRef.current = null;
+      }
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
@@ -953,6 +1267,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     dragStartBeat,
     rulerInteract,
     getBeatAtClientX,
+    applyAnchoredZoom,
     onSetLoopRange,
     onPlayFromBeat,
     onScrubTimeline,
@@ -1033,7 +1348,9 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
           ? '1/4'
           : gridStepBeats >= 0.5
           ? '1/8'
-          : '1/16'
+          : gridStepBeats >= 0.25
+          ? '1/16'
+          : '1/32'
         : gridDivision;
     const idx = order.indexOf(currentEffective);
     const nextIdx = Math.max(0, Math.min(order.length - 1, idx + dir));
@@ -1135,14 +1452,14 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             <div
               className="absolute top-0 bottom-0 bg-[#57d99f]/30 border-x border-[#57d99f] pointer-events-none"
               style={{
-                left: `${(loopStartBeat / (safeTotalBars * 4)) * 100}%`,
-                width: `${((loopEndBeat - loopStartBeat) / (safeTotalBars * 4)) * 100}%`,
+                left: `${(loopStartBeat / (totalBars * 4)) * 100}%`,
+                width: `${((loopEndBeat - loopStartBeat) / (totalBars * 4)) * 100}%`,
               }}
             />
           )}
           <div
             className="absolute top-0 bottom-0 w-0.5 bg-[#57d99f] pointer-events-none z-10"
-            style={{ left: `${(currentBeat / (safeTotalBars * 4)) * 100}%` }}
+            style={{ left: `${(currentBeat / (totalBars * 4)) * 100}%` }}
           />
           <div
             className={`absolute top-0 bottom-0 rounded-xs transition-colors cursor-grab active:cursor-grabbing border-y border-x border-[#57d99f] ${
@@ -1180,9 +1497,11 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                   ? 'bg-[#57d99f] text-stone-950 font-bold'
                   : 'text-[#8e9e95] hover:text-white'
               }`}
-              title={`Snap & Draw Timeline Grid Lines: ${g.label}`}
+              title={`Snap & Draw Timeline Grid Lines: ${
+                g.id === 'adaptive' ? `Auto (${getAdaptiveGridLabel(gridStepBeats)})` : g.label
+              }`}
             >
-              {g.label}
+              {g.id === 'adaptive' ? `Auto (${getAdaptiveGridLabel(gridStepBeats)})` : g.label}
             </button>
           ))}
           <button
@@ -1194,11 +1513,13 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
           </button>
         </div>
 
-        {/* Zoom Slider (Exponential 40px .. 262,144px per bar for sample-accurate flat waveform detail) */}
+        {/* Zoom Slider (Exponential 40px .. 4,194,304px per bar for flat individual-sample waveform detail) */}
         <div className="flex items-center gap-1 bg-[#131715] px-1.5 py-0.5 rounded border border-[#232b26] text-[8.5px] font-mono shrink-0">
           <span className="text-[#6c7d74]">Zoom:</span>
           <button
-            onClick={() => setPixelsPerBar((p) => Math.max(MIN_PX_PER_BAR, Math.round(p * 0.7)))}
+            onClick={() => {
+              applyAnchoredZoom(pixelsPerBar * 0.65, getSmartZoomAnchorBeat(), viewportWidthPx * 0.5);
+            }}
             className="px-1 text-[#8e9e95] hover:text-[#57d99f] font-bold"
             title="Zoom Out"
           >
@@ -1210,7 +1531,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             data-testid="timeline-zoom-slider"
             min={0}
             max={1000}
-            step={5}
+            step={2}
             value={Math.round(
               (Math.log(Math.max(MIN_PX_PER_BAR, Math.min(MAX_PX_PER_BAR, pixelsPerBar)) / MIN_PX_PER_BAR) /
                 Math.log(MAX_PX_PER_BAR / MIN_PX_PER_BAR)) *
@@ -1218,22 +1539,27 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             )}
             onChange={(e) => {
               const t = Number(e.target.value) / 1000;
-              setPixelsPerBar(
-                Math.round(MIN_PX_PER_BAR * Math.pow(MAX_PX_PER_BAR / MIN_PX_PER_BAR, t))
-              );
+              const nextZoom = MIN_PX_PER_BAR * Math.pow(MAX_PX_PER_BAR / MIN_PX_PER_BAR, t);
+              applyAnchoredZoom(nextZoom, getSmartZoomAnchorBeat(), viewportWidthPx * 0.5);
             }}
             className="w-20 h-1 bg-[#232b26] rounded appearance-none cursor-pointer accent-[#57d99f]"
-            title="Slide to zoom up to individual sample curves (or hold & drag down/left-right on the top ruler)"
+            title="Slide to zoom up to flat individual PCM sample curves (Ctrl+Wheel zooms at cursor, or drag top ruler)"
           />
           <button
-            onClick={() => setPixelsPerBar((p) => Math.min(MAX_PX_PER_BAR, Math.round(p * 1.45)))}
+            onClick={() => {
+              applyAnchoredZoom(pixelsPerBar * 1.55, getSmartZoomAnchorBeat(), viewportWidthPx * 0.5);
+            }}
             className="px-1 text-[#8e9e95] hover:text-[#57d99f] font-bold"
             title="Zoom In"
           >
             +
           </button>
-          <span className="text-[7.5px] text-[#57d99f] w-10 text-right font-bold">
-            {pixelsPerBar >= 1000 ? `${(pixelsPerBar / 1000).toFixed(1)}k` : `${pixelsPerBar}`}
+          <span className="text-[7.5px] text-[#57d99f] w-11 text-right font-bold">
+            {pixelsPerBar >= 1_000_000
+              ? `${(pixelsPerBar / 1_000_000).toFixed(2)}M`
+              : pixelsPerBar >= 1000
+              ? `${(pixelsPerBar / 1000).toFixed(1)}k`
+              : `${Math.round(pixelsPerBar)}`}
           </span>
         </div>
 
@@ -1364,7 +1690,22 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
       <div
         ref={scrollContainerRef}
         onScroll={updateViewportLens}
-        className="flex-1 overflow-x-auto overflow-y-auto relative min-h-0"
+        onMouseDownCapture={(e) => {
+          if (e.button === 1 || (e.button === 0 && e.altKey)) {
+            if (!scrollContainerRef.current) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setPanDrag({
+              startX: e.clientX,
+              startY: e.clientY,
+              startWorldScrollLeft: windowOriginPx + scrollContainerRef.current.scrollLeft,
+              startScrollTop: scrollContainerRef.current.scrollTop,
+            });
+          }
+        }}
+        className={`flex-1 overflow-x-auto overflow-y-auto relative min-h-0 overscroll-contain ${
+          panDrag ? 'cursor-grabbing' : ''
+        }`}
       >
         <div
           className="flex flex-col relative min-h-full"
@@ -1383,7 +1724,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                 rulerInteract?.hasDragged ? 'cursor-grabbing' : 'cursor-pointer'
               }`}
               style={{ width: `${timelinePixelWidth}px` }}
-              title="Click anywhere to play from that beat • Hold & drag left/right to slide or up/down to zoom • Drag top strip for loop"
+              title="Click to play • Drag left/right to slide or up/down to zoom • Ctrl+Wheel zooms smoothly • Middle-drag or Alt+drag pans timeline"
             >
               <div className="absolute top-0 left-0 right-0 h-3 bg-[#131615] border-b border-[#232926] z-10">
                 {isLooping && (
@@ -1419,7 +1760,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                     <div
                       key={barIdx}
                       className="absolute top-3 bottom-0 border-r border-[#222825] flex flex-col justify-end pb-0.5 pl-1.5 font-mono text-[#6c7d74]"
-                      style={{ left: `${barIdx * pixelsPerBar}px`, width: `${pixelsPerBar}px` }}
+                      style={{ left: `${barIdx * pixelsPerBar - windowOriginPx}px`, width: `${pixelsPerBar}px` }}
                     >
                       {(rulerMode === 'both' || rulerMode === 'bars') && (
                         <span className={isMajor ? 'font-bold text-[#8e9e95] text-[10px]' : 'text-[8.5px] opacity-60'}>
@@ -1437,12 +1778,12 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
 
                 {pixelsPerBar >= 480 && (() => {
                   const secPerBeat = 60 / (bpm || 120);
-                  const visStartSec = (scrollLeftPx / Math.max(1, pixelsPerBeat)) * secPerBeat;
-                  const visEndSec = ((scrollLeftPx + viewportWidthPx) / Math.max(1, pixelsPerBeat)) * secPerBeat;
+                  const visStartSec = (worldScrollLeftPx / Math.max(1, pixelsPerBeat)) * secPerBeat;
+                  const visEndSec = ((worldScrollLeftPx + viewportWidthPx) / Math.max(1, pixelsPerBeat)) * secPerBeat;
                   const subTicks = computeTimelineRulerTicks(visStartSec, visEndSec, 10);
                   return subTicks.map((tick, tIdx) => {
                     const tickBeat = tick.timeSec / secPerBeat;
-                    const leftPx = tickBeat * pixelsPerBeat;
+                    const leftPx = tickBeat * pixelsPerBeat - windowOriginPx;
                     const barIdx = Math.floor(tickBeat / 4) + 1;
                     const beatInBar = (tickBeat % 4) + 1;
                     return (
@@ -1493,9 +1834,9 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                 <div className="flex items-center gap-1 font-mono text-[9px] lowercase">
                   <span className="text-[#5e7066] uppercase text-[8px] mr-0.5 hidden sm:inline">H:</span>
                   {[
-                    { label: 'S', h: 54 },
-                    { label: 'M', h: 80 },
-                    { label: 'L', h: 128 },
+                    { label: 'S', h: 58 },
+                    { label: 'M', h: 96 },
+                    { label: 'L', h: 140 },
                   ].map((z) => (
                     <button
                       key={z.label}
@@ -1524,45 +1865,35 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             style={{ left: 0, transform: `translate3d(${playheadX}px, 0, 0)` }}
           />
 
-          {/* DYNAMIC ABLETON VERTICAL GRID LINES (Windowed over visible bars for zero DOM lag at extreme zoom) */}
+          {/* DYNAMIC ABLETON VERTICAL GRID LINES (Windowed & zoom-adaptive up to 4.19M px/bar) */}
           <div
             ref={timelineCanvasRef}
             data-testid="timeline-grid-overlay"
             data-subdivs-per-bar={subdivsPerBar}
+            data-grid-step-beats={gridStepBeats}
             className="absolute top-9 bottom-0 pointer-events-none z-10 overflow-hidden"
             style={{ width: `${timelinePixelWidth}px` }}
           >
-            {Array.from({ length: Math.max(0, visBarEnd - visBarStart + 1) }).map((_, idx) => {
-              const barIdx = visBarStart + idx;
-              const isMajor = (barIdx + 1) % 4 === 0;
-              return (
-                <div
-                  key={barIdx}
-                  className={`absolute top-0 bottom-0 flex ${
-                    isMajor ? 'border-r-2 border-[#57d99f]/35' : 'border-r border-[#3b4e43]/75'
-                  }`}
-                  style={{ left: `${barIdx * pixelsPerBar}px`, width: `${pixelsPerBar}px` }}
-                >
-                  {subdivsPerBar > 1 &&
-                    Array.from({ length: subdivsPerBar }).map((__, subIdx) => {
-                      const isLastInBar = subIdx === subdivsPerBar - 1;
-                      if (isLastInBar) {
-                        return <div key={subIdx} className="h-full flex-1" />;
-                      }
-                      const beatBoundary =
-                        subdivsPerBar >= 4 && (subIdx + 1) % Math.max(1, subdivsPerBar / 4) === 0;
-                      return (
-                        <div
-                          key={subIdx}
-                          className={`h-full flex-1 border-r ${
-                            beatBoundary ? 'border-[#2f4237]/65' : 'border-[#222f28]/55'
-                          }`}
-                        />
-                      );
-                    })}
-                </div>
-              );
-            })}
+            {getVisibleGridLines(
+              Math.max(0, visBarStart * 4),
+              Math.min(totalBars * 4, (visBarEnd + 1) * 4),
+              gridStepBeats,
+              pixelsPerBeat
+            ).map((line) => (
+              <div
+                key={line.beat}
+                className={`absolute top-0 bottom-0 ${
+                  line.kind === 'majorBar'
+                    ? 'border-l-2 border-[#57d99f]/35'
+                    : line.kind === 'bar'
+                    ? 'border-l border-[#3b4e43]/80'
+                    : line.kind === 'beat'
+                    ? 'border-l border-[#2f4237]/65'
+                    : 'border-l border-[#222f28]/55'
+                }`}
+                style={{ left: `${line.beat * pixelsPerBeat - windowOriginPx}px` }}
+              />
+            ))}
           </div>
 
           {/* EMPTY PROJECT DROP ZONE */}
@@ -1662,8 +1993,8 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           : 'top-1 bottom-1'
                       }`}
                       style={{
-                        left: `${draggingClip.targetStartBeat * pixelsPerBeat}px`,
-                        width: `${Math.max(12, draggingClip.durationBeats * pixelsPerBeat)}px`,
+                        left: `${draggingClip.targetStartBeat * pixelsPerBeat - windowOriginPx}px`,
+                        width: `${Math.max(12, Math.min(timelinePixelWidth, draggingClip.durationBeats * pixelsPerBeat))}px`,
                       }}
                     >
                       Move: {draggingClip.clipName} → Beat {draggingClip.targetStartBeat.toFixed(2)}
@@ -1680,11 +2011,14 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           : 'top-1 bottom-1'
                       }`}
                       style={{
-                        left: `${draggingSelection.targetStartBeat * pixelsPerBeat}px`,
+                        left: `${draggingSelection.targetStartBeat * pixelsPerBeat - windowOriginPx}px`,
                         width: `${Math.max(
                           8,
-                          (draggingSelection.selection.endBeat - draggingSelection.selection.startBeat) *
-                            pixelsPerBeat
+                          Math.min(
+                            timelinePixelWidth,
+                            (draggingSelection.selection.endBeat - draggingSelection.selection.startBeat) *
+                              pixelsPerBeat
+                          )
                         )}px`,
                       }}
                     >
@@ -1692,11 +2026,23 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                     </div>
                   )}
 
-                  {/* AUDIO CLIPS (Supports multiple sliced/independent clips & windowed ultra-zoom waveforms) */}
+                  {/* AUDIO CLIPS (Supports multiple sliced/independent clips, bucketed 60fps canvas overscan & 4.19M px/bar flat sample zoom) */}
                   {audioClips.map((clip) => {
                     const clipDur = Math.max(0.05, clip.durationBeats || 4);
                     const clipLeftPx = (clip.startBeat || 0) * pixelsPerBeat;
                     const clipWidth = Math.max(4, clipDur * pixelsPerBeat);
+                    // Clamp huge zoomed clip container inside Blink limits while preserving exact sample coordinates
+                    const renderStartInClip =
+                      clipWidth > 200_000 ? Math.max(0, worldScrollLeftPx - 2000 - clipLeftPx) : 0;
+                    const renderEndInClip =
+                      clipWidth > 200_000
+                        ? Math.min(clipWidth, worldScrollLeftPx + viewportWidthPx + 2000 - clipLeftPx)
+                        : clipWidth;
+                    if (renderEndInClip <= renderStartInClip) return null;
+
+                    const clipDomLeft = clipLeftPx + renderStartInClip - windowOriginPx;
+                    const clipDomWidth = Math.max(4, renderEndInClip - renderStartInClip);
+
                     const isClipSelected =
                       selection?.trackId === track.id &&
                       selection?.clipId === clip.id &&
@@ -1707,7 +2053,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                       selectedClip?.clipKind === 'audio';
 
                     const selLeftPx = isClipSelected
-                      ? Math.max(0, selection!.startBeat - clip.startBeat) * pixelsPerBeat
+                      ? Math.max(0, selection!.startBeat - clip.startBeat) * pixelsPerBeat - renderStartInClip
                       : 0;
                     const selWidthPx = isClipSelected
                       ? Math.max(4, (selection!.endBeat - selection!.startBeat) * pixelsPerBeat)
@@ -1719,16 +2065,31 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                       (resizingClip.contactedClipIds.includes(clip.id) ||
                         (resizingClip.clipId === clip.id && resizingClip.contactedClipIds.length > 0));
 
-                    // Windowed waveform bounds so 262,144 px/bar stays razor-sharp without browser canvas limits
-                    const visStartPx = Math.max(0, scrollLeftPx - 220 - clipLeftPx);
-                    const visEndPx = Math.min(clipWidth, scrollLeftPx + viewportWidthPx + 220 - clipLeftPx);
-                    const hasVisibleWindow = visEndPx > visStartPx;
+                    // Bucketed waveform overscan: slides smoothly without per-pixel canvas redraws
+                    const bucket = getClipCanvasBucketWindow(
+                      clipWidth,
+                      clipLeftPx,
+                      worldScrollLeftPx,
+                      viewportWidthPx
+                    );
                     const trimA = clip.trimStart ?? 0;
                     const trimB = clip.trimEnd ?? 1;
                     const trimSpan = Math.max(0.0001, trimB - trimA);
-                    const subViewStart = trimA + (visStartPx / clipWidth) * trimSpan;
-                    const subViewEnd = trimA + (visEndPx / clipWidth) * trimSpan;
-                    const windowBeats = clipDur * ((visEndPx - visStartPx) / clipWidth);
+                    const subViewStart = trimA + (bucket.startPx / clipWidth) * trimSpan;
+                    const subViewEnd = trimA + (bucket.endPx / clipWidth) * trimSpan;
+                    const clipEndBeat = (clip.startBeat || 0) + clipDur;
+                    const visClipBeatStart = Math.max(clip.startBeat || 0, Math.max(0, visBarStart * 4));
+                    const visClipBeatEnd = Math.min(clipEndBeat, (visBarEnd + 1) * 4);
+                    const clipGridLines = getVisibleGridLines(
+                      visClipBeatStart,
+                      visClipBeatEnd,
+                      gridStepBeats,
+                      pixelsPerBeat,
+                      {
+                        excludeStart: visClipBeatStart <= (clip.startBeat || 0) + 1e-6,
+                        excludeEnd: visClipBeatEnd >= clipEndBeat - 1e-6,
+                      }
+                    );
 
                     return (
                       <div
@@ -1745,9 +2106,9 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           hasBothKinds ? 'top-1 h-[calc(50%-3px)]' : 'top-1 bottom-1'
                         } ${isMergeTarget || isWholeClipSelected ? 'ring-2 ring-[#57d99f]' : ''}`}
                         style={{
-                          left: `${clipLeftPx}px`,
-                          width: `${clipWidth}px`,
-                          backgroundColor: `${track.color}18`,
+                          left: `${clipDomLeft}px`,
+                          width: `${clipDomWidth}px`,
+                          backgroundColor: '#0e1110',
                           borderColor: isMergeTarget || isWholeClipSelected ? '#57d99f' : track.color,
                         }}
                       >
@@ -1781,7 +2142,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               hasMoved: false,
                             });
                           }}
-                          className="flex items-center justify-between px-1.5 py-0.5 bg-[#121614]/90 border-b border-[#222a25] text-[9px] font-semibold truncate shrink-0 cursor-move"
+                          className="flex items-center justify-between px-1.5 py-0.5 bg-[#151a17] border-b border-[#252e29] text-[9px] font-semibold truncate shrink-0 cursor-move"
                           style={{ color: track.color }}
                           title="Click to select clip • Drag header to move anywhere • Double-click to open Piano Roll"
                         >
@@ -1869,15 +2230,39 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               hasMoved: false,
                             });
                           }}
-                          className="flex-1 relative overflow-hidden cursor-text"
+                          className="flex-1 relative overflow-hidden cursor-text bg-[#0e1110]"
                           title="Click to select clip • Drag across waveform to select a portion"
                         >
-                          {hasVisibleWindow && (
+                          {/* Integrated timeline-aligned grid lines directly inside opaque Audio clip */}
+                          <div
+                            data-testid={`clip-grid-${clip.id}`}
+                            className="absolute inset-0 pointer-events-none z-10 overflow-hidden"
+                          >
+                            {clipGridLines.map((line) => (
+                              <div
+                                key={line.beat}
+                                className={`absolute top-0 bottom-0 ${
+                                  line.kind === 'majorBar'
+                                    ? 'border-l border-[#57d99f]/40'
+                                    : line.kind === 'bar'
+                                    ? 'border-l border-white/22'
+                                    : line.kind === 'beat'
+                                    ? 'border-l border-white/14'
+                                    : 'border-l border-white/[0.08]'
+                                }`}
+                                style={{
+                                  left: `${(line.beat - (clip.startBeat || 0)) * pixelsPerBeat - renderStartInClip}px`,
+                                }}
+                              />
+                            ))}
+                          </div>
+
+                          {bucket.hasWindow && (
                             <div
-                              className="absolute top-0 bottom-0 overflow-hidden"
+                              className="absolute top-0 bottom-0 overflow-hidden z-[5]"
                               style={{
-                                left: `${visStartPx}px`,
-                                width: `${Math.max(8, visEndPx - visStartPx)}px`,
+                                left: `${bucket.startPx - renderStartInClip}px`,
+                                width: `${Math.max(8, bucket.endPx - bucket.startPx)}px`,
                               }}
                             >
                               <CanvasWaveform
@@ -1889,9 +2274,9 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                                 viewStart={subViewStart}
                                 viewEnd={subViewEnd}
                                 sliceView={false}
-                                height={Math.max(14, hasBothKinds ? (trackH - 42) / 2 : trackH - 28)}
-                                beats={windowBeats}
-                                showChannelLabels={trackH >= 74}
+                                beats={0}
+                                gridLines={0}
+                                showChannelLabels={trackH >= 68}
                               />
                             </div>
                           )}
@@ -1989,8 +2374,17 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                       selection?.clipId === clip.id &&
                       selection?.clipKind === 'midi';
 
+                    const midiClipLeftPx = clip.startBeat * pixelsPerBeat;
+                    const midiRenderStart =
+                      clipWidth > 200_000 ? Math.max(0, worldScrollLeftPx - 2000 - midiClipLeftPx) : 0;
+                    const midiRenderEnd =
+                      clipWidth > 200_000
+                        ? Math.min(clipWidth, worldScrollLeftPx + viewportWidthPx + 2000 - midiClipLeftPx)
+                        : clipWidth;
+                    if (midiRenderEnd <= midiRenderStart) return null;
+
                     const selLeftPx = isClipSelected
-                      ? Math.max(0, selection!.startBeat - clip.startBeat) * pixelsPerBeat
+                      ? Math.max(0, selection!.startBeat - clip.startBeat) * pixelsPerBeat - midiRenderStart
                       : 0;
                     const selWidthPx = isClipSelected
                       ? Math.max(4, (selection!.endBeat - selection!.startBeat) * pixelsPerBeat)
@@ -2006,6 +2400,19 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                       selectedClip?.clipId === clip.id &&
                       selectedClip?.clipKind === 'midi';
                     const midiClipDisplayName = clip.name || track.name;
+                    const midiClipEndBeat = clip.startBeat + clipDur;
+                    const visMidiBeatStart = Math.max(clip.startBeat, Math.max(0, visBarStart * 4));
+                    const visMidiBeatEnd = Math.min(midiClipEndBeat, (visBarEnd + 1) * 4);
+                    const midiClipGridLines = getVisibleGridLines(
+                      visMidiBeatStart,
+                      visMidiBeatEnd,
+                      gridStepBeats,
+                      pixelsPerBeat,
+                      {
+                        excludeStart: visMidiBeatStart <= clip.startBeat + 1e-6,
+                        excludeEnd: visMidiBeatEnd >= midiClipEndBeat - 1e-6,
+                      }
+                    );
 
                     return (
                       <div
@@ -2022,9 +2429,9 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           hasBothKinds ? 'bottom-1 h-[calc(50%-3px)]' : 'top-1 bottom-1'
                         } ${isMidiMergeTarget || isWholeMidiClipSelected ? 'ring-2 ring-[#57d99f]' : ''}`}
                         style={{
-                          left: `${clip.startBeat * pixelsPerBeat}px`,
-                          width: `${clipWidth}px`,
-                          backgroundColor: `${clip.color || track.color}18`,
+                          left: `${midiClipLeftPx + midiRenderStart - windowOriginPx}px`,
+                          width: `${Math.max(4, midiRenderEnd - midiRenderStart)}px`,
+                          backgroundColor: '#111513',
                           borderColor:
                             isMidiMergeTarget || isWholeMidiClipSelected
                               ? '#57d99f'
@@ -2061,7 +2468,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               hasMoved: false,
                             });
                           }}
-                          className="flex items-center justify-between px-1.5 py-0.5 bg-[#121614]/90 border-b border-[#222a25] text-[9px] font-semibold truncate shrink-0 cursor-move"
+                          className="flex items-center justify-between px-1.5 py-0.5 bg-[#151a17] border-b border-[#252e29] text-[9px] font-semibold truncate shrink-0 cursor-move"
                           style={{ color: clip.color || track.color }}
                           title="Click to select clip • Drag header to move MIDI clip anywhere • Double-click to open Piano Roll"
                         >
@@ -2157,27 +2564,47 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               hasMoved: false,
                             });
                           }}
-                          className="flex-1 relative overflow-hidden cursor-text"
+                          className="flex-1 relative overflow-hidden cursor-text bg-[#111513]"
                           title="Click to select clip • Drag to select a note portion • Double-click for Piano Roll"
                         >
-                          {/* Internal beat ruler guides inside clip for visual note precision */}
-                          {clipDur >= 1 && clipWidth > 48 && (
-                            <div className="absolute inset-0 pointer-events-none flex opacity-20">
-                              {Array.from({ length: Math.min(64, Math.floor(clipDur)) }).map((_, i) => (
-                                <div
-                                  key={i}
-                                  className="h-full border-r border-white/25 shrink-0"
-                                  style={{ width: `${pixelsPerBeat}px` }}
-                                />
-                              ))}
-                            </div>
-                          )}
+                          {/* Integrated timeline-aligned grid lines directly inside opaque MIDI clip */}
+                          <div
+                            data-testid={`clip-grid-${clip.id}`}
+                            className="absolute inset-0 pointer-events-none z-10 overflow-hidden"
+                          >
+                            {midiClipGridLines.map((line) => (
+                              <div
+                                key={line.beat}
+                                className={`absolute top-0 bottom-0 ${
+                                  line.kind === 'majorBar'
+                                    ? 'border-l border-[#57d99f]/35'
+                                    : line.kind === 'bar'
+                                    ? 'border-l border-white/18'
+                                    : line.kind === 'beat'
+                                    ? 'border-l border-white/12'
+                                    : 'border-l border-white/[0.07]'
+                                }`}
+                                style={{
+                                  left: `${(line.beat - clip.startBeat) * pixelsPerBeat - midiRenderStart}px`,
+                                }}
+                              />
+                            ))}
+                          </div>
 
-                          {renderMidiClipNotes(
-                            track,
-                            clip,
-                            hasBothKinds ? (trackH - 42) / 2 : trackH - 28
-                          )}
+                          <div
+                            className="relative h-full w-full z-[15] pointer-events-none"
+                            style={
+                              midiRenderStart > 0
+                                ? { transform: `translate3d(${-midiRenderStart}px, 0, 0)` }
+                                : undefined
+                            }
+                          >
+                            {renderMidiClipNotes(
+                              track,
+                              clip,
+                              hasBothKinds ? (trackH - 42) / 2 : trackH - 28
+                            )}
+                          </div>
 
                           {isClipSelected && selection && (
                             <div

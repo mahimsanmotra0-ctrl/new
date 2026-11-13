@@ -84,12 +84,145 @@ export function computePanViewport(params: {
   return Math.max(0, Math.min(Math.max(0, 1 - viewSpan), startViewStart - shiftNorm));
 }
 
+interface WaveformPyramid {
+  length: number;
+  b1Min: Float32Array; // 64 samples/block
+  b1Max: Float32Array;
+  b2Min: Float32Array; // 1024 samples/block
+  b2Max: Float32Array;
+  b3Min: Float32Array; // 16384 samples/block
+  b3Max: Float32Array;
+}
+
+const B1 = 64;
+const B2 = 1024;
+const B3 = 16384;
+
+const pyramidCache = new WeakMap<object, WaveformPyramid>();
+
+export function buildChannelMipmapPyramid(samples: ArrayLike<number>): WaveformPyramid {
+  const len = samples.length;
+  const n1 = Math.ceil(len / B1);
+  const b1Min = new Float32Array(n1);
+  const b1Max = new Float32Array(n1);
+
+  for (let b = 0; b < n1; b++) {
+    const start = b * B1;
+    const end = Math.min(len, start + B1);
+    let minV = 1;
+    let maxV = -1;
+    for (let i = start; i < end; i++) {
+      const v = samples[i] || 0;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+    b1Min[b] = minV;
+    b1Max[b] = maxV;
+  }
+
+  const n2 = Math.ceil(n1 / 16);
+  const b2Min = new Float32Array(n2);
+  const b2Max = new Float32Array(n2);
+  for (let b = 0; b < n2; b++) {
+    const start = b * 16;
+    const end = Math.min(n1, start + 16);
+    let minV = 1;
+    let maxV = -1;
+    for (let i = start; i < end; i++) {
+      if (b1Min[i] < minV) minV = b1Min[i];
+      if (b1Max[i] > maxV) maxV = b1Max[i];
+    }
+    b2Min[b] = minV;
+    b2Max[b] = maxV;
+  }
+
+  const n3 = Math.ceil(n2 / 16);
+  const b3Min = new Float32Array(n3);
+  const b3Max = new Float32Array(n3);
+  for (let b = 0; b < n3; b++) {
+    const start = b * 16;
+    const end = Math.min(n2, start + 16);
+    let minV = 1;
+    let maxV = -1;
+    for (let i = start; i < end; i++) {
+      if (b2Min[i] < minV) minV = b2Min[i];
+      if (b2Max[i] > maxV) maxV = b2Max[i];
+    }
+    b3Min[b] = minV;
+    b3Max[b] = maxV;
+  }
+
+  return { length: len, b1Min, b1Max, b2Min, b2Max, b3Min, b3Max };
+}
+
+function getOrBuildPyramid(samples: ArrayLike<number>): WaveformPyramid | null {
+  if (!samples || typeof samples !== 'object' || samples.length < 4096) return null;
+  const cached = pyramidCache.get(samples as object);
+  if (cached && cached.length === samples.length) return cached;
+  const built = buildChannelMipmapPyramid(samples);
+  pyramidCache.set(samples as object, built);
+  return built;
+}
+
+function queryMinMaxRange(
+  samples: ArrayLike<number>,
+  pyramid: WaveformPyramid | null,
+  s0: number,
+  s1: number
+): [number, number] {
+  if (!pyramid || s1 - s0 <= B1 * 2) {
+    let minVal = 1;
+    let maxVal = -1;
+    for (let s = s0; s < s1; s++) {
+      const v = Number(samples[s]) || 0;
+      if (v < minVal) minVal = v;
+      if (v > maxVal) maxVal = v;
+    }
+    return [minVal, maxVal];
+  }
+
+  let minVal = 1;
+  let maxVal = -1;
+  let idx = s0;
+
+  // Step forward across aligned blocks: B3 -> B2 -> B1, and exact tail
+  while (idx < s1) {
+    if (idx % B3 === 0 && idx + B3 <= s1) {
+      const b = (idx / B3) | 0;
+      if (pyramid.b3Min[b] < minVal) minVal = pyramid.b3Min[b];
+      if (pyramid.b3Max[b] > maxVal) maxVal = pyramid.b3Max[b];
+      idx += B3;
+    } else if (idx % B2 === 0 && idx + B2 <= s1) {
+      const b = (idx / B2) | 0;
+      if (pyramid.b2Min[b] < minVal) minVal = pyramid.b2Min[b];
+      if (pyramid.b2Max[b] > maxVal) maxVal = pyramid.b2Max[b];
+      idx += B2;
+    } else if (idx % B1 === 0 && idx + B1 <= s1) {
+      const b = (idx / B1) | 0;
+      if (pyramid.b1Min[b] < minVal) minVal = pyramid.b1Min[b];
+      if (pyramid.b1Max[b] > maxVal) maxVal = pyramid.b1Max[b];
+      idx += B1;
+    } else {
+      // Partial unaligned prefix or suffix
+      const nextB1 = Math.min(s1, (Math.floor(idx / B1) + 1) * B1);
+      for (let s = idx; s < nextB1; s++) {
+        const v = Number(samples[s]) || 0;
+        if (v < minVal) minVal = v;
+        if (v > maxVal) maxVal = v;
+      }
+      idx = nextB1;
+    }
+  }
+
+  return [minVal, maxVal];
+}
+
 /**
  * Extract signed PCM waveform representation for a fractional channel window [sampleFrom .. sampleTo).
  * Transitions seamlessly between:
- * - 'samples' mode (<= 3.5 samples/px): exact sample coordinates with 1-sample boundary padding
+ * - 'samples' mode (<= 3.5 samples/px): exact sample coordinates with boundary padding
  *   so zooming down to the flattest possible sample-by-sample view stays continuous right to edges
- * - 'envelope' mode (> 3.5 samples/px): crisp per-pixel signed [min, max] bounds
+ * - 'envelope' mode (> 3.5 samples/px): crisp per-pixel signed [min, max] bounds using cached mipmaps
  */
 export function computeChannelWaveformGeometry(
   samples: ArrayLike<number>,
@@ -108,8 +241,8 @@ export function computeChannelWaveformGeometry(
   const samplesPerPixel = span / Math.max(1, widthPx);
 
   if (samplesPerPixel <= 3.5) {
-    const iStart = Math.max(0, Math.floor(clampedFrom) - 1);
-    const iEnd = Math.min(len - 1, Math.ceil(clampedTo) + 1);
+    const iStart = Math.max(0, Math.floor(clampedFrom) - 2);
+    const iEnd = Math.min(len - 1, Math.ceil(clampedTo) + 2);
     const points: Array<{ xNorm: number; value: number }> = [];
     for (let i = iStart; i <= iEnd; i++) {
       const xNorm = (i - clampedFrom) / Math.max(1e-6, span);
@@ -126,17 +259,12 @@ export function computeChannelWaveformGeometry(
   const pixelCols = Math.max(1, Math.floor(widthPx));
   const mins = new Array<number>(pixelCols);
   const maxs = new Array<number>(pixelCols);
+  const pyramid = getOrBuildPyramid(samples);
 
   for (let x = 0; x < pixelCols; x++) {
     const s0 = Math.floor(fromInt + (x / pixelCols) * intSpan);
     const s1 = Math.min(toInt, Math.max(s0 + 1, Math.floor(fromInt + ((x + 1) / pixelCols) * intSpan)));
-    let minVal = 1;
-    let maxVal = -1;
-    for (let s = s0; s < s1; s++) {
-      const v = Number(samples[s]) || 0;
-      if (v < minVal) minVal = v;
-      if (v > maxVal) maxVal = v;
-    }
+    const [minVal, maxVal] = queryMinMaxRange(samples, pyramid, s0, s1);
     mins[x] = Math.max(-1, Math.min(1, minVal));
     maxs[x] = Math.max(-1, Math.min(1, maxVal));
   }
@@ -195,3 +323,208 @@ export function computeTimelineRulerTicks(
 
   return ticks;
 }
+
+/**
+ * Quantizes clip waveform canvas slice windows into generous overscan buckets
+ * so horizontal timeline scrolling slides pre-rendered PCM canvases at 60fps
+ * without re-allocating or re-drawing waveforms on every scroll pixel.
+ */
+export function getClipCanvasBucketWindow(
+  clipWidth: number,
+  clipLeftPx: number,
+  visScrollStartPx: number,
+  viewportWidthPx: number
+): { hasWindow: boolean; startPx: number; endPx: number } {
+  const safeClipWidth = Math.max(4, clipWidth);
+  const safeViewport = Math.max(200, viewportWidthPx);
+
+  // Small/medium clips render whole-clip once for completely zero-cost horizontal scrolling
+  if (safeClipWidth <= 3072) {
+    const visible =
+      clipLeftPx + safeClipWidth >= visScrollStartPx - 400 &&
+      clipLeftPx <= visScrollStartPx + safeViewport + 400;
+    return {
+      hasWindow: visible,
+      startPx: 0,
+      endPx: safeClipWidth,
+    };
+  }
+
+  const rawStart = Math.max(0, visScrollStartPx - clipLeftPx);
+  const rawEnd = Math.min(safeClipWidth, visScrollStartPx + safeViewport - clipLeftPx);
+  if (rawEnd <= -600 || rawStart >= safeClipWidth + 600) {
+    return { hasWindow: false, startPx: 0, endPx: 0 };
+  }
+
+  const bucketStep = Math.max(768, Math.round(safeViewport * 0.75));
+  const startPx = Math.max(0, Math.floor(Math.max(0, rawStart) / bucketStep) * bucketStep - bucketStep);
+  const endPx = Math.min(
+    safeClipWidth,
+    Math.ceil(Math.min(safeClipWidth, rawEnd) / bucketStep) * bucketStep + bucketStep * 2
+  );
+
+  return {
+    hasWindow: endPx > startPx,
+    startPx,
+    endPx,
+  };
+}
+
+/**
+ * Keeps Blink/Chromium DOM container width <= maxDomWidth (e.g. 10M px) while supporting
+ * 1:1 native pixel scrolling across arbitrarily deep sample-level zooms (4M+ px/bar).
+ */
+export function computeAnchoredTimelineWindow(params: {
+  worldScrollLeft: number;
+  worldWidth: number;
+  maxDomWidth: number;
+  viewportWidth: number;
+}): { windowOriginPx: number; domWidth: number; localScrollLeft: number } {
+  const { worldScrollLeft, worldWidth, maxDomWidth, viewportWidth } = params;
+  const safeWorldWidth = Math.max(viewportWidth, worldWidth);
+  const maxWorldScroll = Math.max(0, safeWorldWidth - viewportWidth);
+  const clampedWorldScroll = Math.max(0, Math.min(maxWorldScroll, worldScrollLeft));
+
+  if (safeWorldWidth <= maxDomWidth) {
+    return {
+      windowOriginPx: 0,
+      domWidth: safeWorldWidth,
+      localScrollLeft: clampedWorldScroll,
+    };
+  }
+
+  const domWidth = maxDomWidth;
+  let windowOriginPx = clampedWorldScroll - (domWidth - viewportWidth) * 0.5;
+  windowOriginPx = Math.max(0, Math.min(safeWorldWidth - domWidth, windowOriginPx));
+  const localScrollLeft = Math.max(0, Math.min(domWidth - viewportWidth, clampedWorldScroll - windowOriginPx));
+
+  return {
+    windowOriginPx,
+    domWidth,
+    localScrollLeft,
+  };
+}
+
+/**
+ * Normalize MouseEvent/WheelEvent delta across pixel trackpads (deltaMode 0),
+ * line-scroll mice (deltaMode 1), and page scroll (deltaMode 2), returning an
+ * exponential zoom multiplier that feels smooth for both pinch gestures and wheel ticks.
+ */
+export function computeSmoothWheelZoomFactor(
+  deltaY: number,
+  deltaMode: number = 0,
+  sensitivity: number = 0.0045
+): number {
+  const unitScale = deltaMode === 1 ? 18 : deltaMode === 2 ? 240 : 1;
+  const clampedDelta = Math.max(-240, Math.min(240, deltaY * unitScale));
+  return Math.exp(-clampedDelta * sensitivity);
+}
+
+/**
+ * Pure cursor-anchored linear axis zoom helper used for Piano Roll horizontal step zoom,
+ * Piano Roll vertical pitch-row zoom, and velocity lane sync.
+ */
+export function computeAnchoredAxisZoom(params: {
+  currentScale: number;
+  nextScale: number;
+  minScale: number;
+  maxScale: number;
+  currentScrollPx: number;
+  anchorViewportOffsetPx: number;
+}): { scale: number; nextScrollPx: number } {
+  const {
+    currentScale,
+    nextScale,
+    minScale,
+    maxScale,
+    currentScrollPx,
+    anchorViewportOffsetPx,
+  } = params;
+  const safeCurrent = Math.max(minScale, currentScale);
+  const clampedNext = Math.max(minScale, Math.min(maxScale, nextScale));
+  const safeOffset = Math.max(0, anchorViewportOffsetPx);
+  const anchorUnits = (Math.max(0, currentScrollPx) + safeOffset) / safeCurrent;
+  const nextScrollPx = Math.max(0, anchorUnits * clampedNext - safeOffset);
+  return { scale: clampedNext, nextScrollPx };
+}
+
+/**
+ * Map a pointer offset (in px relative to grid start) to a snapped beat position in Piano Roll.
+ */
+export function computePianoRollBeatFromOffset(params: {
+  offsetPx: number;
+  stepPixelWidth: number;
+  noteDuration: number;
+}): number {
+  const { offsetPx, stepPixelWidth, noteDuration } = params;
+  const pxPerBeat = Math.max(1, stepPixelWidth * 4);
+  const rawBeat = Math.max(0, offsetPx) / pxPerBeat;
+  const clickSnap = noteDuration <= 0.13 ? 0.125 : 0.25;
+  return Math.max(0, Math.floor(rawBeat / clickSnap + 1e-9) * clickSnap);
+}
+
+/**
+ * Build layered CSS linear-gradient grid lines synced 1:1 with stepPixelWidth and noteDuration
+ * so Piano Roll & Drum Lanes render smoothly at 60 FPS with 1 DOM element per row.
+ */
+export function buildPianoRollGridBackground(params: {
+  stepPixelWidth: number;
+  noteDuration: number;
+  variant: 'drum' | 'chromatic';
+  isBlackKey?: boolean;
+  isCKey?: boolean;
+}): { backgroundImage: string; backgroundSize: string; backgroundColor: string } {
+  const { stepPixelWidth, noteDuration, variant, isBlackKey = false, isCKey = false } = params;
+  const pxPerBeat = Math.max(4, stepPixelWidth * 4);
+  const pxPerBar = pxPerBeat * 4;
+  const subBeats = Math.max(0.125, Math.min(4, noteDuration));
+  const pxPerSub = subBeats * pxPerBeat;
+
+  const layers: string[] = [];
+  const sizes: string[] = [];
+
+  // 1. Bar boundary line (right edge of every 4 beats)
+  layers.push(
+    `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerBar - 1)}px, #334238 ${Math.max(1, pxPerBar - 1)}px, #334238 ${pxPerBar}px)`
+  );
+  sizes.push(`${pxPerBar}px 100%`);
+
+  // 2. Beat boundary line
+  layers.push(
+    `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerBeat - 1)}px, #26332b ${Math.max(1, pxPerBeat - 1)}px, #26332b ${pxPerBeat}px)`
+  );
+  sizes.push(`${pxPerBeat}px 100%`);
+
+  // 3. Active subdivision line (only when spaced enough to remain clean)
+  if (pxPerSub >= 6 && Math.abs(pxPerSub - pxPerBeat) > 0.5) {
+    layers.push(
+      `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerSub - 1)}px, #1b221e ${Math.max(1, pxPerSub - 1)}px, #1b221e ${pxPerSub}px)`
+    );
+    sizes.push(`${pxPerSub}px 100%`);
+  }
+
+  // 4. Drum alternating beat shading (1 beat light, 1 beat slightly darker)
+  if (variant === 'drum') {
+    layers.push(
+      `repeating-linear-gradient(to right, rgba(255,255,255,0.015) 0, rgba(255,255,255,0.015) ${pxPerBeat}px, transparent ${pxPerBeat}px, transparent ${pxPerBeat * 2}px)`
+    );
+    sizes.push(`${pxPerBeat * 2}px 100%`);
+  }
+
+  const backgroundColor =
+    variant === 'drum'
+      ? '#101312'
+      : isBlackKey
+      ? '#111413'
+      : isCKey
+      ? '#17201b'
+      : '#141816';
+
+  return {
+    backgroundImage: layers.join(', '),
+    backgroundSize: sizes.join(', '),
+    backgroundColor,
+  };
+}
+
+
