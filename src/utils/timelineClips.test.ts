@@ -10,6 +10,14 @@ import {
   sliceMidiClipAndNotes,
   moveMidiClipWithNotes,
   ensureTrackMidiClipCoversNote,
+  ensureTrackMidiClipsCoverNotes,
+  resolveNonOverlappingAudioClips,
+  resolveNonOverlappingMidiClipsAndNotes,
+  clampClipResizeBounds,
+  clampVelocity,
+  findContactedResizeNeighbors,
+  mergeExtendedMidiClips,
+  mergeExtendedAudioClips,
 } from './timelineClips';
 import { AudioClipData, MidiClipData, MidiNote, Track } from '../types/daw';
 
@@ -166,3 +174,224 @@ test('getTrackAudioClips and getTrackMidiClips handle legacy and multi-clip trac
   });
   assert.ok(updatedClips[0].durationBeats >= 32);
 });
+
+test('resolveNonOverlappingAudioClips trims and splits existing clips without overlaps', () => {
+  const existing: AudioClipData[] = [
+    { id: 'a1', name: 'Left', bufferId: 'b1', startBeat: 0, durationBeats: 8, peaks: [0.2, 0.4, 0.6, 0.8], trimStart: 0, trimEnd: 1 },
+    { id: 'a2', name: 'Right', bufferId: 'b1', startBeat: 12, durationBeats: 4, peaks: [0.3, 0.5], trimStart: 0, trimEnd: 1 },
+  ];
+  const incoming: AudioClipData = {
+    id: 'a_in',
+    name: 'Slice',
+    bufferId: 'b2',
+    startBeat: 4,
+    durationBeats: 10, // Overlaps [4..8] of a1 and [12..14] of a2
+    peaks: [0.9],
+    trimStart: 0,
+    trimEnd: 1,
+  };
+
+  const resolved = resolveNonOverlappingAudioClips(existing, incoming);
+  assert.equal(resolved.length, 3);
+  assert.equal(resolved[0].startBeat, 0);
+  assert.equal(resolved[0].durationBeats, 4);
+  assert.equal(resolved[1].id, 'a_in');
+  assert.equal(resolved[1].startBeat, 4);
+  assert.equal(resolved[1].durationBeats, 10);
+  assert.equal(resolved[2].startBeat, 14);
+  assert.equal(resolved[2].durationBeats, 2);
+
+  for (let i = 0; i < resolved.length - 1; i++) {
+    assert.ok(resolved[i].startBeat + resolved[i].durationBeats <= resolved[i + 1].startBeat + 1e-4);
+  }
+});
+
+test('resolveNonOverlappingMidiClipsAndNotes resolves clip and note overlaps cleanly', () => {
+  const existingClips: MidiClipData[] = [
+    { id: 'm1', name: 'A', startBeat: 0, durationBeats: 8 },
+    { id: 'm2', name: 'B', startBeat: 10, durationBeats: 6 },
+  ];
+  const existingNotes: MidiNote[] = [
+    { id: 'n1', pitch: 60, startBeat: 1, durationBeats: 1, velocity: 100 },
+    { id: 'n2', pitch: 64, startBeat: 5, durationBeats: 2, velocity: 100 }, // covered/overwritten by incoming 4..12
+    { id: 'n3', pitch: 67, startBeat: 11, durationBeats: 3, velocity: 100 }, // crosses 12 -> 12..14
+  ];
+  const incomingClip: MidiClipData = { id: 'm_in', name: 'In', startBeat: 4, durationBeats: 8 };
+  const incomingNotes: MidiNote[] = [{ id: 'nin', pitch: 72, startBeat: 6, durationBeats: 1, velocity: 110 }];
+
+  const res = resolveNonOverlappingMidiClipsAndNotes(existingClips, existingNotes, incomingClip, incomingNotes);
+  assert.equal(res.clips.length, 3);
+  assert.equal(res.clips[0].startBeat, 0);
+  assert.equal(res.clips[0].durationBeats, 4);
+  assert.equal(res.clips[1].id, 'm_in');
+  assert.equal(res.clips[1].startBeat, 4);
+  assert.equal(res.clips[1].durationBeats, 8);
+  assert.equal(res.clips[2].startBeat, 12);
+  assert.equal(res.clips[2].durationBeats, 4);
+
+  for (let i = 0; i < res.clips.length - 1; i++) {
+    assert.ok(res.clips[i].startBeat + res.clips[i].durationBeats <= res.clips[i + 1].startBeat + 1e-4);
+  }
+
+  assert.ok(res.notes.some((n) => n.id === 'n1'));
+  assert.ok(!res.notes.some((n) => n.id === 'n2'));
+  assert.ok(res.notes.some((n) => n.id === 'nin'));
+  const splitRight = res.notes.find((n) => n.pitch === 67);
+  assert.ok(splitRight);
+  assert.equal(splitRight.startBeat, 12);
+  assert.equal(splitRight.durationBeats, 2);
+});
+
+test('ensureTrackMidiClipsCoverNotes never overlaps subsequent clips when writing endlessly', () => {
+  const track = makeBaseTrack({
+    midiClips: [
+      { id: 'c1', name: 'Part 1', startBeat: 0, durationBeats: 4 },
+      { id: 'c2', name: 'Part 2', startBeat: 8, durationBeats: 4 },
+    ],
+  });
+
+  const endlessNotes: MidiNote[] = [
+    { id: 'n1', pitch: 60, startBeat: 0, durationBeats: 1, velocity: 100 },
+    { id: 'n2', pitch: 62, startBeat: 5, durationBeats: 1, velocity: 100 }, // gap 4..8, must stop at 8
+    { id: 'n3', pitch: 64, startBeat: 20, durationBeats: 2, velocity: 100 }, // far right, extends c2 or adds clip
+  ];
+
+  const clips = ensureTrackMidiClipsCoverNotes(track, endlessNotes);
+  for (let i = 0; i < clips.length - 1; i++) {
+    const end = clips[i].startBeat + clips[i].durationBeats;
+    assert.ok(
+      end <= clips[i + 1].startBeat + 1e-4,
+      `Clip ${i} end (${end}) overlapped clip ${i + 1} start (${clips[i + 1].startBeat})`
+    );
+  }
+  assert.ok(clips.some((c) => c.startBeat <= 20 && c.startBeat + c.durationBeats >= 22));
+});
+
+test('clampClipResizeBounds prevents left/right edge trim from overlapping adjacent clips', () => {
+  const clips = [
+    { id: 'c1', startBeat: 0, durationBeats: 4 },
+    { id: 'c2', startBeat: 6, durationBeats: 4 },
+    { id: 'c3', startBeat: 12, durationBeats: 4 },
+  ];
+
+  const leftClamp = clampClipResizeBounds(clips, 'c2', 'left', 2, 8);
+  assert.equal(leftClamp.startBeat, 4);
+  assert.equal(leftClamp.durationBeats, 6);
+
+  const rightClamp = clampClipResizeBounds(clips, 'c2', 'right', 6, 10);
+  assert.equal(rightClamp.startBeat, 6);
+  assert.equal(rightClamp.durationBeats, 6);
+});
+
+test('clampVelocity constrains MIDI velocities strictly to 1..127', () => {
+  assert.equal(clampVelocity(-20), 1);
+  assert.equal(clampVelocity(0), 1);
+  assert.equal(clampVelocity(64.6), 65);
+  assert.equal(clampVelocity(200), 127);
+  assert.equal(clampVelocity(NaN), 100);
+});
+
+test('sliceAudioClipRange and sliceMidiClipAndNotes omit <= 0.05 beat micro-slivers without overlaps', () => {
+  const audioClip: AudioClipData = {
+    id: 'a_tight',
+    name: 'Tight.wav',
+    bufferId: 'b_tight',
+    startBeat: 4,
+    durationBeats: 8,
+    peaks: [0.2, 0.4, 0.6, 0.8],
+    trimStart: 0,
+    trimEnd: 1,
+  };
+  const audioSplit = sliceAudioClipRange(audioClip, 4.03, 11.97, 'a_ext');
+  assert.ok(audioSplit);
+  assert.equal(audioSplit.leftRemainder, undefined);
+  assert.equal(audioSplit.rightRemainder, undefined);
+  assert.equal(audioSplit.extracted.startBeat, 4.03);
+  assert.ok(Math.abs(audioSplit.extracted.durationBeats - 7.94) < 1e-6);
+
+  const midiClip: MidiClipData = {
+    id: 'm_tight',
+    name: 'Lead',
+    startBeat: 4,
+    durationBeats: 8,
+  };
+  const notes: MidiNote[] = [
+    { id: 'n1', pitch: 60, startBeat: 5, durationBeats: 1, velocity: 100 },
+  ];
+  const midiSplit = sliceMidiClipAndNotes(midiClip, notes, 4.03, 11.97, 'm_ext');
+  assert.ok(midiSplit);
+  assert.equal(midiSplit.leftClip, undefined);
+  assert.equal(midiSplit.rightClip, undefined);
+  assert.equal(midiSplit.extractedClip.startBeat, 4.03);
+  assert.ok(Math.abs(midiSplit.extractedClip.durationBeats - 7.94) < 1e-6);
+});
+
+test('mergeExtendedMidiClips merges clips into one when extending into contact (right & left), never on shrink', () => {
+  const clips: MidiClipData[] = [
+    { id: 'c1', name: 'Part 1', startBeat: 0, durationBeats: 4 },
+    { id: 'c2', name: 'Part 2', startBeat: 6, durationBeats: 4 },
+    { id: 'c3', name: 'Part 3', startBeat: 12, durationBeats: 4 },
+  ];
+
+  // Extend c1 right from 4 -> 6 (comes into contact with c2) => merges c1 + c2 into [0..10]
+  const rightTouch = mergeExtendedMidiClips(clips, 'c1', 'right', 0, 6, 0, 4);
+  assert.deepEqual(rightTouch.mergedIds, ['c2']);
+  assert.equal(rightTouch.clips.length, 2);
+  assert.equal(rightTouch.clips[0].id, 'c1');
+  assert.equal(rightTouch.clips[0].startBeat, 0);
+  assert.equal(rightTouch.clips[0].durationBeats, 10);
+
+  // Extend c3 left from 12 -> 10 (comes into contact with merged c1 [0..10]) => merges all into [0..16]
+  const leftTouch = mergeExtendedMidiClips(rightTouch.clips, 'c3', 'left', 10, 6, 12, 4);
+  assert.deepEqual(leftTouch.mergedIds, ['c1']);
+  assert.equal(leftTouch.clips.length, 1);
+  assert.equal(leftTouch.clips[0].startBeat, 0);
+  assert.equal(leftTouch.clips[0].durationBeats, 16);
+
+  // Adjacent touching clips [0..4] & [4..8]: shrinking c1 leftwards to [0..3] must NOT merge
+  const touching: MidiClipData[] = [
+    { id: 't1', name: 'A', startBeat: 0, durationBeats: 4 },
+    { id: 't2', name: 'B', startBeat: 4, durationBeats: 4 },
+  ];
+  const shrink = mergeExtendedMidiClips(touching, 't1', 'right', 0, 3, 0, 4);
+  assert.deepEqual(shrink.mergedIds, []);
+  assert.equal(shrink.clips.length, 2);
+  assert.equal(shrink.clips[0].durationBeats, 3);
+
+  // Extending touching clip t1 rightwards past 4 merges t1 + t2 into [0..8]
+  const extendTouch = mergeExtendedMidiClips(touching, 't1', 'right', 0, 5, 0, 4);
+  assert.deepEqual(extendTouch.mergedIds, ['t2']);
+  assert.equal(extendTouch.clips.length, 1);
+  assert.equal(extendTouch.clips[0].startBeat, 0);
+  assert.equal(extendTouch.clips[0].durationBeats, 8);
+});
+
+test('mergeExtendedAudioClips combines same-buffer and cross-buffer audio clips cleanly on contact', () => {
+  const sameBufClips: AudioClipData[] = [
+    { id: 'a1', name: 'Loop A', bufferId: 'buf_1', startBeat: 0, durationBeats: 4, peaks: [0.2, 0.4], trimStart: 0, trimEnd: 0.5 },
+    { id: 'a2', name: 'Loop B', bufferId: 'buf_1', startBeat: 5, durationBeats: 4, peaks: [0.6, 0.8], trimStart: 0.5, trimEnd: 1 },
+  ];
+  const resSame = mergeExtendedAudioClips(sameBufClips, 'a1', 'right', 0, 5, 0, 4);
+  assert.deepEqual(resSame.mergedIds, ['a2']);
+  assert.equal(resSame.sameBufferContiguous, true);
+  assert.equal(resSame.clips.length, 1);
+  assert.equal(resSame.clips[0].startBeat, 0);
+  assert.equal(resSame.clips[0].durationBeats, 9);
+  assert.equal(resSame.clips[0].trimStart, 0);
+  assert.equal(resSame.clips[0].trimEnd, 1);
+  assert.deepEqual(resSame.clips[0].peaks, [0.2, 0.4, 0.6, 0.8]);
+
+  const diffBufClips: AudioClipData[] = [
+    { id: 'x1', name: 'Beat 1', bufferId: 'buf_x', startBeat: 0, durationBeats: 4, peaks: [0.5], trimStart: 0, trimEnd: 1 },
+    { id: 'x2', name: 'Beat 2', bufferId: 'buf_y', startBeat: 4, durationBeats: 4, peaks: [0.7], trimStart: 0, trimEnd: 1 },
+  ];
+  const contacted = findContactedResizeNeighbors(diffBufClips, 'x1', 'right', 0, 5, 0, 4);
+  assert.equal(contacted.length, 1);
+  const resDiff = mergeExtendedAudioClips(diffBufClips, 'x1', 'right', 0, 5, 0, 4);
+  assert.equal(resDiff.sameBufferContiguous, false);
+  assert.equal(resDiff.clips.length, 1);
+  assert.equal(resDiff.clips[0].durationBeats, 8);
+});
+
+
+

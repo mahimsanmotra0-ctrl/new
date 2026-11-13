@@ -3,7 +3,7 @@
  * Supports polyphonic synthesis, audio sample playback, simple effects, and WAV rendering
  */
 
-import { DrumPad, ProjectState, Track } from '../types/daw';
+import { AudioClipData, DrumPad, ProjectState, Track } from '../types/daw';
 import { SoundfontManager } from './SoundfontManager';
 import { EffectNodeChain, MODULAR_EFFECTS_REGISTRY } from './ModularEffectsRack';
 import { getTrackAudioClips } from '../utils/timelineClips';
@@ -43,6 +43,17 @@ export class AudioEngine {
   // Buffer cache: bufferId -> AudioBuffer
   private audioBuffers: Map<string, AudioBuffer> = new Map();
 
+  // Pure PCM preview channels cache (works immediately even before AudioContext is unlocked)
+  private previewChannelsCache: Map<
+    string,
+    { sampleRate: number; duration: number; channels: Float32Array[] }
+  > = new Map();
+
+  // Active audition source for Simpler click-anywhere playback
+  private activeAuditionNode: AudioBufferSourceNode | null = null;
+  private activeAuditionGain: GainNode | null = null;
+  private activeAuditionTimer: number | null = null;
+
   // Active voice oscillators: key -> nodes
   private activeVoices: Map<
     string,
@@ -73,12 +84,102 @@ export class AudioEngine {
   public onPlaybackStateChange?: (isPlaying: boolean) => void;
   public onEngineStatusChange?: (status: { isWasmActive: boolean; engineType: string }) => void;
   private isWasmActive: boolean = false;
+  private workletInitStarted: boolean = false;
+  private trackBusIndices: Map<string, number> = new Map();
+  private scheduledWorkletTimers: number[] = [];
+  private decodeWorker: Worker | null = null;
+  private lastMasterVolume: number = 0.85;
 
   public getEngineStatus(): { isWasmActive: boolean; engineType: string } {
     return {
       isWasmActive: this.isWasmActive,
-      engineType: this.isWasmActive ? 'Rust / WebAssembly SIMD' : 'WebAudio AudioWorklet',
+      engineType: this.isWasmActive ? 'WebAssembly Two-Thread Engine' : 'WebAudio Engine',
     };
+  }
+
+  private getOrAssignTrackBusIndex(trackId: string): number {
+    const existing = this.trackBusIndices.get(trackId);
+    if (existing !== undefined) return existing;
+    const nextIdx = this.trackBusIndices.size % 16;
+    this.trackBusIndices.set(trackId, nextIdx);
+    return nextIdx;
+  }
+
+  private async initWorkletEngine() {
+    if (!this.ctx || this.workletInitStarted || !this.ctx.audioWorklet) return;
+    this.workletInitStarted = true;
+    try {
+      await this.ctx.audioWorklet.addModule('/dsp-processor.js');
+      const node = new AudioWorkletNode(this.ctx, 'daw-dsp-processor', {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+      });
+      if (this.masterLimiter) {
+        node.connect(this.masterLimiter);
+      } else if (this.masterGain) {
+        node.connect(this.masterGain);
+      }
+
+      node.port.onmessage = (ev) => {
+        const msg = ev.data;
+        if (!msg) return;
+        if (msg.type === 'wasm-ready') {
+          this.isWasmActive = true;
+          this.onEngineStatusChange?.(this.getEngineStatus());
+          // Flush initial master gain, transport, and track bus configurations
+          node.port.postMessage({
+            type: 'set-param',
+            masterGain: this.lastMasterVolume,
+            filterCutoff: 16000,
+            filterResonance: 1.0,
+          });
+          node.port.postMessage({
+            type: 'set-transport',
+            playing: this.isPlaying,
+            bpm: this.bpm,
+            beatPos: this.currentBeat,
+            loopStart: this.loopStartBeat,
+            loopEnd: this.loopEndBeat,
+            isLooping: this.isLooping,
+          });
+          this.pendingTracks.forEach((t) => {
+            node.port.postMessage({
+              type: 'set-track-bus',
+              trackIndex: this.getOrAssignTrackBusIndex(t.id),
+              volume: t.volume,
+              pan: t.pan,
+              mute: t.mute,
+              filterCutoff: t.fx.filterCutoff || 16000,
+              resonance: t.fx.resonance ?? 1,
+            });
+          });
+        }
+      };
+
+      this.workletNode = node;
+
+      const resp = await fetch('/dsp-engine.wasm');
+      if (resp.ok) {
+        const bytes = await resp.arrayBuffer();
+        const wasmModule = await WebAssembly.compile(bytes);
+        node.port.postMessage({ type: 'init-wasm', module: wasmModule });
+      }
+    } catch {
+      // Fallback cleanly to WebAudio graph when AudioWorklet/fetch is unavailable
+    }
+  }
+
+  private getDecodeWorker(): Worker | null {
+    if (typeof Worker === 'undefined') return null;
+    if (!this.decodeWorker) {
+      try {
+        this.decodeWorker = new Worker('/audio-decode-worker.js');
+      } catch {
+        return null;
+      }
+    }
+    return this.decodeWorker;
   }
 
   private constructor() {}
@@ -125,6 +226,7 @@ export class AudioEngine {
         this.registerTrack(trk);
       });
 
+      void this.initWorkletEngine();
       this.onContextInitialized?.(this.ctx);
     }
 
@@ -158,27 +260,193 @@ export class AudioEngine {
 
   public storeAudioBuffer(id: string, buffer: AudioBuffer) {
     this.audioBuffers.set(id, buffer);
+    const channels: Float32Array[] = [];
+    for (let c = 0; c < buffer.numberOfChannels; c++) {
+      channels.push(new Float32Array(buffer.getChannelData(c)));
+    }
+    this.previewChannelsCache.set(id, {
+      sampleRate: buffer.sampleRate,
+      duration: buffer.duration,
+      channels,
+    });
+  }
+
+  /**
+   * Deterministic seeded pseudo-random generator for reproducible drum & noise waveforms
+   */
+  private createNoiseSample(seedIdx: number): number {
+    const x = Math.sin((seedIdx + 1) * 12.9898 + 78.233) * 43758.5453;
+    return (x - Math.floor(x)) * 2 - 1;
+  }
+
+  /**
+   * Build stereo or mono Float32Array PCM channels for built-in Simpler / Drum Pad sounds
+   * so waveforms render real oscillation curves & noise transients immediately without AudioContext.
+   */
+  public getOrCreateDefaultSamplerChannels(): { sampleRate: number; duration: number; channels: Float32Array[] } {
+    const existing = this.previewChannelsCache.get('default_sampler');
+    if (existing) return existing;
+
+    const rate = this.ctx?.sampleRate || 44100;
+    const duration = 1.6;
+    const length = Math.floor(rate * duration);
+    const left = new Float32Array(length);
+    const right = new Float32Array(length);
+    const baseFreq = 261.63; // C4
+
+    for (let i = 0; i < length; i++) {
+      const t = i / rate;
+      const env = Math.exp(-t * 2.8) * Math.min(1, t / 0.004);
+      const harm1 = Math.sin(2 * Math.PI * baseFreq * t);
+      const harm2 = 0.35 * Math.sin(2 * Math.PI * baseFreq * 2 * t) * Math.exp(-t * 3.5);
+      const harm3 = 0.15 * Math.sin(2 * Math.PI * baseFreq * 3 * t) * Math.exp(-t * 4.5);
+      const panOffset = 0.06 * Math.sin(2 * Math.PI * 3.2 * t);
+      const val = (harm1 + harm2 + harm3) * env * 0.72;
+      left[i] = Math.max(-1, Math.min(1, val * (1 + panOffset)));
+      right[i] = Math.max(-1, Math.min(1, val * (1 - panOffset)));
+    }
+
+    const entry = { sampleRate: rate, duration, channels: [left, right] };
+    this.previewChannelsCache.set('default_sampler', entry);
+    return entry;
+  }
+
+  public getOrCreateDrumPadChannels(pad: DrumPad): { sampleRate: number; duration: number; channels: Float32Array[] } {
+    const cacheKey = pad.bufferId || `pad_${pad.soundType}_${pad.pitchSemitones || 0}_${pad.durationSeconds}`;
+    const existing = this.previewChannelsCache.get(cacheKey);
+    if (existing) return existing;
+
+    const rate = this.ctx?.sampleRate || 44100;
+    const dur = Math.max(0.08, Math.min(2.0, pad.durationSeconds || 0.35));
+    const length = Math.max(256, Math.floor(rate * dur));
+    const pitchMul = Math.pow(2, (pad.pitchSemitones || 0) / 12);
+    const sType = pad.soundType;
+
+    // Hi-hats / shakers / closed hats render mono crisp transient noise (matching classic ASR mono display)
+    const isMonoNoise = sType === 'hihat' || sType === 'shaker';
+    const left = new Float32Array(length);
+    const right = isMonoNoise ? null : new Float32Array(length);
+
+    let phase = 0;
+    for (let i = 0; i < length; i++) {
+      const t = i / rate;
+      const noise = this.createNoiseSample(i + (pad.id || 0) * 19937);
+      let sample = 0;
+
+      if (sType === 'kick' || sType === 'bass808') {
+        const startF = (sType === 'kick' ? 155 : 85) * pitchMul;
+        const endF = (sType === 'kick' ? 42 : 38) * pitchMul;
+        const freq = endF + (startF - endF) * Math.exp(-t * 28);
+        phase += (2 * Math.PI * freq) / rate;
+        const click = t < 0.012 ? noise * Math.exp(-t * 320) * 0.45 : 0;
+        const body = Math.sin(phase) * Math.exp(-t * (sType === 'kick' ? 6.5 : 3.2)) * 0.88;
+        sample = Math.max(-1, Math.min(1, body + click));
+      } else if (sType === 'snare') {
+        const freq = (195 - 70 * (1 - Math.exp(-t * 20))) * pitchMul;
+        phase += (2 * Math.PI * freq) / rate;
+        const tone = Math.sin(phase) * Math.exp(-t * 14) * 0.55;
+        const snap = noise * Math.exp(-t * 16) * 0.5;
+        sample = Math.max(-1, Math.min(1, tone + snap));
+      } else if (sType === 'hihat') {
+        const metal = (Math.sin(2 * Math.PI * 3400 * t) + Math.sin(2 * Math.PI * 5230 * t)) * 0.15;
+        sample = Math.max(-1, Math.min(1, (noise * 0.85 + metal) * Math.exp(-t * 22)));
+      } else if (sType === 'openhat' || sType === 'crash' || sType === 'ride') {
+        const decay = sType === 'crash' ? 3.2 : 6.5;
+        const ring = sType === 'ride' ? Math.sin(2 * Math.PI * 1850 * t) * 0.25 : 0;
+        sample = Math.max(-1, Math.min(1, (noise * 0.72 + ring) * Math.exp(-t * decay)));
+      } else if (sType === 'clap') {
+        const burst =
+          Math.exp(-Math.max(0, t - 0.0) * 180) +
+          Math.exp(-Math.max(0, t - 0.012) * 180) +
+          Math.exp(-Math.max(0, t - 0.024) * 180) +
+          Math.exp(-Math.max(0, t - 0.036) * 14);
+        sample = Math.max(-1, Math.min(1, noise * Math.min(1, burst) * 0.75));
+      } else if (sType === 'tom') {
+        const freq = (165 - 85 * (1 - Math.exp(-t * 12))) * pitchMul;
+        phase += (2 * Math.PI * freq) / rate;
+        sample = Math.max(-1, Math.min(1, Math.sin(phase) * Math.exp(-t * 8) * 0.85));
+      } else {
+        const freq = 580 * pitchMul;
+        phase += (2 * Math.PI * freq) / rate;
+        sample = Math.max(-1, Math.min(1, (Math.sin(phase) * 0.6 + noise * 0.25) * Math.exp(-t * 18)));
+      }
+
+      left[i] = sample;
+      if (right) {
+        right[i] = sample;
+      }
+    }
+
+    const channels = right ? [left, right] : [left];
+    const entry = { sampleRate: rate, duration: dur, channels };
+    this.previewChannelsCache.set(cacheKey, entry);
+    return entry;
+  }
+
+  /**
+   * Retrieve genuine PCM Float32Array[] channels for high-detail CanvasWaveform rendering.
+   */
+  public getWaveformChannels(
+    bufferId?: string,
+    drumPad?: DrumPad
+  ): { sampleRate: number; duration: number; channels: Float32Array[] } | null {
+    if (bufferId) {
+      const buf = this.audioBuffers.get(bufferId);
+      if (buf && buf.length > 0) {
+        const channels: Float32Array[] = [];
+        for (let c = 0; c < buf.numberOfChannels; c++) {
+          channels.push(buf.getChannelData(c));
+        }
+        return { sampleRate: buf.sampleRate, duration: buf.duration, channels };
+      }
+      const cached = this.previewChannelsCache.get(bufferId);
+      if (cached) return cached;
+      if (bufferId === 'default_sampler') {
+        return this.getOrCreateDefaultSamplerChannels();
+      }
+    }
+    if (drumPad) {
+      return this.getOrCreateDrumPadChannels(drumPad);
+    }
+    return null;
+  }
+
+  private ensureSamplerAudioBuffer(bufferId: string): AudioBuffer | undefined {
+    if (!this.ctx) return undefined;
+    if (this.audioBuffers.has(bufferId)) {
+      return this.audioBuffers.get(bufferId);
+    }
+    if (bufferId === 'default_sampler') {
+      this.initDefaultBuffers();
+      return this.audioBuffers.get('default_sampler');
+    }
+    const cached = this.previewChannelsCache.get(bufferId);
+    if (cached && cached.channels.length > 0) {
+      const buf = this.ctx.createBuffer(
+        cached.channels.length,
+        cached.channels[0].length,
+        cached.sampleRate || this.ctx.sampleRate
+      );
+      for (let c = 0; c < cached.channels.length; c++) {
+        buf.getChannelData(c).set(cached.channels[c]);
+      }
+      this.audioBuffers.set(bufferId, buf);
+      return buf;
+    }
+    return undefined;
   }
 
   private initDefaultBuffers() {
     if (!this.ctx) return;
     if (!this.audioBuffers.has('default_sampler')) {
-      const rate = this.ctx.sampleRate;
-      const length = Math.floor(rate * 1.6);
-      const buffer = this.ctx.createBuffer(2, length, rate);
-      const left = buffer.getChannelData(0);
-      const right = buffer.getChannelData(1);
-      const baseFreq = 261.63; // C4
-
-      for (let i = 0; i < length; i++) {
-        const t = i / rate;
-        const env = Math.exp(-t * 2.8);
-        const harm1 = Math.sin(2 * Math.PI * baseFreq * t);
-        const harm2 = 0.35 * Math.sin(2 * Math.PI * baseFreq * 2 * t) * Math.exp(-t * 3.5);
-        const harm3 = 0.15 * Math.sin(2 * Math.PI * baseFreq * 3 * t) * Math.exp(-t * 4.5);
-        const val = (harm1 + harm2 + harm3) * env * 0.7;
-        left[i] = val;
-        right[i] = val;
+      const def = this.getOrCreateDefaultSamplerChannels();
+      const buffer = this.ctx.createBuffer(
+        def.channels.length,
+        def.channels[0].length,
+        this.ctx.sampleRate
+      );
+      for (let c = 0; c < def.channels.length; c++) {
+        buffer.getChannelData(c).set(def.channels[c]);
       }
       this.audioBuffers.set('default_sampler', buffer);
     }
@@ -230,11 +498,10 @@ export class AudioEngine {
     this.noiseBuffer = buffer;
   }
 
-  private initReverbImpulse() {
-    if (!this.ctx) return;
-    const rate = this.ctx.sampleRate;
-    const length = rate * 1.5;
-    const impulse = this.ctx.createBuffer(2, length, rate);
+  private createReverbImpulseBuffer(targetCtx: BaseAudioContext): AudioBuffer {
+    const rate = targetCtx.sampleRate;
+    const length = Math.max(1, Math.floor(rate * 1.5));
+    const impulse = targetCtx.createBuffer(2, length, rate);
     const left = impulse.getChannelData(0);
     const right = impulse.getChannelData(1);
     const decay = 2.0;
@@ -245,12 +512,24 @@ export class AudioEngine {
       left[i] = (Math.random() * 2 - 1) * factor;
       right[i] = (Math.random() * 2 - 1) * factor;
     }
-    this.impulseBuffer = impulse;
+    return impulse;
+  }
+
+  private initReverbImpulse() {
+    if (!this.ctx) return;
+    this.impulseBuffer = this.createReverbImpulseBuffer(this.ctx);
   }
 
   public setMasterVolume(val: number) {
+    this.lastMasterVolume = Math.max(0, Math.min(1.5, val));
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(Math.max(0, Math.min(1.5, val)), this.ctx.currentTime, 0.02);
+      this.masterGain.gain.setTargetAtTime(this.lastMasterVolume, this.ctx.currentTime, 0.02);
+    }
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({
+        type: 'set-param',
+        masterGain: this.lastMasterVolume,
+      });
     }
   }
 
@@ -382,6 +661,18 @@ export class AudioEngine {
       nodes.compressor.threshold.setTargetAtTime(-8 - (track.fx.compression * 28), now, 0.02);
       nodes.compressor.ratio.setTargetAtTime(1 + (track.fx.compression * 12), now, 0.02);
     }
+
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({
+        type: 'set-track-bus',
+        trackIndex: this.getOrAssignTrackBusIndex(track.id),
+        volume: track.volume,
+        pan: track.pan,
+        mute: track.mute,
+        filterCutoff: track.fx.filterCutoff || 16000,
+        resonance: track.fx.resonance ?? 1,
+      });
+    }
   }
 
   public unregisterTrack(trackId: string) {
@@ -439,7 +730,7 @@ export class AudioEngine {
         pad = pads[pitch % pads.length];
       }
       if (pad) {
-        this.triggerDrumPad(pad, track.id, now);
+        this.triggerDrumPad(pad, track.id, now, velocity);
         return;
       }
     }
@@ -453,8 +744,14 @@ export class AudioEngine {
       }
     }
 
-    // 1. Chromatic Sampler / Audio-Track Note Instrument: plays loaded audio sample pitched to piano roll note
+    // 1. Chromatic Sampler / Audio-Track Note Instrument: plays selected trimmed portion pitched to piano roll note
     const firstAudioClip = getTrackAudioClips(track)[0];
+    const requestedSampleId =
+      track.sampleBufferId ||
+      (track.type === 'audio' ? firstAudioClip?.bufferId : undefined);
+    if (requestedSampleId && !this.audioBuffers.has(requestedSampleId)) {
+      this.ensureSamplerAudioBuffer(requestedSampleId);
+    }
     const effectiveSampleBufferId =
       track.sampleBufferId && this.audioBuffers.has(track.sampleBufferId)
         ? track.sampleBufferId
@@ -468,35 +765,87 @@ export class AudioEngine {
       source.buffer = buffer;
 
       // C4 (MIDI pitch 60) is the base pitch 1.0x + optional pitch transpose
-      const semitonesOffset = (track.fx.pitchSemitones ?? track.samplePitchSemitones ?? 0);
+      const semitonesOffset = track.fx?.pitchSemitones ?? track.samplePitchSemitones ?? 0;
       const pitchRatio = Math.pow(2, (pitch - 60 + semitonesOffset) / 12);
       source.playbackRate.setValueAtTime(pitchRatio, now);
 
+      const trimStartNorm = Math.max(0, Math.min(0.99, track.sampleTrimStart ?? firstAudioClip?.trimStart ?? 0));
+      const trimEndNorm = Math.max(trimStartNorm + 0.005, Math.min(1, track.sampleTrimEnd ?? firstAudioClip?.trimEnd ?? 1));
+      const startSec = trimStartNorm * buffer.duration;
+      const sliceBufferDurSec = Math.max(0.02, (trimEndNorm - trimStartNorm) * buffer.duration);
+      const realSliceDurSec = sliceBufferDurSec / Math.max(0.05, pitchRatio);
+
       const gain = this.ctx.createGain();
-      const peakGain = (velocity / 127) * (track.volume || 0.85);
-      const attack = Math.max(0.005, track.attack || 0.01);
+      const peakGain = Math.max(0.02, (velocity / 127) * (track.volume || 0.85));
+      const attack = Math.max(0.004, Math.min(realSliceDurSec * 0.35, track.attack || 0.008));
       gain.gain.setValueAtTime(0.001, now);
       gain.gain.linearRampToValueAtTime(peakGain, now + attack);
+      // Smooth anti-click fade out at the exact end of the selected slice
+      const fadeOutSec = Math.min(0.025, realSliceDurSec * 0.2);
+      if (realSliceDurSec > fadeOutSec + attack) {
+        gain.gain.setValueAtTime(peakGain, now + realSliceDurSec - fadeOutSec);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + realSliceDurSec);
+      }
 
       source.connect(gain);
       gain.connect(dest);
 
-      const trimStartNorm = track.sampleTrimStart ?? firstAudioClip?.trimStart ?? 0;
-      const trimEndNorm = track.sampleTrimEnd ?? firstAudioClip?.trimEnd ?? 1;
-      const startSec = trimStartNorm * buffer.duration;
-      const durSec = Math.max(0.02, (trimEndNorm - trimStartNorm) * buffer.duration);
-
-      source.start(now, startSec, durSec);
+      source.start(now, startSec, sliceBufferDurSec);
       this.activeBufferSources.push(source);
 
       // Track active sample voice for smooth noteOff release
-      if ((track.samplePlaybackMode ?? 'classic') !== 'oneshot') {
-        this.activeSampleVoices.set(key, { source, gain });
+      this.activeSampleVoices.set(key, { source, gain });
+      return;
+    }
+
+    const instType = track.instrumentType || 'piano';
+
+    // 1.5 Real-Time Two-Thread AudioWorklet WASM Engine Path for standard synth/key voices
+    if (this.isWasmActive && this.workletNode && !track.activeVstInstrument) {
+      const busIndex = this.getOrAssignTrackBusIndex(track.id);
+      const effectivePitch = pitch + (track.fx.pitchSemitones ?? 0);
+      const waveform =
+        track.waveform ||
+        (instType === 'piano' || instType === 'pluck'
+          ? 'triangle'
+          : instType === 'rhodes' || instType === 'pad'
+          ? 'sine'
+          : 'sawtooth');
+      const attack =
+        instType === 'piano' || instType === 'pluck'
+          ? 0.005
+          : instType === 'rhodes'
+          ? 0.008
+          : Math.max(0.005, track.attack || 0.015);
+      const release = Math.max(0.03, track.release || 0.25);
+      const filterCutoff = track.fx.filterCutoff || (instType === 'bass' ? 1200 : 12000);
+      const numericId = ((busIndex & 15) * 256) + (effectivePitch & 127);
+
+      const postNoteOn = () => {
+        this.workletNode?.port.postMessage({
+          type: 'note-on',
+          id: numericId,
+          trackIndex: busIndex,
+          pitch: effectivePitch,
+          velocity: Math.max(1, Math.min(127, velocity)),
+          waveform,
+          attack,
+          release,
+          filterCutoff,
+        });
+      };
+
+      const delayMs = Math.max(0, (now - this.ctx.currentTime) * 1000);
+      if (delayMs <= 4) {
+        postNoteOn();
+      } else {
+        const timerId = window.setTimeout(postNoteOn, delayMs);
+        this.scheduledWorkletTimers.push(timerId);
       }
       return;
     }
 
-    // 2. Real Instruments & Polyphonic Synthesizer
+    // 2. Real Instruments & Polyphonic Synthesizer (VST instruments / fallback)
     const synthPitchOffset = track.fx.pitchSemitones ?? 0;
     const freq = 440 * Math.pow(2, (pitch + synthPitchOffset - 69) / 12);
     const osc = this.ctx.createOscillator();
@@ -505,7 +854,6 @@ export class AudioEngine {
     const gain = this.ctx.createGain();
     const filter = this.ctx.createBiquadFilter();
 
-    const instType = track.instrumentType || 'piano';
     const peakGain = (velocity / 127) * 0.45;
 
     if (track.activeVstInstrument) {
@@ -741,13 +1089,27 @@ export class AudioEngine {
     const key = `${trackId}_${pitch}`;
 
     if (this.workletNode) {
-      try {
-        this.workletNode.port.postMessage({
-          type: 'note-off',
-          id: key,
-        });
-      } catch {
-        // ignore
+      const trk = this.pendingTracks.get(trackId);
+      const busIndex = this.getOrAssignTrackBusIndex(trackId);
+      const effectivePitch = pitch + (trk?.fx.pitchSemitones ?? 0);
+      const numericId = ((busIndex & 15) * 256) + (effectivePitch & 127);
+      const postNoteOff = () => {
+        try {
+          this.workletNode?.port.postMessage({
+            type: 'note-off',
+            id: numericId,
+            pitch: effectivePitch,
+          });
+        } catch {
+          // ignore
+        }
+      };
+      const delayMs = Math.max(0, (now - this.ctx.currentTime) * 1000);
+      if (delayMs <= 4) {
+        postNoteOff();
+      } else {
+        const timerId = window.setTimeout(postNoteOff, delayMs);
+        this.scheduledWorkletTimers.push(timerId);
       }
     }
 
@@ -787,11 +1149,13 @@ export class AudioEngine {
   /**
    * Drum synthesis & Drum Pad triggering for Drum Rack
    */
-  public triggerDrumPad(pad: DrumPad, trackId: string, time: number = 0) {
+  public triggerDrumPad(pad: DrumPad, trackId: string, time: number = 0, velocity: number = 127) {
     if (!this.ctx) return;
     const now = time > 0 ? time : this.ctx.currentTime;
     const dest = this.getTrackInput(trackId) || this.masterGain;
     if (!dest) return;
+
+    const velMul = Math.max(1, Math.min(127, velocity)) / 127;
 
     if (pad.bufferId && this.audioBuffers.has(pad.bufferId)) {
       const buffer = this.audioBuffers.get(pad.bufferId)!;
@@ -801,7 +1165,7 @@ export class AudioEngine {
       source.playbackRate.setValueAtTime(pitchRatio, now);
 
       const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(Math.max(0, Math.min(1.5, pad.volume || 1.0)), now);
+      gain.gain.setValueAtTime(Math.max(0, Math.min(1.5, (pad.volume ?? 1.0) * velMul)), now);
 
       const panner = this.ctx.createStereoPanner();
       panner.pan.setValueAtTime(pad.pan || 0, now);
@@ -819,8 +1183,14 @@ export class AudioEngine {
       return;
     }
 
-    // Procedural drum synthesis
-    this.triggerDrumSound(pad.soundType as any, trackId, now, pad.pitchSemitones, pad.volume);
+    // Procedural drum synthesis scaled by pad volume & MIDI note velocity
+    this.triggerDrumSound(
+      pad.soundType as any,
+      trackId,
+      now,
+      pad.pitchSemitones,
+      (pad.volume ?? 1.0) * velMul
+    );
   }
 
   public triggerDrumSound(
@@ -836,7 +1206,7 @@ export class AudioEngine {
     if (!dest) return;
 
     const pitchMul = Math.pow(2, (pitchSemitones || 0) / 12);
-    const gainMul = Math.max(0.1, Math.min(1.5, vol || 1.0));
+    const gainMul = Math.max(0.01, Math.min(1.5, vol ?? 1.0));
 
     if (type === 'kick') {
       const osc = this.ctx.createOscillator();
@@ -1016,8 +1386,35 @@ export class AudioEngine {
     const audioBuffer = await this.ctx!.decodeAudioData(arrayBuffer);
     const bufferId = `buf_${Date.now()}`;
     this.audioBuffers.set(bufferId, audioBuffer);
-    const peaks = this.extractPeaks(audioBuffer, 100);
+    const peaks = await this.extractPeaksAsync(audioBuffer, 100);
     return { bufferId, buffer: audioBuffer, peaks };
+  }
+
+  public async extractPeaksAsync(buffer: AudioBuffer, numPoints: number = 100): Promise<number[]> {
+    const worker = this.getDecodeWorker();
+    if (!worker) {
+      return this.extractPeaks(buffer, numPoints);
+    }
+    const copy = new Float32Array(buffer.getChannelData(0));
+    return new Promise((resolve) => {
+      const reqId = Math.random().toString(36).slice(2);
+      const timer = window.setTimeout(() => {
+        worker.removeEventListener('message', onMsg);
+        resolve(this.extractPeaks(buffer, numPoints));
+      }, 1200);
+      const onMsg = (ev: MessageEvent) => {
+        if (ev.data?.id === reqId && ev.data?.type === 'peaks-ready') {
+          window.clearTimeout(timer);
+          worker.removeEventListener('message', onMsg);
+          resolve(ev.data.peaks);
+        }
+      };
+      worker.addEventListener('message', onMsg);
+      worker.postMessage(
+        { id: reqId, type: 'extract-peaks', channelData: copy.buffer, numPoints },
+        [copy.buffer]
+      );
+    });
   }
 
   public extractPeaks(buffer: AudioBuffer, numPoints: number = 100): number[] {
@@ -1037,12 +1434,122 @@ export class AudioEngine {
     return peaks;
   }
 
+  public stopSampleAudition() {
+    if (this.activeAuditionTimer !== null) {
+      window.clearTimeout(this.activeAuditionTimer);
+      this.activeAuditionTimer = null;
+    }
+    if (this.activeAuditionNode) {
+      try {
+        this.activeAuditionNode.stop();
+        this.activeAuditionNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.activeAuditionNode = null;
+    }
+    if (this.activeAuditionGain) {
+      try {
+        this.activeAuditionGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.activeAuditionGain = null;
+    }
+  }
+
+  /**
+   * Audition any normalized [startNorm .. endNorm] segment of a sample buffer (e.g. clicking inside Simpler waveform).
+   */
+  public async auditionSampleSegment(
+    bufferId: string,
+    startNorm: number,
+    endNorm: number,
+    track?: Track,
+    onEnded?: () => void
+  ): Promise<{ started: boolean; durationSec: number }> {
+    await this.initContext();
+    if (!this.ctx) return { started: false, durationSec: 0 };
+    if (this.ctx.state === 'suspended') {
+      await this.ctx.resume();
+    }
+
+    const buffer =
+      this.audioBuffers.get(bufferId) ||
+      this.ensureSamplerAudioBuffer(bufferId) ||
+      this.ensureSamplerAudioBuffer('default_sampler');
+    if (!buffer) return { started: false, durationSec: 0 };
+
+    this.stopSampleAudition();
+
+    const safeStart = Math.max(0, Math.min(0.995, startNorm));
+    const safeEnd = Math.max(safeStart + 0.005, Math.min(1, endNorm));
+    const offsetSec = safeStart * buffer.duration;
+    const playDurSec = Math.max(0.02, (safeEnd - safeStart) * buffer.duration);
+
+    if (track && !this.trackNodes.has(track.id)) {
+      this.registerTrack(track);
+    }
+    const dest = (track && this.getTrackInput(track.id)) || this.masterGain;
+    if (!dest) return { started: false, durationSec: 0 };
+
+    const now = this.ctx.currentTime;
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+
+    const semitonesOffset = track?.fx?.pitchSemitones ?? track?.samplePitchSemitones ?? 0;
+    const rate = Math.pow(2, semitonesOffset / 12);
+    source.playbackRate.setValueAtTime(rate, now);
+
+    const gain = this.ctx.createGain();
+    const targetGain = Math.max(0.05, track?.volume ?? 0.9);
+    const fadeIn = Math.min(0.008, playDurSec * 0.1);
+    const realDur = playDurSec / Math.max(0.05, rate);
+    const fadeOut = Math.min(0.015, realDur * 0.15);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(targetGain, now + fadeIn);
+    if (realDur > fadeIn + fadeOut) {
+      gain.gain.setValueAtTime(targetGain, now + realDur - fadeOut);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + realDur);
+    }
+
+    source.connect(gain);
+    gain.connect(dest);
+
+    this.activeAuditionNode = source;
+    this.activeAuditionGain = gain;
+
+    source.onended = () => {
+      if (this.activeAuditionNode === source) {
+        this.activeAuditionNode = null;
+        this.activeAuditionGain = null;
+        if (this.activeAuditionTimer !== null) {
+          window.clearTimeout(this.activeAuditionTimer);
+          this.activeAuditionTimer = null;
+        }
+        onEnded?.();
+      }
+    };
+
+    source.start(now, offsetSec, playDurSec);
+    this.activeAuditionTimer = window.setTimeout(() => {
+      if (this.activeAuditionNode === source) {
+        this.stopSampleAudition();
+        onEnded?.();
+      }
+    }, Math.ceil(realDur * 1000) + 40);
+
+    return { started: true, durationSec: realDur };
+  }
+
   /**
    * Crop / Cut Audio Buffer between normalized trimStart and trimEnd (0 to 1)
    */
   public cropAudioBuffer(bufferId: string, trimStart: number, trimEnd: number): { bufferId: string; buffer: AudioBuffer; peaks: number[] } | null {
-    if (!this.ctx || !this.audioBuffers.has(bufferId)) return null;
-    const orig = this.audioBuffers.get(bufferId)!;
+    if (!this.ctx) return null;
+    const orig = this.audioBuffers.get(bufferId) || this.ensureSamplerAudioBuffer(bufferId);
+    if (!orig) return null;
     const startSample = Math.max(0, Math.floor(trimStart * orig.length));
     const endSample = Math.min(orig.length, Math.floor(trimEnd * orig.length));
     const newLen = Math.max(128, endSample - startSample);
@@ -1056,17 +1563,21 @@ export class AudioEngine {
       }
     }
     const newId = `buf_${Date.now()}`;
-    this.audioBuffers.set(newId, cropped);
+    this.storeAudioBuffer(newId, cropped);
     const peaks = this.extractPeaks(cropped, 100);
     return { bufferId: newId, buffer: cropped, peaks };
   }
 
   /**
-   * Reverse Audio Buffer
+   * Reverse Audio Buffer (works reliably on both uploaded files and built-in default sampler buffers)
    */
   public reverseAudioBuffer(bufferId: string): { bufferId: string; buffer: AudioBuffer; peaks: number[] } | null {
-    if (!this.ctx || !this.audioBuffers.has(bufferId)) return null;
-    const orig = this.audioBuffers.get(bufferId)!;
+    if (!this.ctx) return null;
+    const orig =
+      this.audioBuffers.get(bufferId) ||
+      this.ensureSamplerAudioBuffer(bufferId) ||
+      this.ensureSamplerAudioBuffer('default_sampler');
+    if (!orig) return null;
     const reversed = this.ctx.createBuffer(orig.numberOfChannels, orig.length, orig.sampleRate);
     for (let c = 0; c < orig.numberOfChannels; c++) {
       const src = orig.getChannelData(c);
@@ -1075,10 +1586,71 @@ export class AudioEngine {
         dest[i] = src[orig.length - 1 - i];
       }
     }
-    const newId = `buf_${Date.now()}`;
-    this.audioBuffers.set(newId, reversed);
-    const peaks = this.extractPeaks(reversed, 100);
+    const newId = `buf_rev_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+    this.storeAudioBuffer(newId, reversed);
+    const peaks = this.extractPeaks(reversed, 120);
     return { bufferId: newId, buffer: reversed, peaks };
+  }
+
+  /**
+   * Merge multiple sequential audio clips into a single contiguous AudioBuffer & peak contour
+   */
+  public mergeAudioClipBuffers(
+    segments: Array<{
+      bufferId: string;
+      startBeat: number;
+      durationBeats: number;
+      trimStart?: number;
+      trimEnd?: number;
+    }>,
+    mergedStartBeat: number,
+    mergedEndBeat: number,
+    bpm: number
+  ): { bufferId: string; buffer: AudioBuffer; peaks: number[] } | null {
+    if (!this.ctx || segments.length === 0) return null;
+    const valid = segments
+      .map((s) => ({ s, buf: this.audioBuffers.get(s.bufferId) }))
+      .filter((x): x is { s: typeof segments[number]; buf: AudioBuffer } => Boolean(x.buf));
+    if (valid.length === 0) return null;
+
+    const sampleRate = valid[0].buf.sampleRate || this.ctx.sampleRate;
+    const channels = Math.max(...valid.map((v) => v.buf.numberOfChannels));
+    const secPerBeat = 60 / Math.max(20, bpm || 128);
+    const totalSec = Math.max(0.05, (mergedEndBeat - mergedStartBeat) * secPerBeat);
+    const totalFrames = Math.max(128, Math.round(totalSec * sampleRate));
+
+    const merged = this.ctx.createBuffer(channels, totalFrames, sampleRate);
+    const fadeFrames = Math.min(96, Math.floor(sampleRate * 0.002));
+
+    for (const { s, buf } of valid) {
+      const trimStart = Math.max(0, Math.min(1, s.trimStart ?? 0));
+      const trimEnd = Math.max(trimStart + 0.001, Math.min(1, s.trimEnd ?? 1));
+      const srcStart = Math.max(0, Math.floor(trimStart * buf.length));
+      const srcEnd = Math.min(buf.length, Math.floor(trimEnd * buf.length));
+      const srcLen = Math.max(1, srcEnd - srcStart);
+
+      const destStart = Math.max(0, Math.round((s.startBeat - mergedStartBeat) * secPerBeat * sampleRate));
+      const segFrames = Math.max(1, Math.round(s.durationBeats * secPerBeat * sampleRate));
+      const copyFrames = Math.min(segFrames, totalFrames - destStart);
+      if (copyFrames <= 0) continue;
+
+      for (let c = 0; c < channels; c++) {
+        const srcData = buf.getChannelData(Math.min(c, buf.numberOfChannels - 1));
+        const destData = merged.getChannelData(c);
+        for (let i = 0; i < copyFrames; i++) {
+          const srcOffset = Math.min(srcLen - 1, Math.floor((i / copyFrames) * srcLen));
+          let sample = srcData[srcStart + srcOffset];
+          if (i < fadeFrames) sample *= i / fadeFrames;
+          if (i >= copyFrames - fadeFrames) sample *= (copyFrames - 1 - i) / fadeFrames;
+          destData[destStart + i] = Math.max(-1, Math.min(1, destData[destStart + i] + sample));
+        }
+      }
+    }
+
+    const newId = `buf_merged_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+    this.audioBuffers.set(newId, merged);
+    const peaks = this.extractPeaks(merged, 120);
+    return { bufferId: newId, buffer: merged, peaks };
   }
 
   /**
@@ -1151,12 +1723,34 @@ export class AudioEngine {
 
   public setBpm(val: number) {
     this.bpm = Math.max(40, Math.min(240, val));
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({
+        type: 'set-transport',
+        playing: this.isPlaying,
+        bpm: this.bpm,
+        beatPos: -1,
+        loopStart: this.loopStartBeat,
+        loopEnd: this.loopEndBeat,
+        isLooping: this.isLooping,
+      });
+    }
   }
 
   public setLoop(startBeat: number, endBeat: number, isLooping: boolean) {
     this.loopStartBeat = Math.max(0, startBeat);
     this.loopEndBeat = Math.max(this.loopStartBeat + 4, endBeat);
     this.isLooping = isLooping;
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({
+        type: 'set-transport',
+        playing: this.isPlaying,
+        bpm: this.bpm,
+        beatPos: -1,
+        loopStart: this.loopStartBeat,
+        loopEnd: this.loopEndBeat,
+        isLooping: this.isLooping,
+      });
+    }
   }
 
   public setPlayheadBeat(beat: number) {
@@ -1164,6 +1758,17 @@ export class AudioEngine {
     this.startPlaybackBeat = this.currentBeat;
     if (this.ctx) {
       this.playbackStartTime = this.ctx.currentTime;
+    }
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({
+        type: 'set-transport',
+        playing: this.isPlaying,
+        bpm: this.bpm,
+        beatPos: this.currentBeat,
+        loopStart: this.loopStartBeat,
+        loopEnd: this.loopEndBeat,
+        isLooping: this.isLooping,
+      });
     }
   }
 
@@ -1192,6 +1797,18 @@ export class AudioEngine {
   }
 
   /**
+   * Jump playhead to any beat on the timeline and immediately begin playing from there
+   */
+  public async playFromBeat(beat: number, getTracksCallback: () => Track[]) {
+    const safeBeat = Math.max(0, beat);
+    if (this.isPlaying) {
+      this.stopPlayback();
+    }
+    this.setPlayheadBeat(safeBeat);
+    await this.startPlayback(getTracksCallback);
+  }
+
+  /**
    * Timeline playback scheduler
    */
   public async startPlayback(getTracksCallback: () => Track[]) {
@@ -1205,6 +1822,18 @@ export class AudioEngine {
     this.isPlaying = true;
     this.playbackStartTime = this.ctx.currentTime;
     this.startPlaybackBeat = this.currentBeat;
+
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({
+        type: 'set-transport',
+        playing: true,
+        bpm: this.bpm,
+        beatPos: this.currentBeat,
+        loopStart: this.loopStartBeat,
+        loopEnd: this.loopEndBeat,
+        isLooping: this.isLooping,
+      });
+    }
 
     if (this.onPlaybackStateChange) {
       this.onPlaybackStateChange(true);
@@ -1370,7 +1999,21 @@ export class AudioEngine {
       this.timerWorkerId = null;
     }
 
+    for (const tid of this.scheduledWorkletTimers) {
+      clearTimeout(tid);
+    }
+    this.scheduledWorkletTimers = [];
+
     try {
+      this.workletNode?.port.postMessage({
+        type: 'set-transport',
+        playing: false,
+        bpm: this.bpm,
+        beatPos: this.currentBeat,
+        loopStart: this.loopStartBeat,
+        loopEnd: this.loopEndBeat,
+        isLooping: this.isLooping,
+      });
       this.workletNode?.port.postMessage({ type: 'all-notes-off' });
     } catch {
       // ignore
@@ -1529,6 +2172,311 @@ export class AudioEngine {
 
     const renderedBuffer = await offlineCtx.startRendering();
     return this.encodeWav(renderedBuffer);
+  }
+
+  /**
+   * Render a single selected MIDI, Drum Rack, Simpler, or Audio clip offline into a real
+   * stereo PCM AudioBuffer stored immediately for in-place replacement on the timeline.
+   */
+  public async renderClipInPlaceToBuffer(
+    track: Track,
+    clipInfo: {
+      clipKind: 'audio' | 'midi';
+      startBeat: number;
+      durationBeats: number;
+      audioClip?: AudioClipData;
+    },
+    bpm: number
+  ): Promise<{ bufferId: string; buffer: AudioBuffer; peaks: number[]; durationSeconds: number } | null> {
+    await this.initContext();
+    const safeBpm = Math.max(20, bpm || 120);
+    const secPerBeat = 60 / safeBpm;
+    const clipStartBeat = Math.max(0, clipInfo.startBeat);
+    const clipEndBeat = clipStartBeat + Math.max(0.05, clipInfo.durationBeats);
+    const totalDurationSec = Math.max(0.05, (clipEndBeat - clipStartBeat) * secPerBeat);
+    const sampleRate = this.ctx?.sampleRate || 44100;
+    const totalSamples = Math.max(256, Math.ceil(totalDurationSec * sampleRate));
+
+    const offlineCtx = new OfflineAudioContext(2, totalSamples, sampleRate);
+
+    // Offline track FX chain (unity track gain/pan so track fader stays non-destructive)
+    const filter = offlineCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(track.fx?.filterCutoff || 16000, 0);
+    filter.Q.setValueAtTime(track.fx?.resonance ?? 1, 0);
+
+    const outBus = offlineCtx.createGain();
+    outBus.gain.setValueAtTime(1.0, 0);
+    filter.connect(outBus);
+
+    // Optional delay FX
+    const delayMix = track.fx?.delayMix ?? 0;
+    if (delayMix > 0.01) {
+      const delay = offlineCtx.createDelay(2.0);
+      delay.delayTime.setValueAtTime(track.fx?.delayTime || 0.28, 0);
+      const fb = offlineCtx.createGain();
+      fb.gain.setValueAtTime(0.35, 0);
+      const dGain = offlineCtx.createGain();
+      dGain.gain.setValueAtTime(delayMix, 0);
+      filter.connect(delay);
+      delay.connect(fb);
+      fb.connect(delay);
+      delay.connect(dGain);
+      dGain.connect(outBus);
+    }
+
+    // Optional reverb FX (generate impulse directly on offlineCtx so sampleRate always matches)
+    const reverbMix = track.fx?.reverbMix ?? 0;
+    if (reverbMix > 0.01) {
+      const convolver = offlineCtx.createConvolver();
+      convolver.buffer = this.createReverbImpulseBuffer(offlineCtx);
+      const rGain = offlineCtx.createGain();
+      rGain.gain.setValueAtTime(reverbMix * 0.7, 0);
+      filter.connect(convolver);
+      convolver.connect(rGain);
+      rGain.connect(outBus);
+    }
+
+    outBus.connect(offlineCtx.destination);
+
+    // Offline noise buffer for drum synthesis
+    const offlineNoiseBuf = offlineCtx.createBuffer(1, sampleRate * 2, sampleRate);
+    const noiseData = offlineNoiseBuf.getChannelData(0);
+    for (let i = 0; i < noiseData.length; i++) {
+      noiseData[i] = this.createNoiseSample(i + 77);
+    }
+
+    if (clipInfo.clipKind === 'audio' && clipInfo.audioClip) {
+      const aClip = clipInfo.audioClip;
+      const buf = this.ensureSamplerAudioBuffer(aClip.bufferId);
+      if (buf) {
+        const trimStartSec = (aClip.trimStart ?? 0) * buf.duration;
+        const trimEndSec = (aClip.trimEnd ?? 1) * buf.duration;
+        const maxAudioSec = Math.max(0.02, trimEndSec - trimStartSec);
+        const playDur = Math.min(totalDurationSec, maxAudioSec);
+        const src = offlineCtx.createBufferSource();
+        src.buffer = buf;
+        if (aClip.pitchSemitones) {
+          src.playbackRate.setValueAtTime(Math.pow(2, aClip.pitchSemitones / 12), 0);
+        }
+        const g = offlineCtx.createGain();
+        g.gain.setValueAtTime(aClip.volume ?? 1, 0);
+        src.connect(g);
+        g.connect(filter);
+        src.start(0, trimStartSec, playDur);
+      }
+    } else {
+      const clipNotes = (track.notes || []).filter(
+        (n) => n.startBeat + n.durationBeats > clipStartBeat + 1e-4 && n.startBeat < clipEndBeat - 1e-4
+      );
+
+      if (track.instrumentType === 'drums') {
+        const pads = track.drumPads || [];
+        clipNotes.forEach((note) => {
+          const padIdx = Math.max(0, Math.min(35, note.pitch - 36));
+          const pad = pads[padIdx];
+          const relStart = Math.max(0, note.startBeat - clipStartBeat) * secPerBeat;
+          if (relStart >= totalDurationSec) return;
+          const velMul = Math.max(1, Math.min(127, note.velocity ?? 100)) / 127;
+
+          if (pad?.bufferId && this.ensureSamplerAudioBuffer(pad.bufferId)) {
+            const pBuf = this.ensureSamplerAudioBuffer(pad.bufferId)!;
+            const src = offlineCtx.createBufferSource();
+            src.buffer = pBuf;
+            src.playbackRate.setValueAtTime(Math.pow(2, (pad.pitchSemitones || 0) / 12), relStart);
+            const g = offlineCtx.createGain();
+            g.gain.setValueAtTime((pad.volume ?? 1) * velMul, relStart);
+            const pan = offlineCtx.createStereoPanner();
+            pan.pan.setValueAtTime(pad.pan || 0, relStart);
+            src.connect(g);
+            g.connect(pan);
+            pan.connect(filter);
+            const sOff = (pad.trimStart || 0) * pBuf.duration;
+            const eOff = (pad.trimEnd || 1) * pBuf.duration;
+            src.start(relStart, sOff, Math.max(0.01, eOff - sOff));
+            return;
+          }
+
+          // Synthesized offline Drum Pad hit
+          const sType = pad?.soundType || (padIdx === 0 ? 'kick' : padIdx === 1 ? 'snare' : 'hihat');
+          const pitchMul = Math.pow(2, (pad?.pitchSemitones || 0) / 12);
+          const vol = Math.max(0.01, Math.min(1.5, (pad?.volume ?? 1) * velMul));
+
+          if (sType === 'kick' || sType === 'bass808') {
+            const osc = offlineCtx.createOscillator();
+            const g = offlineCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime((sType === 'kick' ? 145 : 75) * pitchMul, relStart);
+            osc.frequency.exponentialRampToValueAtTime(40 * pitchMul, relStart + 0.12);
+            const dur = sType === 'kick' ? 0.36 : 0.7;
+            g.gain.setValueAtTime(0.88 * vol, relStart);
+            g.gain.exponentialRampToValueAtTime(0.001, relStart + dur);
+            osc.connect(g);
+            g.connect(filter);
+            osc.start(relStart);
+            osc.stop(Math.min(totalDurationSec, relStart + dur + 0.02));
+          } else if (sType === 'snare') {
+            const osc = offlineCtx.createOscillator();
+            const og = offlineCtx.createGain();
+            osc.frequency.setValueAtTime(190 * pitchMul, relStart);
+            osc.frequency.exponentialRampToValueAtTime(100 * pitchMul, relStart + 0.07);
+            og.gain.setValueAtTime(0.5 * vol, relStart);
+            og.gain.exponentialRampToValueAtTime(0.001, relStart + 0.12);
+            osc.connect(og);
+            og.connect(filter);
+            osc.start(relStart);
+            osc.stop(Math.min(totalDurationSec, relStart + 0.14));
+
+            const nSrc = offlineCtx.createBufferSource();
+            nSrc.buffer = offlineNoiseBuf;
+            const hp = offlineCtx.createBiquadFilter();
+            hp.type = 'highpass';
+            hp.frequency.setValueAtTime(1200 * pitchMul, relStart);
+            const ng = offlineCtx.createGain();
+            ng.gain.setValueAtTime(0.65 * vol, relStart);
+            ng.gain.exponentialRampToValueAtTime(0.001, relStart + 0.22);
+            nSrc.connect(hp);
+            hp.connect(ng);
+            ng.connect(filter);
+            nSrc.start(relStart);
+            nSrc.stop(Math.min(totalDurationSec, relStart + 0.24));
+          } else if (sType === 'tom') {
+            const osc = offlineCtx.createOscillator();
+            const g = offlineCtx.createGain();
+            osc.frequency.setValueAtTime(160 * pitchMul, relStart);
+            osc.frequency.exponentialRampToValueAtTime(70 * pitchMul, relStart + 0.2);
+            g.gain.setValueAtTime(0.65 * vol, relStart);
+            g.gain.exponentialRampToValueAtTime(0.001, relStart + 0.25);
+            osc.connect(g);
+            g.connect(filter);
+            osc.start(relStart);
+            osc.stop(Math.min(totalDurationSec, relStart + 0.28));
+          } else {
+            const nSrc = offlineCtx.createBufferSource();
+            nSrc.buffer = offlineNoiseBuf;
+            const bp = offlineCtx.createBiquadFilter();
+            bp.type = sType === 'hihat' ? 'highpass' : 'bandpass';
+            bp.frequency.setValueAtTime((sType === 'hihat' ? 8500 : sType === 'clap' ? 1100 : 6500) * pitchMul, relStart);
+            const dur = sType === 'crash' ? 0.85 : sType === 'openhat' ? 0.35 : sType === 'clap' ? 0.22 : 0.08;
+            const g = offlineCtx.createGain();
+            g.gain.setValueAtTime(0.6 * vol, relStart);
+            g.gain.exponentialRampToValueAtTime(0.001, relStart + dur);
+            nSrc.connect(bp);
+            bp.connect(g);
+            g.connect(filter);
+            nSrc.start(relStart);
+            nSrc.stop(Math.min(totalDurationSec, relStart + dur + 0.03));
+          }
+        });
+      } else if (track.instrumentType === 'sampler') {
+        const bufId = track.sampleBufferId || 'default_sampler';
+        const sBuf = this.ensureSamplerAudioBuffer(bufId);
+        if (sBuf) {
+          const tStart = Math.max(0, Math.min(0.99, track.sampleTrimStart ?? 0));
+          const tEnd = Math.max(tStart + 0.005, Math.min(1, track.sampleTrimEnd ?? 1));
+          const offSec = tStart * sBuf.duration;
+          const sliceSec = Math.max(0.015, (tEnd - tStart) * sBuf.duration);
+
+          clipNotes.forEach((note) => {
+            const clippedStart = Math.max(clipStartBeat, note.startBeat);
+            const clippedEnd = Math.min(clipEndBeat, note.startBeat + note.durationBeats);
+            const relStart = (clippedStart - clipStartBeat) * secPerBeat;
+            const noteDur = Math.max(0.03, (clippedEnd - clippedStart) * secPerBeat);
+            const pitchRatio = Math.pow(
+              2,
+              (note.pitch - 60 + (track.samplePitchSemitones ?? 0) + (track.fx?.pitchSemitones ?? 0)) / 12
+            );
+            const maxPlaySec = sliceSec / Math.max(0.05, pitchRatio);
+            const playSec = Math.min(noteDur + 0.08, maxPlaySec);
+
+            const src = offlineCtx.createBufferSource();
+            src.buffer = sBuf;
+            src.playbackRate.setValueAtTime(pitchRatio, relStart);
+
+            const g = offlineCtx.createGain();
+            const peak = ((note.velocity ?? 100) / 127) * 0.8;
+            const atk = Math.max(0.003, Math.min(0.08, track.attack ?? 0.01));
+            g.gain.setValueAtTime(0.0001, relStart);
+            g.gain.linearRampToValueAtTime(peak, relStart + atk);
+            const fadeAt = Math.max(relStart + atk, relStart + playSec - 0.02);
+            g.gain.setValueAtTime(peak, fadeAt);
+            g.gain.linearRampToValueAtTime(0.0001, relStart + playSec);
+
+            src.connect(g);
+            g.connect(filter);
+            src.start(relStart, offSec, sliceSec);
+            src.stop(Math.min(totalDurationSec, relStart + playSec + 0.01));
+          });
+        }
+      } else {
+        // Polyphonic synthesizer / Piano / Rhodes / Pluck / Lead / Bass / Pad offline render
+        clipNotes.forEach((note) => {
+          const clippedStart = Math.max(clipStartBeat, note.startBeat);
+          const clippedEnd = Math.min(clipEndBeat, note.startBeat + note.durationBeats);
+          const relStart = (clippedStart - clipStartBeat) * secPerBeat;
+          const noteDur = Math.max(0.04, (clippedEnd - clippedStart) * secPerBeat);
+          const effPitch = note.pitch + (track.fx?.pitchSemitones ?? 0);
+          const freq = 440 * Math.pow(2, (effPitch - 69) / 12);
+
+          const osc = offlineCtx.createOscillator();
+          const osc2 = offlineCtx.createOscillator();
+          const osc2Gain = offlineCtx.createGain();
+          const g = offlineCtx.createGain();
+
+          if (track.instrumentType === 'piano') {
+            osc.type = 'triangle';
+            osc2.type = 'sine';
+            osc2.frequency.setValueAtTime(freq * 2, relStart);
+            osc2Gain.gain.setValueAtTime(0.22, relStart);
+          } else if (track.instrumentType === 'rhodes') {
+            osc.type = 'sine';
+            osc2.type = 'sine';
+            osc2.frequency.setValueAtTime(freq * 3, relStart);
+            osc2Gain.gain.setValueAtTime(0.16, relStart);
+          } else {
+            osc.type = track.waveform || 'sawtooth';
+            osc2.type = track.waveform || 'sawtooth';
+            osc2.frequency.setValueAtTime(freq * 1.004, relStart);
+            osc2Gain.gain.setValueAtTime(0.28, relStart);
+          }
+
+          osc.frequency.setValueAtTime(freq, relStart);
+
+          const peak = ((note.velocity ?? 100) / 127) * 0.42;
+          const atk = Math.max(0.004, Math.min(0.25, track.attack ?? 0.015));
+          const rel = Math.max(0.03, Math.min(0.4, track.release ?? 0.2));
+          const sustainEnd = Math.max(relStart + atk, relStart + noteDur);
+          const stopAt = Math.min(totalDurationSec, sustainEnd + rel);
+
+          g.gain.setValueAtTime(0.0001, relStart);
+          g.gain.linearRampToValueAtTime(peak, relStart + atk);
+          g.gain.setValueAtTime(peak * (track.sustain ?? 0.72), sustainEnd);
+          g.gain.exponentialRampToValueAtTime(0.0001, stopAt);
+
+          osc.connect(g);
+          osc2.connect(osc2Gain);
+          osc2Gain.connect(g);
+          g.connect(filter);
+
+          osc.start(relStart);
+          osc2.start(relStart);
+          osc.stop(stopAt + 0.01);
+          osc2.stop(stopAt + 0.01);
+        });
+      }
+    }
+
+    const renderedBuffer = await offlineCtx.startRendering();
+    const newBufferId = `rendered_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    this.storeAudioBuffer(newBufferId, renderedBuffer);
+    const peaks = this.extractPeaks(renderedBuffer, 256);
+
+    return {
+      bufferId: newBufferId,
+      buffer: renderedBuffer,
+      peaks,
+      durationSeconds: renderedBuffer.duration,
+    };
   }
 
   private encodeWav(audioBuffer: AudioBuffer): Blob {

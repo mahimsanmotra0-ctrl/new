@@ -10,7 +10,7 @@
  * - Double-click any track lane, header, or clip to open Piano Roll directly
  */
 
-import React, { useRef, useState, useEffect, useCallback } from 'react';
+import React, { useRef, useState, useEffect, useLayoutEffect, useCallback } from 'react';
 import { AudioClipData, GridDivision, MidiClipData, Track } from '../types/daw';
 import {
   Trash2,
@@ -22,11 +22,14 @@ import {
   ChevronRight,
   Scissors,
   Plus,
+  FileAudio,
 } from 'lucide-react';
 import { RotaryKnob } from './RotaryKnob';
 import { AudioEngine } from '../audio/AudioEngine';
 import { CanvasWaveform } from './CanvasWaveform';
 import {
+  clampClipResizeBounds,
+  findContactedResizeNeighbors,
   getGridStepBeats,
   getGridSubdivisionsPerBar,
   getNotesInClip,
@@ -34,8 +37,20 @@ import {
   getTrackMidiClips,
   snapBeatToGrid,
 } from '../utils/timelineClips';
+import { computeDragZoomLevel, computeTimelineRulerTicks } from '../utils/waveformGeometry';
+
+export const MIN_PX_PER_BAR = 40;
+export const MAX_PX_PER_BAR = 262144;
 
 export interface TimelineSelection {
+  trackId: string;
+  clipId: string;
+  clipKind: 'audio' | 'midi';
+  startBeat: number;
+  endBeat: number;
+}
+
+export interface RenderClipInPlaceTarget {
   trackId: string;
   clipId: string;
   clipKind: 'audio' | 'midi';
@@ -63,6 +78,7 @@ interface ArrangementTimelineProps {
   onUpdateTrack: (trackId: string, updates: Partial<Track>) => void;
   onDeleteTrack: (trackId: string) => void;
   onScrubTimeline: (beat: number) => void;
+  onPlayFromBeat?: (beat: number) => void;
   onSetLoopRange?: (startBeat: number, endBeat: number) => void;
   onOpenPianoRoll: (trackId: string, forcePianoRoll?: boolean) => void;
   masterVolume: number;
@@ -90,6 +106,18 @@ interface ArrangementTimelineProps {
     nextTrimStart?: number,
     nextTrimEnd?: number
   ) => void;
+  onCommitClipResize?: (
+    trackId: string,
+    clipId: string,
+    clipKind: 'audio' | 'midi',
+    edge: 'left' | 'right',
+    desiredStartBeat: number,
+    desiredDurationBeats: number,
+    initialStartBeat: number,
+    initialDurationBeats: number,
+    nextTrimStart?: number,
+    nextTrimEnd?: number
+  ) => void;
   onExtractSelection?: (
     selection: TimelineSelection,
     targetTrackId: string | '__new__',
@@ -98,6 +126,7 @@ interface ArrangementTimelineProps {
   ) => void;
   onSplitSelectionInPlace?: (selection: TimelineSelection) => void;
   onDeleteClipSelection?: (selection: TimelineSelection) => void;
+  onRenderClipInPlace?: (target: RenderClipInPlaceTarget) => Promise<void> | void;
   bpm?: number;
 }
 
@@ -122,6 +151,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   onUpdateTrack,
   onDeleteTrack,
   onScrubTimeline,
+  onPlayFromBeat,
   onSetLoopRange,
   onOpenPianoRoll,
   masterVolume,
@@ -131,9 +161,11 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   onDropAssetOnTrack,
   onMoveClip,
   onResizeClip,
+  onCommitClipResize,
   onExtractSelection,
   onSplitSelectionInPlace,
   onDeleteClipSelection,
+  onRenderClipInPlace,
   bpm = 120,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -141,6 +173,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   const overviewRef = useRef<HTMLDivElement | null>(null);
   const rulerPlayheadRef = useRef<HTMLDivElement | null>(null);
   const timelinePlayheadRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrollLeftRef = useRef<number | null>(null);
   const audioEngine = AudioEngine.getInstance();
 
   const [extraTimelineBars, setExtraTimelineBars] = useState<number>(0);
@@ -148,6 +181,8 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   const [gridDivision, setGridDivision] = useState<GridDivision>('adaptive');
   const [rulerMode, setRulerMode] = useState<'both' | 'seconds' | 'bars'>('both');
   const [isTrackControlsMinimized, setIsTrackControlsMinimized] = useState<boolean>(false);
+  const [scrollLeftPx, setScrollLeftPx] = useState<number>(0);
+  const [viewportWidthPx, setViewportWidthPx] = useState<number>(1100);
 
   const furthestBeat = Math.max(
     64 * 4,
@@ -158,11 +193,23 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     ])
   );
   const totalBars = Math.max(64, Math.ceil((furthestBeat + 32) / 4)) + extraTimelineBars;
+  // Cap total layout width well below Chromium's 33.5M px limit while preserving endless sample-level zoom
+  const safeTotalBars = Math.min(
+    totalBars,
+    Math.max(4, Math.floor(20_000_000 / Math.max(MIN_PX_PER_BAR, pixelsPerBar)))
+  );
 
   const pixelsPerBeat = pixelsPerBar / 4;
-  const timelinePixelWidth = totalBars * pixelsPerBar;
+  const timelinePixelWidth = safeTotalBars * pixelsPerBar;
   const gridStepBeats = getGridStepBeats(gridDivision, pixelsPerBar);
   const subdivsPerBar = getGridSubdivisionsPerBar(gridDivision, pixelsPerBar);
+
+  // Visible bar window for zero-bloat ruler & grid rendering at up to 262,144 px/bar
+  const visBarStart = Math.max(0, Math.floor(scrollLeftPx / Math.max(1, pixelsPerBar)) - 1);
+  const visBarEnd = Math.min(
+    safeTotalBars - 1,
+    Math.ceil((scrollLeftPx + viewportWidthPx) / Math.max(1, pixelsPerBar)) + 1
+  );
 
   const playheadX = currentBeat * pixelsPerBeat;
   const loopStartX = loopStartBeat * pixelsPerBeat;
@@ -182,6 +229,17 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   // Active clip portion selection (Ableton-style range highlight)
   const [selection, setSelection] = useState<TimelineSelection | null>(null);
 
+  // Selected whole clip (click clip to select & expose "Render in Place")
+  const [selectedClip, setSelectedClip] = useState<{
+    trackId: string;
+    clipId: string;
+    clipKind: 'audio' | 'midi';
+    startBeat: number;
+    durationBeats: number;
+    name: string;
+  } | null>(null);
+  const [isRenderingClip, setIsRenderingClip] = useState<boolean>(false);
+
   // Dragging to create a portion selection inside a clip body
   const [selectingRange, setSelectingRange] = useState<{
     trackId: string;
@@ -189,6 +247,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     clipKind: 'audio' | 'midi';
     clipStart: number;
     clipEnd: number;
+    clipName: string;
     anchorBeat: number;
     startX: number;
     hasMoved: boolean;
@@ -222,7 +281,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     hasMoved: boolean;
   } | null>(null);
 
-  // Clip edge trimming / stretching
+  // Clip edge trimming / stretching (with neighbor contact-merge tracking)
   const [resizingClip, setResizingClip] = useState<{
     trackId: string;
     clipId: string;
@@ -232,6 +291,11 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     initialDurationBeats: number;
     initialTrimStart: number;
     initialTrimEnd: number;
+    pendingStartBeat: number;
+    pendingDurationBeats: number;
+    pendingTrimStart?: number;
+    pendingTrimEnd?: number;
+    contactedClipIds: string[];
     startX: number;
   } | null>(null);
 
@@ -247,6 +311,40 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   // Ruler loop drag
   const [isSelectingLoop, setIsSelectingLoop] = useState<boolean>(false);
   const [dragStartBeat, setDragStartBeat] = useState<number>(0);
+
+  // Ruler click-to-play + 2D hold-drag (vertical = zoom in/out, horizontal = slide smoothly)
+  const [rulerInteract, setRulerInteract] = useState<{
+    startX: number;
+    startY: number;
+    startZoom: number;
+    clickedBeat: number;
+    pointerOffsetX: number;
+    hasDragged: boolean;
+  } | null>(null);
+
+  const handleTriggerRenderInPlace = useCallback(
+    async (target: RenderClipInPlaceTarget) => {
+      if (!onRenderClipInPlace || isRenderingClip) return;
+      setIsRenderingClip(true);
+      try {
+        await onRenderClipInPlace(target);
+        setSelection(null);
+        setSelectedClip(null);
+      } finally {
+        setIsRenderingClip(false);
+      }
+    },
+    [onRenderClipInPlace, isRenderingClip]
+  );
+
+  useLayoutEffect(() => {
+    if (pendingScrollLeftRef.current !== null && scrollContainerRef.current) {
+      const target = Math.max(0, pendingScrollLeftRef.current);
+      pendingScrollLeftRef.current = null;
+      scrollContainerRef.current.scrollLeft = target;
+      setScrollLeftPx(scrollContainerRef.current.scrollLeft);
+    }
+  }, [pixelsPerBar]);
 
   // Helper: Resolve beat position at clientX inside the timeline canvas
   const getBeatAtClientX = useCallback(
@@ -304,6 +402,11 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === 'Escape') {
+        setSelection(null);
+        setSelectedClip(null);
+        return;
+      }
       if (!selection) return;
 
       if ((e.ctrlKey || e.metaKey) && (e.key === 'e' || e.key === 'E')) {
@@ -313,8 +416,6 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         onDeleteClipSelection?.(selection);
-        setSelection(null);
-      } else if (e.key === 'Escape') {
         setSelection(null);
       }
     };
@@ -382,7 +483,9 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             : null
         );
       } else if (selectingRange) {
-        const currentBeatVal = snapBeatToGrid(getBeatAtClientX(e.clientX), gridStepBeats);
+        const clipLen = Math.max(0.05, selectingRange.clipEnd - selectingRange.clipStart);
+        const selStep = clipLen < gridStepBeats ? 0.25 : gridStepBeats;
+        const currentBeatVal = snapBeatToGrid(getBeatAtClientX(e.clientX), selStep);
         const clampedCurrent = Math.max(
           selectingRange.clipStart,
           Math.min(selectingRange.clipEnd, currentBeatVal)
@@ -394,7 +497,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
 
         setSelectingRange((prev) => (prev ? { ...prev, hasMoved: movedEnough } : null));
 
-        if (movedEnough && rawEnd - rawStart >= Math.min(0.125, gridStepBeats * 0.5)) {
+        if (movedEnough && rawEnd - rawStart >= Math.min(0.125, selStep * 0.5)) {
           setSelection({
             trackId: selectingRange.trackId,
             clipId: selectingRange.clipId,
@@ -405,19 +508,41 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
         }
       } else if (resizingClip) {
         const deltaX = e.clientX - resizingClip.startX;
-        const deltaBeats = snapBeatToGrid(deltaX / pixelsPerBeat, gridStepBeats) *
-          (deltaX < 0 ? -1 : 1);
         const signedDelta = Math.round(deltaX / (pixelsPerBeat * gridStepBeats)) * gridStepBeats;
+        const resizeTrack = tracks.find((t) => t.id === resizingClip.trackId);
+        const laneClips: Array<{ id: string; startBeat: number; durationBeats: number }> = resizeTrack
+          ? resizingClip.clipKind === 'audio'
+            ? getTrackAudioClips(resizeTrack)
+            : getTrackMidiClips(resizeTrack)
+          : [];
 
         if (resizingClip.edge === 'right') {
-          const nextDur = Math.max(0.5, resizingClip.initialDurationBeats + signedDelta);
+          const desiredDur = Math.max(0.25, resizingClip.initialDurationBeats + signedDelta);
+          const contacted = findContactedResizeNeighbors(
+            laneClips,
+            resizingClip.clipId,
+            'right',
+            resizingClip.initialStartBeat,
+            desiredDur,
+            resizingClip.initialStartBeat,
+            resizingClip.initialDurationBeats
+          );
+          const clamped = clampClipResizeBounds(
+            laneClips,
+            resizingClip.clipId,
+            'right',
+            resizingClip.initialStartBeat,
+            desiredDur
+          );
+          const nextDur = clamped.durationBeats;
           if (resizingClip.initialStartBeat + nextDur >= (totalBars - 8) * 4) {
             setExtraTimelineBars((prev) => prev + 16);
           }
+          let computedTrimEnd: number | undefined;
           if (resizingClip.clipKind === 'audio' && resizingClip.initialDurationBeats > 0) {
             const trimSpan = resizingClip.initialTrimEnd - resizingClip.initialTrimStart;
             const ratio = nextDur / resizingClip.initialDurationBeats;
-            const nextTrimEnd = Math.max(
+            computedTrimEnd = Math.max(
               resizingClip.initialTrimStart + 0.02,
               Math.min(1, resizingClip.initialTrimStart + trimSpan * ratio)
             );
@@ -428,7 +553,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
               resizingClip.initialStartBeat,
               nextDur,
               resizingClip.initialTrimStart,
-              nextTrimEnd
+              computedTrimEnd
             );
           } else {
             onResizeClip?.(
@@ -439,18 +564,49 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
               nextDur
             );
           }
-        } else {
-          const maxStart = resizingClip.initialStartBeat + resizingClip.initialDurationBeats - 0.5;
-          const nextStart = Math.max(0, Math.min(maxStart, resizingClip.initialStartBeat + signedDelta));
-          const nextDur = Math.max(
-            0.5,
-            resizingClip.initialDurationBeats - (nextStart - resizingClip.initialStartBeat)
+          setResizingClip((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  pendingStartBeat: resizingClip.initialStartBeat,
+                  pendingDurationBeats: desiredDur,
+                  pendingTrimStart: resizingClip.initialTrimStart,
+                  pendingTrimEnd: computedTrimEnd,
+                  contactedClipIds: contacted.map((c) => c.id),
+                }
+              : null
           );
+        } else {
+          const maxStart = resizingClip.initialStartBeat + resizingClip.initialDurationBeats - 0.25;
+          const rawStart = Math.max(0, Math.min(maxStart, resizingClip.initialStartBeat + signedDelta));
+          const rawDur = Math.max(
+            0.25,
+            resizingClip.initialDurationBeats - (rawStart - resizingClip.initialStartBeat)
+          );
+          const contacted = findContactedResizeNeighbors(
+            laneClips,
+            resizingClip.clipId,
+            'left',
+            rawStart,
+            rawDur,
+            resizingClip.initialStartBeat,
+            resizingClip.initialDurationBeats
+          );
+          const clamped = clampClipResizeBounds(
+            laneClips,
+            resizingClip.clipId,
+            'left',
+            rawStart,
+            rawDur
+          );
+          const nextStart = clamped.startBeat;
+          const nextDur = clamped.durationBeats;
 
+          let computedTrimStart: number | undefined;
           if (resizingClip.clipKind === 'audio' && resizingClip.initialDurationBeats > 0) {
             const trimSpan = resizingClip.initialTrimEnd - resizingClip.initialTrimStart;
             const startShiftFrac = (nextStart - resizingClip.initialStartBeat) / resizingClip.initialDurationBeats;
-            const nextTrimStart = Math.max(
+            computedTrimStart = Math.max(
               0,
               Math.min(resizingClip.initialTrimEnd - 0.02, resizingClip.initialTrimStart + startShiftFrac * trimSpan)
             );
@@ -460,7 +616,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
               'audio',
               nextStart,
               nextDur,
-              nextTrimStart,
+              computedTrimStart,
               resizingClip.initialTrimEnd
             );
           } else {
@@ -472,8 +628,19 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
               nextDur
             );
           }
+          setResizingClip((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  pendingStartBeat: rawStart,
+                  pendingDurationBeats: rawDur,
+                  pendingTrimStart: computedTrimStart,
+                  pendingTrimEnd: resizingClip.initialTrimEnd,
+                  contactedClipIds: contacted.map((c) => c.id),
+                }
+              : null
+          );
         }
-        void deltaBeats;
       }
     };
 
@@ -487,6 +654,15 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             draggingClip.targetTrackId,
             draggingClip.targetStartBeat
           );
+        } else {
+          setSelectedClip({
+            trackId: draggingClip.sourceTrackId,
+            clipId: draggingClip.clipId,
+            clipKind: draggingClip.clipKind,
+            startBeat: draggingClip.initialStartBeat,
+            durationBeats: draggingClip.durationBeats,
+            name: draggingClip.clipName,
+          });
         }
         setDraggingClip(null);
       }
@@ -507,11 +683,40 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
       if (selectingRange) {
         if (!selectingRange.hasMoved) {
           setSelection(null);
+          setSelectedClip({
+            trackId: selectingRange.trackId,
+            clipId: selectingRange.clipId,
+            clipKind: selectingRange.clipKind,
+            startBeat: selectingRange.clipStart,
+            durationBeats: selectingRange.clipEnd - selectingRange.clipStart,
+            name: selectingRange.clipName,
+          });
+        } else {
+          setSelectedClip({
+            trackId: selectingRange.trackId,
+            clipId: selectingRange.clipId,
+            clipKind: selectingRange.clipKind,
+            startBeat: selectingRange.clipStart,
+            durationBeats: selectingRange.clipEnd - selectingRange.clipStart,
+            name: selectingRange.clipName,
+          });
         }
         setSelectingRange(null);
       }
 
       if (resizingClip) {
+        onCommitClipResize?.(
+          resizingClip.trackId,
+          resizingClip.clipId,
+          resizingClip.clipKind,
+          resizingClip.edge,
+          resizingClip.pendingStartBeat,
+          resizingClip.pendingDurationBeats,
+          resizingClip.initialStartBeat,
+          resizingClip.initialDurationBeats,
+          resizingClip.pendingTrimStart,
+          resizingClip.pendingTrimEnd
+        );
         setResizingClip(null);
       }
     };
@@ -537,6 +742,8 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     onMoveClip,
     onExtractSelection,
     onResizeClip,
+    onCommitClipResize,
+    tracks,
   ]);
 
   // Track Vertical Height Resizing
@@ -572,15 +779,18 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     };
   }, [resizingTrack, onUpdateTrack]);
 
-  // Sync Overview Lens with Timeline Scroll
+  // Sync Overview Lens & Visible Window with Timeline Scroll
   const updateViewportLens = useCallback(() => {
     if (!scrollContainerRef.current) return;
     const container = scrollContainerRef.current;
     const scrollLeft = container.scrollLeft;
     const visibleWidth = Math.max(100, container.clientWidth - (isTrackControlsMinimized ? 36 : 256));
 
-    const leftNorm = Math.max(0, Math.min(1, scrollLeft / timelinePixelWidth));
-    const widthNorm = Math.max(0.05, Math.min(1, visibleWidth / timelinePixelWidth));
+    setScrollLeftPx(scrollLeft);
+    setViewportWidthPx(visibleWidth);
+
+    const leftNorm = Math.max(0, Math.min(1, scrollLeft / Math.max(1, timelinePixelWidth)));
+    const widthNorm = Math.max(0.02, Math.min(1, visibleWidth / Math.max(1, timelinePixelWidth)));
 
     setViewportLens({ leftNorm, widthNorm });
   }, [timelinePixelWidth, isTrackControlsMinimized]);
@@ -610,7 +820,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
         Math.min(1 - viewportLens.widthNorm, clickNorm - viewportLens.widthNorm / 2)
       );
       scrollContainerRef.current.scrollLeft = targetLeftNorm * timelinePixelWidth;
-      const targetBeat = clickNorm * totalBars * 4;
+      const targetBeat = clickNorm * safeTotalBars * 4;
       onScrubTimeline(targetBeat);
       setIsDraggingLens(true);
       setLensDragStartX(e.clientX);
@@ -648,37 +858,88 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     };
   }, [isDraggingLens, lensDragStartX, lensInitialLeftNorm, viewportLens.widthNorm, timelinePixelWidth]);
 
-  // Ruler click / drag-to-loop
+  // Ruler click-to-play, 2D hold-drag (vertical zoom + horizontal slide), & top-strip drag-to-loop
   const handleRulerMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const clickedBeat = Math.max(0, (e.clientX - rect.left) / pixelsPerBeat);
 
-    if (e.shiftKey || e.clientY - rect.top < 14) {
+    if (e.shiftKey || e.clientY - rect.top < 12) {
       setIsSelectingLoop(true);
       setDragStartBeat(clickedBeat);
       onSetLoopRange?.(clickedBeat, clickedBeat + 4);
     } else {
-      onScrubTimeline(snapBeatToGrid(clickedBeat, gridStepBeats));
+      const scrollRect = scrollContainerRef.current?.getBoundingClientRect();
+      const pointerOffsetX = scrollRect ? e.clientX - scrollRect.left : 0;
+      setRulerInteract({
+        startX: e.clientX,
+        startY: e.clientY,
+        startZoom: pixelsPerBar,
+        clickedBeat,
+        pointerOffsetX,
+        hasDragged: false,
+      });
     }
   };
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
-      if (!isSelectingLoop) return;
-      const currentBeatVal = getBeatAtClientX(e.clientX);
-      const start = Math.min(dragStartBeat, currentBeatVal);
-      const end = Math.max(dragStartBeat, currentBeatVal);
+      if (isSelectingLoop) {
+        const currentBeatVal = getBeatAtClientX(e.clientX);
+        const start = Math.min(dragStartBeat, currentBeatVal);
+        const end = Math.max(dragStartBeat, currentBeatVal);
 
-      if (onSetLoopRange && Math.abs(end - start) >= 0.5) {
-        onSetLoopRange(Math.floor(start * 2) / 2, Math.ceil(end * 2) / 2);
+        if (onSetLoopRange && Math.abs(end - start) >= 0.5) {
+          onSetLoopRange(Math.floor(start * 2) / 2, Math.ceil(end * 2) / 2);
+        }
+        return;
+      }
+
+      if (rulerInteract) {
+        const dx = e.clientX - rulerInteract.startX;
+        const dy = e.clientY - rulerInteract.startY;
+        if (Math.abs(dx) >= 4 || Math.abs(dy) >= 4 || rulerInteract.hasDragged) {
+          if (!rulerInteract.hasDragged) {
+            setRulerInteract((prev) => (prev ? { ...prev, hasDragged: true } : prev));
+          }
+          const nextZoom = Math.round(
+            computeDragZoomLevel({
+              startZoom: rulerInteract.startZoom,
+              deltaY: dy,
+              minZoom: MIN_PX_PER_BAR,
+              maxZoom: MAX_PX_PER_BAR,
+              sensitivity: 0.015,
+            })
+          );
+          const nextPixelsPerBeat = nextZoom / 4;
+          const targetScrollLeft = Math.max(
+            0,
+            rulerInteract.clickedBeat * nextPixelsPerBeat - rulerInteract.pointerOffsetX - dx
+          );
+          pendingScrollLeftRef.current = targetScrollLeft;
+          setPixelsPerBar(nextZoom);
+          if (scrollContainerRef.current) {
+            scrollContainerRef.current.scrollLeft = targetScrollLeft;
+            setScrollLeftPx(scrollContainerRef.current.scrollLeft);
+          }
+        }
       }
     };
 
     const handleMouseUp = () => {
       if (isSelectingLoop) setIsSelectingLoop(false);
+      if (rulerInteract) {
+        if (!rulerInteract.hasDragged) {
+          if (onPlayFromBeat) {
+            onPlayFromBeat(rulerInteract.clickedBeat);
+          } else {
+            onScrubTimeline(rulerInteract.clickedBeat);
+          }
+        }
+        setRulerInteract(null);
+      }
     };
 
-    if (isSelectingLoop) {
+    if (isSelectingLoop || rulerInteract) {
       window.addEventListener('mousemove', handleMouseMove);
       window.addEventListener('mouseup', handleMouseUp);
     }
@@ -687,7 +948,15 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [isSelectingLoop, dragStartBeat, getBeatAtClientX, onSetLoopRange]);
+  }, [
+    isSelectingLoop,
+    dragStartBeat,
+    rulerInteract,
+    getBeatAtClientX,
+    onSetLoopRange,
+    onPlayFromBeat,
+    onScrubTimeline,
+  ]);
 
   // Unified Drop Handler for ANY track lane OR empty bottom space
   const handleDropOnTarget = async (
@@ -866,14 +1135,14 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             <div
               className="absolute top-0 bottom-0 bg-[#57d99f]/30 border-x border-[#57d99f] pointer-events-none"
               style={{
-                left: `${(loopStartBeat / (totalBars * 4)) * 100}%`,
-                width: `${((loopEndBeat - loopStartBeat) / (totalBars * 4)) * 100}%`,
+                left: `${(loopStartBeat / (safeTotalBars * 4)) * 100}%`,
+                width: `${((loopEndBeat - loopStartBeat) / (safeTotalBars * 4)) * 100}%`,
               }}
             />
           )}
           <div
             className="absolute top-0 bottom-0 w-0.5 bg-[#57d99f] pointer-events-none z-10"
-            style={{ left: `${(currentBeat / (totalBars * 4)) * 100}%` }}
+            style={{ left: `${(currentBeat / (safeTotalBars * 4)) * 100}%` }}
           />
           <div
             className={`absolute top-0 bottom-0 rounded-xs transition-colors cursor-grab active:cursor-grabbing border-y border-x border-[#57d99f] ${
@@ -925,11 +1194,11 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
           </button>
         </div>
 
-        {/* Zoom Slider */}
+        {/* Zoom Slider (Exponential 40px .. 262,144px per bar for sample-accurate flat waveform detail) */}
         <div className="flex items-center gap-1 bg-[#131715] px-1.5 py-0.5 rounded border border-[#232b26] text-[8.5px] font-mono shrink-0">
           <span className="text-[#6c7d74]">Zoom:</span>
           <button
-            onClick={() => setPixelsPerBar((p) => Math.max(40, p - 16))}
+            onClick={() => setPixelsPerBar((p) => Math.max(MIN_PX_PER_BAR, Math.round(p * 0.7)))}
             className="px-1 text-[#8e9e95] hover:text-[#57d99f] font-bold"
             title="Zoom Out"
           >
@@ -937,20 +1206,35 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
           </button>
           <input
             type="range"
-            min={40}
-            max={260}
-            step={4}
-            value={pixelsPerBar}
-            onChange={(e) => setPixelsPerBar(parseInt(e.target.value))}
-            className="w-12 h-1 bg-[#232b26] rounded appearance-none cursor-pointer accent-[#57d99f]"
+            aria-label="Timeline Zoom"
+            data-testid="timeline-zoom-slider"
+            min={0}
+            max={1000}
+            step={5}
+            value={Math.round(
+              (Math.log(Math.max(MIN_PX_PER_BAR, Math.min(MAX_PX_PER_BAR, pixelsPerBar)) / MIN_PX_PER_BAR) /
+                Math.log(MAX_PX_PER_BAR / MIN_PX_PER_BAR)) *
+                1000
+            )}
+            onChange={(e) => {
+              const t = Number(e.target.value) / 1000;
+              setPixelsPerBar(
+                Math.round(MIN_PX_PER_BAR * Math.pow(MAX_PX_PER_BAR / MIN_PX_PER_BAR, t))
+              );
+            }}
+            className="w-20 h-1 bg-[#232b26] rounded appearance-none cursor-pointer accent-[#57d99f]"
+            title="Slide to zoom up to individual sample curves (or hold & drag down/left-right on the top ruler)"
           />
           <button
-            onClick={() => setPixelsPerBar((p) => Math.min(260, p + 16))}
+            onClick={() => setPixelsPerBar((p) => Math.min(MAX_PX_PER_BAR, Math.round(p * 1.45)))}
             className="px-1 text-[#8e9e95] hover:text-[#57d99f] font-bold"
             title="Zoom In"
           >
             +
           </button>
+          <span className="text-[7.5px] text-[#57d99f] w-10 text-right font-bold">
+            {pixelsPerBar >= 1000 ? `${(pixelsPerBar / 1000).toFixed(1)}k` : `${pixelsPerBar}`}
+          </span>
         </div>
 
         {/* Ruler Mode */}
@@ -976,48 +1260,99 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
         </button>
       </div>
 
-      {/* Active Selection Floating Action Strip */}
-      {selection && (
+      {/* Active Selection / Selected Clip Floating Action Strip */}
+      {(selection || selectedClip) && (
         <div
           data-testid="clip-selection-bar"
-          className="h-6 bg-[#17231d] border-b border-[#2e483b] px-3 flex items-center justify-between text-[10px] font-mono text-[#a5b5ad] shrink-0"
+          className="h-7 bg-[#17231d] border-b border-[#2e483b] px-3 flex items-center justify-between text-[10px] font-mono text-[#a5b5ad] shrink-0"
         >
-          <div className="flex items-center gap-2">
-            <span className="px-1.5 py-0.2 rounded bg-[#57d99f] text-stone-950 font-bold">
-              Selected Portion
+          <div className="flex items-center gap-2 truncate">
+            <span className="px-1.5 py-0.2 rounded bg-[#57d99f] text-stone-950 font-bold shrink-0">
+              {selection ? 'Selected Portion' : `Clip: ${selectedClip?.name}`}
             </span>
-            <span>
-              Beats {selection.startBeat.toFixed(2)} – {selection.endBeat.toFixed(2)} (
-              {(selection.endBeat - selection.startBeat).toFixed(2)}b)
-            </span>
-            <span className="text-[#57d99f] hidden sm:inline">
-              • Drag the highlighted region onto any lane or beat to separate it!
+            {selection ? (
+              <span className="shrink-0">
+                Beats {selection.startBeat.toFixed(2)} – {selection.endBeat.toFixed(2)} (
+                {(selection.endBeat - selection.startBeat).toFixed(2)}b)
+              </span>
+            ) : (
+              selectedClip && (
+                <span className="shrink-0">
+                  Beats {selectedClip.startBeat.toFixed(2)} –{' '}
+                  {(selectedClip.startBeat + selectedClip.durationBeats).toFixed(2)} (
+                  {selectedClip.durationBeats.toFixed(2)}b)
+                </span>
+              )
+            )}
+            <span className="text-[#57d99f] hidden lg:inline truncate">
+              {selection
+                ? '• Drag highlighted region anywhere to separate, or Render in Place directly as audio'
+                : '• Click Render in Place to bounce this clip directly into an audio waveform track'}
             </span>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onRenderClipInPlace && (
+              <button
+                data-testid="render-clip-in-place-btn"
+                disabled={isRenderingClip}
+                onClick={() => {
+                  const activeTarget: RenderClipInPlaceTarget | null = selection
+                    ? {
+                        trackId: selection.trackId,
+                        clipId: selection.clipId,
+                        clipKind: selection.clipKind,
+                        startBeat: selection.startBeat,
+                        endBeat: selection.endBeat,
+                      }
+                    : selectedClip
+                    ? {
+                        trackId: selectedClip.trackId,
+                        clipId: selectedClip.clipId,
+                        clipKind: selectedClip.clipKind,
+                        startBeat: selectedClip.startBeat,
+                        endBeat: selectedClip.startBeat + selectedClip.durationBeats,
+                      }
+                    : null;
+                  if (activeTarget) handleTriggerRenderInPlace(activeTarget);
+                }}
+                className="px-2.5 py-0.5 rounded bg-[#57d99f] hover:bg-[#72e4b0] text-stone-950 font-bold flex items-center gap-1 transition-colors disabled:opacity-50"
+                title="Bounce selected clip directly in place as a real stereo PCM audio clip (Ctrl+Z to undo)"
+              >
+                <FileAudio className="w-3 h-3" />
+                <span>{isRenderingClip ? 'Rendering...' : 'Render in Place'}</span>
+              </button>
+            )}
+            {selection && (
+              <>
+                <button
+                  onClick={() => {
+                    onSplitSelectionInPlace?.(selection);
+                    setSelection(null);
+                  }}
+                  className="px-2 py-0.5 rounded bg-[#23352c] hover:bg-[#57d99f] hover:text-stone-950 text-[#57d99f] font-bold flex items-center gap-1 transition-colors"
+                  title="Isolate / Split selected portion into separate clips (Ctrl+E)"
+                >
+                  <Scissors className="w-3 h-3" />
+                  <span>Separate (Ctrl+E)</span>
+                </button>
+                <button
+                  onClick={() => {
+                    onDeleteClipSelection?.(selection);
+                    setSelection(null);
+                  }}
+                  className="px-2 py-0.5 rounded bg-[#2b1a1c] hover:bg-red-500 hover:text-white text-red-300 font-bold transition-colors"
+                >
+                  Delete Slice
+                </button>
+              </>
+            )}
             <button
               onClick={() => {
-                onSplitSelectionInPlace?.(selection);
                 setSelection(null);
+                setSelectedClip(null);
               }}
-              className="px-2 py-0.5 rounded bg-[#23352c] hover:bg-[#57d99f] hover:text-stone-950 text-[#57d99f] font-bold flex items-center gap-1 transition-colors"
-              title="Isolate / Split selected portion into separate clips (Ctrl+E)"
-            >
-              <Scissors className="w-3 h-3" />
-              <span>Separate (Ctrl+E)</span>
-            </button>
-            <button
-              onClick={() => {
-                onDeleteClipSelection?.(selection);
-                setSelection(null);
-              }}
-              className="px-2 py-0.5 rounded bg-[#2b1a1c] hover:bg-red-500 hover:text-white text-red-300 font-bold transition-colors"
-            >
-              Delete Slice
-            </button>
-            <button
-              onClick={() => setSelection(null)}
               className="px-1.5 py-0.5 rounded text-[#7e8f86] hover:text-white"
+              title="Clear Selection"
             >
               ✕
             </button>
@@ -1041,9 +1376,14 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
           {/* HEADER ROW: Ruler + Sticky Right Controls Header */}
           <div className="flex h-9 bg-[#181c1a] border-b border-[#252c28] sticky top-0 z-30 shrink-0">
             <div
+              data-testid="timeline-ruler"
+              data-pixels-per-bar={pixelsPerBar}
               onMouseDown={handleRulerMouseDown}
-              className="h-full relative cursor-crosshair select-none shrink-0"
+              className={`h-full relative select-none shrink-0 ${
+                rulerInteract?.hasDragged ? 'cursor-grabbing' : 'cursor-pointer'
+              }`}
               style={{ width: `${timelinePixelWidth}px` }}
+              title="Click anywhere to play from that beat • Hold & drag left/right to slide or up/down to zoom • Drag top strip for loop"
             >
               <div className="absolute top-0 left-0 right-0 h-3 bg-[#131615] border-b border-[#232926] z-10">
                 {isLooping && (
@@ -1064,8 +1404,9 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                 style={{ left: 0, transform: `translate3d(${playheadX}px, 0, 0)` }}
               />
 
-              <div className="flex items-end h-full pt-3">
-                {Array.from({ length: totalBars }).map((_, barIdx) => {
+              <div className="relative h-full pt-3 overflow-hidden">
+                {Array.from({ length: Math.max(0, visBarEnd - visBarStart + 1) }).map((_, idx) => {
+                  const barIdx = visBarStart + idx;
                   const barNum = barIdx + 1;
                   const isMajor = barNum % 4 === 1;
                   const barSecExact = ((barIdx * 4) / (bpm || 120)) * 60;
@@ -1077,22 +1418,53 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                   return (
                     <div
                       key={barIdx}
-                      className="shrink-0 h-full border-r border-[#222825] flex flex-col justify-end pb-0.5 pl-1.5 font-mono text-[#6c7d74]"
-                      style={{ width: `${pixelsPerBar}px` }}
+                      className="absolute top-3 bottom-0 border-r border-[#222825] flex flex-col justify-end pb-0.5 pl-1.5 font-mono text-[#6c7d74]"
+                      style={{ left: `${barIdx * pixelsPerBar}px`, width: `${pixelsPerBar}px` }}
                     >
                       {(rulerMode === 'both' || rulerMode === 'bars') && (
-                        <span className={isMajor ? 'font-bold text-[#8e9e95] text-[10px]' : 'text-[8.5px] opacity-50'}>
+                        <span className={isMajor ? 'font-bold text-[#8e9e95] text-[10px]' : 'text-[8.5px] opacity-60'}>
                           {barNum}
                         </span>
                       )}
                       {(rulerMode === 'both' || rulerMode === 'seconds') && (
                         <span className="text-[7.5px] text-[#57d99f]/90 leading-none font-bold">
-                          {pixelsPerBar >= 110 ? `${barSecExact.toFixed(1)}s` : `${timeString}`}
+                          {pixelsPerBar >= 110 ? `${barSecExact.toFixed(1)}s` : timeString}
                         </span>
                       )}
                     </div>
                   );
                 })}
+
+                {pixelsPerBar >= 480 && (() => {
+                  const secPerBeat = 60 / (bpm || 120);
+                  const visStartSec = (scrollLeftPx / Math.max(1, pixelsPerBeat)) * secPerBeat;
+                  const visEndSec = ((scrollLeftPx + viewportWidthPx) / Math.max(1, pixelsPerBeat)) * secPerBeat;
+                  const subTicks = computeTimelineRulerTicks(visStartSec, visEndSec, 10);
+                  return subTicks.map((tick, tIdx) => {
+                    const tickBeat = tick.timeSec / secPerBeat;
+                    const leftPx = tickBeat * pixelsPerBeat;
+                    const barIdx = Math.floor(tickBeat / 4) + 1;
+                    const beatInBar = (tickBeat % 4) + 1;
+                    return (
+                      <div
+                        key={`sub-${tIdx}-${tick.timeSec.toFixed(6)}`}
+                        className="absolute top-3 bottom-0 border-l border-[#2c3a32] pl-1 flex flex-col justify-end pb-0.5 font-mono pointer-events-none"
+                        style={{ left: `${leftPx}px` }}
+                      >
+                        {(rulerMode === 'both' || rulerMode === 'bars') && (
+                          <span className="text-[7.5px] text-[#8e9e95]">
+                            {barIdx}.{beatInBar.toFixed(2)}
+                          </span>
+                        )}
+                        {(rulerMode === 'both' || rulerMode === 'seconds') && (
+                          <span className="text-[7px] text-[#57d99f] font-bold leading-none">
+                            {tick.label}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  });
+                })()}
               </div>
             </div>
 
@@ -1152,23 +1524,24 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             style={{ left: 0, transform: `translate3d(${playheadX}px, 0, 0)` }}
           />
 
-          {/* DYNAMIC ABLETON VERTICAL GRID LINES (Responds live to Grid Division) */}
+          {/* DYNAMIC ABLETON VERTICAL GRID LINES (Windowed over visible bars for zero DOM lag at extreme zoom) */}
           <div
             ref={timelineCanvasRef}
             data-testid="timeline-grid-overlay"
             data-subdivs-per-bar={subdivsPerBar}
-            className="absolute top-9 bottom-0 pointer-events-none z-10 flex overflow-hidden"
+            className="absolute top-9 bottom-0 pointer-events-none z-10 overflow-hidden"
             style={{ width: `${timelinePixelWidth}px` }}
           >
-            {Array.from({ length: totalBars }).map((_, barIdx) => {
+            {Array.from({ length: Math.max(0, visBarEnd - visBarStart + 1) }).map((_, idx) => {
+              const barIdx = visBarStart + idx;
               const isMajor = (barIdx + 1) % 4 === 0;
               return (
                 <div
                   key={barIdx}
-                  className={`h-full shrink-0 flex ${
+                  className={`absolute top-0 bottom-0 flex ${
                     isMajor ? 'border-r-2 border-[#57d99f]/35' : 'border-r border-[#3b4e43]/75'
                   }`}
-                  style={{ width: `${pixelsPerBar}px` }}
+                  style={{ left: `${barIdx * pixelsPerBar}px`, width: `${pixelsPerBar}px` }}
                 >
                   {subdivsPerBar > 1 &&
                     Array.from({ length: subdivsPerBar }).map((__, subIdx) => {
@@ -1238,7 +1611,11 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
               <div
                 key={track.id}
                 data-track-row-id={track.id}
-                onClick={() => onSelectTrack(track.id)}
+                onClick={() => {
+                  onSelectTrack(track.id);
+                  setSelectedClip(null);
+                  setSelection(null);
+                }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
                   onSelectTrack(track.id);
@@ -1277,10 +1654,16 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                   {/* Ghost preview when dragging a clip or selection onto this lane */}
                   {draggingClip?.hasMoved && draggingClip.targetTrackId === track.id && (
                     <div
-                      className="absolute top-1 bottom-1 rounded border-2 border-dashed border-[#57d99f] bg-[#57d99f]/20 pointer-events-none z-30 flex items-center px-2 text-[9px] font-bold text-[#57d99f]"
+                      className={`absolute rounded border-2 border-dashed border-[#57d99f] bg-[#57d99f]/20 pointer-events-none z-30 flex items-center px-2 text-[9px] font-bold text-[#57d99f] ${
+                        hasBothKinds
+                          ? draggingClip.clipKind === 'audio'
+                            ? 'top-1 h-[calc(50%-3px)]'
+                            : 'bottom-1 h-[calc(50%-3px)]'
+                          : 'top-1 bottom-1'
+                      }`}
                       style={{
                         left: `${draggingClip.targetStartBeat * pixelsPerBeat}px`,
-                        width: `${Math.max(36, draggingClip.durationBeats * pixelsPerBeat)}px`,
+                        width: `${Math.max(12, draggingClip.durationBeats * pixelsPerBeat)}px`,
                       }}
                     >
                       Move: {draggingClip.clipName} → Beat {draggingClip.targetStartBeat.toFixed(2)}
@@ -1289,11 +1672,17 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
 
                   {draggingSelection?.hasMoved && draggingSelection.targetTrackId === track.id && (
                     <div
-                      className="absolute top-1 bottom-1 rounded border-2 border-dashed border-[#57d99f] bg-[#57d99f]/25 pointer-events-none z-30 flex items-center px-2 text-[9px] font-bold text-white"
+                      className={`absolute rounded border-2 border-dashed border-[#57d99f] bg-[#57d99f]/25 pointer-events-none z-30 flex items-center px-2 text-[9px] font-bold text-white ${
+                        hasBothKinds
+                          ? draggingSelection.selection.clipKind === 'audio'
+                            ? 'top-1 h-[calc(50%-3px)]'
+                            : 'bottom-1 h-[calc(50%-3px)]'
+                          : 'top-1 bottom-1'
+                      }`}
                       style={{
                         left: `${draggingSelection.targetStartBeat * pixelsPerBeat}px`,
                         width: `${Math.max(
-                          24,
+                          8,
                           (draggingSelection.selection.endBeat - draggingSelection.selection.startBeat) *
                             pixelsPerBeat
                         )}px`,
@@ -1303,14 +1692,19 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                     </div>
                   )}
 
-                  {/* AUDIO CLIPS (Supports multiple sliced/independent clips on ANY lane) */}
+                  {/* AUDIO CLIPS (Supports multiple sliced/independent clips & windowed ultra-zoom waveforms) */}
                   {audioClips.map((clip) => {
-                    const clipDur = Math.max(0.25, clip.durationBeats || 4);
-                    const clipWidth = Math.max(24, clipDur * pixelsPerBeat);
+                    const clipDur = Math.max(0.05, clip.durationBeats || 4);
+                    const clipLeftPx = (clip.startBeat || 0) * pixelsPerBeat;
+                    const clipWidth = Math.max(4, clipDur * pixelsPerBeat);
                     const isClipSelected =
                       selection?.trackId === track.id &&
                       selection?.clipId === clip.id &&
                       selection?.clipKind === 'audio';
+                    const isWholeClipSelected =
+                      selectedClip?.trackId === track.id &&
+                      selectedClip?.clipId === clip.id &&
+                      selectedClip?.clipKind === 'audio';
 
                     const selLeftPx = isClipSelected
                       ? Math.max(0, selection!.startBeat - clip.startBeat) * pixelsPerBeat
@@ -1319,10 +1713,29 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                       ? Math.max(4, (selection!.endBeat - selection!.startBeat) * pixelsPerBeat)
                       : 0;
 
+                    const isMergeTarget =
+                      resizingClip?.trackId === track.id &&
+                      resizingClip.clipKind === 'audio' &&
+                      (resizingClip.contactedClipIds.includes(clip.id) ||
+                        (resizingClip.clipId === clip.id && resizingClip.contactedClipIds.length > 0));
+
+                    // Windowed waveform bounds so 262,144 px/bar stays razor-sharp without browser canvas limits
+                    const visStartPx = Math.max(0, scrollLeftPx - 220 - clipLeftPx);
+                    const visEndPx = Math.min(clipWidth, scrollLeftPx + viewportWidthPx + 220 - clipLeftPx);
+                    const hasVisibleWindow = visEndPx > visStartPx;
+                    const trimA = clip.trimStart ?? 0;
+                    const trimB = clip.trimEnd ?? 1;
+                    const trimSpan = Math.max(0.0001, trimB - trimA);
+                    const subViewStart = trimA + (visStartPx / clipWidth) * trimSpan;
+                    const subViewEnd = trimA + (visEndPx / clipWidth) * trimSpan;
+                    const windowBeats = clipDur * ((visEndPx - visStartPx) / clipWidth);
+
                     return (
                       <div
                         key={clip.id}
                         data-testid={`audio-clip-${clip.id}`}
+                        data-selected={isWholeClipSelected || isClipSelected ? 'true' : 'false'}
+                        onClick={(e) => e.stopPropagation()}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
                           onSelectTrack(track.id);
@@ -1330,20 +1743,29 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         }}
                         className={`absolute rounded border overflow-hidden flex flex-col justify-between shadow-sm group select-none transition-shadow hover:shadow-md z-20 ${
                           hasBothKinds ? 'top-1 h-[calc(50%-3px)]' : 'top-1 bottom-1'
-                        }`}
+                        } ${isMergeTarget || isWholeClipSelected ? 'ring-2 ring-[#57d99f]' : ''}`}
                         style={{
-                          left: `${(clip.startBeat || 0) * pixelsPerBeat}px`,
+                          left: `${clipLeftPx}px`,
                           width: `${clipWidth}px`,
                           backgroundColor: `${track.color}18`,
-                          borderColor: track.color,
+                          borderColor: isMergeTarget || isWholeClipSelected ? '#57d99f' : track.color,
                         }}
                       >
-                        {/* Clip Header: Drag to move whole clip horizontally or to any lane */}
+                        {/* Clip Header: Drag to move whole clip horizontally or to any lane; click to select */}
                         <div
                           data-testid={`clip-header-${clip.id}`}
                           onMouseDown={(e) => {
                             e.stopPropagation();
                             onSelectTrack(track.id);
+                            setSelection(null);
+                            setSelectedClip({
+                              trackId: track.id,
+                              clipId: clip.id,
+                              clipKind: 'audio',
+                              startBeat: clip.startBeat || 0,
+                              durationBeats: clipDur,
+                              name: clip.name || track.name,
+                            });
                             setDraggingClip({
                               sourceTrackId: track.id,
                               clipId: clip.id,
@@ -1361,34 +1783,57 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           }}
                           className="flex items-center justify-between px-1.5 py-0.5 bg-[#121614]/90 border-b border-[#222a25] text-[9px] font-semibold truncate shrink-0 cursor-move"
                           style={{ color: track.color }}
-                          title="Drag header to move clip anywhere (same or different lane) • Double-click to open Piano Roll"
+                          title="Click to select clip • Drag header to move anywhere • Double-click to open Piano Roll"
                         >
                           <div className="flex items-center gap-1 truncate">
                             <GripHorizontal className="w-2.5 h-2.5 opacity-60 shrink-0" />
                             <span className="truncate">{clip.name || track.name}</span>
                           </div>
-                          <span className="text-[7.5px] font-mono text-[#7e8f86] shrink-0">
-                            {clipDur.toFixed(1)}b
-                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isWholeClipSelected && clipWidth >= 115 && onRenderClipInPlace && (
+                              <button
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleTriggerRenderInPlace({
+                                    trackId: track.id,
+                                    clipId: clip.id,
+                                    clipKind: 'audio',
+                                    startBeat: clip.startBeat || 0,
+                                    endBeat: (clip.startBeat || 0) + clipDur,
+                                  });
+                                }}
+                                className="px-1 py-0.2 rounded bg-[#57d99f] text-stone-950 font-mono text-[7.5px] font-bold hover:bg-[#72e4b0]"
+                                title="Render clip in place as fresh audio"
+                              >
+                                Render
+                              </button>
+                            )}
+                            <span className="text-[7.5px] font-mono text-[#7e8f86]">
+                              {clipDur.toFixed(1)}b
+                            </span>
+                          </div>
                         </div>
 
-                        {/* Clip Body: Drag across waveform to select portion; drag selection anywhere to separate */}
+                        {/* Clip Body: Click to select, or drag across waveform to select portion */}
                         <div
                           data-testid={`clip-body-${clip.id}`}
                           onMouseDown={(e) => {
                             e.stopPropagation();
                             onSelectTrack(track.id);
-                            const clickBeat = snapBeatToGrid(getBeatAtClientX(e.clientX), gridStepBeats);
+                            const rawBeat = getBeatAtClientX(e.clientX);
+                            const selStep = clipDur < gridStepBeats ? 0.25 : gridStepBeats;
+                            const clickBeat = snapBeatToGrid(rawBeat, selStep);
 
                             if (
                               isClipSelected &&
                               selection &&
-                              clickBeat >= selection.startBeat - 0.05 &&
-                              clickBeat <= selection.endBeat + 0.05
+                              rawBeat >= selection.startBeat &&
+                              rawBeat <= selection.endBeat
                             ) {
                               setDraggingSelection({
                                 selection,
-                                anchorOffsetBeat: Math.max(0, clickBeat - selection.startBeat),
+                                anchorOffsetBeat: Math.max(0, rawBeat - selection.startBeat),
                                 targetTrackId: track.id,
                                 targetStartBeat: selection.startBeat,
                                 startX: e.clientX,
@@ -1404,36 +1849,75 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               Math.min(clip.startBeat + clipDur, clickBeat)
                             );
                             setSelection(null);
+                            setSelectedClip({
+                              trackId: track.id,
+                              clipId: clip.id,
+                              clipKind: 'audio',
+                              startBeat: clip.startBeat || 0,
+                              durationBeats: clipDur,
+                              name: clip.name || track.name,
+                            });
                             setSelectingRange({
                               trackId: track.id,
                               clipId: clip.id,
                               clipKind: 'audio',
                               clipStart: clip.startBeat,
                               clipEnd: clip.startBeat + clipDur,
+                              clipName: clip.name || track.name,
                               anchorBeat: clamped,
                               startX: e.clientX,
                               hasMoved: false,
                             });
                           }}
                           className="flex-1 relative overflow-hidden cursor-text"
-                          title="Drag across waveform to select a portion, then drag the selection anywhere to split/move it"
+                          title="Click to select clip • Drag across waveform to select a portion"
                         >
-                          <CanvasWaveform
-                            peaks={clip.peaks || []}
-                            bufferId={clip.bufferId}
-                            color={track.color}
-                            trimStart={clip.trimStart ?? 0}
-                            trimEnd={clip.trimEnd ?? 1}
-                            sliceView={true}
-                            height={Math.max(14, hasBothKinds ? (trackH - 42) / 2 : trackH - 28)}
-                            beats={clipDur}
-                          />
+                          {hasVisibleWindow && (
+                            <div
+                              className="absolute top-0 bottom-0 overflow-hidden"
+                              style={{
+                                left: `${visStartPx}px`,
+                                width: `${Math.max(8, visEndPx - visStartPx)}px`,
+                              }}
+                            >
+                              <CanvasWaveform
+                                peaks={clip.peaks || []}
+                                bufferId={clip.bufferId}
+                                color={track.color}
+                                trimStart={trimA}
+                                trimEnd={trimB}
+                                viewStart={subViewStart}
+                                viewEnd={subViewEnd}
+                                sliceView={false}
+                                height={Math.max(14, hasBothKinds ? (trackH - 42) / 2 : trackH - 28)}
+                                beats={windowBeats}
+                                showChannelLabels={trackH >= 74}
+                              />
+                            </div>
+                          )}
 
                           {/* Selected Portion Overlay */}
-                          {isClipSelected && (
+                          {isClipSelected && selection && (
                             <div
                               data-testid="active-portion-highlight"
-                              className="absolute top-0 bottom-0 bg-[#57d99f]/30 border-x-2 border-[#57d99f] z-20 cursor-grab active:cursor-grabbing"
+                              onMouseDown={(e) => {
+                                e.stopPropagation();
+                                onSelectTrack(track.id);
+                                const rawBeat = getBeatAtClientX(e.clientX);
+                                setDraggingSelection({
+                                  selection,
+                                  anchorOffsetBeat: Math.max(0, rawBeat - selection.startBeat),
+                                  targetTrackId: track.id,
+                                  targetStartBeat: selection.startBeat,
+                                  startX: e.clientX,
+                                  startY: e.clientY,
+                                  hasMoved: false,
+                                  altCopy: e.altKey,
+                                });
+                              }}
+                              className={`absolute top-0 bottom-0 bg-[#57d99f]/30 border-x-2 border-[#57d99f] z-20 cursor-grab active:cursor-grabbing transition-opacity ${
+                                draggingSelection?.hasMoved ? 'opacity-35' : 'opacity-100'
+                              }`}
                               style={{ left: `${selLeftPx}px`, width: `${selWidthPx}px` }}
                             />
                           )}
@@ -1441,6 +1925,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
 
                         {/* Left Trim Handle */}
                         <div
+                          data-testid={`clip-resize-left-${clip.id}`}
                           onMouseDown={(e) => {
                             e.stopPropagation();
                             setResizingClip({
@@ -1452,15 +1937,21 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               initialDurationBeats: clipDur,
                               initialTrimStart: clip.trimStart ?? 0,
                               initialTrimEnd: clip.trimEnd ?? 1,
+                              pendingStartBeat: clip.startBeat || 0,
+                              pendingDurationBeats: clipDur,
+                              pendingTrimStart: clip.trimStart ?? 0,
+                              pendingTrimEnd: clip.trimEnd ?? 1,
+                              contactedClipIds: [],
                               startX: e.clientX,
                             });
                           }}
                           className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 z-30"
-                          title="Trim Start"
+                          title="Trim Start (extends & merges if brought into contact with nearby clip)"
                         />
 
                         {/* Right Trim Handle */}
                         <div
+                          data-testid={`clip-resize-right-${clip.id}`}
                           onMouseDown={(e) => {
                             e.stopPropagation();
                             setResizingClip({
@@ -1472,11 +1963,16 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               initialDurationBeats: clipDur,
                               initialTrimStart: clip.trimStart ?? 0,
                               initialTrimEnd: clip.trimEnd ?? 1,
+                              pendingStartBeat: clip.startBeat || 0,
+                              pendingDurationBeats: clipDur,
+                              pendingTrimStart: clip.trimStart ?? 0,
+                              pendingTrimEnd: clip.trimEnd ?? 1,
+                              contactedClipIds: [],
                               startX: e.clientX,
                             });
                           }}
                           className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 z-30"
-                          title="Resize End"
+                          title="Resize End (extends & merges if brought into contact with nearby clip)"
                         />
                       </div>
                     );
@@ -1484,8 +1980,8 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
 
                   {/* MIDI / INSTRUMENT / DRUM CLIPS */}
                   {midiClips.map((clip) => {
-                    const clipDur = Math.max(0.5, clip.durationBeats || 16);
-                    const clipWidth = Math.max(24, clipDur * pixelsPerBeat);
+                    const clipDur = Math.max(0.05, clip.durationBeats ?? 16);
+                    const clipWidth = Math.max(4, clipDur * pixelsPerBeat);
                     const clipNotes = getNotesInClip(track.notes || [], clip);
                     const isEmptyTrack = track.instrumentType === 'empty' || track.instrumentType === 'none';
                     const isClipSelected =
@@ -1500,10 +1996,23 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                       ? Math.max(4, (selection!.endBeat - selection!.startBeat) * pixelsPerBeat)
                       : 0;
 
+                    const isMidiMergeTarget =
+                      resizingClip?.trackId === track.id &&
+                      resizingClip.clipKind === 'midi' &&
+                      (resizingClip.contactedClipIds.includes(clip.id) ||
+                        (resizingClip.clipId === clip.id && resizingClip.contactedClipIds.length > 0));
+                    const isWholeMidiClipSelected =
+                      selectedClip?.trackId === track.id &&
+                      selectedClip?.clipId === clip.id &&
+                      selectedClip?.clipKind === 'midi';
+                    const midiClipDisplayName = clip.name || track.name;
+
                     return (
                       <div
                         key={clip.id}
                         data-testid={`midi-clip-${clip.id}`}
+                        data-selected={isWholeMidiClipSelected || isClipSelected ? 'true' : 'false'}
+                        onClick={(e) => e.stopPropagation()}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
                           onSelectTrack(track.id);
@@ -1511,12 +2020,15 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         }}
                         className={`absolute rounded border overflow-hidden flex flex-col justify-between shadow-sm group select-none transition-shadow hover:shadow-md z-20 ${
                           hasBothKinds ? 'bottom-1 h-[calc(50%-3px)]' : 'top-1 bottom-1'
-                        }`}
+                        } ${isMidiMergeTarget || isWholeMidiClipSelected ? 'ring-2 ring-[#57d99f]' : ''}`}
                         style={{
                           left: `${clip.startBeat * pixelsPerBeat}px`,
                           width: `${clipWidth}px`,
                           backgroundColor: `${clip.color || track.color}18`,
-                          borderColor: clip.color || track.color,
+                          borderColor:
+                            isMidiMergeTarget || isWholeMidiClipSelected
+                              ? '#57d99f'
+                              : clip.color || track.color,
                         }}
                       >
                         {/* Clip Header */}
@@ -1525,11 +2037,20 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           onMouseDown={(e) => {
                             e.stopPropagation();
                             onSelectTrack(track.id);
+                            setSelection(null);
+                            setSelectedClip({
+                              trackId: track.id,
+                              clipId: clip.id,
+                              clipKind: 'midi',
+                              startBeat: clip.startBeat,
+                              durationBeats: clipDur,
+                              name: midiClipDisplayName,
+                            });
                             setDraggingClip({
                               sourceTrackId: track.id,
                               clipId: clip.id,
                               clipKind: 'midi',
-                              clipName: clip.name || track.name,
+                              clipName: midiClipDisplayName,
                               clipColor: clip.color || track.color,
                               initialStartBeat: clip.startBeat,
                               durationBeats: clipDur,
@@ -1542,23 +2063,44 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           }}
                           className="flex items-center justify-between px-1.5 py-0.5 bg-[#121614]/90 border-b border-[#222a25] text-[9px] font-semibold truncate shrink-0 cursor-move"
                           style={{ color: clip.color || track.color }}
-                          title="Drag header to move MIDI clip anywhere • Double-click to open Piano Roll"
+                          title="Click to select clip • Drag header to move MIDI clip anywhere • Double-click to open Piano Roll"
                         >
                           <div className="flex items-center gap-1 truncate">
                             <GripHorizontal className="w-2.5 h-2.5 opacity-60 shrink-0" />
                             <span className="truncate">
                               {isEmptyTrack
-                                ? `${clip.name || track.name} (${clipNotes.length} notes)`
+                                ? `${midiClipDisplayName} (${clipNotes.length} notes)`
                                 : clipNotes.length > 0
-                                ? `${clip.name || track.name} (${clipNotes.length} ${
+                                ? `${midiClipDisplayName} (${clipNotes.length} ${
                                     track.instrumentType === 'drums' ? 'Hits' : 'Notes'
                                   })`
-                                : `${clip.name || track.name} (MIDI)`}
+                                : `${midiClipDisplayName} (MIDI)`}
                             </span>
                           </div>
-                          <span className="text-[7.5px] font-mono text-[#7e8f86] shrink-0">
-                            {clipDur.toFixed(1)}b
-                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isWholeMidiClipSelected && clipWidth >= 115 && onRenderClipInPlace && (
+                              <button
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleTriggerRenderInPlace({
+                                    trackId: track.id,
+                                    clipId: clip.id,
+                                    clipKind: 'midi',
+                                    startBeat: clip.startBeat,
+                                    endBeat: clip.startBeat + clipDur,
+                                  });
+                                }}
+                                className="px-1 py-0.2 rounded bg-[#57d99f] text-stone-950 font-mono text-[7.5px] font-bold hover:bg-[#72e4b0]"
+                                title="Render clip in place as stereo audio"
+                              >
+                                Render
+                              </button>
+                            )}
+                            <span className="text-[7.5px] font-mono text-[#7e8f86]">
+                              {clipDur.toFixed(1)}b
+                            </span>
+                          </div>
                         </div>
 
                         {/* Precise Real Notes Preview & Portion Selector Body */}
@@ -1567,17 +2109,19 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           onMouseDown={(e) => {
                             e.stopPropagation();
                             onSelectTrack(track.id);
-                            const clickBeat = snapBeatToGrid(getBeatAtClientX(e.clientX), gridStepBeats);
+                            const rawBeat = getBeatAtClientX(e.clientX);
+                            const selStep = clipDur < gridStepBeats ? 0.25 : gridStepBeats;
+                            const clickBeat = snapBeatToGrid(rawBeat, selStep);
 
                             if (
                               isClipSelected &&
                               selection &&
-                              clickBeat >= selection.startBeat - 0.05 &&
-                              clickBeat <= selection.endBeat + 0.05
+                              rawBeat >= selection.startBeat &&
+                              rawBeat <= selection.endBeat
                             ) {
                               setDraggingSelection({
                                 selection,
-                                anchorOffsetBeat: Math.max(0, clickBeat - selection.startBeat),
+                                anchorOffsetBeat: Math.max(0, rawBeat - selection.startBeat),
                                 targetTrackId: track.id,
                                 targetStartBeat: selection.startBeat,
                                 startX: e.clientX,
@@ -1593,19 +2137,28 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               Math.min(clip.startBeat + clipDur, clickBeat)
                             );
                             setSelection(null);
+                            setSelectedClip({
+                              trackId: track.id,
+                              clipId: clip.id,
+                              clipKind: 'midi',
+                              startBeat: clip.startBeat,
+                              durationBeats: clipDur,
+                              name: midiClipDisplayName,
+                            });
                             setSelectingRange({
                               trackId: track.id,
                               clipId: clip.id,
                               clipKind: 'midi',
                               clipStart: clip.startBeat,
                               clipEnd: clip.startBeat + clipDur,
+                              clipName: midiClipDisplayName,
                               anchorBeat: clamped,
                               startX: e.clientX,
                               hasMoved: false,
                             });
                           }}
                           className="flex-1 relative overflow-hidden cursor-text"
-                          title="Drag to select a note portion, then drag selection anywhere as separate clip • Double-click for Piano Roll"
+                          title="Click to select clip • Drag to select a note portion • Double-click for Piano Roll"
                         >
                           {/* Internal beat ruler guides inside clip for visual note precision */}
                           {clipDur >= 1 && clipWidth > 48 && (
@@ -1626,10 +2179,27 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                             hasBothKinds ? (trackH - 42) / 2 : trackH - 28
                           )}
 
-                          {isClipSelected && (
+                          {isClipSelected && selection && (
                             <div
                               data-testid="active-portion-highlight"
-                              className="absolute top-0 bottom-0 bg-[#57d99f]/30 border-x-2 border-[#57d99f] z-20 cursor-grab active:cursor-grabbing"
+                              onMouseDown={(e) => {
+                                e.stopPropagation();
+                                onSelectTrack(track.id);
+                                const rawBeat = getBeatAtClientX(e.clientX);
+                                setDraggingSelection({
+                                  selection,
+                                  anchorOffsetBeat: Math.max(0, rawBeat - selection.startBeat),
+                                  targetTrackId: track.id,
+                                  targetStartBeat: selection.startBeat,
+                                  startX: e.clientX,
+                                  startY: e.clientY,
+                                  hasMoved: false,
+                                  altCopy: e.altKey,
+                                });
+                              }}
+                              className={`absolute top-0 bottom-0 bg-[#57d99f]/30 border-x-2 border-[#57d99f] z-20 cursor-grab active:cursor-grabbing transition-opacity ${
+                                draggingSelection?.hasMoved ? 'opacity-35' : 'opacity-100'
+                              }`}
                               style={{ left: `${selLeftPx}px`, width: `${selWidthPx}px` }}
                             />
                           )}
@@ -1637,6 +2207,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
 
                         {/* Left Trim Handle */}
                         <div
+                          data-testid={`clip-resize-left-${clip.id}`}
                           onMouseDown={(e) => {
                             e.stopPropagation();
                             setResizingClip({
@@ -1648,15 +2219,19 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               initialDurationBeats: clipDur,
                               initialTrimStart: 0,
                               initialTrimEnd: 1,
+                              pendingStartBeat: clip.startBeat,
+                              pendingDurationBeats: clipDur,
+                              contactedClipIds: [],
                               startX: e.clientX,
                             });
                           }}
                           className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 z-30"
-                          title="Trim Start"
+                          title="Trim Start (extends & merges if brought into contact with nearby clip)"
                         />
 
                         {/* Right Stretch Handle */}
                         <div
+                          data-testid={`clip-resize-right-${clip.id}`}
                           onMouseDown={(e) => {
                             e.stopPropagation();
                             setResizingClip({
@@ -1668,11 +2243,14 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               initialDurationBeats: clipDur,
                               initialTrimStart: 0,
                               initialTrimEnd: 1,
+                              pendingStartBeat: clip.startBeat,
+                              pendingDurationBeats: clipDur,
+                              contactedClipIds: [],
                               startX: e.clientX,
                             });
                           }}
                           className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 z-30"
-                          title="Stretch End"
+                          title="Stretch End (extends & merges if brought into contact with nearby clip)"
                         />
                       </div>
                     );

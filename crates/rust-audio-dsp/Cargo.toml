@@ -3,11 +3,21 @@ name = "rust-audio-dsp"
 version = "0.1.0"
 edition = "2021"
 authors = ["AbleMini Pi Audio OS Team"]
-description = "Ultra-low-latency, zero-allocation Audio DSP Engine written in Rust for WebAssembly & Embedded Linux"
+description = "Ultra-low-latency, zero-allocation Two-Thread Rust Audio DSP Engine for WebAssembly & Native OS Backends"
 license = "MIT"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+native = ["cpal", "rtrb", "symphonia", "rubato"]
+
+[dependencies]
+cpal = { version = "0.15", optional = true }
+rtrb = { version = "0.3", optional = true }
+symphonia = { version = "0.5", features = ["mp3", "wav", "flac", "pcm"], optional = true }
+rubato = { version = "0.15", optional = true }
 
 [profile.release]
 opt-level = 3

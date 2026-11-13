@@ -516,28 +516,28 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         'application/json',
                         JSON.stringify({
                           dragKind: 'instrument',
-                          name: 'Custom Simpler',
+                          name: 'Simpler',
                           type: 'midi',
                           instrumentType: 'sampler',
                           color: '#57d99f',
                         })
                       );
-                      e.dataTransfer.setData('text/plain', 'Custom Simpler');
+                      e.dataTransfer.setData('text/plain', 'Simpler');
                     }}
                     onClick={() =>
                       onAddInstrumentTrack?.({
-                        name: 'Custom Simpler',
+                        name: 'Simpler',
                         type: 'midi',
                         instrumentType: 'sampler',
                         color: '#57d99f',
                       })
                     }
                     className="p-2 rounded bg-[#16221c] hover:bg-[#20332a] border border-[#284133] text-[#57d99f] font-semibold flex items-center justify-between transition-colors shadow-xs cursor-grab active:cursor-grabbing"
-                    title="Click or drag Custom Simpler onto any timeline track"
+                    title="Click or drag Simpler onto any timeline track"
                   >
                     <div className="flex items-center gap-1.5 truncate">
                       <Sparkles className="w-3 h-3 shrink-0 text-[#57d99f]" />
-                      <span className="truncate">+ Custom Simpler (Sampler)</span>
+                      <span className="truncate">+ Simpler</span>
                     </div>
                     <Plus className="w-3 h-3 shrink-0" />
                   </button>
@@ -549,28 +549,28 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         'application/json',
                         JSON.stringify({
                           dragKind: 'instrument',
-                          name: '808 Drum Kit',
+                          name: 'Drum Rack',
                           type: 'midi',
                           instrumentType: 'drums',
                           color: '#e5989b',
                         })
                       );
-                      e.dataTransfer.setData('text/plain', '808 Drum Kit');
+                      e.dataTransfer.setData('text/plain', 'Drum Rack');
                     }}
                     onClick={() =>
                       onAddInstrumentTrack?.({
-                        name: '808 Drum Kit',
+                        name: 'Drum Rack',
                         type: 'midi',
                         instrumentType: 'drums',
                         color: '#e5989b',
                       })
                     }
                     className="p-2 rounded bg-[#20181b] hover:bg-[#2f2227] border border-[#402a32] text-[#e5989b] font-semibold flex items-center justify-between transition-colors shadow-xs cursor-grab active:cursor-grabbing"
-                    title="Click or drag 808/909 Drum Rack onto any timeline track"
+                    title="Click or drag Drum Rack onto any timeline track"
                   >
                     <div className="flex items-center gap-1.5 truncate">
                       <Layers className="w-3 h-3 shrink-0 text-[#e5989b]" />
-                      <span className="truncate">+ 808 / 909 Drum Rack</span>
+                      <span className="truncate">+ Drum Rack</span>
                     </div>
                     <Plus className="w-3 h-3 shrink-0" />
                   </button>

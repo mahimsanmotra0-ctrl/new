@@ -1,6 +1,7 @@
 import { AudioClipData, GridDivision, MidiClipData, MidiNote, Track } from '../types/daw';
 
 const EPS = 1e-4;
+const MIN_CLIP_SLIVER = 0.05;
 
 export function getGridStepBeats(division: GridDivision, pixelsPerBar: number = 84): number {
   switch (division) {
@@ -139,7 +140,7 @@ export function sliceAudioClipRange(
   };
 
   let leftRemainder: AudioClipData | undefined;
-  if (selStart - clipStart > EPS) {
+  if (selStart - clipStart > MIN_CLIP_SLIVER) {
     leftRemainder = {
       ...clip,
       id: `${clip.id}_L_${Math.random().toString(36).slice(2, 5)}`,
@@ -152,7 +153,7 @@ export function sliceAudioClipRange(
   }
 
   let rightRemainder: AudioClipData | undefined;
-  if (clipEnd - selEnd > EPS) {
+  if (clipEnd - selEnd > MIN_CLIP_SLIVER) {
     rightRemainder = {
       ...clip,
       id: `${clip.id}_R_${Math.random().toString(36).slice(2, 5)}`,
@@ -191,7 +192,7 @@ export function sliceMidiClipAndNotes(
   if (selEnd - selStart < 0.05) return null;
 
   const leftClip: MidiClipData | undefined =
-    selStart - clipStart > EPS
+    selStart - clipStart > MIN_CLIP_SLIVER
       ? {
           ...clip,
           id: `${clip.id}_L_${Math.random().toString(36).slice(2, 5)}`,
@@ -208,7 +209,7 @@ export function sliceMidiClipAndNotes(
   };
 
   const rightClip: MidiClipData | undefined =
-    clipEnd - selEnd > EPS
+    clipEnd - selEnd > MIN_CLIP_SLIVER
       ? {
           ...clip,
           id: `${clip.id}_R_${Math.random().toString(36).slice(2, 5)}`,
@@ -315,55 +316,615 @@ export function moveMidiClipWithNotes(
   };
 }
 
-export function ensureTrackMidiClipCoversNote(track: Track, note: MidiNote): MidiClipData[] {
-  const existing = getTrackMidiClips(track);
-  const noteEnd = note.startBeat + note.durationBeats;
-  if (existing.length === 0) {
-    const start = Math.floor(note.startBeat / 4) * 4;
-    const end = Math.max(start + 16, Math.ceil(noteEnd / 4) * 4);
-    return [
-      {
-        id: `mclip_${track.id}_${Date.now()}`,
-        name: track.name,
-        startBeat: start,
-        durationBeats: end - start,
-        color: track.color,
-      },
-    ];
-  }
-
-  const covering = existing.find(
-    (c) => note.startBeat >= c.startBeat - EPS && note.startBeat < c.startBeat + c.durationBeats - EPS
-  );
-  if (covering) {
-    if (noteEnd > covering.startBeat + covering.durationBeats) {
-      return existing.map((c) =>
-        c.id === covering.id
-          ? { ...c, durationBeats: Math.ceil((noteEnd - c.startBeat) / 4) * 4 }
-          : c
-      );
-    }
-    return existing;
-  }
-
-  // Extend closest clip before the note or create a new clip
-  const prevClip = [...existing]
-    .filter((c) => c.startBeat <= note.startBeat)
-    .sort((a, b) => b.startBeat - a.startBeat)[0];
-  if (prevClip) {
-    const newDur = Math.max(prevClip.durationBeats, Math.ceil((noteEnd - prevClip.startBeat) / 4) * 4);
-    return existing.map((c) => (c.id === prevClip.id ? { ...c, durationBeats: newDur } : c));
-  }
-
-  const start = Math.floor(note.startBeat / 4) * 4;
-  return [
-    ...existing,
-    {
-      id: `mclip_${Date.now()}`,
-      name: track.name,
-      startBeat: start,
-      durationBeats: Math.max(4, Math.ceil((noteEnd - start) / 4) * 4),
-      color: track.color,
-    },
-  ];
+export function clampVelocity(vel: number): number {
+  if (!Number.isFinite(vel)) return 100;
+  return Math.max(1, Math.min(127, Math.round(vel)));
 }
+
+/**
+ * Splits/trims any existing audio clips overlapped by [incoming.startBeat, incoming.startBeat + incoming.durationBeats)
+ * so clips on the same lane NEVER overlap after slicing, moving, dropping, or pasting.
+ */
+export function resolveNonOverlappingAudioClips(
+  existingClips: AudioClipData[],
+  incoming: AudioClipData
+): AudioClipData[] {
+  const inStart = Math.max(0, incoming.startBeat);
+  const inDur = Math.max(0.05, incoming.durationBeats);
+  const inEnd = inStart + inDur;
+  const normalizedIncoming: AudioClipData = {
+    ...incoming,
+    startBeat: inStart,
+    durationBeats: inDur,
+  };
+
+  const next: AudioClipData[] = [];
+
+  for (const clip of existingClips) {
+    if (clip.id === incoming.id) continue;
+    const cStart = clip.startBeat;
+    const cDur = Math.max(0.05, clip.durationBeats);
+    const cEnd = cStart + cDur;
+
+    // No overlap
+    if (cEnd <= inStart + EPS || cStart >= inEnd - EPS) {
+      next.push(clip);
+      continue;
+    }
+
+    const baseTrimStart = clip.trimStart ?? 0;
+    const baseTrimEnd = clip.trimEnd ?? 1;
+    const trimSpan = Math.max(0.001, baseTrimEnd - baseTrimStart);
+
+    // Keep left remnant [cStart .. inStart]
+    if (inStart - cStart > 0.05) {
+      const fracEnd = (inStart - cStart) / cDur;
+      next.push({
+        ...clip,
+        id: `${clip.id}_pL_${Math.random().toString(36).slice(2, 5)}`,
+        startBeat: cStart,
+        durationBeats: inStart - cStart,
+        trimStart: baseTrimStart,
+        trimEnd: baseTrimStart + fracEnd * trimSpan,
+        peaks: slicePeaksRange(clip.peaks, 0, fracEnd),
+      });
+    }
+
+    // Keep right remnant [inEnd .. cEnd]
+    if (cEnd - inEnd > 0.05) {
+      const fracStart = (inEnd - cStart) / cDur;
+      next.push({
+        ...clip,
+        id: `${clip.id}_pR_${Math.random().toString(36).slice(2, 5)}`,
+        startBeat: inEnd,
+        durationBeats: cEnd - inEnd,
+        trimStart: baseTrimStart + fracStart * trimSpan,
+        trimEnd: baseTrimEnd,
+        peaks: slicePeaksRange(clip.peaks, fracStart, 1),
+      });
+    }
+  }
+
+  next.push(normalizedIncoming);
+  return next.sort((a, b) => a.startBeat - b.startBeat);
+}
+
+/**
+ * Splits/trims any existing MIDI clips AND notes overlapped by [incomingClip.startBeat, incomingClipEnd)
+ * so MIDI clips and notes on a lane stay clean and non-overlapping.
+ */
+export function resolveNonOverlappingMidiClipsAndNotes(
+  existingClips: MidiClipData[],
+  existingNotes: MidiNote[],
+  incomingClip: MidiClipData,
+  incomingNotes: MidiNote[]
+): { clips: MidiClipData[]; notes: MidiNote[] } {
+  const inStart = Math.max(0, incomingClip.startBeat);
+  const inDur = Math.max(0.05, incomingClip.durationBeats);
+  const inEnd = inStart + inDur;
+  const normalizedIncoming: MidiClipData = {
+    ...incomingClip,
+    startBeat: inStart,
+    durationBeats: inDur,
+  };
+
+  const nextClips: MidiClipData[] = [];
+  for (const clip of existingClips) {
+    if (clip.id === incomingClip.id) continue;
+    const cStart = clip.startBeat;
+    const cDur = Math.max(0.05, clip.durationBeats);
+    const cEnd = cStart + cDur;
+
+    if (cEnd <= inStart + EPS || cStart >= inEnd - EPS) {
+      nextClips.push(clip);
+      continue;
+    }
+
+    if (inStart - cStart > 0.05) {
+      nextClips.push({
+        ...clip,
+        id: `${clip.id}_mL_${Math.random().toString(36).slice(2, 5)}`,
+        startBeat: cStart,
+        durationBeats: inStart - cStart,
+      });
+    }
+
+    if (cEnd - inEnd > 0.05) {
+      nextClips.push({
+        ...clip,
+        id: `${clip.id}_mR_${Math.random().toString(36).slice(2, 5)}`,
+        startBeat: inEnd,
+        durationBeats: cEnd - inEnd,
+      });
+    }
+  }
+
+  nextClips.push(normalizedIncoming);
+  nextClips.sort((a, b) => a.startBeat - b.startBeat);
+
+  // Trim/split existing notes against [inStart, inEnd)
+  const nextNotes: MidiNote[] = [];
+  for (const n of existingNotes) {
+    const nStart = n.startBeat;
+    const nEnd = n.startBeat + n.durationBeats;
+
+    if (nEnd <= inStart + EPS || nStart >= inEnd - EPS) {
+      nextNotes.push(n);
+      continue;
+    }
+
+    if (nStart < inStart - EPS) {
+      nextNotes.push({
+        ...n,
+        id: `${n.id}_pL`,
+        durationBeats: Math.max(0.0625, inStart - nStart),
+      });
+    }
+
+    if (nEnd > inEnd + EPS) {
+      nextNotes.push({
+        ...n,
+        id: `${n.id}_pR`,
+        startBeat: inEnd,
+        durationBeats: Math.max(0.0625, nEnd - inEnd),
+      });
+    }
+  }
+
+  for (const n of incomingNotes) {
+    nextNotes.push(n);
+  }
+
+  nextNotes.sort((a, b) => a.startBeat - b.startBeat || a.pitch - b.pitch);
+  return { clips: nextClips, notes: nextNotes };
+}
+
+/**
+ * Ensures all notes on a track are covered by non-overlapping MIDI clips when writing,
+ * dragging, or resizing endlessly in the Piano Roll.
+ */
+export function ensureTrackMidiClipsCoverNotes(
+  track: Track,
+  notes: MidiNote[]
+): MidiClipData[] {
+  let clips = [...getTrackMidiClips(track)]
+    .map((c) => ({
+      ...c,
+      startBeat: Math.max(0, c.startBeat),
+      durationBeats: Math.max(0.25, c.durationBeats),
+    }))
+    .sort((a, b) => a.startBeat - b.startBeat);
+
+  // First normalize any pre-existing overlap among clips
+  for (let i = 0; i < clips.length - 1; i++) {
+    const cur = clips[i];
+    const nxt = clips[i + 1];
+    if (cur.startBeat + cur.durationBeats > nxt.startBeat + EPS) {
+      cur.durationBeats = Math.max(0.25, nxt.startBeat - cur.startBeat);
+    }
+  }
+
+  for (const note of notes) {
+    const nStart = Math.max(0, note.startBeat);
+    const nEnd = Math.max(nStart + 0.125, nStart + note.durationBeats);
+    const barRoundedEnd = Math.ceil(nEnd / 4) * 4;
+
+    clips.sort((a, b) => a.startBeat - b.startBeat);
+
+    const coveringIdx = clips.findIndex(
+      (c) => nStart >= c.startBeat - EPS && nStart < c.startBeat + c.durationBeats - EPS
+    );
+
+    if (coveringIdx !== -1) {
+      const covering = clips[coveringIdx];
+      const nextClip = clips[coveringIdx + 1];
+      const maxAllowedEnd = nextClip ? nextClip.startBeat : Infinity;
+      const desiredEnd = Math.min(maxAllowedEnd, Math.max(covering.startBeat + covering.durationBeats, barRoundedEnd));
+      if (desiredEnd > covering.startBeat + covering.durationBeats + EPS) {
+        clips[coveringIdx] = {
+          ...covering,
+          durationBeats: desiredEnd - covering.startBeat,
+        };
+      }
+      // If the note extended past maxAllowedEnd into nextClip / beyond, fall through for the tail
+      if (nEnd <= maxAllowedEnd + EPS) {
+        continue;
+      }
+    }
+
+    // Note (or its tail) falls outside existing clips: find last clip starting <= nStart
+    let cursor = nStart;
+    while (cursor < nEnd - EPS) {
+      clips.sort((a, b) => a.startBeat - b.startBeat);
+      const insideIdx = clips.findIndex(
+        (c) => cursor >= c.startBeat - EPS && cursor < c.startBeat + c.durationBeats - EPS
+      );
+      if (insideIdx !== -1) {
+        const c = clips[insideIdx];
+        const nxt = clips[insideIdx + 1];
+        const cap = nxt ? nxt.startBeat : Infinity;
+        const targetEnd = Math.min(cap, Math.max(c.startBeat + c.durationBeats, barRoundedEnd));
+        if (targetEnd > c.startBeat + c.durationBeats + EPS) {
+          clips[insideIdx] = { ...c, durationBeats: targetEnd - c.startBeat };
+        }
+        cursor = c.startBeat + Math.max(c.durationBeats, targetEnd - c.startBeat);
+        continue;
+      }
+
+      const prevIdx = (() => {
+        let best = -1;
+        for (let i = 0; i < clips.length; i++) {
+          if (clips[i].startBeat <= cursor + EPS) best = i;
+        }
+        return best;
+      })();
+      const prevClip = prevIdx !== -1 ? clips[prevIdx] : undefined;
+      const nextClip = clips.find((c) => c.startBeat > cursor + EPS);
+      const cap = nextClip ? nextClip.startBeat : Infinity;
+
+      // Only extend prevClip if it is directly adjacent/before cursor and no other clip sits between prevClip and cursor
+      if (prevClip && prevClip.startBeat + prevClip.durationBeats <= cursor + EPS && cap > cursor + EPS) {
+        const prevEnd = prevClip.startBeat + prevClip.durationBeats;
+        const canTouchPrev = !clips.some(
+          (other) => other.id !== prevClip.id && other.startBeat >= prevEnd - EPS && other.startBeat <= cursor + EPS
+        );
+        if (canTouchPrev) {
+          const targetEnd = Math.min(cap, Math.max(nEnd, barRoundedEnd));
+          if (targetEnd > prevClip.startBeat + prevClip.durationBeats + EPS) {
+            clips[prevIdx] = {
+              ...prevClip,
+              durationBeats: targetEnd - prevClip.startBeat,
+            };
+          }
+          cursor = targetEnd;
+          continue;
+        }
+      }
+
+      // Create a new non-overlapping clip inside [gapStart .. Math.min(cap, desiredEnd)]
+      const rawStart = Math.floor(cursor / 4) * 4;
+      const blockingBefore = clips.find((c) => c.startBeat + c.durationBeats > rawStart + EPS && c.startBeat < cursor);
+      const clipStart = blockingBefore ? blockingBefore.startBeat + blockingBefore.durationBeats : rawStart;
+      const desiredEnd = clips.length === 0 ? Math.max(clipStart + 16, barRoundedEnd) : Math.max(nEnd, barRoundedEnd);
+      const clipEnd = Math.min(cap, desiredEnd);
+      const dur = Math.max(0.25, clipEnd - clipStart);
+      clips.push({
+        id: `mclip_${track.id}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        name: track.name,
+        startBeat: clipStart,
+        durationBeats: dur,
+        color: track.color,
+      });
+      cursor = clipStart + dur;
+    }
+  }
+
+  return clips.sort((a, b) => a.startBeat - b.startBeat);
+}
+
+export function ensureTrackMidiClipCoversNote(track: Track, note: MidiNote): MidiClipData[] {
+  return ensureTrackMidiClipsCoverNotes(track, [...(track.notes || []), note]);
+}
+
+export function clampClipResizeBounds<T extends { id: string; startBeat: number; durationBeats: number }>(
+  clips: T[],
+  clipId: string,
+  edge: 'left' | 'right',
+  desiredStartBeat: number,
+  desiredDurationBeats: number
+): { startBeat: number; durationBeats: number } {
+  const sorted = [...clips].sort((a, b) => a.startBeat - b.startBeat);
+  const idx = sorted.findIndex((c) => c.id === clipId);
+  if (idx === -1) {
+    return {
+      startBeat: Math.max(0, desiredStartBeat),
+      durationBeats: Math.max(0.25, desiredDurationBeats),
+    };
+  }
+  const prev = idx > 0 ? sorted[idx - 1] : undefined;
+  const next = idx < sorted.length - 1 ? sorted[idx + 1] : undefined;
+  const cur = sorted[idx];
+
+  if (edge === 'left') {
+    const minStart = prev ? prev.startBeat + prev.durationBeats : 0;
+    const origEnd = cur.startBeat + cur.durationBeats;
+    const clampedStart = Math.max(minStart, Math.min(origEnd - 0.25, desiredStartBeat));
+    return {
+      startBeat: clampedStart,
+      durationBeats: Math.max(0.25, origEnd - clampedStart),
+    };
+  }
+
+  const maxEnd = next ? next.startBeat : Infinity;
+  const clampedEnd = Math.min(maxEnd, cur.startBeat + Math.max(0.25, desiredDurationBeats));
+  return {
+    startBeat: cur.startBeat,
+    durationBeats: Math.max(0.25, clampedEnd - cur.startBeat),
+  };
+}
+
+/**
+ * Finds neighboring clips on the same lane that the active resized clip comes into contact
+ * with (or passes through) when extending its left or right edge.
+ * Shrinking away from an adjacent clip never triggers a merge.
+ */
+export function findContactedResizeNeighbors<
+  T extends { id: string; startBeat: number; durationBeats: number }
+>(
+  clips: T[],
+  clipId: string,
+  edge: 'left' | 'right',
+  desiredStartBeat: number,
+  desiredDurationBeats: number,
+  initialStartBeat?: number,
+  initialDurationBeats?: number
+): T[] {
+  const sorted = [...clips].sort((a, b) => a.startBeat - b.startBeat);
+  const idx = sorted.findIndex((c) => c.id === clipId);
+  if (idx === -1) return [];
+
+  const cur = sorted[idx];
+  const baseStart = initialStartBeat ?? cur.startBeat;
+  const baseDur = initialDurationBeats ?? cur.durationBeats;
+  const baseEnd = baseStart + baseDur;
+  const CONTACT_EPS = 0.02;
+
+  if (edge === 'right') {
+    const desiredEnd = cur.startBeat + Math.max(0.25, desiredDurationBeats);
+    // Must be extending (or at least not shrinking inward from original end)
+    if (desiredEnd < baseEnd - EPS) return [];
+    const contacted: T[] = [];
+    for (let i = idx + 1; i < sorted.length; i++) {
+      const candidate = sorted[i];
+      if (candidate.startBeat <= desiredEnd + CONTACT_EPS) {
+        contacted.push(candidate);
+      } else {
+        break;
+      }
+    }
+    // If cur was already adjacent to next clip and user extended further right (desiredEnd > baseEnd)
+    return contacted;
+  }
+
+  const curEnd = cur.startBeat + cur.durationBeats;
+  const desiredStart = Math.max(0, Math.min(curEnd - 0.25, desiredStartBeat));
+  if (desiredStart > baseStart + EPS) return [];
+  const contacted: T[] = [];
+  for (let i = idx - 1; i >= 0; i--) {
+    const candidate = sorted[i];
+    const candEnd = candidate.startBeat + candidate.durationBeats;
+    if (candEnd >= desiredStart - CONTACT_EPS) {
+      contacted.unshift(candidate);
+    } else {
+      break;
+    }
+  }
+  return contacted;
+}
+
+/**
+ * Extends a MIDI clip and merges it into one single clip with any contacted neighbors.
+ */
+export function mergeExtendedMidiClips(
+  clips: MidiClipData[],
+  clipId: string,
+  edge: 'left' | 'right',
+  desiredStartBeat: number,
+  desiredDurationBeats: number,
+  initialStartBeat?: number,
+  initialDurationBeats?: number
+): {
+  clips: MidiClipData[];
+  mergedIds: string[];
+  resultClip: MidiClipData | undefined;
+} {
+  const sorted = [...clips].sort((a, b) => a.startBeat - b.startBeat);
+  const cur = sorted.find((c) => c.id === clipId);
+  if (!cur) {
+    return { clips: sorted, mergedIds: [], resultClip: undefined };
+  }
+
+  const contacted = findContactedResizeNeighbors(
+    sorted,
+    clipId,
+    edge,
+    desiredStartBeat,
+    desiredDurationBeats,
+    initialStartBeat,
+    initialDurationBeats
+  );
+
+  if (contacted.length === 0) {
+    const clamped = clampClipResizeBounds(
+      sorted,
+      clipId,
+      edge,
+      desiredStartBeat,
+      desiredDurationBeats
+    );
+    const updated = sorted
+      .map((c) =>
+        c.id === clipId
+          ? { ...c, startBeat: clamped.startBeat, durationBeats: clamped.durationBeats }
+          : c
+      )
+      .sort((a, b) => a.startBeat - b.startBeat);
+    return {
+      clips: updated,
+      mergedIds: [],
+      resultClip: updated.find((c) => c.id === clipId),
+    };
+  }
+
+  const involvedIds = new Set([cur.id, ...contacted.map((c) => c.id)]);
+  const involved = [cur, ...contacted];
+  const curEnd = cur.startBeat + cur.durationBeats;
+
+  const mergedStart =
+    edge === 'left'
+      ? Math.max(
+          0,
+          Math.min(desiredStartBeat, ...involved.map((c) => c.startBeat))
+        )
+      : cur.startBeat;
+
+  const mergedEnd =
+    edge === 'right'
+      ? Math.max(
+          desiredStartBeat + Math.max(0.25, desiredDurationBeats),
+          ...involved.map((c) => c.startBeat + c.durationBeats)
+        )
+      : curEnd;
+
+  const mergedClip: MidiClipData = {
+    ...cur,
+    startBeat: mergedStart,
+    durationBeats: Math.max(0.25, mergedEnd - mergedStart),
+  };
+
+  const nextClips = [
+    ...sorted.filter((c) => !involvedIds.has(c.id)),
+    mergedClip,
+  ].sort((a, b) => a.startBeat - b.startBeat);
+
+  return {
+    clips: nextClips,
+    mergedIds: contacted.map((c) => c.id),
+    resultClip: mergedClip,
+  };
+}
+
+/**
+ * Extends an audio clip and merges it into one single clip with any contacted neighbors.
+ */
+export function mergeExtendedAudioClips(
+  clips: AudioClipData[],
+  clipId: string,
+  edge: 'left' | 'right',
+  desiredStartBeat: number,
+  desiredDurationBeats: number,
+  initialStartBeat?: number,
+  initialDurationBeats?: number,
+  nextTrimStart?: number,
+  nextTrimEnd?: number
+): {
+  clips: AudioClipData[];
+  mergedIds: string[];
+  orderedInvolved: AudioClipData[];
+  sameBufferContiguous: boolean;
+  resultClip: AudioClipData | undefined;
+} {
+  const sorted = [...clips].sort((a, b) => a.startBeat - b.startBeat);
+  const cur = sorted.find((c) => c.id === clipId);
+  if (!cur) {
+    return {
+      clips: sorted,
+      mergedIds: [],
+      orderedInvolved: [],
+      sameBufferContiguous: false,
+      resultClip: undefined,
+    };
+  }
+
+  const contacted = findContactedResizeNeighbors(
+    sorted,
+    clipId,
+    edge,
+    desiredStartBeat,
+    desiredDurationBeats,
+    initialStartBeat,
+    initialDurationBeats
+  );
+
+  if (contacted.length === 0) {
+    const clamped = clampClipResizeBounds(
+      sorted,
+      clipId,
+      edge,
+      desiredStartBeat,
+      desiredDurationBeats
+    );
+    const updated = sorted
+      .map((c) =>
+        c.id === clipId
+          ? {
+              ...c,
+              startBeat: clamped.startBeat,
+              durationBeats: clamped.durationBeats,
+              trimStart: nextTrimStart ?? c.trimStart,
+              trimEnd: nextTrimEnd ?? c.trimEnd,
+            }
+          : c
+      )
+      .sort((a, b) => a.startBeat - b.startBeat);
+    return {
+      clips: updated,
+      mergedIds: [],
+      orderedInvolved: [],
+      sameBufferContiguous: true,
+      resultClip: updated.find((c) => c.id === clipId),
+    };
+  }
+
+  const involvedIds = new Set([cur.id, ...contacted.map((c) => c.id)]);
+  const ordered = [cur, ...contacted].sort((a, b) => a.startBeat - b.startBeat);
+  const curEnd = cur.startBeat + cur.durationBeats;
+
+  const mergedStart =
+    edge === 'left'
+      ? Math.max(0, Math.min(desiredStartBeat, ...ordered.map((c) => c.startBeat)))
+      : cur.startBeat;
+
+  const mergedEnd =
+    edge === 'right'
+      ? Math.max(
+          desiredStartBeat + Math.max(0.25, desiredDurationBeats),
+          ...ordered.map((c) => c.startBeat + c.durationBeats)
+        )
+      : curEnd;
+
+  const allSameBuffer = ordered.every((c) => c.bufferId === ordered[0].bufferId);
+  let sameBufferContiguous = allSameBuffer;
+  if (allSameBuffer) {
+    for (let i = 0; i < ordered.length - 1; i++) {
+      const aEndTrim = ordered[i].trimEnd ?? 1;
+      const bStartTrim = ordered[i + 1].trimStart ?? 0;
+      if (aEndTrim > bStartTrim + 0.05) {
+        sameBufferContiguous = false;
+        break;
+      }
+    }
+  }
+
+  const combinedPeaks = ordered.flatMap((c) => c.peaks || []);
+  const mergedTrimStart = allSameBuffer
+    ? Math.min(...ordered.map((c) => c.trimStart ?? 0))
+    : 0;
+  const mergedTrimEnd = allSameBuffer
+    ? Math.max(...ordered.map((c) => c.trimEnd ?? 1))
+    : 1;
+
+  const mergedClip: AudioClipData = {
+    ...cur,
+    startBeat: mergedStart,
+    durationBeats: Math.max(0.25, mergedEnd - mergedStart),
+    peaks: combinedPeaks.length > 0 ? combinedPeaks : cur.peaks,
+    trimStart: mergedTrimStart,
+    trimEnd: mergedTrimEnd,
+  };
+
+  const nextClips = [
+    ...sorted.filter((c) => !involvedIds.has(c.id)),
+    mergedClip,
+  ].sort((a, b) => a.startBeat - b.startBeat);
+
+  return {
+    clips: nextClips,
+    mergedIds: contacted.map((c) => c.id),
+    orderedInvolved: ordered,
+    sameBufferContiguous,
+    resultClip: mergedClip,
+  };
+}
+
+

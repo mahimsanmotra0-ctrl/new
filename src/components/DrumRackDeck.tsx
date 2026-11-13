@@ -1,24 +1,20 @@
 /**
- * AbleMini Pi Audio OS - Ableton Style Drum Rack & Simpler Sampler
+ * AbleMini Pi Audio OS - Drum Rack
  * Features:
  * - 4x4 or 6x6 drum pad grid with keyboard triggering
  * - Drag-and-drop local audio files (WAV, MP3, FLAC, OGG, M4A) directly onto any pad
- * - Detailed expanded waveform display with timeline ruler above
- * - Editable sample length and trim controls (start point, end point, volume, pitch transpose, loop)
- * - Built-in procedural sound generator for out-of-the-box readiness
+ * - Detailed multi-channel PCM waveform display with dynamic timeline ruler & zoom
+ * - Editable sample trim controls (start point, end point, volume, pitch transpose)
  */
 
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
 import {
-  Volume2,
   Upload,
   Play,
   RotateCcw,
-  Sliders,
   Maximize2,
   Minimize2,
   Layers,
-  Sparkles,
   Scissors,
   RefreshCw,
   Music,
@@ -29,12 +25,25 @@ import {
 } from 'lucide-react';
 import { DrumPad, Track } from '../types/daw';
 import { AudioEngine } from '../audio/AudioEngine';
+import { CanvasWaveform } from './CanvasWaveform';
 import {
   CustomDrumKitPreset,
   getCustomDrumPresets,
   saveCustomDrumPreset,
   deleteCustomDrumPreset,
 } from '../utils/presets';
+import {
+  computeDragZoomLevel,
+  computePanViewport,
+  computeTimelineRulerTicks,
+  computeZoomViewport,
+} from '../utils/waveformGeometry';
+
+function formatPadZoom(z: number): string {
+  if (z >= 1000) return `${(z / 1000).toFixed(1)}kx`;
+  if (z >= 10) return `${Math.round(z)}x`;
+  return `${z.toFixed(1)}x`;
+}
 
 interface DrumRackDeckProps {
   selectedTrack?: Track;
@@ -65,6 +74,16 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
   const [isExpandedWaveform, setIsExpandedWaveform] = useState<boolean>(false);
   const [isDraggingStart, setIsDraggingStart] = useState<boolean>(false);
   const [isDraggingEnd, setIsDraggingEnd] = useState<boolean>(false);
+  const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const [viewStart, setViewStart] = useState<number>(0);
+  const [rulerZoomDrag, setRulerZoomDrag] = useState<{
+    startX: number;
+    startY: number;
+    startZoom: number;
+    startViewStart: number;
+    anchorFraction: number;
+    rulerWidth: number;
+  } | null>(null);
 
   // Custom Drum Kits Presets State
   const [isSaveKitModalOpen, setIsSaveKitModalOpen] = useState<boolean>(false);
@@ -74,6 +93,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const waveformContainerRef = useRef<HTMLDivElement | null>(null);
+  const rulerRef = useRef<HTMLDivElement | null>(null);
 
   const refreshCustomKits = () => {
     setCustomKits(getCustomDrumPresets());
@@ -250,11 +270,38 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
     onUpdateDrumPads(updated);
   };
 
-  // Interactive mouse dragging for waveform trim start / end markers
+  const padDurSec = Math.max(0.05, currentPad.durationSeconds || 0.35);
+  const padPcm = audioEngine.getWaveformChannels(currentPad.bufferId, currentPad);
+  const padTotalSamples = padPcm?.channels[0]?.length || Math.round(padDurSec * 44100);
+  // Allow zooming all the way down to ~8 PCM samples across the pad view (flattest possible curve)
+  const maxPadZoom = Math.max(2048, Math.ceil(padTotalSamples / 8));
+
+  const padViewSpan = Math.min(1, 1 / Math.max(1, zoomLevel));
+  const clampedPadViewStart = Math.max(0, Math.min(1 - padViewSpan, viewStart));
+  const padViewEnd = Math.min(1, clampedPadViewStart + padViewSpan);
+
+  const applyPadZoom = useCallback(
+    (nextZoomRaw: number, anchorFraction: number = 0.5) => {
+      const nextZoom = Math.max(1, Math.min(maxPadZoom, nextZoomRaw));
+      const next = computeZoomViewport({
+        currentViewStart: clampedPadViewStart,
+        currentViewSpan: padViewSpan,
+        nextZoom,
+        anchorFractionInView: anchorFraction,
+        maxZoom: maxPadZoom,
+      });
+      setZoomLevel(nextZoom);
+      setViewStart(next.viewStart);
+    },
+    [clampedPadViewStart, padViewSpan, maxPadZoom]
+  );
+
+  // Interactive mouse dragging for waveform trim start / end markers + ruler vertical zoom
   const handleWaveformMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!waveformContainerRef.current) return;
     const rect = waveformContainerRef.current.getBoundingClientRect();
-    const clickNorm = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const clickNorm = Math.max(0, Math.min(1, clampedPadViewStart + frac * padViewSpan));
 
     const distToStart = Math.abs(clickNorm - currentPad.trimStart);
     const distToEnd = Math.abs(clickNorm - currentPad.trimEnd);
@@ -270,10 +317,39 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
+      if (rulerZoomDrag) {
+        const dx = e.clientX - rulerZoomDrag.startX;
+        const dy = e.clientY - rulerZoomDrag.startY;
+        const nextZoom = computeDragZoomLevel({
+          startZoom: rulerZoomDrag.startZoom,
+          deltaY: dy,
+          minZoom: 1,
+          maxZoom: maxPadZoom,
+          sensitivity: 0.016,
+        });
+        const zoomed = computeZoomViewport({
+          currentViewStart: rulerZoomDrag.startViewStart,
+          currentViewSpan: 1 / Math.max(1, rulerZoomDrag.startZoom),
+          nextZoom,
+          anchorFractionInView: rulerZoomDrag.anchorFraction,
+          maxZoom: maxPadZoom,
+        });
+        const pannedStart = computePanViewport({
+          startViewStart: zoomed.viewStart,
+          viewSpan: zoomed.viewSpan,
+          deltaX: dx,
+          viewportWidthPx: rulerZoomDrag.rulerWidth,
+        });
+        setZoomLevel(nextZoom);
+        setViewStart(pannedStart);
+        return;
+      }
+
       if (!isDraggingStart && !isDraggingEnd) return;
       if (!waveformContainerRef.current) return;
       const rect = waveformContainerRef.current.getBoundingClientRect();
-      const norm = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      const norm = Math.max(0, Math.min(1, clampedPadViewStart + frac * padViewSpan));
 
       if (isDraggingStart) {
         updateCurrentPad({ trimStart: Math.min(norm, currentPad.trimEnd - 0.02) });
@@ -285,9 +361,10 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
     const handleMouseUp = () => {
       setIsDraggingStart(false);
       setIsDraggingEnd(false);
+      if (rulerZoomDrag) setRulerZoomDrag(null);
     };
 
-    if (isDraggingStart || isDraggingEnd) {
+    if (isDraggingStart || isDraggingEnd || rulerZoomDrag) {
       window.addEventListener('mousemove', handleMouseMove);
       window.addEventListener('mouseup', handleMouseUp);
     }
@@ -296,16 +373,22 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [isDraggingStart, isDraggingEnd, currentPad]);
+  }, [isDraggingStart, isDraggingEnd, rulerZoomDrag, currentPad, clampedPadViewStart, padViewSpan, maxPadZoom]);
+
+  const padRulerTicks = computeTimelineRulerTicks(
+    clampedPadViewStart * padDurSec,
+    padViewEnd * padDurSec,
+    8
+  );
 
   return (
-    <div className="flex-1 flex flex-col bg-[#141615] select-none text-[#d6ded9] overflow-hidden">
+    <div data-testid="drum-rack-deck" className="flex-1 flex flex-col bg-[#141615] select-none text-[#d6ded9] overflow-hidden">
       {/* Top Deck Toolbar */}
       <div className="h-7 bg-[#171a18] border-b border-[#242b27] px-3 flex items-center justify-between text-xs shrink-0">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5 font-bold text-[#e6ece9]">
             <Layers className="w-3.5 h-3.5 text-[#57d99f]" />
-            <span>Drum Rack & Simpler</span>
+            <span>Drum Rack</span>
           </div>
 
           {/* Kit Switcher Pill & Custom Presets */}
@@ -621,18 +704,16 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                       <span className="opacity-40">#{pad.id + 1}</span>
                     </div>
 
-                    {/* Mini Waveform preview inside pad */}
-                    <div className="h-3 my-0.5 flex items-center justify-center opacity-70">
-                      <svg className="w-full h-full" preserveAspectRatio="none" viewBox="0 0 20 10">
-                        <path
-                          d={pad.peaks
-                            .slice(0, 20)
-                            .map((p, idx) => `M ${idx} ${5 - p * 4} L ${idx} ${5 + p * 4}`)
-                            .join(' ')}
-                          stroke={isTriggered ? '#101312' : isSelected ? '#57d99f' : '#6b7d73'}
-                          strokeWidth="1.2"
-                        />
-                      </svg>
+                    {/* Mini High-Detail PCM Waveform preview inside pad */}
+                    <div className="h-3.5 my-0.5 flex items-center justify-center opacity-85 pointer-events-none">
+                      <CanvasWaveform
+                        bufferId={pad.bufferId}
+                        drumPad={pad}
+                        peaks={pad.peaks}
+                        color={isTriggered ? '#101312' : isSelected ? '#57d99f' : '#6b7d73'}
+                        height={14}
+                        gridLines={0}
+                      />
                     </div>
 
                     {/* Pad Name */}
@@ -646,7 +727,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
           </div>
         )}
 
-        {/* Right: Ableton Simpler Detailed Waveform Editor */}
+        {/* Right: Pad Detailed PCM Waveform Editor */}
         <div className="flex-1 flex flex-col bg-[#121513] overflow-hidden">
           {/* Header Strip with Pad Info & File Drop Prompt */}
           <div className="h-7 bg-[#151916] border-b border-[#222925] px-3 flex items-center justify-between text-xs">
@@ -656,10 +737,10 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                 style={{ backgroundColor: currentPad.color || '#57d99f' }}
               />
               <span className="font-bold text-[#e6ece9]">
-                {currentPad.name}
+                Pad: {currentPad.name}
               </span>
               <span className="text-[9px] font-mono text-[#6c7d74]">
-                {currentPad.sampleFileName ? `File: ${currentPad.sampleFileName}` : 'Built-in Audio Sample'}
+                {currentPad.sampleFileName ? `File: ${currentPad.sampleFileName}` : 'Synthesized Pad Audio'}
               </span>
             </div>
 
@@ -740,9 +821,9 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
             </div>
           </div>
 
-          {/* Interactive Waveform Display with Timeline Ruler Above (Ableton Simpler) */}
+          {/* Interactive Waveform Display with Timeline Ruler & Smooth Zoom */}
           <div
-            className="flex-1 flex flex-col p-3 relative overflow-hidden"
+            className="flex-1 flex flex-col p-2.5 relative overflow-hidden min-h-0"
             onDragOver={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -754,74 +835,151 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
               if (file) handleDropOnPad(currentPad.id, file);
             }}
           >
-            {/* Timeline Ruler Above Waveform */}
-            <div className="h-5 bg-[#171b18] border-t border-x border-[#28332c] rounded-t flex items-center justify-between px-2 text-[8.5px] font-mono text-[#6c7d74]">
-              <span>0ms</span>
-              <span>{Math.round((currentPad.durationSeconds * 1000) * 0.25)}ms</span>
-              <span>{Math.round((currentPad.durationSeconds * 1000) * 0.5)}ms</span>
-              <span>{Math.round((currentPad.durationSeconds * 1000) * 0.75)}ms</span>
-              <span>{Math.round(currentPad.durationSeconds * 1000)}ms</span>
+            {/* Dynamic Timeline Ruler (Hold & Drag Left/Right to Slide, Down/Up to Zoom) + Zoom Slider */}
+            <div className="h-6 bg-[#171b18] border-t border-x border-[#28332c] rounded-t flex items-center shrink-0 select-none overflow-hidden">
+              <div
+                ref={rulerRef}
+                data-testid="drum-rack-ruler"
+                data-zoom-level={zoomLevel.toFixed(2)}
+                onMouseDown={(e) => {
+                  if (!rulerRef.current) return;
+                  const rect = rulerRef.current.getBoundingClientRect();
+                  const anchorFraction = Math.max(
+                    0,
+                    Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width))
+                  );
+                  setRulerZoomDrag({
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    startZoom: zoomLevel,
+                    startViewStart: clampedPadViewStart,
+                    anchorFraction,
+                    rulerWidth: Math.max(1, rect.width),
+                  });
+                }}
+                className="flex-1 h-full relative cursor-move overflow-hidden"
+                title="Hold & drag left/right to slide waveform • Drag down/up to zoom down to sample level"
+              >
+                {padRulerTicks.map((tick, idx) => (
+                  <div
+                    key={`${tick.timeSec.toFixed(6)}-${idx}`}
+                    className="absolute top-0 bottom-0 flex flex-col justify-between pointer-events-none"
+                    style={{ left: `${tick.posNorm * 100}%` }}
+                  >
+                    <span
+                      className={`text-[8px] font-mono text-[#8ea598] pt-0.5 whitespace-nowrap ${
+                        tick.posNorm > 0.88 ? '-translate-x-full pr-1' : 'pl-1'
+                      }`}
+                    >
+                      {tick.label}
+                    </span>
+                    <div className={`w-px ${tick.isMajor ? 'h-1.5 bg-[#57d99f]/65' : 'h-1 bg-[#46594f]'}`} />
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5 px-2 h-full border-l border-[#28332c] bg-[#131715] text-[8.5px] font-mono shrink-0">
+                <span className="text-[#6c7d74]">Zoom</span>
+                <input
+                  type="range"
+                  aria-label="Pad Waveform Zoom"
+                  data-testid="drum-rack-zoom-slider"
+                  min={0}
+                  max={1000}
+                  step={2}
+                  value={Math.round((Math.log(Math.max(1, zoomLevel)) / Math.log(maxPadZoom)) * 1000)}
+                  onChange={(e) => {
+                    const t = Number(e.target.value) / 1000;
+                    applyPadZoom(Math.pow(maxPadZoom, t), 0.5);
+                  }}
+                  className="w-20 h-1 bg-[#252c28] rounded appearance-none cursor-pointer accent-[#57d99f]"
+                />
+                <span className="text-[#57d99f] font-bold w-10 text-right">
+                  {formatPadZoom(zoomLevel)}
+                </span>
+                {zoomLevel > 1.05 && (
+                  <button
+                    onClick={() => {
+                      setZoomLevel(1);
+                      setViewStart(0);
+                    }}
+                    className="px-1 rounded bg-[#1d2521] hover:bg-[#293630] text-[#9eb3a8] text-[8px]"
+                  >
+                    Fit
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Interactive Waveform Canvas Container */}
+            {/* Interactive High-Detail PCM Waveform Canvas Container */}
             <div
               ref={waveformContainerRef}
+              data-testid="drum-pad-waveform"
               onMouseDown={handleWaveformMouseDown}
-              className="flex-1 bg-[#0e1110] border border-[#28332c] rounded-b relative cursor-crosshair overflow-hidden flex items-center justify-center group"
+              onWheel={(e) => {
+                if (zoomLevel > 1) {
+                  const delta = (e.deltaX || e.deltaY) * 0.0008 * padViewSpan;
+                  setViewStart((prev) => Math.max(0, Math.min(1 - padViewSpan, prev + delta)));
+                }
+              }}
+              className="flex-1 min-h-0 bg-[#0e1110] border border-[#28332c] rounded-b relative cursor-crosshair overflow-hidden flex items-center justify-center group"
               title="Click and drag to set start & end trim points"
             >
-              {/* Dimmed Out regions outside trim */}
-              <div
-                className="absolute top-0 bottom-0 left-0 bg-black/70 z-10 pointer-events-none"
-                style={{ width: `${currentPad.trimStart * 100}%` }}
-              />
-              <div
-                className="absolute top-0 bottom-0 right-0 bg-black/70 z-10 pointer-events-none"
-                style={{ width: `${(1 - currentPad.trimEnd) * 100}%` }}
-              />
+              {/* Genuine Stereo/Mono PCM Canvas Waveform */}
+              <div className="absolute inset-0 pointer-events-none">
+                <CanvasWaveform
+                  bufferId={currentPad.bufferId}
+                  drumPad={currentPad}
+                  peaks={currentPad.peaks}
+                  color={currentPad.color || '#57d99f'}
+                  trimStart={currentPad.trimStart}
+                  trimEnd={currentPad.trimEnd}
+                  viewStart={clampedPadViewStart}
+                  viewEnd={padViewEnd}
+                  gridLines={16}
+                  showChannelLabels={true}
+                />
+              </div>
 
               {/* Start Trim Marker Flag */}
-              <div
-                className="absolute top-0 bottom-0 w-0.5 bg-[#57d99f] z-20 pointer-events-none"
-                style={{ left: `${currentPad.trimStart * 100}%` }}
-              >
-                <div className="absolute top-0 -left-1 px-1 py-0.2 bg-[#57d99f] text-stone-950 font-bold font-mono text-[8px] rounded-xs shadow">
-                  S
-                </div>
-              </div>
+              {(() => {
+                const startPct = ((currentPad.trimStart - clampedPadViewStart) / padViewSpan) * 100;
+                if (startPct < -2 || startPct > 102) return null;
+                return (
+                  <div
+                    className="absolute top-0 bottom-0 w-0.5 bg-[#57d99f] z-20 pointer-events-none"
+                    style={{ left: `${startPct}%` }}
+                  >
+                    <div
+                      className={`absolute top-0 px-1 py-0.2 bg-[#57d99f] text-stone-950 font-bold font-mono text-[8px] rounded-xs shadow ${
+                        startPct < 6 ? 'left-0' : startPct > 94 ? 'right-0' : '-left-1.5'
+                      }`}
+                    >
+                      S
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* End Trim Marker Flag */}
-              <div
-                className="absolute top-0 bottom-0 w-0.5 bg-[#57d99f] z-20 pointer-events-none"
-                style={{ left: `${currentPad.trimEnd * 100}%` }}
-              >
-                <div className="absolute bottom-0 -left-1 px-1 py-0.2 bg-[#57d99f] text-stone-950 font-bold font-mono text-[8px] rounded-xs shadow">
-                  E
-                </div>
-              </div>
-
-              {/* Center Baseline */}
-              <div className="absolute left-0 right-0 h-px bg-[#1d2621] z-0" />
-
-              {/* SVG Waveform Visualization */}
-              <svg className="w-full h-full z-5 px-1" preserveAspectRatio="none" viewBox="0 0 100 100">
-                <path
-                  d={
-                    currentPad.peaks && currentPad.peaks.length > 0
-                      ? currentPad.peaks
-                          .map((p, idx) => {
-                            const x = (idx / (currentPad.peaks.length - 1)) * 100;
-                            const y1 = 50 - p * 44;
-                            const y2 = 50 + p * 44;
-                            return `M ${x} ${y1} L ${x} ${y2}`;
-                          })
-                          .join(' ')
-                      : 'M 0 50 Q 25 15 50 50 T 100 50'
-                  }
-                  stroke="#57d99f"
-                  strokeWidth="1.6"
-                />
-              </svg>
+              {(() => {
+                const endPct = ((currentPad.trimEnd - clampedPadViewStart) / padViewSpan) * 100;
+                if (endPct < -2 || endPct > 102) return null;
+                return (
+                  <div
+                    className="absolute top-0 bottom-0 w-0.5 bg-[#57d99f] z-20 pointer-events-none"
+                    style={{ left: `${endPct}%` }}
+                  >
+                    <div
+                      className={`absolute bottom-0 px-1 py-0.2 bg-[#57d99f] text-stone-950 font-bold font-mono text-[8px] rounded-xs shadow ${
+                        endPct < 6 ? 'left-0' : endPct > 94 ? 'right-0' : '-left-1.5'
+                      }`}
+                    >
+                      E
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Floating Trigger Audition Button */}
               <button
@@ -830,14 +988,39 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                   triggerPad(currentPad);
                 }}
                 className="absolute right-3 bottom-3 p-2 rounded-full bg-[#57d99f] hover:bg-[#6ef3b2] text-stone-950 shadow-lg shadow-[#57d99f]/30 z-30 transition-transform active:scale-90"
-                title="Play Sample"
+                title="Play Pad"
               >
                 <Play className="w-4 h-4 fill-current" />
               </button>
             </div>
 
-            {/* Simpler Controls Bar: Trim sliders, Volume, Pitch Transpose, Loop */}
-            <div className="h-14 mt-2 bg-[#161a18] border border-[#242b27] rounded p-2 flex items-center justify-between text-xs font-mono gap-4">
+            {/* Zoom Pan Bar (visible whenever zoomed > 1x) */}
+            {zoomLevel > 1.05 && (
+              <div className="mt-1 flex items-center gap-2 px-1 shrink-0 text-[8.5px] font-mono text-[#7e8f86]">
+                <span>Pan:</span>
+                <input
+                  type="range"
+                  aria-label="Pad Horizontal Pan"
+                  min={0}
+                  max={1000}
+                  step={1}
+                  value={Math.round((clampedPadViewStart / Math.max(0.0001, 1 - padViewSpan)) * 1000)}
+                  onChange={(e) => {
+                    const frac = Number(e.target.value) / 1000;
+                    setViewStart(frac * Math.max(0, 1 - padViewSpan));
+                  }}
+                  className="flex-1 h-1 bg-[#222a25] rounded appearance-none cursor-pointer accent-[#57d99f]"
+                />
+                <span>
+                  {zoomLevel >= 200
+                    ? `${(clampedPadViewStart * padDurSec * 1000).toFixed(2)}ms – ${(padViewEnd * padDurSec * 1000).toFixed(2)}ms`
+                    : `${Math.round(clampedPadViewStart * padDurSec * 1000)}ms – ${Math.round(padViewEnd * padDurSec * 1000)}ms`}
+                </span>
+              </div>
+            )}
+
+            {/* Pad Controls Bar: Trim sliders, Volume, Pitch transpose */}
+            <div className="h-14 mt-1.5 bg-[#161a18] border border-[#242b27] rounded p-2 flex items-center justify-between text-xs font-mono gap-4 shrink-0">
               {/* Start Trim Slider */}
               <div className="flex-1 space-y-1">
                 <div className="flex justify-between text-[10px] text-[#8e9e95]">
