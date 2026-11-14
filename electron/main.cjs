@@ -1,10 +1,10 @@
 /**
  * AbleMini Pi Audio OS - Electron Native Desktop Host (CommonJS)
  * Configured with hardware GPU acceleration flags to stop timeline graphics from lagging.
- * Houses the direct COM ASIO4ALL Driver bridge & Aether Wave DSP Host.
+ * Houses the direct COM ASIO4ALL Driver bridge, CPAL WASAPI engine, and Aether Wave DSP Host.
  */
 
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -21,10 +21,12 @@ app.commandLine.appendSwitch('enable-features', 'VaapiVideoDecoder,CanvasOopRast
 app.commandLine.appendSwitch('high-dpi-support', '1');
 app.commandLine.appendSwitch('force-device-scale-factor', '1');
 
-// Audio low-latency flags for ALSA / CoreAudio / WASAPI
+// Audio low-latency flags for WASAPI / ASIO
 app.commandLine.appendSwitch('audio-buffer-size', '128');
 
 let mainWindow = null;
+let appTray = null;
+let isQuitting = false;
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -38,7 +40,7 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: true,
       contextIsolation: false,
-      backgroundThrottling: false, // Ensures zero audio dropouts when minimized
+      backgroundThrottling: false, // Ensures zero audio dropouts when minimized or backgrounded
       webgl: true,
     },
   });
@@ -47,12 +49,19 @@ function createWindow() {
   if (isDev) {
     mainWindow.loadURL('http://localhost:3000');
   } else {
-    // When packaged in app.asar, __dirname is .../resources/app.asar/electron
     const indexPath = path.join(__dirname, '../dist/index.html');
     mainWindow.loadFile(indexPath).catch((err) => {
       console.error('Failed to load local HTML file:', err);
     });
   }
+
+  // Hide to tray on minimize or close to keep background audio thread alive
+  mainWindow.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -71,7 +80,7 @@ ipcMain.handle('vst:instantiate', async (event, { pluginPath, format }) => {
 });
 
 // ==========================================
-// 3. NATIVE ASIO4ALL CONTROLLER & DSP IPC
+// 3. NATIVE ASIO4ALL & CPAL WASAPI DSP IPC
 // ==========================================
 let asioProcess = null;
 let lastKnownStatus = {
@@ -148,17 +157,23 @@ function ensureAsioProcess() {
   }
 }
 
-ipcMain.handle('asio:start', async (event, { bufferSize = 128, sampleRate = 48000 } = {}) => {
+ipcMain.handle('asio:start', async (event, { bufferSize = 128, sampleRate = 48000, driver = 'asio' } = {}) => {
   const proc = ensureAsioProcess();
   if (!proc) {
-    return { success: false, error: 'Failed to launch AbleMini Native ASIO Host' };
+    return { success: false, error: 'Failed to launch AbleMini Native Audio Host' };
   }
-  const cmd = JSON.stringify({ cmd: 'start', buffer_size: bufferSize, sample_rate: sampleRate }) + '\n';
+  const cmd = JSON.stringify({
+    cmd: 'start',
+    buffer_size: bufferSize,
+    sample_rate: sampleRate,
+    driver: driver === 'wasapi_exclusive' ? 'wasapi' : 'asio',
+  }) + '\n';
+
   proc.stdin.write(cmd);
   lastKnownStatus.active = true;
   lastKnownStatus.buffer_size = bufferSize;
   lastKnownStatus.sample_rate = sampleRate;
-  lastKnownStatus.tray_active = true;
+  lastKnownStatus.tray_active = driver !== 'wasapi_exclusive';
   return { success: true, status: lastKnownStatus };
 });
 
@@ -220,9 +235,64 @@ ipcMain.on('asio:note-off', (event, { pitch }) => {
   }
 });
 
-app.whenReady().then(createWindow);
+// App Startup & System Tray Setup
+app.whenReady().then(() => {
+  createWindow();
+
+  // Immediately initialize the Native ASIO4ALL Host and start streaming on launch!
+  const proc = ensureAsioProcess();
+  if (proc) {
+    proc.stdin.write(JSON.stringify({ cmd: 'start', buffer_size: 128, sample_rate: 48000, driver: 'asio' }) + '\n');
+  }
+
+  // Setup Windows system tray icon to keep background audio thread alive when window is minimized
+  try {
+    const iconPath = path.join(__dirname, '../public/favicon.ico');
+    if (fs.existsSync(iconPath)) {
+      appTray = new Tray(iconPath);
+      const contextMenu = Menu.buildFromTemplate([
+        {
+          label: 'Show AbleMini Pi Audio OS',
+          click: () => {
+            if (mainWindow) {
+              mainWindow.show();
+              mainWindow.focus();
+            }
+          },
+        },
+        {
+          label: 'Open ASIO4ALL Control Panel',
+          click: () => {
+            if (asioProcess) {
+              asioProcess.stdin.write(JSON.stringify({ cmd: 'open_control_panel' }) + '\n');
+            }
+          },
+        },
+        { type: 'separator' },
+        {
+          label: 'Quit AbleMini',
+          click: () => {
+            isQuitting = true;
+            app.quit();
+          },
+        },
+      ]);
+      appTray.setToolTip('AbleMini Pi Audio OS (ASIO4ALL Kernel Stream Active)');
+      appTray.setContextMenu(contextMenu);
+      appTray.on('double-click', () => {
+        if (mainWindow) {
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      });
+    }
+  } catch {
+    // tray fallback
+  }
+});
 
 app.on('before-quit', () => {
+  isQuitting = true;
   if (asioProcess) {
     try {
       asioProcess.stdin.write(JSON.stringify({ cmd: 'stop' }) + '\n');
@@ -234,13 +304,17 @@ app.on('before-quit', () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
+  if (isQuitting || process.platform !== 'darwin') {
+    if (isQuitting) {
+      app.quit();
+    }
   }
 });
 
 app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) {
     createWindow();
+  } else if (mainWindow) {
+    mainWindow.show();
   }
 });

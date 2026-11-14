@@ -223,14 +223,13 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
   const handleApplyEngineConfig = async () => {
     setIsApplying(true);
     try {
-      if (settings.driver === 'asio4all') {
-        const ipc = getIpc();
-        if (ipc) {
-          await ipc.invoke('asio:start', {
-            bufferSize: settings.bufferSize,
-            sampleRate: settings.sampleRate,
-          });
-        }
+      const ipc = getIpc();
+      if (ipc && (settings.driver === 'asio4all' || settings.driver === 'wasapi_exclusive')) {
+        await ipc.invoke('asio:start', {
+          bufferSize: settings.bufferSize,
+          sampleRate: settings.sampleRate,
+          driver: settings.driver,
+        });
       }
       await audioEngine.recreateContextWithConfig(settings.sampleRate);
       if (settings.outputDeviceId && settings.outputDeviceId !== 'default') {
@@ -244,31 +243,29 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
 
   const handleSelectBufferSize = (bs: number) => {
     onUpdateSettings({ bufferSize: bs });
-    if (settings.driver === 'asio4all') {
-      const ipc = getIpc();
-      if (ipc) {
-        void ipc.invoke('asio:start', {
-          bufferSize: bs,
-          sampleRate: settings.sampleRate,
-        }).then((res: { success: boolean; status?: AsioTelemetry }) => {
-          if (res?.status) setAsioTelemetry(res.status);
-        });
-      }
+    const ipc = getIpc();
+    if (ipc && (settings.driver === 'asio4all' || settings.driver === 'wasapi_exclusive')) {
+      void ipc.invoke('asio:start', {
+        bufferSize: bs,
+        sampleRate: settings.sampleRate,
+        driver: settings.driver,
+      }).then((res: { success: boolean; status?: AsioTelemetry }) => {
+        if (res?.status) setAsioTelemetry(res.status);
+      });
     }
   };
 
   const handleSelectSampleRate = (sr: number) => {
     onUpdateSettings({ sampleRate: sr });
-    if (settings.driver === 'asio4all') {
-      const ipc = getIpc();
-      if (ipc) {
-        void ipc.invoke('asio:start', {
-          bufferSize: settings.bufferSize,
-          sampleRate: sr,
-        }).then((res: { success: boolean; status?: AsioTelemetry }) => {
-          if (res?.status) setAsioTelemetry(res.status);
-        });
-      }
+    const ipc = getIpc();
+    if (ipc && (settings.driver === 'asio4all' || settings.driver === 'wasapi_exclusive')) {
+      void ipc.invoke('asio:start', {
+        bufferSize: settings.bufferSize,
+        sampleRate: sr,
+        driver: settings.driver,
+      }).then((res: { success: boolean; status?: AsioTelemetry }) => {
+        if (res?.status) setAsioTelemetry(res.status);
+      });
     }
   };
 
@@ -345,16 +342,15 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                         driver: d.id,
                         bufferSize: d.recommendedBuffer,
                       });
-                      if (d.id === 'asio4all') {
-                        const ipc = getIpc();
-                        if (ipc) {
-                          void ipc.invoke('asio:start', {
-                            bufferSize: d.recommendedBuffer,
-                            sampleRate: settings.sampleRate,
-                          }).then((res: { success: boolean; status?: AsioTelemetry }) => {
-                            if (res?.status) setAsioTelemetry(res.status);
-                          });
-                        }
+                      const ipc = getIpc();
+                      if (ipc && (d.id === 'asio4all' || d.id === 'wasapi_exclusive')) {
+                        void ipc.invoke('asio:start', {
+                          bufferSize: d.recommendedBuffer,
+                          sampleRate: settings.sampleRate,
+                          driver: d.id,
+                        }).then((res: { success: boolean; status?: AsioTelemetry }) => {
+                          if (res?.status) setAsioTelemetry(res.status);
+                        });
                       }
                     }}
                     className={`p-2.5 rounded text-left border transition-all cursor-pointer ${
