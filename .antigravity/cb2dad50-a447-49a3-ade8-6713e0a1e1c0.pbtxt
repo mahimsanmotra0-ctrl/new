@@ -1,0 +1,882 @@
+steps {
+  type: CORTEX_STEP_TYPE_USER_INPUT
+  status: CORTEX_STEP_STATUS_DONE
+  metadata {
+    created_at {
+      seconds: 1794590174
+      nanos: 374694000
+    }
+    source: CORTEX_STEP_SOURCE_SYSTEM
+    completed_at {
+      seconds: 1794590174
+      nanos: 374694000
+    }
+  }
+  user_input {
+    user_response: "Here is the full initial file tree for the application:\n/.gitignore\n/crates/rust-audio-dsp/Cargo.toml\n/crates/rust-audio-dsp/src/lib.rs\n/crates/rust-audio-dsp/src/native_host.rs\n/crates/rust-audio-dsp/src/stream_decoder.rs\n/electron/main.js\n/index.html\n/metadata.json\n/package.json\n/public/ads.txt\n/public/assets/aistudio/Mint_Mocha_DAW_Arrangement_Session_cd3a5c40.png\n/public/assets/aistudio/image_20cfbb17.png\n/public/assets/aistudio/image_91c93f2b.png\n/public/assets/aistudio/screenshot_1_bc93dd64.png\n/public/audio-decode-worker.js\n/public/dsp-engine.wasm\n/public/dsp-processor.js\n/public/webaudiofont/WebAudioFontPlayer.js\n/scripts/build-wasm-dsp.js\n/src/App.tsx\n/src/audio/AudioEngine.ts\n/src/audio/ModularEffectsRack.ts\n/src/audio/SoundfontManager.ts\n/src/components/AdSenseBanner.tsx\n/src/components/AetherWaveFaceplate.tsx\n/src/components/ArrangementTimeline.tsx\n/src/components/AudioExporter.tsx\n/src/components/CanvasWaveform.tsx\n/src/components/DrumRackDeck.tsx\n/src/components/DrumVocalInstrumentFaceplate.tsx\n/src/components/KeyInstrumentFaceplate.tsx\n/src/components/MasterFxDeviceStrip.tsx\n/src/components/MidiSettingsModal.tsx\n/src/components/OrchestraInstrumentFaceplate.tsx\n/src/components/PianoRollDeck.tsx\n/src/components/RotaryKnob.tsx\n/src/components/SideDashboard.tsx\n/src/components/SimplerDeck.tsx\n/src/components/SynthInstrumentFaceplate.tsx\n/src/components/TopBar.tsx\n/src/components/VstPluginWindow.tsx\n/src/index.css\n/src/main.tsx\n/src/types/daw.ts\n/src/utils/aetherWave.test.ts\n/src/utils/aetherWave.ts\n/src/utils/customSampleStorage.ts\n/src/utils/defaults.ts\n/src/utils/drumVocalInstruments.test.ts\n/src/utils/drumVocalInstruments.ts\n/src/utils/keyInstruments.test.ts\n/src/utils/keyInstruments.ts\n/src/utils/masterFxRack.test.ts\n/src/utils/masterFxRack.ts\n/src/utils/midiExport.ts\n/src/utils/midiManager.ts\n/src/utils/nativeVstBridge.ts\n/src/utils/orchestraInstruments.test.ts\n/src/utils/orchestraInstruments.ts\n/src/utils/presets.ts\n/src/utils/sampleLibrary.ts\n/src/utils/synthInstruments.test.ts\n/src/utils/synthInstruments.ts\n/src/utils/timelineClips.test.ts\n/src/utils/timelineClips.ts\n/src/utils/trackMetering.test.ts\n/src/utils/trackMetering.ts\n/src/utils/vstPlugins.ts\n/src/utils/waveformGeometry.test.ts\n/src/utils/waveformGeometry.ts\n/tsconfig.json\n/vite.config.ts\n\nThe following dependencies are installed:\n@google/genai: ^2.4.0\n@tailwindcss/vite: ^4.3.3\n@vitejs/plugin-react: ^6.1.1\ndotenv: ^17.2.3\nexpress: ^4.21.2\nlucide-react: ^0.546.0\nmotion: ^12.23.24\nreact: ^19.0.1\nreact-dom: ^19.0.1\nvite: ^8.3.0\nwebaudiofont: ^3.0.4\n\nThe following devDependencies are installed:\n@types/express: ^4.17.21\n@types/node: ^22.14.0\n@types/react: ^19.3.0\n@types/react-dom: ^19.3.0\nautoprefixer: ^10.4.21\nesbuild: ^0.25.0\ntailwindcss: ^4.3.3\ntsx: ^4.21.0\ntypescript: ^7.0.2\nwabt: ^1.0.39\n\nKey file contents:\n\n--- /index.html ---\n```html\n<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>AbleMini Pi Audio OS</title>\n    <meta name=\"description\" content=\"Ultra-low-latency Ableton-inspired music workstation and direct-boot Linux appliance for Raspberry Pi 4 and minimal hardware.\" />\n    <meta property=\"og:title\" content=\"AbleMini Pi Audio OS\" />\n    <meta property=\"og:description\" content=\"Ultra-low-latency Ableton-inspired music workstation and direct-boot Linux appliance for Raspberry Pi 4 and minimal hardware.\" />\n    <meta property=\"og:type\" content=\"website\" />\n    <meta name=\"twitter:card\" content=\"summary_large_image\" />\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n    <link href=\"https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap\" rel=\"stylesheet\">\n    <!-- WebAudioFont Player Engine -->\n    <script src=\"/webaudiofont/WebAudioFontPlayer.js\"></script>\n    <!-- Google AdSense Monetization Tag -->\n    <script async src=\"https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-7281940284729103\" crossorigin=\"anonymous\"></script>\n  </head>\n  <body>\n    <div id=\"root\"></div>\n    <script type=\"module\" src=\"/src/main.tsx\"></script>\n  </body>\n</html>\n\n\n```\n\n--- /metadata.json ---\n```json\n{\n  \"name\": \"AbleMini Pi Audio OS\",\n  \"description\": \"Ultra-low-latency Ableton-inspired music workstation and direct-boot Linux appliance for Raspberry Pi 4 and minimal hardware.\",\n  \"requestFramePermissions\": [\"microphone\", \"midi\"],\n  \"majorCapabilities\": [\"MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API\"]\n}\n\n```\n\n--- /src/App.tsx ---\n```typescript\n/**\n * AbleMini Pi Audio OS - Mint Mocha DAW\n * Ultra-fast, minimal, direct track controls, simple effects, endless piano roll, and audio sample loading.\n * Features:\n * - Undo (Ctrl+Z) & Redo (Ctrl+Y / Ctrl+Shift+Z)\n * - Best-in-class Auto-Save (15s/30s/1m/5m/Off) & Desktop Project Backup (.ablemini / .json)\n * - VST 2 & 3 Plugin Architecture (Instruments & Audio Effects with floating GUIs)\n * - Drag-and-drop VST effects onto timeline tracks and effect racks\n * - Real hardware MIDI controller support (Novation MK4, MPK, KeyLab) with MIDI Learn\n */\n\nimport React, { useEffect, useRef, useState } from \'react\';\nimport { AudioEngine } from \'./audio/AudioEngine\';\nimport {\n  AudioClipData,\n  DrumPad,\n  KeyInstrumentId,\n  KeyInstrumentSettings,\n  MasterFxId,\n  MidiClipData,\n  MidiNote,\n  ProjectState,\n  Track,\n  VstPluginDefinition,\n  VstPluginInstance,\n} from \'./types/daw\';\nimport { createDefaultDrumPads, createDefaultProject, MINT_MOCHA_COLORS } from \'./utils/defaults\';\nimport { createMasterFxCard } from \'./utils/masterFxRack\';\nimport { TopBar } from \'./components/TopBar\';\nimport { SideDashboard } from \'./components/SideDashboard\';\nimport {\n  ArrangementTimeline,\n  DroppedAssetPayload,\n  RenderClipInPlaceTarget,\n  TimelineSelection,\n} from \'./components/ArrangementTimeline\';\nimport { PianoRollDeck } from \'./components/PianoRollDeck\';\nimport { AudioExporter } from \'./components/AudioExporter\';\nimport { MidiSettingsModal } from \'./components/MidiSettingsModal\';\nimport { VstPluginWindow } from \'./components/VstPluginWindow\';\nimport { BUILTIN_VST_PLUGINS, createVstInstance } from \'./utils/vstPlugins\';\nimport {\n  MidiManager,\n  WebMidiDevice,\n  MidiMapping,\n  MidiActivityEvent,\n  MidiTargetAction,\n} from \'./utils/midiManager\';\nimport { SampleItem, generateSampleAudioBuffer } from \'./utils/sampleLibrary\';\nimport {\n  UserCustomSample,\n  restoreUserCustomSamplesToAudioEngine,\n} from \'./utils/customSampleStorage\';\nimport {\n  buildAudioClipUpdates,\n  clampClipResizeBounds,\n  ensureTrackMidiClipsCoverNotes,\n  getTrackAudioClips,\n  getTrackMidiClips,\n  mergeExtendedAudioClips,\n  mergeExtendedMidiClips,\n  moveMidiClipWithNotes,\n  quantizeMidiNotes,\n  resolveNonOverlappingAudioClips,\n  resolveNonOverlappingMidiClipsAndNotes,\n  sliceAudioClipRange,\n  sliceMidiClipAndNotes,\n} from \'./utils/timelineClips\';\nimport { StereoLevels, stepMeterBallistics } from \'./utils/trackMetering\';\n\nexport default function App() {\n  const [project, setProject] = useState<ProjectState>(() => {\n    const saved = localStorage.getItem(\'ablemini_mint_mocha_state\');\n    if (saved) {\n      try {\n        return JSON.parse(saved);\n      } catch {\n        // fallback\n      }\n    }\n    return createDefaultProject();\n  });\n\n  // Undo / Redo History Stacks\n  const [historyStack, setHistoryStack] = useState<ProjectState[]>([]);\n  const [redoStack, setRedoStack] = useState<ProjectState[]>([]);\n\n  // Auto-Save State & Timers\n  const [autoSaveIntervalSec, setAutoSaveIntervalSec] = useState<number>(30);\n  const [lastSavedText, setLastSavedText] = useState<string>(\'Just now\');\n  const [lastSavedTimestamp, setLastSavedTimestamp] = useState<number>(Date.now());\n\n  // VST Plugin Floating Window\n  const [activeVstModal, setActiveVstModal] = useState<{\n    instance: VstPluginInstance;\n    trackName: string;\n    trackId: string;\n  } | null>(null);\n\n  const [isPlaying, setIsPlaying] = useState<boolean>(false);\n  const [isRecording, setIsRecording] = useState<boolean>(false);\n  const [isMetronomeOn, setIsMetronomeOn] = useState<boolean>(false);\n  const [currentBeat, setCurrentBeat] = useState<number>(0);\n  const [barNumber, setBarNumber] = useState<number>(1);\n  const [quarterBeat, setQuarterBeat] = useState<number>(1);\n  const [sixteenth, setSixteenth] = useState<number>(1);\n  const [masterLevels, setMasterLevels] = useState<StereoLevels>({ left: 0, right: 0 });\n  const [trackLevels, setTrackLevels] = useState<Record<string, StereoLevels>>({});\n  const masterLevelsRef = useRef<StereoLevels>({ left: 0, right: 0 });\n  const trackLevelsRef = useRef<Record<string, StereoLevels>>({});\n  const [isExportOpen, setIsExportOpen] = useState<boolean>(false);\n  const [openPianoRollSignal, setOpenPianoRollSignal] = useState<{\n    trackId: string;\n    openTab?: \'piano\' | \'fx\';\n    fxInstanceId?: string;\n    seq: number;\n  }>({ trackId: \'\', openTab: \'piano\', seq: 0 });\n\n  // MIDI Controller States (Novation Launchkey MK4, MPK, KeyLab, etc.)\n  const [midiDevices, setMidiDevices] = useState<WebMidiDevice[]>([]);\n  const [isMidiModalOpen, setIsMidiModalOpen] = useState<boolean>(false);\n  const [isMidiLearning, setIsMidiLearning] = useState<boolean>(false);\n  const [learningTarget, setLearningTarget] = useState<MidiTargetAction | null>(null);\n  const [lastMidiActivity, setLastMidiActivity] = useState<MidiActivityEvent | null>(null);\n  const [isMidiActive, setIsMidiActive] = useState<boolean>(false);\n  const [midiMappings, setMidiMappings] = useState<MidiMapping[]>(() => MidiManager.getInstance().getMappings());\n\n  const audioEngine = AudioEngine.getInstance();\n  const midiManager = MidiManager.getInstance();\n  const midiLedTimerRef = useRef<number | null>(null);\n  const projectRef = useRef(project);\n\n  // Helper to push state onto undo stack before modifying\n  const pushUndoSnapshot = () => {\n    setHistoryStack((prev) => [...prev.slice(-25), projectRef.current]);\n    setRedoStack([]);\n  };\n\n  const handleUndo = () => {\n    if (historyStack.length === 0) return;\n    const previous = historyStack[historyStack.length - 1];\n    setRedoStack((prev) => [...prev, projectRef.current]);\n    setHistoryStack((prev) => prev.slice(0, -1));\n    setProject(previous);\n  };\n\n  const handleRedo = () => {\n    if (redoStack.length === 0) return;\n    const next = redoStack[redoStack.length - 1];\n    setHistoryStack((prev) => [...prev, projectRef.current]);\n    setRedoStack((prev) => prev.slice(0, -1));\n    setProject(next);\n  };\n\n  useEffect(() => {\n    projectRef.current = project;\n  }, [project]);\n\n  // Restore permanent user samples to AudioEngine on startup & once AudioContext initializes\n  useEffect(() => {\n    audioEngine.onContextInitialized = () => {\n      void restoreUserCustomSamplesToAudioEngine();\n    };\n    audioEngine.onBeforePlayback = () => restoreUserCustomSamplesToAudioEngine();\n    void restoreUserCustomSamplesToAudioEngine();\n  }, [audioEngine]);\n\n  // Periodic Auto-Save\n  useEffect(() => {\n    if (autoSaveIntervalSec <= 0) return;\n    const interval = setInterval(() => {\n      try {\n        localStorage.setItem(\'ablemini_mint_mocha_state\', JSON.stringify(projectRef.current));\n        setLastSavedTimestamp(Date.now());\n        setLastSavedText(\'Just now\');\n      } catch {\n        // quota\n      }\n    }, autoSaveIntervalSec * 1000);\n    return () => clearInterval(interval);\n  }, [autoSaveIntervalSec]);\n\n  // Human-readable \"Saved X ago\" text ticker\n  useEffect(() => {\n    const timer = setInterval(() => {\n      const diffSec = Math.floor((Date.now() - lastSavedTimestamp) / 1000);\n      if (diffSec < 6) {\n        setLastSavedText(\'Just now\');\n      } else if (diffSec < 60) {\n        setLastSavedText(`Saved ${diffSec}s ago`);\n      } else {\n        const min = Math.floor(diffSec / 60);\n        setLastSavedText(`Saved ${min}m ago`);\n      }\n    }, 4000);\n    return () => clearInterval(timer);\n  }, [lastSavedTimestamp]);\n\n  const handleSaveProjectNow = () => {\n    try {\n... (truncated)\n```\n\n--- /src/index.css ---\n```css\n@import \"tailwindcss\";\n@custom-variant dark (&:where(.dark, .dark *));\n\n@layer base {\n  body {\n    font-family: \'Plus Jakarta Sans\', system-ui, -apple-system, sans-serif;\n    background-color: #151210;\n    color: #e8dfd8;\n    overflow: hidden;\n    user-select: none;\n    -webkit-user-select: none;\n  }\n\n  code, kbd, samp, pre, .font-mono {\n    font-family: \'JetBrains Mono\', monospace;\n    font-variant-numeric: tabular-nums;\n  }\n}\n\n/* Custom scrollbars for high-density DAW layouts */\n::-webkit-scrollbar {\n  width: 6px;\n  height: 6px;\n}\n::-webkit-scrollbar-track {\n  background: #1a1613;\n}\n::-webkit-scrollbar-thumb {\n  background: #3a322c;\n  border-radius: 3px;\n}\n::-webkit-scrollbar-thumb:hover {\n  background: #52473f;\n}\n\n/* LED pulse & rotary knob styling helpers */\n.active-led {\n  box-shadow: 0 0 8px #f59e0b;\n}\n\n.clip-playing-pulse {\n  animation: pulse-border 1.5s infinite;\n}\n\n@keyframes pulse-border {\n  0%, 100% { border-color: #f59e0b; }\n  50% { border-color: #d97706; }\n}\n\n```\n\n--- /src/main.tsx ---\n```typescript\nimport {createRoot} from \'react-dom/client\';\nimport App from \'./App.tsx\';\nimport \'./index.css\';\n\ncreateRoot(document.getElementById(\'root\')!).render(<App />);\n\n```\n\n--- /tsconfig.json ---\n```json\n{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"experimentalDecorators\": true,\n    \"useDefineForClassFields\": false,\n    \"module\": \"ESNext\",\n    \"types\": [\"vite/client\"],\n    \"lib\": [\n      \"ES2022\",\n      \"DOM\",\n      \"DOM.Iterable\"\n    ],\n    \"skipLibCheck\": true,\n    \"moduleResolution\": \"bundler\",\n    \"isolatedModules\": true,\n    \"moduleDetection\": \"force\",\n    \"allowJs\": true,\n    \"jsx\": \"react-jsx\",\n    \"paths\": {\n      \"@/*\": [\n        \"./*\"\n      ]\n    },\n    \"allowImportingTsExtensions\": true,\n    \"noEmit\": true\n  },\n  \"exclude\": [\"dist\"]\n}\n\n```\n\n--- /vite.config.ts ---\n```typescript\nimport tailwindcss from \'@tailwindcss/vite\';\nimport react from \'@vitejs/plugin-react\';\nimport path from \'path\';\nimport {defineConfig} from \'vite\';\n\nexport default defineConfig(() => {\n  return {\n    plugins: [react(), tailwindcss()],\n    resolve: {\n      alias: {\n        \'@\': path.resolve(import.meta.dirname, \'.\'),\n      },\n    },\n    server: {\n      host: \'0.0.0.0\',\n      port: 3000,\n      allowedHosts: true as const,\n      // HMR is disabled in AI Studio via DISABLE_HMR env var.\n      // Do not modify\342\200\224file watching is disabled to prevent flickering during agent edits.\n      hmr: process.env.DISABLE_HMR !== \'true\',\n      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.\n      watch: process.env.DISABLE_HMR === \'true\' ? null : {},\n    },\n  };\n});\n\n```"
+    items {
+      text: "Here is the full initial file tree for the application:\n/.gitignore\n/crates/rust-audio-dsp/Cargo.toml\n/crates/rust-audio-dsp/src/lib.rs\n/crates/rust-audio-dsp/src/native_host.rs\n/crates/rust-audio-dsp/src/stream_decoder.rs\n/electron/main.js\n/index.html\n/metadata.json\n/package.json\n/public/ads.txt\n/public/assets/aistudio/Mint_Mocha_DAW_Arrangement_Session_cd3a5c40.png\n/public/assets/aistudio/image_20cfbb17.png\n/public/assets/aistudio/image_91c93f2b.png\n/public/assets/aistudio/screenshot_1_bc93dd64.png\n/public/audio-decode-worker.js\n/public/dsp-engine.wasm\n/public/dsp-processor.js\n/public/webaudiofont/WebAudioFontPlayer.js\n/scripts/build-wasm-dsp.js\n/src/App.tsx\n/src/audio/AudioEngine.ts\n/src/audio/ModularEffectsRack.ts\n/src/audio/SoundfontManager.ts\n/src/components/AdSenseBanner.tsx\n/src/components/AetherWaveFaceplate.tsx\n/src/components/ArrangementTimeline.tsx\n/src/components/AudioExporter.tsx\n/src/components/CanvasWaveform.tsx\n/src/components/DrumRackDeck.tsx\n/src/components/DrumVocalInstrumentFaceplate.tsx\n/src/components/KeyInstrumentFaceplate.tsx\n/src/components/MasterFxDeviceStrip.tsx\n/src/components/MidiSettingsModal.tsx\n/src/components/OrchestraInstrumentFaceplate.tsx\n/src/components/PianoRollDeck.tsx\n/src/components/RotaryKnob.tsx\n/src/components/SideDashboard.tsx\n/src/components/SimplerDeck.tsx\n/src/components/SynthInstrumentFaceplate.tsx\n/src/components/TopBar.tsx\n/src/components/VstPluginWindow.tsx\n/src/index.css\n/src/main.tsx\n/src/types/daw.ts\n/src/utils/aetherWave.test.ts\n/src/utils/aetherWave.ts\n/src/utils/customSampleStorage.ts\n/src/utils/defaults.ts\n/src/utils/drumVocalInstruments.test.ts\n/src/utils/drumVocalInstruments.ts\n/src/utils/keyInstruments.test.ts\n/src/utils/keyInstruments.ts\n/src/utils/masterFxRack.test.ts\n/src/utils/masterFxRack.ts\n/src/utils/midiExport.ts\n/src/utils/midiManager.ts\n/src/utils/nativeVstBridge.ts\n/src/utils/orchestraInstruments.test.ts\n/src/utils/orchestraInstruments.ts\n/src/utils/presets.ts\n/src/utils/sampleLibrary.ts\n/src/utils/synthInstruments.test.ts\n/src/utils/synthInstruments.ts\n/src/utils/timelineClips.test.ts\n/src/utils/timelineClips.ts\n/src/utils/trackMetering.test.ts\n/src/utils/trackMetering.ts\n/src/utils/vstPlugins.ts\n/src/utils/waveformGeometry.test.ts\n/src/utils/waveformGeometry.ts\n/tsconfig.json\n/vite.config.ts\n\nThe following dependencies are installed:\n@google/genai: ^2.4.0\n@tailwindcss/vite: ^4.3.3\n@vitejs/plugin-react: ^6.1.1\ndotenv: ^17.2.3\nexpress: ^4.21.2\nlucide-react: ^0.546.0\nmotion: ^12.23.24\nreact: ^19.0.1\nreact-dom: ^19.0.1\nvite: ^8.3.0\nwebaudiofont: ^3.0.4\n\nThe following devDependencies are installed:\n@types/express: ^4.17.21\n@types/node: ^22.14.0\n@types/react: ^19.3.0\n@types/react-dom: ^19.3.0\nautoprefixer: ^10.4.21\nesbuild: ^0.25.0\ntailwindcss: ^4.3.3\ntsx: ^4.21.0\ntypescript: ^7.0.2\nwabt: ^1.0.39\n\nKey file contents:\n\n--- /index.html ---\n```html\n<!doctype html>\n<html lang=\"en\" class=\"dark\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>AbleMini Pi Audio OS</title>\n    <meta name=\"description\" content=\"Ultra-low-latency Ableton-inspired music workstation and direct-boot Linux appliance for Raspberry Pi 4 and minimal hardware.\" />\n    <meta property=\"og:title\" content=\"AbleMini Pi Audio OS\" />\n    <meta property=\"og:description\" content=\"Ultra-low-latency Ableton-inspired music workstation and direct-boot Linux appliance for Raspberry Pi 4 and minimal hardware.\" />\n    <meta property=\"og:type\" content=\"website\" />\n    <meta name=\"twitter:card\" content=\"summary_large_image\" />\n    <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n    <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n    <link href=\"https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap\" rel=\"stylesheet\">\n    <!-- WebAudioFont Player Engine -->\n    <script src=\"/webaudiofont/WebAudioFontPlayer.js\"></script>\n    <!-- Google AdSense Monetization Tag -->\n    <script async src=\"https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-7281940284729103\" crossorigin=\"anonymous\"></script>\n  </head>\n  <body>\n    <div id=\"root\"></div>\n    <script type=\"module\" src=\"/src/main.tsx\"></script>\n  </body>\n</html>\n\n\n```\n\n--- /metadata.json ---\n```json\n{\n  \"name\": \"AbleMini Pi Audio OS\",\n  \"description\": \"Ultra-low-latency Ableton-inspired music workstation and direct-boot Linux appliance for Raspberry Pi 4 and minimal hardware.\",\n  \"requestFramePermissions\": [\"microphone\", \"midi\"],\n  \"majorCapabilities\": [\"MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API\"]\n}\n\n```\n\n--- /src/App.tsx ---\n```typescript\n/**\n * AbleMini Pi Audio OS - Mint Mocha DAW\n * Ultra-fast, minimal, direct track controls, simple effects, endless piano roll, and audio sample loading.\n * Features:\n * - Undo (Ctrl+Z) & Redo (Ctrl+Y / Ctrl+Shift+Z)\n * - Best-in-class Auto-Save (15s/30s/1m/5m/Off) & Desktop Project Backup (.ablemini / .json)\n * - VST 2 & 3 Plugin Architecture (Instruments & Audio Effects with floating GUIs)\n * - Drag-and-drop VST effects onto timeline tracks and effect racks\n * - Real hardware MIDI controller support (Novation MK4, MPK, KeyLab) with MIDI Learn\n */\n\nimport React, { useEffect, useRef, useState } from \'react\';\nimport { AudioEngine } from \'./audio/AudioEngine\';\nimport {\n  AudioClipData,\n  DrumPad,\n  KeyInstrumentId,\n  KeyInstrumentSettings,\n  MasterFxId,\n  MidiClipData,\n  MidiNote,\n  ProjectState,\n  Track,\n  VstPluginDefinition,\n  VstPluginInstance,\n} from \'./types/daw\';\nimport { createDefaultDrumPads, createDefaultProject, MINT_MOCHA_COLORS } from \'./utils/defaults\';\nimport { createMasterFxCard } from \'./utils/masterFxRack\';\nimport { TopBar } from \'./components/TopBar\';\nimport { SideDashboard } from \'./components/SideDashboard\';\nimport {\n  ArrangementTimeline,\n  DroppedAssetPayload,\n  RenderClipInPlaceTarget,\n  TimelineSelection,\n} from \'./components/ArrangementTimeline\';\nimport { PianoRollDeck } from \'./components/PianoRollDeck\';\nimport { AudioExporter } from \'./components/AudioExporter\';\nimport { MidiSettingsModal } from \'./components/MidiSettingsModal\';\nimport { VstPluginWindow } from \'./components/VstPluginWindow\';\nimport { BUILTIN_VST_PLUGINS, createVstInstance } from \'./utils/vstPlugins\';\nimport {\n  MidiManager,\n  WebMidiDevice,\n  MidiMapping,\n  MidiActivityEvent,\n  MidiTargetAction,\n} from \'./utils/midiManager\';\nimport { SampleItem, generateSampleAudioBuffer } from \'./utils/sampleLibrary\';\nimport {\n  UserCustomSample,\n  restoreUserCustomSamplesToAudioEngine,\n} from \'./utils/customSampleStorage\';\nimport {\n  buildAudioClipUpdates,\n  clampClipResizeBounds,\n  ensureTrackMidiClipsCoverNotes,\n  getTrackAudioClips,\n  getTrackMidiClips,\n  mergeExtendedAudioClips,\n  mergeExtendedMidiClips,\n  moveMidiClipWithNotes,\n  quantizeMidiNotes,\n  resolveNonOverlappingAudioClips,\n  resolveNonOverlappingMidiClipsAndNotes,\n  sliceAudioClipRange,\n  sliceMidiClipAndNotes,\n} from \'./utils/timelineClips\';\nimport { StereoLevels, stepMeterBallistics } from \'./utils/trackMetering\';\n\nexport default function App() {\n  const [project, setProject] = useState<ProjectState>(() => {\n    const saved = localStorage.getItem(\'ablemini_mint_mocha_state\');\n    if (saved) {\n      try {\n        return JSON.parse(saved);\n      } catch {\n        // fallback\n      }\n    }\n    return createDefaultProject();\n  });\n\n  // Undo / Redo History Stacks\n  const [historyStack, setHistoryStack] = useState<ProjectState[]>([]);\n  const [redoStack, setRedoStack] = useState<ProjectState[]>([]);\n\n  // Auto-Save State & Timers\n  const [autoSaveIntervalSec, setAutoSaveIntervalSec] = useState<number>(30);\n  const [lastSavedText, setLastSavedText] = useState<string>(\'Just now\');\n  const [lastSavedTimestamp, setLastSavedTimestamp] = useState<number>(Date.now());\n\n  // VST Plugin Floating Window\n  const [activeVstModal, setActiveVstModal] = useState<{\n    instance: VstPluginInstance;\n    trackName: string;\n    trackId: string;\n  } | null>(null);\n\n  const [isPlaying, setIsPlaying] = useState<boolean>(false);\n  const [isRecording, setIsRecording] = useState<boolean>(false);\n  const [isMetronomeOn, setIsMetronomeOn] = useState<boolean>(false);\n  const [currentBeat, setCurrentBeat] = useState<number>(0);\n  const [barNumber, setBarNumber] = useState<number>(1);\n  const [quarterBeat, setQuarterBeat] = useState<number>(1);\n  const [sixteenth, setSixteenth] = useState<number>(1);\n  const [masterLevels, setMasterLevels] = useState<StereoLevels>({ left: 0, right: 0 });\n  const [trackLevels, setTrackLevels] = useState<Record<string, StereoLevels>>({});\n  const masterLevelsRef = useRef<StereoLevels>({ left: 0, right: 0 });\n  const trackLevelsRef = useRef<Record<string, StereoLevels>>({});\n  const [isExportOpen, setIsExportOpen] = useState<boolean>(false);\n  const [openPianoRollSignal, setOpenPianoRollSignal] = useState<{\n    trackId: string;\n    openTab?: \'piano\' | \'fx\';\n    fxInstanceId?: string;\n    seq: number;\n  }>({ trackId: \'\', openTab: \'piano\', seq: 0 });\n\n  // MIDI Controller States (Novation Launchkey MK4, MPK, KeyLab, etc.)\n  const [midiDevices, setMidiDevices] = useState<WebMidiDevice[]>([]);\n  const [isMidiModalOpen, setIsMidiModalOpen] = useState<boolean>(false);\n  const [isMidiLearning, setIsMidiLearning] = useState<boolean>(false);\n  const [learningTarget, setLearningTarget] = useState<MidiTargetAction | null>(null);\n  const [lastMidiActivity, setLastMidiActivity] = useState<MidiActivityEvent | null>(null);\n  const [isMidiActive, setIsMidiActive] = useState<boolean>(false);\n  const [midiMappings, setMidiMappings] = useState<MidiMapping[]>(() => MidiManager.getInstance().getMappings());\n\n  const audioEngine = AudioEngine.getInstance();\n  const midiManager = MidiManager.getInstance();\n  const midiLedTimerRef = useRef<number | null>(null);\n  const projectRef = useRef(project);\n\n  // Helper to push state onto undo stack before modifying\n  const pushUndoSnapshot = () => {\n    setHistoryStack((prev) => [...prev.slice(-25), projectRef.current]);\n    setRedoStack([]);\n  };\n\n  const handleUndo = () => {\n    if (historyStack.length === 0) return;\n    const previous = historyStack[historyStack.length - 1];\n    setRedoStack((prev) => [...prev, projectRef.current]);\n    setHistoryStack((prev) => prev.slice(0, -1));\n    setProject(previous);\n  };\n\n  const handleRedo = () => {\n    if (redoStack.length === 0) return;\n    const next = redoStack[redoStack.length - 1];\n    setHistoryStack((prev) => [...prev, projectRef.current]);\n    setRedoStack((prev) => prev.slice(0, -1));\n    setProject(next);\n  };\n\n  useEffect(() => {\n    projectRef.current = project;\n  }, [project]);\n\n  // Restore permanent user samples to AudioEngine on startup & once AudioContext initializes\n  useEffect(() => {\n    audioEngine.onContextInitialized = () => {\n      void restoreUserCustomSamplesToAudioEngine();\n    };\n    audioEngine.onBeforePlayback = () => restoreUserCustomSamplesToAudioEngine();\n    void restoreUserCustomSamplesToAudioEngine();\n  }, [audioEngine]);\n\n  // Periodic Auto-Save\n  useEffect(() => {\n    if (autoSaveIntervalSec <= 0) return;\n    const interval = setInterval(() => {\n      try {\n        localStorage.setItem(\'ablemini_mint_mocha_state\', JSON.stringify(projectRef.current));\n        setLastSavedTimestamp(Date.now());\n        setLastSavedText(\'Just now\');\n      } catch {\n        // quota\n      }\n    }, autoSaveIntervalSec * 1000);\n    return () => clearInterval(interval);\n  }, [autoSaveIntervalSec]);\n\n  // Human-readable \"Saved X ago\" text ticker\n  useEffect(() => {\n    const timer = setInterval(() => {\n      const diffSec = Math.floor((Date.now() - lastSavedTimestamp) / 1000);\n      if (diffSec < 6) {\n        setLastSavedText(\'Just now\');\n      } else if (diffSec < 60) {\n        setLastSavedText(`Saved ${diffSec}s ago`);\n      } else {\n        const min = Math.floor(diffSec / 60);\n        setLastSavedText(`Saved ${min}m ago`);\n      }\n    }, 4000);\n    return () => clearInterval(timer);\n  }, [lastSavedTimestamp]);\n\n  const handleSaveProjectNow = () => {\n    try {\n... (truncated)\n```\n\n--- /src/index.css ---\n```css\n@import \"tailwindcss\";\n@custom-variant dark (&:where(.dark, .dark *));\n\n@layer base {\n  body {\n    font-family: \'Plus Jakarta Sans\', system-ui, -apple-system, sans-serif;\n    background-color: #151210;\n    color: #e8dfd8;\n    overflow: hidden;\n    user-select: none;\n    -webkit-user-select: none;\n  }\n\n  code, kbd, samp, pre, .font-mono {\n    font-family: \'JetBrains Mono\', monospace;\n    font-variant-numeric: tabular-nums;\n  }\n}\n\n/* Custom scrollbars for high-density DAW layouts */\n::-webkit-scrollbar {\n  width: 6px;\n  height: 6px;\n}\n::-webkit-scrollbar-track {\n  background: #1a1613;\n}\n::-webkit-scrollbar-thumb {\n  background: #3a322c;\n  border-radius: 3px;\n}\n::-webkit-scrollbar-thumb:hover {\n  background: #52473f;\n}\n\n/* LED pulse & rotary knob styling helpers */\n.active-led {\n  box-shadow: 0 0 8px #f59e0b;\n}\n\n.clip-playing-pulse {\n  animation: pulse-border 1.5s infinite;\n}\n\n@keyframes pulse-border {\n  0%, 100% { border-color: #f59e0b; }\n  50% { border-color: #d97706; }\n}\n\n```\n\n--- /src/main.tsx ---\n```typescript\nimport {createRoot} from \'react-dom/client\';\nimport App from \'./App.tsx\';\nimport \'./index.css\';\n\ncreateRoot(document.getElementById(\'root\')!).render(<App />);\n\n```\n\n--- /tsconfig.json ---\n```json\n{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"experimentalDecorators\": true,\n    \"useDefineForClassFields\": false,\n    \"module\": \"ESNext\",\n    \"types\": [\"vite/client\"],\n    \"lib\": [\n      \"ES2022\",\n      \"DOM\",\n      \"DOM.Iterable\"\n    ],\n    \"skipLibCheck\": true,\n    \"moduleResolution\": \"bundler\",\n    \"isolatedModules\": true,\n    \"moduleDetection\": \"force\",\n    \"allowJs\": true,\n    \"jsx\": \"react-jsx\",\n    \"paths\": {\n      \"@/*\": [\n        \"./*\"\n      ]\n    },\n    \"allowImportingTsExtensions\": true,\n    \"noEmit\": true\n  },\n  \"exclude\": [\"dist\"]\n}\n\n```\n\n--- /vite.config.ts ---\n```typescript\nimport tailwindcss from \'@tailwindcss/vite\';\nimport react from \'@vitejs/plugin-react\';\nimport path from \'path\';\nimport {defineConfig} from \'vite\';\n\nexport default defineConfig(() => {\n  return {\n    plugins: [react(), tailwindcss()],\n    resolve: {\n      alias: {\n        \'@\': path.resolve(import.meta.dirname, \'.\'),\n      },\n    },\n    server: {\n      host: \'0.0.0.0\',\n      port: 3000,\n      allowedHosts: true as const,\n      // HMR is disabled in AI Studio via DISABLE_HMR env var.\n      // Do not modify\342\200\224file watching is disabled to prevent flickering during agent edits.\n      hmr: process.env.DISABLE_HMR !== \'true\',\n      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.\n      watch: process.env.DISABLE_HMR === \'true\' ? null : {},\n    },\n  };\n});\n\n```"
+    }
+  }
+}
+steps {
+  type: CORTEX_STEP_TYPE_USER_INPUT
+  status: CORTEX_STEP_STATUS_DONE
+  metadata {
+    created_at {
+      seconds: 1794590175
+      nanos: 417208893
+    }
+    source: CORTEX_STEP_SOURCE_USER_EXPLICIT
+    source_trajectory_step_info {
+      trajectory_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+      step_index: 1
+      cascade_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    }
+    model_api_content_id: "a5de6c430a1e4654a2a0814fbdc14fb0"
+  }
+  user_input {
+    user_response: "This app was imported from GitHub repository mahimsanmotra0-ctrl/new."
+    items {
+      text: "This app was imported from GitHub repository mahimsanmotra0-ctrl/new."
+    }
+  }
+}
+steps {
+  type: CORTEX_STEP_TYPE_PLANNER_RESPONSE
+  status: CORTEX_STEP_STATUS_DONE
+  metadata {
+    created_at {
+      seconds: 1794590175
+      nanos: 417614863
+    }
+    source: CORTEX_STEP_SOURCE_MODEL
+    viewable_at {
+      seconds: 1794590176
+      nanos: 662247369
+    }
+    finished_generating_at {
+      seconds: 1794590176
+      nanos: 713780451
+    }
+    completed_at {
+      seconds: 1794590176
+      nanos: 713780451
+    }
+    model_usage {
+      input_tokens: 9393
+      output_tokens: 154
+      cache_read_tokens: 15261
+      message_id: "30X3asPBG_eKqtsP4Me3qAI"
+      thinking_output_tokens: 97
+      response_output_tokens: 57
+      response_id: "30X3asPBG_eKqtsP4Me3qAI"
+      prompt_tokens_details {
+        modality: TEXT
+        token_count: 24654
+      }
+      cache_tokens_details {
+        modality: TEXT
+        token_count: 15261
+      }
+      candidates_tokens_details {
+        modality: TEXT
+        token_count: 57
+      }
+    }
+    generator_model: MODEL_GOOGLE_GEMINI_INTERNAL_BYOM
+    execution_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    requested_model {
+      model: MODEL_GOOGLE_GEMINI_INTERNAL_BYOM
+    }
+    source_trajectory_step_info {
+      trajectory_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+      step_index: 2
+      cascade_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    }
+    step_generation_version: 1
+    model_info {
+      model_name: "gemini-4-hydrogen"
+      thinking_level: 3
+    }
+    started_at {
+      seconds: 1794590176
+      nanos: 713780451
+    }
+    model_api_content_id: "30X3asPBG_eKqtsP4Me3qAI"
+  }
+  planner_response {
+    tool_calls {
+      id: "call_8005617334038319222"
+      name: "view_file"
+      arguments_json: "{\"AbsolutePath\":\"/skills/system_skills/github_import_migration/SKILL.md\", \"toolAction\":\"Reading migration skill instructions\", \"toolSummary\":\"Read migration skill\"}"
+      thinking_signature: "\022\250\004\n\245\004\001i\024}\023\027HR\274\250\275Q\f\256>=<b?\203\247\027\004\242\0068\362\242\031\361\357\256\320\365\334\256\325V\344\204\023\203\251kn\273\301Xa$=\365\241}:\f\346\361\317\206\343\001\207Bz$9\322 #3\325\0024\206|\270\317\205h\036\034\006c\213\220\221\344)\034\371\356x\006\021!\245 \361\370\315\267A\177\271\256RE\361M\341\216\205\260\227\244\024\200\345\367\222\223!F\r+\005\346\333\375j\0168v\300\211\334\330\017l\347\272\177U\235\273+\363\307\260JLY\302F\262X|\000\023\247f\312F\334\261\2049dy\340A\3005\rL\372\000\b\270\271\236@`\247A\337\026h\252\242I\364\217\357\333\364\r 8\f$\274\2154\226\313\205s\312\334\033\245\204\032\'\333\021\210\207b\264\342\323\b):\231\351byI\366\'\304\237\377\371\261\344\360\352\203g\342\303\234O\243\264)n5@tnvI\365\301X\034\335\215\'`\214\205\375b\216vJ\236\bC\325V\313\001\263\001\357\302F\333;\301\3406\324y\305\0012\371\270\242]V\367\357~\257\313\333\345\340_\3320R\230\223\244/#\320e?\333m\217\235\252.\002\255\222\312\320}\277\271t\210\343\243\354\215\337m\333;\315\335\260\317\267\252]\356\232z\324L\352\301\223\212x\211\243\236v\3432\232\222\272\275\212\226\335T\203\347\207\356\346\301\274Ai\241s\261\302jh\361\270\036\3618\001\326\244O\324\304g\377\236_\222\'&\327\252\265\0362\327\002\272\2049\306<\314\371O\314\303\306\003|\245\030\023\253\035`W\367\210\325\325\327\264\373\302\r\320\303\276\323\341\310\352}\367n\b\260r\022\004Ec\306f\377\032\374\232+\377i\016\276\3337\f\352\307i\3029\370A\376\200l\001\205\334sb\006\001\2121\300\236x\361yd\367\214!\271\332yw<\363 \206m\302ru\017n\336\310\347*\003}mqY\000;!\365\363\224u\376z\a\341\257\353kur\223\267\342\216(`1"
+      original_name: "view_file"
+    }
+    stop_reason: STOP_REASON_STOP_PATTERN
+    provider_assigned_message_id: "30X3asPBG_eKqtsP4Me3qAI"
+  }
+}
+steps {
+  type: CORTEX_STEP_TYPE_VIEW_FILE
+  status: CORTEX_STEP_STATUS_DONE
+  metadata {
+    created_at {
+      seconds: 1794590176
+      nanos: 662301759
+    }
+    source: CORTEX_STEP_SOURCE_MODEL
+    tool_call {
+      id: "call_8005617334038319222"
+      name: "view_file"
+      thinking_signature: "\022\250\004\n\245\004\001i\024}\023\027HR\274\250\275Q\f\256>=<b?\203\247\027\004\242\0068\362\242\031\361\357\256\320\365\334\256\325V\344\204\023\203\251kn\273\301Xa$=\365\241}:\f\346\361\317\206\343\001\207Bz$9\322 #3\325\0024\206|\270\317\205h\036\034\006c\213\220\221\344)\034\371\356x\006\021!\245 \361\370\315\267A\177\271\256RE\361M\341\216\205\260\227\244\024\200\345\367\222\223!F\r+\005\346\333\375j\0168v\300\211\334\330\017l\347\272\177U\235\273+\363\307\260JLY\302F\262X|\000\023\247f\312F\334\261\2049dy\340A\3005\rL\372\000\b\270\271\236@`\247A\337\026h\252\242I\364\217\357\333\364\r 8\f$\274\2154\226\313\205s\312\334\033\245\204\032\'\333\021\210\207b\264\342\323\b):\231\351byI\366\'\304\237\377\371\261\344\360\352\203g\342\303\234O\243\264)n5@tnvI\365\301X\034\335\215\'`\214\205\375b\216vJ\236\bC\325V\313\001\263\001\357\302F\333;\301\3406\324y\305\0012\371\270\242]V\367\357~\257\313\333\345\340_\3320R\230\223\244/#\320e?\333m\217\235\252.\002\255\222\312\320}\277\271t\210\343\243\354\215\337m\333;\315\335\260\317\267\252]\356\232z\324L\352\301\223\212x\211\243\236v\3432\232\222\272\275\212\226\335T\203\347\207\356\346\301\274Ai\241s\261\302jh\361\270\036\3618\001\326\244O\324\304g\377\236_\222\'&\327\252\265\0362\327\002\272\2049\306<\314\371O\314\303\306\003|\245\030\023\253\035`W\367\210\325\325\327\264\373\302\r\320\303\276\323\341\310\352}\367n\b\260r\022\004Ec\306f\377\032\374\232+\377i\016\276\3337\f\352\307i\3029\370A\376\200l\001\205\334sb\006\001\2121\300\236x\361yd\367\214!\271\332yw<\363 \206m\302ru\017n\336\310\347*\003}mqY\000;!\365\363\224u\376z\a\341\257\353kur\223\267\342\216(`1"
+      original_name: "view_file"
+    }
+    arguments_order: "AbsolutePath"
+    arguments_order: "toolAction"
+    arguments_order: "toolSummary"
+    viewable_at {
+      seconds: 1794590176
+      nanos: 713603771
+    }
+    finished_generating_at {
+      seconds: 1794590176
+      nanos: 713602771
+    }
+    completed_at {
+      seconds: 1794590176
+      nanos: 714242741
+    }
+    generator_model: MODEL_GOOGLE_GEMINI_INTERNAL_BYOM
+    execution_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    requested_model {
+      model: MODEL_GOOGLE_GEMINI_INTERNAL_BYOM
+    }
+    source_trajectory_step_info {
+      trajectory_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+      step_index: 3
+      cascade_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    }
+    step_generation_version: 1
+    last_completed_chunk_at {
+      seconds: 1794590176
+      nanos: 713586121
+    }
+    tool_call_output_tokens: 41
+    model_info {
+      model_name: "gemini-4-hydrogen"
+      thinking_level: 3
+    }
+    tool_summary: "Read migration skill"
+    tool_action: "Reading migration skill instructions"
+    started_at {
+      seconds: 1794590176
+      nanos: 713602771
+    }
+    model_api_content_id: "f8be3119885a4f8cb4366ee1ae7c280a"
+  }
+  view_file {
+    absolute_path_uri: "file:///skills/system_skills/github_import_migration/SKILL.md"
+    end_line: 59
+    content: "---\nname: \"github-import-migration\"\ndescription: >-\n  Execute-First migration for GitHub repositories imported into AI Studio.\n  Triages projects and routes to the appropriate self-contained migration\n  reference. Supports Web (Node.js) and Android (Kotlin/Compose) runtimes.\n---\n\n## Core Philosophy\n\nAttempt the simplest possible refactoring to make the app boot in AI Studio.\n\nFor every blocker: Strip if non-essential \342\206\222 Mock with in-memory stubs if\nboot-critical \342\206\222 Rewrite to the nearest supported paradigm only as last resort.\n\n## Scope Restrictions\n\n-   Do NOT restyle the application (no Tailwind migration, no design changes)\n-   Do NOT add new features or libraries that did not exist in the original\n-   Focus ONLY on making the existing code run in this environment\n-   Preserve the app\'s existing functionality as closely as possible\n\n--------------------------------------------------------------------------------\n\n## Project Triage\n\nRead the full project structure. Classify into ONE category below, then read the\nindicated reference file. **STOP reading this file after routing.**\n\n### Category A: Native Android\n\nIF `build.gradle` or `build.gradle.kts` exists at root or in `app/`, AND the\nproject contains `.kt` or `.java` source files under `app/src/`:\n\n\342\206\222 Read `references/android.md` and follow its instructions. **STOP here.**\n\n### Category B: Cross-Platform Mobile (Unsupported)\n\nIF ANY of: `pubspec.yaml`, `react-native`/`expo` in deps,\n`@capacitor/core`/`@ionic/*` in deps, iOS-only (`*.xcodeproj` without\n`build.gradle`), KMP (`shared/` + `composeApp/` or `androidApp/`):\n\n\342\206\222 These cannot run directly. Create a NEW web app (Vite+React or Next.js)\nreplicating the core 3-5 features. Use `references/web.md` constraints.\n\n### Category C: Web / Node.js Compatible\n\nIF `package.json` exists, OR the project uses a convertible server-side language\n(Python, Go, Ruby, PHP, Java/Spring, C#, Rust, Elixir):\n\n\342\206\222 Read `references/web.md` and follow its instructions. **STOP here.**\n\n### Category D: Unsupported / Exotic\n\nC/C++, Jupyter notebooks, desktop apps (Electron/Qt/Tkinter), game engines\n(Unity/Unreal/Godot), data/ML pipelines with no UI:\n\n\342\206\222 Create a NEW web app replicating core logic. Use `references/web.md`\nconstraints. Explain to user what was built and what was left out.\n"
+    num_lines: 60
+    num_bytes: 2312
+    is_skill_file: true
+    skill_metadata {
+      name: "github-import-migration"
+      description: "Execute-First migration for GitHub repositories imported into AI Studio. Triages projects and routes to the appropriate self-contained migration reference. Supports Web (Node.js) and Android (Kotlin/Compose) runtimes."
+    }
+    line_range_bytes: 2312
+  }
+}
+steps {
+  type: CORTEX_STEP_TYPE_PLANNER_RESPONSE
+  status: CORTEX_STEP_STATUS_DONE
+  metadata {
+    created_at {
+      seconds: 1794590176
+      nanos: 714940511
+    }
+    source: CORTEX_STEP_SOURCE_MODEL
+    viewable_at {
+      seconds: 1794590177
+      nanos: 924370763
+    }
+    finished_generating_at {
+      seconds: 1794590189
+      nanos: 837542664
+    }
+    completed_at {
+      seconds: 1794590189
+      nanos: 837542664
+    }
+    model_usage {
+      input_tokens: 6101
+      output_tokens: 205
+      cache_read_tokens: 19674
+      message_id: "4EX3auG_Lbvrz7IPi4KZgAI"
+      thinking_output_tokens: 103
+      response_output_tokens: 102
+      response_id: "4EX3auG_Lbvrz7IPi4KZgAI"
+      prompt_tokens_details {
+        modality: TEXT
+        token_count: 25775
+      }
+      cache_tokens_details {
+        modality: TEXT
+        token_count: 19674
+      }
+      candidates_tokens_details {
+        modality: TEXT
+        token_count: 102
+      }
+    }
+    generator_model: MODEL_GOOGLE_GEMINI_INTERNAL_BYOM
+    execution_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    requested_model {
+      model: MODEL_GOOGLE_GEMINI_INTERNAL_BYOM
+    }
+    source_trajectory_step_info {
+      trajectory_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+      step_index: 4
+      metadata_index: 1
+      cascade_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    }
+    step_generation_version: 1
+    model_info {
+      model_name: "gemini-4-hydrogen"
+      thinking_level: 3
+    }
+    started_at {
+      seconds: 1794590189
+      nanos: 837542664
+    }
+    model_api_content_id: "4EX3auG_Lbvrz7IPi4KZgAI"
+  }
+  planner_response {
+    tool_calls {
+      id: "call_423465991186402044"
+      name: "view_file"
+      arguments_json: "{\"AbsolutePath\":\"/skills/system_skills/github_import_migration/references/web.md\", \"toolAction\":\"Reading web migration reference\", \"toolSummary\":\"Read web migration reference\"}"
+      thinking_signature: "\022\236\004\n\233\004\001i\024}\023=\361d) \304sl\2357s\317l,\247?S7\317\376\016\235\202\346\274\270\001\002^\237\351B\024\314\017\nBj\305\324\030\235\245\235_\300KSl^(\253\a\340@\271\326\211=\022L\245\343\nb!\232\263\037sJb\313\340>x\275\3639@\203\363?\351:\035\237\221b\036\002\205\263E\245\260)\352\341\vp$\312R\360\237\356\304\252^\201x%\320=\373\305\250MS\244\237h\213\a\315+M\252\377<\022NPH\325|\260\374\200{\267\357 \204\304h\033\337\317K\262\267\342Y\343%\374\257\235\225\376\201vt\333+)\200\f\0171\224\245\303\035{\\\030\322S*\024s&\216\327^\376}\324\t\030\326\340\330\301\246d\025\260\337{\347\246\217\\\224\252\313sR{\353\261!\376\327\002\302eK\307\355\r>\213N\357\021\345\016K\022k\202V\326\265\037:\024\n\207\310\240GP\2632\236\352%sx\307\355\363\210\246\274\244\017\a\320V\202\267H\304p!f\374\274\366\230\362s_%7\377\266;\322\234\026\225X\220\213\310\210\306p\2510-\245\365\326\337U\004sx\303\276\270\376M\3338\374\277\241\f\325g\031lO\177i\266)\001\262oq1^Ba\025\247 \317\210N;\316fv\351\363\321\324g5^\036\230lR\016$\000^\237\256@\213j\373\272v+lpS\272\2360Fm\372\214\245\200\227\203\006P\320\330\325\307\255\203Mu\305\033*\373kT\277\232\253\022\361\347}\231;\375\t/70\216\246\221\270`v\230\334Gk\355\321gD\364F\356\2262\276j\342\321e\204\235\364r\257\200\004\316\245\250m\236\203f\224\001~\027S\v%\177|\217\247\350\264\241\252\374\367\325n\223+`\275jK\316hq\006\365\210\031\271An\271\240y\271}])\310\336@x6-\021Y\366\342p:\331\227\377Q\305,(d\301\000\206\251\300\3656\350A\234\274\032?\v\"\365\263o\375\372\216"
+      original_name: "view_file"
+    }
+    tool_calls {
+      id: "call_423465991186401331"
+      name: "view_file"
+      arguments_json: "{\"AbsolutePath\":\"/package.json\", \"toolAction\":\"Reading package.json\", \"toolSummary\":\"Read package.json\"}"
+      original_name: "view_file"
+    }
+    stop_reason: STOP_REASON_STOP_PATTERN
+    provider_assigned_message_id: "4EX3auG_Lbvrz7IPi4KZgAI"
+  }
+}
+steps {
+  type: CORTEX_STEP_TYPE_VIEW_FILE
+  status: CORTEX_STEP_STATUS_DONE
+  metadata {
+    created_at {
+      seconds: 1794590177
+      nanos: 924425293
+    }
+    source: CORTEX_STEP_SOURCE_MODEL
+    tool_call {
+      id: "call_423465991186402044"
+      name: "view_file"
+      thinking_signature: "\022\236\004\n\233\004\001i\024}\023=\361d) \304sl\2357s\317l,\247?S7\317\376\016\235\202\346\274\270\001\002^\237\351B\024\314\017\nBj\305\324\030\235\245\235_\300KSl^(\253\a\340@\271\326\211=\022L\245\343\nb!\232\263\037sJb\313\340>x\275\3639@\203\363?\351:\035\237\221b\036\002\205\263E\245\260)\352\341\vp$\312R\360\237\356\304\252^\201x%\320=\373\305\250MS\244\237h\213\a\315+M\252\377<\022NPH\325|\260\374\200{\267\357 \204\304h\033\337\317K\262\267\342Y\343%\374\257\235\225\376\201vt\333+)\200\f\0171\224\245\303\035{\\\030\322S*\024s&\216\327^\376}\324\t\030\326\340\330\301\246d\025\260\337{\347\246\217\\\224\252\313sR{\353\261!\376\327\002\302eK\307\355\r>\213N\357\021\345\016K\022k\202V\326\265\037:\024\n\207\310\240GP\2632\236\352%sx\307\355\363\210\246\274\244\017\a\320V\202\267H\304p!f\374\274\366\230\362s_%7\377\266;\322\234\026\225X\220\213\310\210\306p\2510-\245\365\326\337U\004sx\303\276\270\376M\3338\374\277\241\f\325g\031lO\177i\266)\001\262oq1^Ba\025\247 \317\210N;\316fv\351\363\321\324g5^\036\230lR\016$\000^\237\256@\213j\373\272v+lpS\272\2360Fm\372\214\245\200\227\203\006P\320\330\325\307\255\203Mu\305\033*\373kT\277\232\253\022\361\347}\231;\375\t/70\216\246\221\270`v\230\334Gk\355\321gD\364F\356\2262\276j\342\321e\204\235\364r\257\200\004\316\245\250m\236\203f\224\001~\027S\v%\177|\217\247\350\264\241\252\374\367\325n\223+`\275jK\316hq\006\365\210\031\271An\271\240y\271}])\310\336@x6-\021Y\366\342p:\331\227\377Q\305,(d\301\000\206\251\300\3656\350A\234\274\032?\v\"\365\263o\375\372\216"
+      original_name: "view_file"
+    }
+    arguments_order: "AbsolutePath"
+    arguments_order: "toolAction"
+    arguments_order: "toolSummary"
+    viewable_at {
+      seconds: 1794590178
+      nanos: 78187848
+    }
+    finished_generating_at {
+      seconds: 1794590178
+      nanos: 78187008
+    }
+    completed_at {
+      seconds: 1794590178
+      nanos: 78453188
+    }
+    generator_model: MODEL_GOOGLE_GEMINI_INTERNAL_BYOM
+    execution_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    requested_model {
+      model: MODEL_GOOGLE_GEMINI_INTERNAL_BYOM
+    }
+    source_trajectory_step_info {
+      trajectory_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+      step_index: 5
+      metadata_index: 1
+      cascade_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    }
+    step_generation_version: 1
+    last_completed_chunk_at {
+      seconds: 1794590178
+      nanos: 78179118
+    }
+    tool_call_output_tokens: 44
+    model_info {
+      model_name: "gemini-4-hydrogen"
+      thinking_level: 3
+    }
+    tool_summary: "Read web migration reference"
+    tool_action: "Reading web migration reference"
+    started_at {
+      seconds: 1794590178
+      nanos: 78187008
+    }
+    model_api_content_id: "7f2c32e0411d479bbac941b5e344c461"
+  }
+  view_file {
+    absolute_path_uri: "file:///skills/system_skills/github_import_migration/references/web.md"
+    end_line: 409
+    content: "# Web Migration (Node.js Runtime) \342\200\224 Self-Contained\n\nThis file contains ALL instructions for migrating web projects to AI Studio.\nRead top-to-bottom. Do NOT navigate to other reference files.\n\n## AI Studio Web Constraints\n\n- **Runtime**: Node.js 22, npm only. No yarn, pnpm, bun.\n- **Port**: 3000 is the ONLY accessible port. Host must be `0.0.0.0`.\n- **Entry**: `npm run dev` must start the app on port 3000.\n- **Filesystem**: Ephemeral \342\200\224 container sleeps \342\206\222 disk wiped.\n- **Networking**: HTTP(S) outbound only. Direct TCP to external databases is\n  blocked. Exception: Cloud SQL uses Unix Domain Sockets.\n- **Container**: linux-x64 (Node.js 22-slim). No native compilation tools.\n\n---\n\n## PHASE 1: Project Normalization\n\n### 1.1 Package Manager\n\n- DELETE: `yarn.lock`, `pnpm-lock.yaml`, `bun.lockb`, `bun.lock`,\n  `.yarnrc.yml`, `.yarnrc`, `.pnpmfile.cjs`\n- DELETE: `.DS_Store` files (recursive) \342\200\224 macOS metadata, must not be committed\n- KEEP: `package-lock.json` (if present)\n- Remove `\"packageManager\"` field from package.json\n- Remove `\"preinstall\": \"npx only-allow ...\"` scripts\n- Resolve `catalog:` version specifiers to real versions\n- Convert `\"resolutions\"` \342\206\222 `\"overrides\"` (npm format):\n  `\"resolutions\": { \"webpack/terser\": \"5.31.0\" }` \342\206\222\n  `\"overrides\": { \"webpack\": { \"terser\": \"5.31.0\" } }`\n- Rewrite ALL `yarn`/`pnpm`/`bun` commands in scripts, Makefile, Procfile:\n  `yarn <script>` \342\206\222 `npm run <script>`, `pnpm exec` \342\206\222 `npx`, `bunx` \342\206\222 `npx`\n- If `install_applet_dependencies` fails with peer conflicts \342\206\222\n  `shell_exec npm install --legacy-peer-deps`\n\n### 1.2 Node Version\n\n- DELETE: `.nvmrc`, `.node-version`\n- If `engines.node` excludes 22: update or remove\n\n### 1.3 Monorepo Detection\n\nIF `turbo.json`, `nx.json`, `lerna.json`, `pnpm-workspace.yaml`, or\n`\"workspaces\"` in package.json, OR `apps/`/`packages/` with own package.json:\n\n1. Keep workspace structure intact. Do NOT flatten.\n2. Pick the most deployable app (priority: Next.js > Vite/React > Express > any with `dev` script)\n3. Ensure root package.json has `\"workspaces\": [\"apps/*\", \"packages/*\"]`\n4. Delete `pnpm-workspace.yaml`. Map `\"workspace:*\"` \342\206\222 `\"*\"` in deps.\n5. Wire root dev script: `\"dev\": \"npm run dev --workspace=apps/<chosen>\"`\n6. Keep `turbo.json`/`nx.json` if present (they work with npm)\n\n### 1.4 Deno / Bun Runtime\n\nIF `deno.json`, `bunfig.toml`, `bun.lockb`, or source contains `Deno.serve`,\n`Bun.serve`, URL imports:\n\n**Delete**: `deno.json`, `deno.jsonc`, `bunfig.toml`, `bun.lockb`, `bun.lock`\n\n**Create/update package.json** with `\"type\": \"module\"` and dev script.\n\n**Convert ALL runtime APIs using this table:**\n\n| Deno/Bun API | Node.js Replacement |\n|---|---|\n| `Deno.serve(handler)` | `express()` + `app.listen(3000, \'0.0.0.0\')` |\n| `Deno.readTextFile(path)` | `fs.promises.readFile(path, \'utf-8\')` |\n| `Deno.writeTextFile(path, data)` | `fs.promises.writeFile(path, data)` |\n| `Deno.env.get(\"KEY\")` | `process.env.KEY` |\n| `Deno.openKv()` | In-memory `new Map()` |\n| `Bun.serve({ port, fetch })` | `express()` + route handler |\n| `Bun.file(path)` | `fs.promises.readFile(path)` |\n| `Bun.write(path, data)` | `fs.promises.writeFile(path, data)` |\n| `Bun.env.KEY` | `process.env.KEY` |\n| `Bun.password.hash(pw)` | `bcryptjs.hash(pw, 10)` \342\200\224 install `bcryptjs` |\n| `Bun.password.verify(pw, hash)` | `bcryptjs.compare(pw, hash)` |\n| `Bun.hash(data)` | `crypto.createHash(\'sha256\').update(data).digest()` |\n| `Bun.sleep(ms)` | `new Promise(r => setTimeout(r, ms))` |\n| `Bun.Glob` | `glob` npm package |\n\n**Convert frameworks:**\n\n| Source Framework | Convert To |\n|---|---|\n| Oak (Deno) | Koa (NOT Express \342\200\224 Oak is a Koa clone) |\n| Fresh (Deno) | Next.js |\n| Elysia (Bun) | Fastify |\n| Hono | Keep Hono \342\200\224 add `@hono/node-server` |\n\nIf project uses TypeScript without a build step, add `tsx`:\n`install_applet_package([\"tsx\"], isDevDependency=true)` and\n`\"dev\": \"tsx watch src/index.ts\"`\n\n### 1.5 Non-Node.js Languages\n\nIF primary runtime is Python, Go, Ruby, PHP, Java, or other (no package.json):\n\n1. Analyze: catalog endpoints, models, templates, auth, env vars\n2. Pick target framework:\n   - Pure API \342\206\222 Express or Fastify\n   - Fullstack with \342\211\2455 templates \342\206\222 Express + EJS\n   - Fullstack with <5 templates \342\206\222 Next.js\n3. Rewrite core 3-5 routes with in-memory data (`Map`/`Array`, NOT real ORMs)\n4. Stub remaining routes with `res.status(501).json({ error: \'Not yet migrated\' })`\n5. Use language conversion tables below for syntax mapping\n6. **CRITICAL CLEANUP**: After successfully creating and compiling the Node.js app, you MUST delete the original source files and configs (e.g., `.py`, `.go`, `requirements.txt`, `pyproject.toml`, `Makefile`, `compose.yml`, `alembic/`) to avoid polluting the repository and confusing build rules. Keep only `README.md` and `LICENSE`.\n\n**Python \342\206\222 Node.js**: `@app.route` \342\206\222 `router.get`, `request.json` \342\206\222 `req.body`,\n`request.args.get` \342\206\222 `req.query`, `jsonify(data)` \342\206\222 `res.json(data)`,\n`Blueprint` \342\206\222 `express.Router()`, `Depends()` \342\206\222 Fastify hooks\n\n**Django/Rails/Laravel \342\206\222 Express+EJS**: Models \342\206\222 in-memory Map/Array,\n`{% extends %}` \342\206\222 `<%- include(\'header\') %>`, `@foreach` \342\206\222 `<% for() { %>`\n\n**Go \342\206\222 Node.js**: `c.JSON(200, data)` \342\206\222 `res.json(data)`, `c.Param(\"id\")` \342\206\222\n`req.params.id`, goroutines \342\206\222 synchronous inline\n\n### 1.6 Infrastructure Artifacts\n\n- Do NOT delete Dockerfile, docker-compose.yml, fly.toml \342\200\224 scan for env vars\n- Extract env vars into `.env.example`\n\n---\n\n## PHASE 2: Dependencies\n\n### 2.1 Native Addons\n\n| Package | Action |\n|---|---|\n| `sharp`, `esbuild`, `@swc/core`, `re2`, `@node-rs/*`, `fsevents` | KEEP |\n| `bcrypt` | SWAP \342\206\222 `bcryptjs` |\n| `argon2` | SWAP \342\206\222 `@node-rs/argon2` |\n| `node-sass` | SWAP \342\206\222 `sass` |\n| `canvas`, `puppeteer` | STRIP + comment out imports |\n| `cpu-features`, `microtime` | STRIP |\n\nFor unlisted native addons: try `install_applet_dependencies` first. If\n`node-gyp` / `gyp ERR!` / `make: not found` \342\206\222 STRIP and comment out imports.\n\n### 2.2 Database & Data Layer \342\200\224 MOCK IMMEDIATELY\n\nScan deps for: `pg`, `postgres`, `mysql2`, `mongoose`, `mongodb`, `redis`,\n`ioredis`, `better-sqlite3`, `prisma`, `drizzle-orm`, `typeorm`, `sequelize`,\n`knex`, `bull`, `bullmq`, `kafkajs`, `amqplib`.\n\n**IF ANY found \342\206\222 apply the matching mock template NOW:**\n\n#### Redis / KV (`redis`, `ioredis`)\nReplace the redis import/client creation with:\n```javascript\n// MOCKED \342\200\224 in-memory, data lost on container sleep\nconst store = new Map();\nexport const redis = {\n  get: async (k) => store.get(k) ?? null,\n  set: async (k, v) => { store.set(k, v); return \'OK\'; },\n  del: async (k) => store.delete(k),\n  incr: async (k) => { const n = (store.get(k) || 0) + 1; store.set(k, n); return n; },\n};\n```\n\n#### Mongoose / MongoDB (`mongoose`, `mongodb`)\nFind the file calling `mongoose.connect()`. Wrap in try-catch:\n```javascript\nimport mongoose from \'mongoose\';\nmongoose.set(\'bufferCommands\', false); // CRITICAL: fail fast, don\'t hang\nmongoose.connect(process.env.MONGODB_URI || \'mongodb://localhost/mock\')\n  .catch(err => console.warn(\'MongoDB not connected \342\200\224 some features may not work\'));\n\n// CRITICAL route-level fallback: Add Express error middleware in app.js/server.js\n// to handle database queries failing gracefully when MongoDB is offline:\napp.use((err, req, res, next) => {\n  if (err.name === \'MongooseError\' || err.name === \'MongoNetworkError\' || err.message.includes(\'buffering timed out\')) {\n    console.warn(\'[AI Studio] Database offline \342\200\224 returning mock empty response\');\n    if (req.method === \'GET\') {\n      // Return empty array/object depending on route path suffix pluralization\n      return res.json(req.path.endsWith(\'s\') || req.path.endsWith(\'s/\') ? [] : {});\n    }\n    return res.status(503).json({ error: \'Service temporarily unavailable (database offline)\' });\n  }\n  next(err);\n});\n```\n\n#### Drizzle ORM (`drizzle-orm`)\nFind the file calling `drizzle()`. Wrap the entire export:\n```typescript\nlet db;\ntry {\n  db = drizzle(/* original connection */);\n} catch {\n  console.warn(\'[AI Studio] Database not connected \342\200\224 using mock\');\n  const noOp = { findMany: async () => [], findFirst: async () => null,\n    findUnique: async () => null, create: async (d) => d?.data ?? {},\n    update: async (d) => d?.data ?? {}, delete: async () => ({}) };\n  db = new Proxy({}, {\n    get: (_, prop) => prop === \'query\'\n      ? new Proxy({}, { get: () => noOp }) : async () => [],\n  });\n}\nexport { db };\n```\n\n#### Prisma (`prisma`, `@prisma/client`)\nFind the PrismaClient initialization. Wrap it:\n```typescript\nlet prisma;\ntry {\n  prisma = new PrismaClient();\n} catch {\n  console.warn(\'[AI Studio] Database not connected \342\200\224 using mock\');\n  const noOp = { findMany: async () => [], findFirst: async () => null,\n    findUnique: async () => null, create: async (d) => d?.data ?? {},\n    update: async (d) => d?.data ?? {}, delete: async () => ({}) };\n  prisma = new Proxy({}, { get: () => noOp });\n}\nexport { prisma };\n```\n\n#### PostgreSQL / MySQL raw (`pg`, `postgres`, `mysql2`)\n```javascript\nlet db;\ntry { db = new Pool({ connectionString: process.env.DATABASE_URL }); }\ncatch { console.warn(\'DB not connected \342\200\224 mock active\');\n  db = { query: async () => ({ rows: [] }), connect: async () =>\n    ({ query: async () => ({ rows: [] }), release: () => {} }) }; }\nexport { db };\n```\n\n#### Background Jobs (`bull`, `bullmq`, `kafkajs`, `amqplib`)\nRewrite `queue.add(\'job\', data)` \342\206\222 call the handler function directly inline.\nRemove queue/worker setup. Keep handler functions.\n\n#### SQLite (`sqlite3`, `better-sqlite3`)\nSTRIP native package. Replace with mock:\n```javascript\nexport const db = { prepare: () => ({ get: () => null, all: () => [],\n  run: () => ({ changes: 0 }) }) };\n```\n\n### 2.3 Platform SDKs\n\nScan deps for `@vercel/*`, `@netlify/*`, `@cloudflare/*`:\n\n| Package | Action |\n|---|---|\n| `@vercel/analytics`, `@vercel/speed-insights`, `@vercel/og` | STRIP: remove from deps, replace component with `() => null` |\n| `@netlify/functions`, `@netlify/plugin-*` | STRIP |\n| `@cloudflare/workers-types`, `netlify-identity-widget` | STRIP |\n| `@vercel/kv`, `@vercel/blob`, `@vercel/postgres` | MOCK: replace with in-memory Map stub |\n| `@netlify/blobs` | MOCK: replace with in-memory Map |\n| `@cloudflare/kv-asset-handler` | MOCK: replace with static file serving |\n\n---\n\n## PHASE 3: Framework Configuration\n\nClassify by deps (first match wins), then apply fixes inline:\n\n### Next.js (`next` in deps)\n- Dev script: `\"dev\": \"next dev -p 3000 -H 0.0.0.0\"`\n- Add `output: \'standalone\'` to `next.config.js/ts/mjs`\n- If custom `server.js` exists with `createServer()`: remove it\n  (`standalone` is incompatible with custom servers)\n- Remove `export const runtime = \'edge\'` from any route/middleware\n- Remove Vercel/Cloudflare image loaders from `next/image` config\n\n### Nuxt (`nuxt` in deps)\n- Config: `nitro: { preset: \'node-server\' }`, `devServer: { port: 3000, host: \'0.0.0.0\' }`\n- Dev: `\"dev\": \"nuxt dev --host 0.0.0.0 --port 3000\"`\n\n### SvelteKit (`@sveltejs/kit` in deps)\n- SWAP adapter: remove `@sveltejs/adapter-vercel` etc \342\206\222\n  install `@sveltejs/adapter-node`\n- Update `svelte.config.js`: `import adapter from \'@sveltejs/adapter-node\'`\n- **CRITICAL import fix**: search ALL `.svelte` and `.ts` files for\n  `from \'@sveltejs/adapter-vercel\'` and delete those imports \342\200\224 they are\n  type-only adapter config exports that don\'t exist in adapter-node\n- Dev: `\"dev\": \"vite dev --host 0.0.0.0 --port 3000\"`\n\n### Remix (`@remix-run/*` in deps)\n- Remove `@remix-run/cloudflare`, `@remix-run/vercel`, `@remix-run/deno`\n- Keep/install `@remix-run/node`\n- **CRITICAL import fix**: Replace ALL `from \"@remix-run/cloudflare\"` \342\206\222\n  `from \"@remix-run/node\"` in EVERY route file (`app/routes/`, `app/root.tsx`).\n  Every route typically has this import. Missing even one crashes the build.\n- Dev: `\"dev\": \"remix vite:dev --host 0.0.0.0 --port 3000\"`\n\n### Astro (`astro` in deps)\n- SWAP adapter: remove `@astrojs/vercel` etc \342\206\222 install `@astrojs/node`\n- Config: `output: \'server\'`, `adapter: node({ mode: \'standalone\' })`\n- Dev: `\"dev\": \"astro dev --host 0.0.0.0 --port 3000\"`\n\n### React SPA (Vite) \342\200\224 `react` in deps, no `next`\n- Vite config: `server: { host: \'0.0.0.0\', port: 3000, allowedHosts: \'all\' }`\n- Or dev script: `\"dev\": \"vite --host 0.0.0.0 --port 3000\"`\n\n### React SPA (CRA) \342\200\224 `react-scripts` in deps\n- Dev: `\"dev\": \"PORT=3000 HOST=0.0.0.0 react-scripts start\"`\n\n### Angular \342\200\224 `@angular/core` in deps\n- Dev: `\"dev\": \"ng serve --host 0.0.0.0 --port 3000\"`\n- If SSR (`@angular/ssr`): ensure `server.ts` binds to `0.0.0.0:3000`\n\n### Vue (plain, no Nuxt) \342\200\224 `vue` in deps\n- Dev: `\"dev\": \"vite --port 3000 --host 0.0.0.0\"`\n\n### SolidStart \342\200\224 `solid-start` in deps\n- Config: `server: { preset: \'node-server\' }`\n- Dev: `\"dev\": \"vinxi dev --host 0.0.0.0 --port 3000\"`\n\n### Gatsby \342\200\224 `gatsby` in deps\n- Dev: `\"dev\": \"gatsby develop -p 3000 -H 0.0.0.0\"`\n\n### Node.js Backend Only (Express/Fastify/NestJS/Koa/Hono, no frontend)\n- Rewrite `.listen()` to: `.listen(3000, \'0.0.0.0\')`\n- NestJS: `await app.listen(3000, \'0.0.0.0\')`\n- Fastify: `listen({ port: 3000, host: \'0.0.0.0\' })`\n- Hono: `serve({ fetch: app.fetch, port: 3000, hostname: \'0.0.0.0\' })`\n- If entry is TypeScript: add `tsx` and `\"dev\": \"tsx watch src/index.ts\"`\n- WebSockets on separate port: multiplex over 3000:\n  `const wsServer = new WebSocket.Server({ server: httpServer })`\n\n### SPA + Backend (both frontend and backend in same repo, not monorepo)\nAI Studio runs ONE process via `npm run dev`. Do NOT use `concurrently`.\n- **Preferred**: Build frontend, serve from backend:\n  `\"dev\": \"npm run build:frontend && node server.js\"` + add\n  `app.use(express.static(\'client/dist\'))` AFTER API routes + SPA fallback\n- **Alternative** (if backend has <10 routes): merge API into frontend framework\n\n### Static Site (just HTML, no framework)\n- Find `index.html` in root, `public/`, `dist/`, `build/`, `docs/`\n- Create `server.js` with Express serving the static dir on port 3000\n- `\"dev\": \"node server.js\"`, add `express` to deps\n\n### Unrecognized\n- Try as-is: ensure `dev` script starts on port 3000 (host `0.0.0.0`)\n- Run `install_applet_dependencies` \342\206\222 `compile_applet`\n- Rewrite to supported framework only as last resort\n\n---\n\n## PHASE 4: Integration Wiring\n\n### Gemini SDK\nIF `@google/generative-ai` or `@google/genai` is in dependencies:\n- Swap `@google/generative-ai` \342\206\222 `@google/genai`\n- Ensure API calls are server-side ONLY\n- Remove hardcoded API keys\n- Add `GEMINI_API_KEY=` to `.env.example`\n\n### Firebase\n- Extract Firebase API key to `.env.example` (FIREBASE_API_KEY=)\n- Ensure no hardcoded production credentials in `initializeApp()` config\n- If `firebase-applet-config.json` exists, use as-is\n\n### Third-party LLMs (OpenAI, Anthropic, etc.)\n- Ensure API calls are server-side ONLY\n- Add API key variable names to `.env.example`\n\n### Secrets & Env Scan\n1. Scan all source files for `process.env.*` and `import.meta.env.*`\n2. Scan existing .env, .env.local, .env.development for key names\n3. Generate or merge into `.env.example`\n\n\n## Execution Protocol\n\n### Chunked Execution\n\nExecute in discrete chunks. After each phase, yield a status message:\n\n```\n\"\342\234\205 Phase 1 complete. Changes made:\n- Converted from pnpm to npm\n- Detected monorepo \342\200\224 wired root dev script to apps/web (Next.js)\nMoving to dependency validation...\"\n```\n\n### Verification Loop\n\n1. Run `install_applet_dependencies` then `compile_applet`\n2. If errors \342\206\222 read the error, fix the specific issue, retry\n3. Repeat up to 3 times\n\n### Circuit Breaker (HARD STOP)\n\nIf `compile_applet` fails 3 times and you cannot resolve the error: STOP.\nExplain the specific error to the user and ask for help.\n\n### Post-Execution Summary\n\nAfter successful compilation (or circuit breaker), output:\n\n```\n\"\342\234\205 Migration complete! Here\'s what I changed:\n\n**Runtime**: Web (Node.js)\n**Framework**: Detected [framework]\n**Package Manager**: Converted from [original] to npm\n**Dependencies**:\n- [list each mocked/stripped/swapped dependency and why]\n**Config**: [framework-specific changes]\n**Port**: Dev server on port 3000 (0.0.0.0)\n\nTo connect a real database, provision AI Studio Cloud SQL from the\nintegrations menu.\"\n```\n"
+    num_lines: 410
+    num_bytes: 16203
+    line_range_bytes: 16203
+  }
+}
+steps {
+  type: CORTEX_STEP_TYPE_VIEW_FILE
+  status: CORTEX_STEP_STATUS_DONE
+  metadata {
+    created_at {
+      seconds: 1794590178
+      nanos: 78332278
+    }
+    source: CORTEX_STEP_SOURCE_MODEL
+    tool_call {
+      id: "call_423465991186401331"
+      name: "view_file"
+      original_name: "view_file"
+    }
+    arguments_order: "AbsolutePath"
+    arguments_order: "toolAction"
+    arguments_order: "toolSummary"
+    viewable_at {
+      seconds: 1794590189
+      nanos: 837441604
+    }
+    finished_generating_at {
+      seconds: 1794590189
+      nanos: 837440654
+    }
+    completed_at {
+      seconds: 1794590191
+      nanos: 85305771
+    }
+    generator_model: MODEL_GOOGLE_GEMINI_INTERNAL_BYOM
+    execution_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    requested_model {
+      model: MODEL_GOOGLE_GEMINI_INTERNAL_BYOM
+    }
+    source_trajectory_step_info {
+      trajectory_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+      step_index: 6
+      metadata_index: 1
+      cascade_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    }
+    step_generation_version: 1
+    last_completed_chunk_at {
+      seconds: 1794590189
+      nanos: 837433184
+    }
+    tool_call_output_tokens: 26
+    model_info {
+      model_name: "gemini-4-hydrogen"
+      thinking_level: 3
+    }
+    tool_summary: "Read package.json"
+    tool_action: "Reading package.json"
+    started_at {
+      seconds: 1794590189
+      nanos: 837440654
+    }
+    model_api_content_id: "e948bfe53e4f45dca5dea990fd054160"
+  }
+  view_file {
+    absolute_path_uri: "file:///package.json"
+    end_line: 39
+    content: "{\n  \"name\": \"react-example\",\n  \"private\": true,\n  \"version\": \"0.0.0\",\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"vite --host 0.0.0.0 --port 3000\",\n    \"build:wasm\": \"node scripts/build-wasm-dsp.js\",\n    \"build\": \"node scripts/build-wasm-dsp.js && vite build\",\n    \"preview\": \"vite preview\",\n    \"clean\": \"rm -rf dist server.js\",\n    \"lint\": \"tsc --noEmit\"\n  },\n  \"dependencies\": {\n    \"@google/genai\": \"^2.4.0\",\n    \"@tailwindcss/vite\": \"^4.3.3\",\n    \"@vitejs/plugin-react\": \"^6.1.1\",\n    \"dotenv\": \"^17.2.3\",\n    \"express\": \"^4.21.2\",\n    \"lucide-react\": \"^0.546.0\",\n    \"motion\": \"^12.23.24\",\n    \"react\": \"^19.0.1\",\n    \"react-dom\": \"^19.0.1\",\n    \"vite\": \"^8.3.0\",\n    \"webaudiofont\": \"^3.0.4\"\n  },\n  \"devDependencies\": {\n    \"@types/express\": \"^4.17.21\",\n    \"@types/node\": \"^22.14.0\",\n    \"@types/react\": \"^19.3.0\",\n    \"@types/react-dom\": \"^19.3.0\",\n    \"autoprefixer\": \"^10.4.21\",\n    \"esbuild\": \"^0.25.0\",\n    \"tailwindcss\": \"^4.3.3\",\n    \"tsx\": \"^4.21.0\",\n    \"typescript\": \"^7.0.2\",\n    \"wabt\": \"^1.0.39\"\n  }\n}\n"
+    num_lines: 40
+    num_bytes: 1026
+    line_range_bytes: 1026
+  }
+}
+generator_metadata {
+  chat_model {
+    model: MODEL_GOOGLE_GEMINI_INTERNAL_BYOM
+    usage {
+      input_tokens: 6101
+      output_tokens: 205
+      cache_read_tokens: 19674
+      message_id: "4EX3auG_Lbvrz7IPi4KZgAI"
+      thinking_output_tokens: 103
+      response_output_tokens: 102
+      response_id: "4EX3auG_Lbvrz7IPi4KZgAI"
+      prompt_tokens_details {
+        modality: TEXT
+        token_count: 25775
+      }
+      cache_tokens_details {
+        modality: TEXT
+        token_count: 19674
+      }
+      candidates_tokens_details {
+        modality: TEXT
+        token_count: 102
+      }
+    }
+    tool_choice {
+      option_name: "auto"
+    }
+    tools {
+      name: "write_to_file"
+    }
+    tools {
+      name: "replace_file_content"
+    }
+    tools {
+      name: "multi_replace_file_content"
+    }
+    tools {
+      name: "delete_file"
+    }
+    tools {
+      name: "list_dir"
+    }
+    tools {
+      name: "delete_dir"
+    }
+    tools {
+      name: "move"
+    }
+    tools {
+      name: "view_file"
+    }
+    tools {
+      name: "compile_applet"
+    }
+    tools {
+      name: "install_applet_dependencies"
+    }
+    tools {
+      name: "install_applet_package"
+    }
+    tools {
+      name: "restart_dev_server"
+    }
+    tools {
+      name: "search_web"
+    }
+    tools {
+      name: "generate_image"
+    }
+    tools {
+      name: "lint_applet"
+    }
+    tools {
+      name: "set_up_firebase"
+    }
+    tools {
+      name: "deploy_firebase"
+    }
+    tools {
+      name: "rpc_action"
+    }
+    tools {
+      name: "set_up_oauth"
+    }
+    tools {
+      name: "remove_oauth"
+    }
+    tools {
+      name: "show_aistudio_ui"
+    }
+    tools {
+      name: "ask_question"
+    }
+    tools {
+      name: "run_command"
+    }
+    tools {
+      name: "manage_task"
+    }
+    tools {
+      name: "schedule"
+    }
+    chat_start_metadata {
+      checkpoint_index: -1
+      created_at {
+        seconds: 1794590176
+        nanos: 714741021
+      }
+      time_since_last_invocation {
+        seconds: 1
+        nanos: 297270018
+      }
+      context_window_metadata {
+        estimated_tokens_used: 34743
+        max_context_tokens: 256000
+      }
+    }
+    time_to_first_token {
+      seconds: 1
+      nanos: 209425012
+    }
+    streaming_duration {
+      seconds: 11
+      nanos: 913176451
+    }
+    completion_config {
+      max_tokens: 65536
+    }
+    retry_infos {
+      usage {
+        input_tokens: 6101
+        output_tokens: 205
+        cache_read_tokens: 19674
+        message_id: "4EX3auG_Lbvrz7IPi4KZgAI"
+        thinking_output_tokens: 103
+        response_output_tokens: 102
+        response_id: "4EX3auG_Lbvrz7IPi4KZgAI"
+        prompt_tokens_details {
+          modality: TEXT
+          token_count: 25775
+        }
+        cache_tokens_details {
+          modality: TEXT
+          token_count: 19674
+        }
+        candidates_tokens_details {
+          modality: TEXT
+          token_count: 102
+        }
+      }
+    }
+    response_model: "gemini-4-hydrogen"
+    custom_metadata {
+      key: "cascade_id"
+      value: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    }
+    custom_metadata {
+      key: "last_step_index"
+      value: "3"
+    }
+    custom_metadata {
+      key: "model_enum"
+      value: "MODEL_GOOGLE_GEMINI_INTERNAL_BYOM"
+    }
+    custom_metadata {
+      key: "request_id"
+      value: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0-1"
+    }
+    custom_metadata {
+      key: "trajectory_id"
+      value: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    }
+    custom_metadata {
+      key: "used_claude"
+      value: "false"
+    }
+    custom_metadata {
+      key: "used_claude_conservative"
+      value: "false"
+    }
+    custom_metadata {
+      key: "used_non_gemini_model"
+      value: "true"
+    }
+  }
+  step_indices: 4
+  step_indices: 5
+  step_indices: 6
+  planner_config {
+    plan_model: MODEL_GOOGLE_GEMINI_INTERNAL_BYOM
+    max_output_tokens: 65536
+    no_tool_explanation: true
+    ephemeral_messages_config {
+      enabled: false
+      persistence_level: EPHEMERAL_MESSAGE_PERSISTENCE_LEVEL_LATEST_ONLY
+      browser_ephemeral_options: BROWSER_EPHEMERAL_OPTION_SCREENSHOT
+      browser_ephemeral_options: BROWSER_EPHEMERAL_OPTION_DOM
+      use_allowlist: true
+    }
+    google {
+      planner_mode: CONVERSATIONAL_PLANNER_MODE_DEFAULT
+      eval_mode: false
+      agentic_mode: true
+    }
+    custom_model_info_override {
+      model_name: "gemini-4-hydrogen"
+      thinking_level: 3
+    }
+    retry_config {
+      model_output_retry {
+        max_retries: 4
+        forbid_tool_use: true
+        retry_only_on_invalid_args: false
+      }
+      api_retry {
+        max_retries: 8
+        initial_sleep_duration_ms: 4000
+        exponential_multiplier: 2.0
+        include_error_feedback: false
+        range: 0.4
+      }
+    }
+    knowledge_config {
+      enabled: false
+      model: MODEL_PLACEHOLDER_M18
+      max_context_tokens: 200000
+      max_invocations: 20
+      min_turns_between_knowledge_generation: 10000
+      max_knowledge_items: 20
+      max_artifacts_per_ki: 20
+      max_title_length: 100
+      max_summary_length: 1000
+    }
+    no_tool_summary: false
+    no_wait_for_previous_tools: false
+    disable_loop_detection: true
+  }
+  execution_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+}
+generator_metadata {
+  chat_model {
+    model: MODEL_GOOGLE_GEMINI_INTERNAL_BYOM
+    usage {
+      input_tokens: 9393
+      output_tokens: 154
+      cache_read_tokens: 15261
+      message_id: "30X3asPBG_eKqtsP4Me3qAI"
+      thinking_output_tokens: 97
+      response_output_tokens: 57
+      response_id: "30X3asPBG_eKqtsP4Me3qAI"
+      prompt_tokens_details {
+        modality: TEXT
+        token_count: 24654
+      }
+      cache_tokens_details {
+        modality: TEXT
+        token_count: 15261
+      }
+      candidates_tokens_details {
+        modality: TEXT
+        token_count: 57
+      }
+    }
+    tool_choice {
+      option_name: "auto"
+    }
+    tools {
+      name: "write_to_file"
+    }
+    tools {
+      name: "replace_file_content"
+    }
+    tools {
+      name: "multi_replace_file_content"
+    }
+    tools {
+      name: "delete_file"
+    }
+    tools {
+      name: "list_dir"
+    }
+    tools {
+      name: "delete_dir"
+    }
+    tools {
+      name: "move"
+    }
+    tools {
+      name: "view_file"
+    }
+    tools {
+      name: "compile_applet"
+    }
+    tools {
+      name: "install_applet_dependencies"
+    }
+    tools {
+      name: "install_applet_package"
+    }
+    tools {
+      name: "restart_dev_server"
+    }
+    tools {
+      name: "search_web"
+    }
+    tools {
+      name: "generate_image"
+    }
+    tools {
+      name: "lint_applet"
+    }
+    tools {
+      name: "set_up_firebase"
+    }
+    tools {
+      name: "deploy_firebase"
+    }
+    tools {
+      name: "rpc_action"
+    }
+    tools {
+      name: "set_up_oauth"
+    }
+    tools {
+      name: "remove_oauth"
+    }
+    tools {
+      name: "show_aistudio_ui"
+    }
+    tools {
+      name: "ask_question"
+    }
+    tools {
+      name: "run_command"
+    }
+    tools {
+      name: "manage_task"
+    }
+    tools {
+      name: "schedule"
+    }
+    chat_start_metadata {
+      checkpoint_index: -1
+      created_at {
+        seconds: 1794590175
+        nanos: 417470893
+      }
+      time_since_last_invocation {
+      }
+      context_window_metadata {
+        estimated_tokens_used: 5136
+        max_context_tokens: 256000
+      }
+    }
+    time_to_first_token {
+      seconds: 1
+      nanos: 244628606
+    }
+    streaming_duration {
+      nanos: 51536512
+    }
+    completion_config {
+      max_tokens: 65536
+    }
+    retry_infos {
+      usage {
+        input_tokens: 9393
+        output_tokens: 154
+        cache_read_tokens: 15261
+        message_id: "30X3asPBG_eKqtsP4Me3qAI"
+        thinking_output_tokens: 97
+        response_output_tokens: 57
+        response_id: "30X3asPBG_eKqtsP4Me3qAI"
+        prompt_tokens_details {
+          modality: TEXT
+          token_count: 24654
+        }
+        cache_tokens_details {
+          modality: TEXT
+          token_count: 15261
+        }
+        candidates_tokens_details {
+          modality: TEXT
+          token_count: 57
+        }
+      }
+    }
+    response_model: "gemini-4-hydrogen"
+    custom_metadata {
+      key: "cascade_id"
+      value: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    }
+    custom_metadata {
+      key: "last_step_index"
+      value: "1"
+    }
+    custom_metadata {
+      key: "model_enum"
+      value: "MODEL_GOOGLE_GEMINI_INTERNAL_BYOM"
+    }
+    custom_metadata {
+      key: "request_id"
+      value: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0-0"
+    }
+    custom_metadata {
+      key: "trajectory_id"
+      value: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+    }
+    custom_metadata {
+      key: "used_claude"
+      value: "false"
+    }
+    custom_metadata {
+      key: "used_claude_conservative"
+      value: "false"
+    }
+    custom_metadata {
+      key: "used_non_gemini_model"
+      value: "true"
+    }
+  }
+  step_indices: 2
+  step_indices: 3
+  planner_config {
+    plan_model: MODEL_GOOGLE_GEMINI_INTERNAL_BYOM
+    max_output_tokens: 65536
+    no_tool_explanation: true
+    ephemeral_messages_config {
+      enabled: false
+      persistence_level: EPHEMERAL_MESSAGE_PERSISTENCE_LEVEL_LATEST_ONLY
+      browser_ephemeral_options: BROWSER_EPHEMERAL_OPTION_SCREENSHOT
+      browser_ephemeral_options: BROWSER_EPHEMERAL_OPTION_DOM
+      use_allowlist: true
+    }
+    google {
+      planner_mode: CONVERSATIONAL_PLANNER_MODE_DEFAULT
+      eval_mode: false
+      agentic_mode: true
+    }
+    custom_model_info_override {
+      model_name: "gemini-4-hydrogen"
+      thinking_level: 3
+    }
+    retry_config {
+      model_output_retry {
+        max_retries: 4
+        forbid_tool_use: true
+        retry_only_on_invalid_args: false
+      }
+      api_retry {
+        max_retries: 8
+        initial_sleep_duration_ms: 4000
+        exponential_multiplier: 2.0
+        include_error_feedback: false
+        range: 0.4
+      }
+    }
+    knowledge_config {
+      enabled: false
+      model: MODEL_PLACEHOLDER_M18
+      max_context_tokens: 200000
+      max_invocations: 20
+      min_turns_between_knowledge_generation: 10000
+      max_knowledge_items: 20
+      max_artifacts_per_ki: 20
+      max_title_length: 100
+      max_summary_length: 1000
+    }
+    no_tool_summary: false
+    no_wait_for_previous_tools: false
+    disable_loop_detection: true
+  }
+  execution_id: "cb2dad50-a447-49a3-ade8-6713e0a1e1c0"
+}
