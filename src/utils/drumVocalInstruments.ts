@@ -10,7 +10,7 @@ export type DrumVocalInstrumentId = 'vocal_chop_slicer';
 
 export interface DrumVocalInstrumentCatalogItem {
   id: DrumVocalInstrumentId;
-  group: 'Group E: Vocals & Loops';
+  group: 'Group E: Drums, Vocals & Loops';
   name: string;
   subtitle: string;
   instrumentType: Track['instrumentType'];
@@ -33,7 +33,7 @@ export function isDrumVocalInstrumentId(id?: KeyInstrumentId): id is DrumVocalIn
 export const GROUP_E_DRUM_VOCAL_INSTRUMENTS: DrumVocalInstrumentCatalogItem[] = [
   {
     id: 'vocal_chop_slicer',
-    group: 'Group E: Vocals & Loops',
+    group: 'Group E: Drums, Vocals & Loops',
     name: 'Vocal Chop & Loop Slicer',
     subtitle: 'Transient Markers · Formant & Crossfade',
     instrumentType: 'vocal',

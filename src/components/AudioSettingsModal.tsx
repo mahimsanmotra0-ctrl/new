@@ -250,9 +250,29 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                     ASIO4ALL v2 Native Bridge & WDM Configuration
                   </span>
                 </div>
-                <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-[#57d99f]/15 border border-[#57d99f]/30 text-[#57d99f] font-mono">
-                  Online
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof window !== 'undefined' && (window as unknown as { require?: (mod: string) => { ipcRenderer?: { invoke: (channel: string) => Promise<{ success: boolean; error?: string }> } } }).require) {
+                        try {
+                          const electron = (window as unknown as { require: (mod: string) => { ipcRenderer: { invoke: (channel: string) => Promise<{ success: boolean; error?: string }> } } }).require('electron');
+                          void electron.ipcRenderer.invoke('audio:launch-asio4all-panel');
+                        } catch {
+                          // ignore
+                        }
+                      }
+                    }}
+                    className="px-2 py-0.5 rounded bg-[#202c24] hover:bg-[#57d99f] hover:text-stone-950 text-[#57d99f] text-[10px] font-bold font-mono transition-colors border border-[#57d99f]/30 flex items-center gap-1 cursor-pointer"
+                    title="Launch ASIO4ALL Control Panel app"
+                  >
+                    <Sliders className="w-2.5 h-2.5" />
+                    <span>Open ASIO4ALL App</span>
+                  </button>
+                  <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-[#57d99f]/15 border border-[#57d99f]/30 text-[#57d99f] font-mono">
+                    Online
+                  </span>
+                </div>
               </div>
 
               <div className="text-[11px] text-[#9bb0a3] leading-relaxed">

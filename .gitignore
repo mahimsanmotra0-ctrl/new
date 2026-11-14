@@ -1,6 +1,11 @@
 node_modules/
 build/
 dist/
+release/
+release/**
+crates/**/target/
+crates/rust-audio-dsp/target/
+target/
 coverage/
 .DS_Store
 *.log

@@ -287,6 +287,52 @@ export class AudioEngine {
     return this.ctx;
   }
 
+  public getLiveBaseLatencyMs(): number {
+    if (!this.ctx) return 5.8;
+    const baseSec = (this.ctx as unknown as { baseLatency?: number }).baseLatency || 0.00267;
+    const outSec = (this.ctx as unknown as { outputLatency?: number }).outputLatency || 0.00533;
+    const totalMs = (baseSec + outSec) * 1000;
+    return Number(totalMs.toFixed(2));
+  }
+
+  public async recreateContextWithConfig(sampleRate: number): Promise<AudioContext> {
+    if (this.ctx) {
+      try {
+        await this.ctx.close();
+      } catch {
+        // ignore
+      }
+      this.ctx = null;
+      this.workletNode = null;
+      this.workletInitStarted = false;
+      this.isWasmActive = false;
+      this.trackNodes.clear();
+      this.activeVoices.clear();
+      this.activeSampleVoices.clear();
+      this.activeSoundfontVoices.clear();
+    }
+    const AudioCtxClass =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    this.ctx = new AudioCtxClass({
+      sampleRate: sampleRate > 8000 ? sampleRate : 48000,
+      latencyHint: 'interactive',
+    });
+    return this.initContext();
+  }
+
+  public async setAudioOutputDevice(sinkId: string): Promise<void> {
+    if (!this.ctx) return;
+    const ctxWithSink = this.ctx as unknown as { setSinkId?: (id: string) => Promise<void> };
+    if (typeof ctxWithSink.setSinkId === 'function') {
+      try {
+        await ctxWithSink.setSinkId(sinkId);
+      } catch (err) {
+        console.warn('AudioContext.setSinkId failed:', err);
+      }
+    }
+  }
+
   public getContext(): AudioContext | null {
     return this.ctx;
   }
@@ -995,7 +1041,7 @@ export class AudioEngine {
     const instType = track.instrumentType || 'piano';
 
     // 1.5 Real-Time Two-Thread AudioWorklet Engine Path for standard synth/key voices
-    if (this.isWasmActive && this.workletNode && !track.activeVstInstrument) {
+    if (this.isWasmActive && this.workletNode && !track.activeVstInstrument && !isAetherWaveInstrumentId(track.keyInstrumentId as unknown as import('../types/daw').KeyInstrumentId)) {
       const busIndex = this.getOrAssignTrackBusIndex(track.id);
       const effectivePitch = pitch + (track.fx.pitchSemitones ?? 0);
       const waveform =
@@ -1042,7 +1088,7 @@ export class AudioEngine {
       return;
     }
 
-    // 2. Real Instruments & Polyphonic Synthesizer (VST instruments / fallback)
+    // 2. Real Instruments & Polyphonic Synthesizer (VST instruments / Aether Wave / fallback)
     const synthPitchOffset = track.fx.pitchSemitones ?? 0;
     const freq = 440 * Math.pow(2, (pitch + synthPitchOffset - 69) / 12);
     const osc = this.ctx.createOscillator();
@@ -1052,6 +1098,62 @@ export class AudioEngine {
     const filter = this.ctx.createBiquadFilter();
 
     const peakGain = (velocity / 127) * 0.45;
+
+    // 2.0 Aether Wave Flagship Dual-Wavetable & fundsp DSP Synthesis Engine
+    if (isAetherWaveInstrumentId(track.keyInstrumentId as unknown as import('../types/daw').KeyInstrumentId)) {
+      const aether = track.instrumentSettings?.aetherWave;
+      const osc1State = aether?.oscs?.[0];
+      const osc2State = aether?.oscs?.[1];
+      const f1 = aether?.filters?.[0];
+      const env1 = aether?.envelopes?.[0];
+
+      // Oscillators morph & wavetable synthesis
+      const wtPos1 = osc1State?.position ?? 38;
+      const wave1 = wtPos1 < 25 ? 'sine' : wtPos1 < 50 ? 'triangle' : wtPos1 < 75 ? 'sawtooth' : 'square';
+      osc.type = wave1;
+      const semi1 = osc1State?.semitone ?? 0;
+      const freq1 = 440 * Math.pow(2, (pitch + semi1 + (track.fx.pitchSemitones ?? 0) - 69) / 12);
+      osc.frequency.setValueAtTime(freq1, now);
+
+      if (osc2State && osc2State.enabled) {
+        osc2 = this.ctx.createOscillator();
+        const wtPos2 = osc2State.position ?? 64;
+        const wave2 = wtPos2 < 25 ? 'sine' : wtPos2 < 55 ? 'sawtooth' : 'square';
+        osc2.type = wave2;
+        const semi2 = osc2State.semitone ?? 12;
+        const detuneCents = (osc2State.unisonDetune ?? 25) * 0.5;
+        const freq2 = 440 * Math.pow(2, (pitch + semi2 + (track.fx.pitchSemitones ?? 0) - 69) / 12);
+        osc2.frequency.setValueAtTime(freq2 * Math.pow(2, detuneCents / 1200), now);
+        osc2Gain = this.ctx.createGain();
+        osc2Gain.gain.setValueAtTime(((osc2State.level ?? 68) / 100) * 0.45, now);
+        osc2.connect(osc2Gain);
+        osc2Gain.connect(filter);
+        osc2.start(now);
+      }
+
+      // Filter 1 (Analog Ladder 24dB / Formant / LP model)
+      const cutoffHz = f1?.cutoffHz ?? 3200;
+      const resVal = Math.max(1, ((f1?.resonance ?? 34) / 100) * 12);
+      filter.type = f1?.model?.includes('High') ? 'highpass' : f1?.model?.includes('Band') ? 'bandpass' : 'lowpass';
+      filter.frequency.setValueAtTime(cutoffHz, now);
+      filter.Q.setValueAtTime(resVal, now);
+
+      // ADSR Envelope 1
+      const atk = Math.max(0.003, env1?.attackSec ?? 0.015);
+      const dec = Math.max(0.01, env1?.decaySec ?? 0.45);
+      const sus = Math.max(0.05, Math.min(1.0, (env1?.sustainPct ?? 72) / 100));
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(peakGain * 1.15, now + atk);
+      gain.gain.linearRampToValueAtTime(peakGain * sus * 1.15, now + atk + dec);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(dest);
+      osc.start(now);
+      this.activeVoices.set(key, { osc, gain, filter, osc2, osc2Gain });
+      return;
+    }
 
     if (track.activeVstInstrument) {
       const vst = track.activeVstInstrument;

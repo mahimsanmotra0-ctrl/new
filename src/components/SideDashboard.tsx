@@ -1465,7 +1465,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       {appliedCards.map(({ card, rackName }) => {
                         const catalog = getMasterFxCatalogItem(card.effectId);
                         const params = getCardActiveParams(card);
-                        const mixVal = Math.round(params.mixPct ?? 100);
+                        const mixVal = Math.round(Number(params.mixPct ?? 100));
                         return (
                           <div
                             key={card.instanceId}

@@ -62,6 +62,32 @@ ipcMain.handle('vst:instantiate', async (event, { pluginPath, format }) => {
   return { success: true, instanceId: `vst_${Date.now()}` };
 });
 
+// ==========================================
+// 3. NATIVE ASIO4ALL CONTROL & LAUNCHER IPC
+// ==========================================
+const { spawn } = require('child_process');
+const fs = require('fs');
+
+ipcMain.handle('audio:launch-asio4all-panel', async () => {
+  const possiblePaths = [
+    'C:\\Program Files (x86)\\ASIO4ALL v2\\a4apanel.exe',
+    'C:\\Program Files\\ASIO4ALL v2\\a4apanel.exe',
+  ];
+
+  for (const exePath of possiblePaths) {
+    if (fs.existsSync(exePath)) {
+      try {
+        const child = spawn(exePath, [], { detached: true, stdio: 'ignore' });
+        child.unref();
+        return { success: true, path: exePath };
+      } catch (err) {
+        return { success: false, error: err.message };
+      }
+    }
+  }
+  return { success: false, error: 'ASIO4ALL control panel executable not found at standard paths.' };
+});
+
 app.whenReady().then(createWindow);
 
 app.on('window-all-closed', () => {
