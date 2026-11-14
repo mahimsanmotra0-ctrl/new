@@ -43,7 +43,11 @@ function createWindow() {
   if (isDev) {
     mainWindow.loadURL('http://localhost:3000');
   } else {
-    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+    // When packaged in app.asar, __dirname is .../resources/app.asar/electron
+    const indexPath = path.join(__dirname, '../dist/index.html');
+    mainWindow.loadFile(indexPath).catch((err) => {
+      console.error('Failed to load local HTML file:', err);
+    });
   }
 
   mainWindow.on('closed', () => {

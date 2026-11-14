@@ -5,6 +5,22 @@
   "version": "1.0.0",
   "main": "electron/main.cjs",
   "type": "module",
+  "build": {
+    "appId": "com.ablemini.audio-os",
+    "productName": "AbleMini Pi Audio OS",
+    "directories": {
+      "output": "dist/win-unpacked"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "public/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "dir"
+    }
+  },
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
     "build:wasm": "node scripts/build-wasm-dsp.js",
