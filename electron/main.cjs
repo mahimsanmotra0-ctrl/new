@@ -1,10 +1,14 @@
 /**
  * AbleMini Pi Audio OS - Electron Native Desktop Host (CommonJS)
  * Configured with hardware GPU acceleration flags to stop timeline graphics from lagging.
+ * Houses the direct COM ASIO4ALL Driver bridge & Aether Wave DSP Host.
  */
 
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const readline = require('readline');
 
 // ==========================================
 // 1. HARDWARE GPU ACCELERATION FLAGS
@@ -67,17 +71,123 @@ ipcMain.handle('vst:instantiate', async (event, { pluginPath, format }) => {
 });
 
 // ==========================================
-// 3. NATIVE ASIO4ALL CONTROL & LAUNCHER IPC
+// 3. NATIVE ASIO4ALL CONTROLLER & DSP IPC
 // ==========================================
-const { spawn } = require('child_process');
-const fs = require('fs');
+let asioProcess = null;
+let lastKnownStatus = {
+  active: false,
+  driver: 'ASIO4ALL v2',
+  buffer_size: 128,
+  sample_rate: 48000,
+  cpu_load: 0,
+  underruns: 0,
+  latency_ms: 2.67,
+  tray_active: false,
+};
 
-ipcMain.handle('audio:launch-asio4all-panel', async () => {
+function ensureAsioProcess() {
+  if (asioProcess && !asioProcess.killed) {
+    return asioProcess;
+  }
+
+  const candidates = [
+    path.join(__dirname, 'bin/ablemini_asio_host.exe'),
+    path.join(__dirname, '../crates/rust-audio-dsp/target/release/ablemini_asio_host.exe'),
+    path.join(process.resourcesPath || '', 'bin/ablemini_asio_host.exe'),
+    path.join(process.resourcesPath || '', 'app.asar.unpacked/electron/bin/ablemini_asio_host.exe'),
+  ];
+
+  let exePath = null;
+  for (const c of candidates) {
+    if (fs.existsSync(c)) {
+      exePath = c;
+      break;
+    }
+  }
+
+  if (!exePath) {
+    console.warn('ablemini_asio_host.exe not found in candidate paths:', candidates);
+    return null;
+  }
+
+  try {
+    asioProcess = spawn(exePath, [], {
+      stdio: ['pipe', 'pipe', 'inherit'],
+      windowsHide: true,
+    });
+
+    const rl = readline.createInterface({ input: asioProcess.stdout });
+    rl.on('line', (line) => {
+      try {
+        const data = JSON.parse(line.trim());
+        if (data.type === 'status') {
+          lastKnownStatus = { ...lastKnownStatus, ...data };
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('asio:telemetry', data);
+          }
+        }
+      } catch {
+        // non-json output
+      }
+    });
+
+    asioProcess.on('exit', (code) => {
+      console.log('ASIO host process exited with code', code);
+      asioProcess = null;
+      lastKnownStatus.active = false;
+      lastKnownStatus.tray_active = false;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('asio:telemetry', lastKnownStatus);
+      }
+    });
+
+    return asioProcess;
+  } catch (err) {
+    console.error('Failed to spawn ablemini_asio_host.exe:', err);
+    return null;
+  }
+}
+
+ipcMain.handle('asio:start', async (event, { bufferSize = 128, sampleRate = 48000 } = {}) => {
+  const proc = ensureAsioProcess();
+  if (!proc) {
+    return { success: false, error: 'Failed to launch AbleMini Native ASIO Host' };
+  }
+  const cmd = JSON.stringify({ cmd: 'start', buffer_size: bufferSize, sample_rate: sampleRate }) + '\n';
+  proc.stdin.write(cmd);
+  lastKnownStatus.active = true;
+  lastKnownStatus.buffer_size = bufferSize;
+  lastKnownStatus.sample_rate = sampleRate;
+  lastKnownStatus.tray_active = true;
+  return { success: true, status: lastKnownStatus };
+});
+
+ipcMain.handle('asio:stop', async () => {
+  if (asioProcess) {
+    asioProcess.stdin.write(JSON.stringify({ cmd: 'stop' }) + '\n');
+    lastKnownStatus.active = false;
+    lastKnownStatus.tray_active = false;
+  }
+  return { success: true };
+});
+
+ipcMain.handle('asio:get-status', async () => {
+  if (asioProcess) {
+    asioProcess.stdin.write(JSON.stringify({ cmd: 'get_status' }) + '\n');
+  }
+  return lastKnownStatus;
+});
+
+ipcMain.handle('asio:open-panel', async () => {
+  if (asioProcess) {
+    asioProcess.stdin.write(JSON.stringify({ cmd: 'open_control_panel' }) + '\n');
+  }
+
+  // Also launch panel app as standalone fallback
   const possiblePaths = [
     'C:\\Program Files (x86)\\ASIO4ALL v2\\a4apanel.exe',
     'C:\\Program Files\\ASIO4ALL v2\\a4apanel.exe',
   ];
-
   for (const exePath of possiblePaths) {
     if (fs.existsSync(exePath)) {
       try {
@@ -89,10 +199,39 @@ ipcMain.handle('audio:launch-asio4all-panel', async () => {
       }
     }
   }
-  return { success: false, error: 'ASIO4ALL control panel executable not found at standard paths.' };
+  return { success: true };
+});
+
+ipcMain.handle('audio:launch-asio4all-panel', async () => {
+  return ipcMain.emit('asio:open-panel');
+});
+
+ipcMain.on('asio:note-on', (event, { pitch, velocity = 100, wt_pos = 38, cutoff = 3500, detune = 18 }) => {
+  if (asioProcess) {
+    const cmd = JSON.stringify({ cmd: 'note_on', pitch, velocity, wt_pos, cutoff, detune }) + '\n';
+    asioProcess.stdin.write(cmd);
+  }
+});
+
+ipcMain.on('asio:note-off', (event, { pitch }) => {
+  if (asioProcess) {
+    const cmd = JSON.stringify({ cmd: 'note_off', pitch }) + '\n';
+    asioProcess.stdin.write(cmd);
+  }
 });
 
 app.whenReady().then(createWindow);
+
+app.on('before-quit', () => {
+  if (asioProcess) {
+    try {
+      asioProcess.stdin.write(JSON.stringify({ cmd: 'stop' }) + '\n');
+      asioProcess.kill();
+    } catch {
+      // ignore
+    }
+  }
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

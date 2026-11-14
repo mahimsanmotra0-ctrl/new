@@ -37,6 +37,8 @@ import {
 import { PianoRollDeck } from './components/PianoRollDeck';
 import { AudioExporter } from './components/AudioExporter';
 import { MidiSettingsModal } from './components/MidiSettingsModal';
+import { AudioSettingsModal } from './components/AudioSettingsModal';
+import { AudioSettingsState } from './utils/audioDriverSettings';
 import { VstPluginWindow } from './components/VstPluginWindow';
 import { BUILTIN_VST_PLUGINS, createVstInstance } from './utils/vstPlugins';
 import {
@@ -119,6 +121,20 @@ export default function App() {
   // MIDI Controller States (Novation Launchkey MK4, MPK, KeyLab, etc.)
   const [midiDevices, setMidiDevices] = useState<WebMidiDevice[]>([]);
   const [isMidiModalOpen, setIsMidiModalOpen] = useState<boolean>(false);
+  const [isAudioSettingsModalOpen, setIsAudioSettingsModalOpen] = useState<boolean>(false);
+  const [audioSettings, setAudioSettings] = useState<AudioSettingsState>({
+    driver: 'asio4all',
+    sampleRate: 48000,
+    bufferSize: 128,
+    inputDeviceId: 'default',
+    outputDeviceId: 'default',
+    asio4allConfig: {
+      alwaysResample44k: true,
+      hardwareBufferOffset: 0,
+      forceWdmKernelMode: true,
+      exclusiveLock: true,
+    },
+  });
   const [isMidiLearning, setIsMidiLearning] = useState<boolean>(false);
   const [learningTarget, setLearningTarget] = useState<MidiTargetAction | null>(null);
   const [lastMidiActivity, setLastMidiActivity] = useState<MidiActivityEvent | null>(null);
@@ -2509,6 +2525,7 @@ export default function App() {
           }
         }}
         onOpenMidiSettings={() => setIsMidiModalOpen(true)}
+        onOpenAudioSettings={() => setIsAudioSettingsModalOpen(true)}
         lastMidiActivity={lastMidiActivity}
         canUndo={historyStack.length > 0}
         canRedo={redoStack.length > 0}
@@ -2656,6 +2673,30 @@ export default function App() {
             audioEngine.noteOn(60, 110, trk);
             setTimeout(() => audioEngine.noteOff(60, trk.id), 250);
           }
+        }}
+      />
+
+      {/* Hardware Audio Driver & ASIO Engine Settings Modal */}
+      <AudioSettingsModal
+        isOpen={isAudioSettingsModalOpen}
+        onClose={() => setIsAudioSettingsModalOpen(false)}
+        settings={audioSettings}
+        onUpdateSettings={(newPartial) => setAudioSettings((prev) => ({ ...prev, ...newPartial }))}
+        onApplyConfig={() => {
+          if (audioSettings.driver === 'asio4all') {
+            if (typeof window !== 'undefined' && (window as unknown as { require?: (mod: string) => { ipcRenderer?: any } }).require) {
+              try {
+                const electron = (window as unknown as { require: (mod: string) => { ipcRenderer: any } }).require('electron');
+                void electron.ipcRenderer.invoke('asio:start', {
+                  bufferSize: audioSettings.bufferSize,
+                  sampleRate: audioSettings.sampleRate,
+                });
+              } catch {
+                // ignore
+              }
+            }
+          }
+          audioEngine.recreateContextWithConfig(audioSettings.sampleRate);
         }}
       />
 

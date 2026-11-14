@@ -14,7 +14,7 @@
 //!    (ASIO / WASAPI / CoreAudio / PipeWire / JACK), `rtrb` SPSC channels, and background
 //!    `symphonia` + `rubato` WAV/MP3/FLAC streaming decoder & sinc resampler.
 
-#![cfg_attr(not(feature = "native"), no_std)]
+#![cfg_attr(all(not(feature = "native"), target_arch = "wasm32"), no_std)]
 
 use core::f32::consts::PI;
 use core::sync::atomic::{AtomicUsize, Ordering};

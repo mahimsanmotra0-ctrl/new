@@ -20,6 +20,7 @@ import {
   FolderOpen,
   Clock,
   Check,
+  Settings,
 } from 'lucide-react';
 import { WebMidiDevice, MidiActivityEvent } from '../utils/midiManager';
 
@@ -46,6 +47,7 @@ interface TopBarProps {
   isMidiLearning?: boolean;
   onToggleMidiLearn?: () => void;
   onOpenMidiSettings?: () => void;
+  onOpenAudioSettings?: () => void;
   lastMidiActivity?: MidiActivityEvent | null;
   // Undo / Redo & Best-in-class Auto-Save
   canUndo?: boolean;
@@ -82,6 +84,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   isMidiLearning,
   onToggleMidiLearn,
   onOpenMidiSettings,
+  onOpenAudioSettings,
   lastMidiActivity,
   canUndo = false,
   canRedo = false,
@@ -510,10 +513,20 @@ export const TopBar: React.FC<TopBarProps> = ({
           {/* MIDI Mapping Studio & Settings Button */}
           <button
             onClick={onOpenMidiSettings}
-            className="p-1.5 rounded bg-[#252b28] hover:bg-[#303834] border border-[#2f3833] text-[#a5b5ad] hover:text-[#57d99f] transition-colors"
+            className="p-1.5 rounded bg-[#252b28] hover:bg-[#303834] border border-[#2f3833] text-[#a5b5ad] hover:text-[#57d99f] transition-colors cursor-pointer"
             title="Open MIDI Mapping Matrix & Controller Setup"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
+          </button>
+
+          {/* Audio Engine & Driver Hardware Settings (Gear Icon) */}
+          <button
+            onClick={onOpenAudioSettings}
+            className="p-1.5 rounded bg-[#252b28] hover:bg-[#303834] border border-[#2f3833] text-[#a5b5ad] hover:text-[#57d99f] transition-colors cursor-pointer flex items-center justify-center"
+            title="Audio Engine & Driver Settings (ASIO, Buffer Size, Sample Rate, Latency)"
+            data-testid="audio-settings-gear-button"
+          >
+            <Settings className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>

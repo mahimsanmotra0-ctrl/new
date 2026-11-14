@@ -874,12 +874,11 @@ export class AudioEngine {
    * Polyphonic Note Synthesis & Real Instruments (Piano, Rhodes, Pluck, Lead, Bass, Pad)
    */
   public noteOn(pitch: number, velocity: number = 100, track: Track, time: number = 0) {
-    // Group C, Group D, Group E, and Aether Wave are UI preview instruments (no sound for now)
+    // Group C, Group D, and Group E are UI preview instruments (no sound for now)
     if (
       isSynthInstrumentId(track.keyInstrumentId) ||
       isOrchestraInstrumentId(track.keyInstrumentId) ||
-      isDrumVocalInstrumentId(track.keyInstrumentId) ||
-      isAetherWaveInstrumentId(track.keyInstrumentId)
+      isDrumVocalInstrumentId(track.keyInstrumentId)
     ) {
       return;
     }
@@ -1152,6 +1151,22 @@ export class AudioEngine {
       gain.connect(dest);
       osc.start(now);
       this.activeVoices.set(key, { osc, gain, filter, osc2, osc2Gain });
+
+      // Forward to Native ASIO & fundsp DSP Engine when active
+      if (typeof window !== 'undefined' && (window as unknown as { require?: (mod: string) => { ipcRenderer?: any } }).require) {
+        try {
+          const electron = (window as unknown as { require: (mod: string) => { ipcRenderer: any } }).require('electron');
+          electron.ipcRenderer.send('asio:note-on', {
+            pitch: pitch + semi1 + (track.fx.pitchSemitones ?? 0),
+            velocity,
+            wt_pos: wtPos1,
+            cutoff: cutoffHz,
+            detune: osc2State?.unisonDetune ?? 18,
+          });
+        } catch {
+          // ignore
+        }
+      }
       return;
     }
 
@@ -1458,6 +1473,16 @@ export class AudioEngine {
 
     // Smooth release for synth & VST instrument voices
     const voice = this.activeVoices.get(key);
+
+    if (typeof window !== 'undefined' && (window as unknown as { require?: (mod: string) => { ipcRenderer?: any } }).require) {
+      try {
+        const electron = (window as unknown as { require: (mod: string) => { ipcRenderer: any } }).require('electron');
+        electron.ipcRenderer.send('asio:note-off', { pitch });
+      } catch {
+        // ignore
+      }
+    }
+
     if (!voice) return;
 
     const rel = Math.max(0.03, releaseTime || 0.15);

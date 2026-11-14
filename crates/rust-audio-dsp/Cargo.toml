@@ -11,13 +11,10 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
-native = ["cpal", "rtrb", "symphonia", "rubato"]
+native = []
 
 [dependencies]
-cpal = { version = "0.15", optional = true }
-rtrb = { version = "0.3", optional = true }
-symphonia = { version = "0.5", features = ["mp3", "wav", "flac", "pcm"], optional = true }
-rubato = { version = "0.15", optional = true }
+fundsp = { version = "0.23", default-features = false, features = ["std"] }
 
 [profile.release]
 opt-level = 3
