@@ -11,7 +11,7 @@
  */
 
 import React, { useRef, useState, useEffect, useLayoutEffect, useCallback } from 'react';
-import { AudioClipData, GridDivision, MasterFxId, MidiClipData, Track } from '../types/daw';
+import { AudioClipData, GridDivision, InstrumentSymbolId, MasterFxId, MidiClipData, Track } from '../types/daw';
 import {
   Trash2,
   Volume2,
@@ -23,10 +23,16 @@ import {
   Scissors,
   Plus,
   FileAudio,
+  Copy,
+  ClipboardPaste,
 } from 'lucide-react';
 import { RotaryKnob } from './RotaryKnob';
 import { AudioEngine } from '../audio/AudioEngine';
 import { CanvasWaveform } from './CanvasWaveform';
+import { InstrumentSymbolIcon } from './InstrumentSymbolIcon';
+import { TrackAppearancePopover } from './TrackAppearancePopover';
+import { AnimatedSelectionTrace } from './AnimatedSelectionTrace';
+import { deriveTrackVisualTokens, resolveTrackSymbolId } from '../utils/trackAppearance';
 import {
   clampClipResizeBounds,
   findContactedResizeNeighbors,
@@ -139,6 +145,11 @@ interface ArrangementTimelineProps {
   onSplitSelectionInPlace?: (selection: TimelineSelection) => void;
   onDeleteClipSelection?: (selection: TimelineSelection) => void;
   onRenderClipInPlace?: (target: RenderClipInPlaceTarget) => Promise<void> | void;
+  hasClipboardItem?: boolean;
+  clipboardLabel?: string;
+  onCopyTimelineSelection?: (selection: TimelineSelection) => void;
+  onCopyWholeClip?: (clip: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' }) => void;
+  onPasteAtPlayhead?: (preferredTrackId?: string) => void;
   bpm?: number;
 }
 
@@ -179,6 +190,11 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   onSplitSelectionInPlace,
   onDeleteClipSelection,
   onRenderClipInPlace,
+  hasClipboardItem = false,
+  clipboardLabel,
+  onCopyTimelineSelection,
+  onCopyWholeClip,
+  onPasteAtPlayhead,
   bpm = 120,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -203,6 +219,17 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   const [isTrackControlsMinimized, setIsTrackControlsMinimized] = useState<boolean>(false);
   const [scrollLeftPx, setScrollLeftPx] = useState<number>(0);
   const [viewportWidthPx, setViewportWidthPx] = useState<number>(1100);
+  const [appearancePopover, setAppearancePopover] = useState<{
+    trackId: string;
+    rect: DOMRect;
+  } | null>(null);
+
+  const openAppearancePopover = useCallback((trackId: string, anchorEl: HTMLElement) => {
+    const rect = anchorEl.getBoundingClientRect();
+    setAppearancePopover((prev) =>
+      prev && prev.trackId === trackId ? null : { trackId, rect }
+    );
+  }, []);
 
   const furthestBeat = Math.max(
     64 * 4,
@@ -507,15 +534,41 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     return () => cancelAnimationFrame(animId);
   }, [pixelsPerBeat, windowOriginPx, audioEngine]);
 
-  // Keyboard shortcuts for clip selection (Split Ctrl+E, Delete, Escape)
+  // Keyboard shortcuts for clip/portion selection (Copy Ctrl+C, Paste Ctrl+V, Split Ctrl+E, Delete, Escape)
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
       if (e.key === 'Escape') {
         setSelection(null);
         setSelectedClip(null);
         return;
       }
+
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C')) {
+        if (selection) {
+          e.preventDefault();
+          onCopyTimelineSelection?.(selection);
+          return;
+        }
+        if (selectedClip) {
+          e.preventDefault();
+          onCopyWholeClip?.({
+            trackId: selectedClip.trackId,
+            clipId: selectedClip.clipId,
+            clipKind: selectedClip.clipKind,
+          });
+          return;
+        }
+      }
+
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) {
+        if (hasClipboardItem) {
+          e.preventDefault();
+          onPasteAtPlayhead?.(selectedTrackId);
+          return;
+        }
+      }
+
       if (!selection) return;
 
       if ((e.ctrlKey || e.metaKey) && (e.key === 'e' || e.key === 'E')) {
@@ -530,7 +583,17 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [selection, onSplitSelectionInPlace, onDeleteClipSelection]);
+  }, [
+    selection,
+    selectedClip,
+    selectedTrackId,
+    hasClipboardItem,
+    onCopyTimelineSelection,
+    onCopyWholeClip,
+    onPasteAtPlayhead,
+    onSplitSelectionInPlace,
+    onDeleteClipSelection,
+  ]);
 
   // Handle Mouse Move / Up for Whole Clip Drag, Portion Selection, Selection Drag, and Edge Resizing
   useEffect(() => {
@@ -1392,6 +1455,8 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
       ? Math.max(4, Math.min(8, Math.floor((laneHeightPx - 16) / Math.max(4, span))))
       : Math.max(3, Math.min(7, Math.floor((laneHeightPx - 14) / Math.max(8, maxP - minP))));
 
+    const tokens = deriveTrackVisualTokens(track.color);
+
     return (
       <>
         {clipNotes.map((n) => {
@@ -1406,13 +1471,13 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
 
           const norm = (n.pitch - minP) / Math.max(1, maxP - minP);
           const topPct = Math.max(4, Math.min(86, (1 - norm) * 80 + 5));
-          let color = track.color;
+          let color = tokens.noteColor;
           if (isDrum) {
             const padIdx = Math.max(0, Math.min(15, n.pitch - 36));
-            color = track.drumPads?.[padIdx]?.color || track.color;
+            color = track.drumPads?.[padIdx]?.color || tokens.noteColor;
           }
 
-          const opacity = 0.6 + 0.4 * ((n.velocity ?? 100) / 127);
+          const opacity = 0.65 + 0.35 * ((n.velocity ?? 100) / 127);
 
           return (
             <div
@@ -1435,11 +1500,14 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col bg-[#141716] overflow-hidden select-none text-[#d6ded9] min-w-0">
+    <div
+      data-testid="arrangement-timeline-root"
+      className="flex-1 flex flex-col overflow-hidden select-none bg-[var(--daw-bg)] text-[var(--daw-text)] min-w-0"
+    >
       {/* 1. ABLETON ARRANGEMENT OVERVIEW BAR + GRID DENSITY + ZOOM */}
-      <div className="h-7 bg-[#111413] border-b border-[#252c28] flex items-center px-2 shrink-0 relative select-none gap-2 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-1.5 text-[9px] font-mono text-[#6c7d74] shrink-0">
-          <MoveHorizontal className="w-3 h-3 text-[#57d99f]" />
+      <div className="h-7 bg-[var(--daw-surface-alt)] border-b border-[var(--daw-border)] flex items-center px-2 shrink-0 relative select-none gap-2 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1.5 text-[9px] font-mono text-[var(--daw-text-subtle)] shrink-0">
+          <MoveHorizontal className="w-3 h-3 text-[var(--daw-accent)]" />
           <span className="hidden lg:inline uppercase font-bold tracking-wider">Overview</span>
         </div>
 
@@ -1595,6 +1663,19 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
         >
           +32 Bars
         </button>
+
+        {hasClipboardItem && (
+          <button
+            type="button"
+            data-testid="overview-paste-btn"
+            onClick={() => onPasteAtPlayhead?.(selectedTrackId)}
+            className="px-2 py-0.5 rounded bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] text-[8.5px] font-mono font-bold flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
+            title={`Paste "${clipboardLabel || 'Copied Clip'}" at Playhead Beat ${currentBeat.toFixed(2)} (Ctrl+V)`}
+          >
+            <ClipboardPaste className="w-2.5 h-2.5" />
+            <span>Paste (Ctrl+V)</span>
+          </button>
+        )}
       </div>
 
       {/* Active Selection / Selected Clip Floating Action Strip */}
@@ -1621,13 +1702,48 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                 </span>
               )
             )}
-            <span className="text-[#57d99f] hidden lg:inline truncate">
+            <span className="text-[#57d99f] hidden xl:inline truncate">
               {selection
-                ? '• Drag highlighted region anywhere to separate, or Render in Place directly as audio'
-                : '• Click Render in Place to bounce this clip directly into an audio waveform track'}
+                ? '• Drag slice to move'
+                : '• Copy/Paste (Ctrl+C / Ctrl+V) or Render in Place'}
             </span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="copy-selection-btn"
+              onClick={() => {
+                if (selection) {
+                  onCopyTimelineSelection?.(selection);
+                } else if (selectedClip) {
+                  onCopyWholeClip?.({
+                    trackId: selectedClip.trackId,
+                    clipId: selectedClip.clipId,
+                    clipKind: selectedClip.clipKind,
+                  });
+                }
+              }}
+              className="px-2 py-0.5 rounded bg-[#23352c] hover:bg-[#57d99f] hover:text-stone-950 text-[#57d99f] border border-[#345444] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+              title="Copy selected portion or clip to timeline clipboard (Ctrl+C)"
+            >
+              <Copy className="w-3 h-3" />
+              <span>Copy (Ctrl+C)</span>
+            </button>
+            <button
+              type="button"
+              data-testid="paste-selection-btn"
+              disabled={!hasClipboardItem}
+              onClick={() => onPasteAtPlayhead?.(selectedTrackId)}
+              className="px-2 py-0.5 rounded bg-[#1c2823] hover:bg-[#57d99f] hover:text-stone-950 text-[#a8d8c2] border border-[#2f473b] font-bold flex items-center gap-1 transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+              title={
+                hasClipboardItem
+                  ? `Paste "${clipboardLabel || 'Copied Clip'}" at Playhead Beat ${currentBeat.toFixed(2)} (Ctrl+V)`
+                  : 'Copy a clip or slice first (Ctrl+C), then Paste at Playhead (Ctrl+V)'
+              }
+            >
+              <ClipboardPaste className="w-3 h-3" />
+              <span>Paste (Ctrl+V)</span>
+            </button>
             {onRenderClipInPlace && (
               <button
                 data-testid="render-clip-in-place-btn"
@@ -1725,35 +1841,42 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             minWidth: '100%',
           }}
         >
-          {/* HEADER ROW: Ruler + Sticky Right Controls Header */}
-          <div className="flex h-9 bg-[#181c1a] border-b border-[#252c28] sticky top-0 z-30 shrink-0">
+          {/* HEADER ROW: Ruler + Sticky Right Controls Header (Crisp opaque timeline surface) */}
+          <div
+            data-testid="timeline-ruler-header"
+            className="flex h-9 bg-[var(--daw-surface)] border-b border-[var(--daw-border)] sticky top-0 z-30 shrink-0"
+          >
             <div
               data-testid="timeline-ruler"
               data-pixels-per-bar={pixelsPerBar}
               onMouseDown={handleRulerMouseDown}
-              className={`h-full relative select-none shrink-0 ${
+              className={`h-full relative select-none shrink-0 bg-[var(--daw-surface)] ${
                 rulerInteract?.hasDragged ? 'cursor-grabbing' : 'cursor-pointer'
               }`}
               style={{ width: `${timelinePixelWidth}px` }}
               title="Click to play • Drag left/right to slide or up/down to zoom • Ctrl+Wheel zooms smoothly • Middle-drag or Alt+drag pans timeline"
             >
-              <div className="absolute top-0 left-0 right-0 h-3 bg-[#131615] border-b border-[#232926] z-10">
+              <div className="absolute top-0 left-0 right-0 h-3 bg-[var(--daw-surface-alt)] border-b border-[var(--daw-border)] z-10">
                 {isLooping && (
                   <div
-                    className="absolute top-0 bottom-0 bg-[#57d99f] rounded-xs z-20 flex items-center justify-between px-1 cursor-grab"
+                    className="absolute top-0 bottom-0 bg-[var(--daw-accent)] rounded-xs z-20 flex items-center justify-between px-1 cursor-grab"
                     style={{ left: `${loopStartX}px`, width: `${loopWidth}px` }}
                   >
-                    <span className="text-[8px] font-bold text-stone-950 font-mono">[</span>
-                    <span className="text-[8px] font-bold text-stone-950 font-mono uppercase">LOOP</span>
-                    <span className="text-[8px] font-bold text-stone-950 font-mono">]</span>
+                    <span className="text-[8px] font-bold text-[var(--daw-accent-ink)] font-mono">[</span>
+                    <span className="text-[8px] font-bold text-[var(--daw-accent-ink)] font-mono uppercase">LOOP</span>
+                    <span className="text-[8px] font-bold text-[var(--daw-accent-ink)] font-mono">]</span>
                   </div>
                 )}
               </div>
 
               <div
                 ref={rulerPlayheadRef}
-                className="absolute top-2 w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-t-[6px] border-t-[#57d99f] z-30 pointer-events-none -translate-x-1/2 will-change-transform"
-                style={{ left: 0, transform: `translate3d(${playheadX}px, 0, 0)` }}
+                className="absolute top-2 w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent z-30 pointer-events-none -translate-x-1/2 will-change-transform"
+                style={{
+                  left: 0,
+                  transform: `translate3d(${playheadX}px, 0, 0)`,
+                  borderTop: '6px solid var(--daw-accent)',
+                }}
               />
 
               <div className="relative h-full pt-3 overflow-hidden">
@@ -1821,29 +1944,29 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             </div>
 
             {isTrackControlsMinimized ? (
-              <div className="sticky right-0 w-9 border-l border-[#252c28] bg-[#161a18] shrink-0 z-40 shadow-[-4px_0_12px_rgba(0,0,0,0.5)] flex items-center justify-center">
+              <div className="sticky right-0 w-9 border-l border-[var(--daw-border)] bg-[var(--daw-surface)] shrink-0 z-40 shadow-[-4px_0_16px_rgba(0,0,0,0.45)] flex items-center justify-center">
                 <button
                   onClick={() => setIsTrackControlsMinimized(false)}
-                  className="w-full h-full flex items-center justify-center text-[#7a8c82] hover:text-[#57d99f] transition-colors"
+                  className="w-full h-full flex items-center justify-center text-[#8fa197] hover:text-white cursor-pointer"
                   title="Expand Track Controls"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
               </div>
             ) : (
-              <div className="sticky right-0 w-64 border-l border-[#252c28] px-2 flex items-center justify-between text-[10px] font-bold uppercase text-[#7a8c82] bg-[#161a18] shrink-0 z-40 shadow-[-4px_0_12px_rgba(0,0,0,0.5)]">
+              <div className="sticky right-0 w-64 border-l border-[var(--daw-border)] px-2 flex items-center justify-between text-[10px] font-bold uppercase text-[#8fa197] bg-[var(--daw-surface)] shrink-0 z-40 shadow-[-4px_0_16px_rgba(0,0,0,0.45)]">
                 <div className="flex items-center gap-1.5">
                   <button
                     onClick={() => setIsTrackControlsMinimized(true)}
-                    className="p-1 rounded text-[#7a8c82] hover:text-[#57d99f] hover:bg-[#202522] transition-colors"
+                    className="p-1 rounded-[4px] text-[#8fa197] hover:text-white hover:bg-white/[0.08] liquid-glass-interactive cursor-pointer"
                     title="Minimize Track Controls"
                   >
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
-                  <span>Track Controls</span>
+                  <span className="tracking-wider">Track Controls</span>
                 </div>
                 <div className="flex items-center gap-1 font-mono text-[9px] lowercase">
-                  <span className="text-[#5e7066] uppercase text-[8px] mr-0.5 hidden sm:inline">H:</span>
+                  <span className="text-[#697a70] uppercase text-[8px] mr-0.5 hidden sm:inline">H:</span>
                   {[
                     { label: 'S', h: 58 },
                     { label: 'M', h: 96 },
@@ -1855,10 +1978,10 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         setGlobalTrackHeight(z.h);
                         tracks.forEach((t) => onUpdateTrack(t.id, { trackHeight: z.h }));
                       }}
-                      className={`px-1.5 py-0.2 rounded transition-colors uppercase font-bold ${
+                      className={`px-1.5 py-0.2 rounded-[4px] liquid-glass-interactive uppercase font-bold cursor-pointer ${
                         globalTrackHeight === z.h
-                          ? 'bg-[#57d99f] text-stone-950'
-                          : 'bg-[#222926] text-[#8e9e95] hover:text-white'
+                          ? 'bg-[#2c4e41] border border-white/[0.16] text-[#e6f2ec]'
+                          : 'bg-white/[0.04] border border-white/[0.06] text-[#8e9e95] hover:text-white hover:bg-white/[0.09]'
                       }`}
                     >
                       {z.label}
@@ -1872,8 +1995,12 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
           {/* PLAYHEAD LINE */}
           <div
             ref={timelinePlayheadRef}
-            className="absolute top-9 bottom-0 w-0.5 bg-[#57d99f] z-30 pointer-events-none shadow-[0_0_8px_#57d99f] will-change-transform"
-            style={{ left: 0, transform: `translate3d(${playheadX}px, 0, 0)` }}
+            className="absolute top-9 bottom-0 w-0.5 bg-[var(--daw-accent)] z-30 pointer-events-none will-change-transform"
+            style={{
+              left: 0,
+              transform: `translate3d(${playheadX}px, 0, 0)`,
+              boxShadow: '0 0 8px var(--daw-accent)',
+            }}
           />
 
           {/* DYNAMIC ABLETON VERTICAL GRID LINES (Windowed & zoom-adaptive up to 4.19M px/bar) */}
@@ -1893,16 +2020,18 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             ).map((line) => (
               <div
                 key={line.beat}
-                className={`absolute top-0 bottom-0 ${
-                  line.kind === 'majorBar'
-                    ? 'border-l-2 border-[#57d99f]/35'
-                    : line.kind === 'bar'
-                    ? 'border-l border-[#3b4e43]/80'
-                    : line.kind === 'beat'
-                    ? 'border-l border-[#2f4237]/65'
-                    : 'border-l border-[#222f28]/55'
-                }`}
-                style={{ left: `${line.beat * pixelsPerBeat - windowOriginPx}px` }}
+                className="absolute top-0 bottom-0"
+                style={{
+                  left: `${line.beat * pixelsPerBeat - windowOriginPx}px`,
+                  borderLeft:
+                    line.kind === 'majorBar'
+                      ? '2px solid rgba(87, 217, 159, 0.32)'
+                      : line.kind === 'bar'
+                      ? '1px solid rgba(255, 255, 255, 0.14)'
+                      : line.kind === 'beat'
+                      ? '1px solid rgba(255, 255, 255, 0.08)'
+                      : '1px solid rgba(255, 255, 255, 0.04)',
+                }}
               />
             ))}
           </div>
@@ -1979,10 +2108,10 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                 onDrop={(e) => handleDropOnTarget(e, track.id)}
                 className={`border-b flex items-stretch transition-colors cursor-pointer relative select-none ${
                   isExternalDropHover || isInternalDragTarget
-                    ? 'bg-[#1c2b23] border-[#57d99f] ring-1 ring-inset ring-[#57d99f]/50'
+                    ? 'bg-[#192820] border-[#57d99f] ring-1 ring-inset ring-[#57d99f]'
                     : isSelected
-                    ? 'bg-[#1a211d]/90 border-[#2c3731]'
-                    : 'bg-[#141716]/80 border-[#1c221f] hover:bg-[#171c19]/90'
+                    ? 'bg-[#141816] border-[#26322c]'
+                    : 'bg-[#111312] border-[#1d2420] hover:bg-[#131715]'
                 }`}
                 style={{ height: `${trackH}px` }}
               >
@@ -2107,6 +2236,11 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                       }
                     );
 
+                    const audioTokens = deriveTrackVisualTokens(
+                      track.color,
+                      isMergeTarget || isWholeClipSelected || isExternalDropHover
+                    );
+
                     return (
                       <div
                         key={clip.id}
@@ -2124,17 +2258,19 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           onSelectTrack(track.id);
                           onOpenPianoRoll(track.id, true);
                         }}
-                        className={`absolute rounded border overflow-hidden flex flex-col justify-between shadow-sm group select-none transition-shadow hover:shadow-md z-20 ${
+                        className={`absolute rounded-[5px] border overflow-hidden flex flex-col justify-between group select-none liquid-clip-shell z-20 ${
                           hasBothKinds ? 'top-1 h-[calc(50%-3px)]' : 'top-1 bottom-1'
-                        } ${isMergeTarget || isWholeClipSelected || isExternalDropHover ? 'ring-2 ring-[#57d99f]' : ''}`}
+                        } ${isMergeTarget || isWholeClipSelected || isExternalDropHover ? 'ring-1 ring-white/30' : ''}`}
                         style={{
                           left: `${clipDomLeft}px`,
                           width: `${clipDomWidth}px`,
                           backgroundColor: '#0e1110',
                           borderColor:
                             isMergeTarget || isWholeClipSelected || isExternalDropHover
-                              ? '#57d99f'
-                              : track.color,
+                              ? audioTokens.selectedOutlineColor
+                              : audioTokens.outlineColor,
+                          boxShadow:
+                            'inset 0 1px 0 rgba(255,255,255,0.08), 0 1px 4px rgba(0,0,0,0.45)',
                         }}
                       >
                         {/* Clip Header: Drag to move whole clip horizontally or to any lane; click to select */}
@@ -2167,8 +2303,11 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               hasMoved: false,
                             });
                           }}
-                          className="flex items-center justify-between px-1.5 py-0.5 bg-[#151a17] border-b border-[#252e29] text-[9px] font-semibold truncate shrink-0 cursor-move"
-                          style={{ color: track.color }}
+                          className="flex items-center justify-between px-1.5 py-0.5 border-b border-white/[0.08] text-[9px] font-semibold truncate shrink-0 cursor-move"
+                          style={{
+                            color: audioTokens.headerInkColor,
+                            backgroundColor: audioTokens.headerBg,
+                          }}
                           title="Click to select clip • Drag header to move anywhere • Double-click to open Piano Roll"
                         >
                           <div className="flex items-center gap-1 truncate">
@@ -2176,6 +2315,23 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                             <span className="truncate">{clip.name || track.name}</span>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
+                            {isWholeClipSelected && clipWidth >= 195 && (
+                              <button
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onCopyWholeClip?.({
+                                    trackId: track.id,
+                                    clipId: clip.id,
+                                    clipKind: 'audio',
+                                  });
+                                }}
+                                className="px-1 py-0.2 rounded bg-white/10 text-white font-mono text-[7.5px] font-bold hover:bg-white/20 cursor-pointer"
+                                title="Copy clip (Ctrl+C)"
+                              >
+                                Copy
+                              </button>
+                            )}
                             {isWholeClipSelected && clipWidth >= 115 && onRenderClipInPlace && (
                               <button
                                 onMouseDown={(e) => e.stopPropagation()}
@@ -2293,7 +2449,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               <CanvasWaveform
                                 peaks={clip.peaks || []}
                                 bufferId={clip.bufferId}
-                                color={track.color}
+                                color={audioTokens.waveformColor}
                                 trimStart={trimA}
                                 trimEnd={trimB}
                                 viewStart={subViewStart}
@@ -2329,7 +2485,9 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                                 draggingSelection?.hasMoved ? 'opacity-35' : 'opacity-100'
                               }`}
                               style={{ left: `${selLeftPx}px`, width: `${selWidthPx}px` }}
-                            />
+                            >
+                              <AnimatedSelectionTrace variant="portion" radiusPx={2} color="var(--daw-accent)" />
+                            </div>
                           )}
                         </div>
 
@@ -2439,6 +2597,11 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                       }
                     );
 
+                    const midiTokens = deriveTrackVisualTokens(
+                      clip.color || track.color,
+                      isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover
+                    );
+
                     return (
                       <div
                         key={clip.id}
@@ -2456,17 +2619,19 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           onSelectTrack(track.id);
                           onOpenPianoRoll(track.id, true);
                         }}
-                        className={`absolute rounded border overflow-hidden flex flex-col justify-between shadow-sm group select-none transition-shadow hover:shadow-md z-20 ${
+                        className={`absolute rounded-[5px] border overflow-hidden flex flex-col justify-between group select-none liquid-clip-shell z-20 ${
                           hasBothKinds ? 'bottom-1 h-[calc(50%-3px)]' : 'top-1 bottom-1'
-                        } ${isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover ? 'ring-2 ring-[#57d99f]' : ''}`}
+                        } ${isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover ? 'ring-1 ring-white/30' : ''}`}
                         style={{
                           left: `${midiClipLeftPx + midiRenderStart - windowOriginPx}px`,
                           width: `${Math.max(4, midiRenderEnd - midiRenderStart)}px`,
-                          backgroundColor: '#111513',
+                          backgroundColor: '#101412',
                           borderColor:
                             isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover
-                              ? '#57d99f'
-                              : clip.color || track.color,
+                              ? midiTokens.selectedOutlineColor
+                              : midiTokens.outlineColor,
+                          boxShadow:
+                            'inset 0 1px 0 rgba(255,255,255,0.08), 0 1px 4px rgba(0,0,0,0.45)',
                         }}
                       >
                         {/* Clip Header */}
@@ -2499,8 +2664,11 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               hasMoved: false,
                             });
                           }}
-                          className="flex items-center justify-between px-1.5 py-0.5 bg-[#151a17] border-b border-[#252e29] text-[9px] font-semibold truncate shrink-0 cursor-move"
-                          style={{ color: clip.color || track.color }}
+                          className="flex items-center justify-between px-1.5 py-0.5 border-b border-white/[0.08] text-[9px] font-semibold truncate shrink-0 cursor-move"
+                          style={{
+                            color: midiTokens.headerInkColor,
+                            backgroundColor: midiTokens.headerBg,
+                          }}
                           title="Click to select clip • Drag header to move MIDI clip anywhere • Double-click to open Piano Roll"
                         >
                           <div className="flex items-center gap-1 truncate">
@@ -2516,6 +2684,23 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
+                            {isWholeMidiClipSelected && clipWidth >= 195 && (
+                              <button
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onCopyWholeClip?.({
+                                    trackId: track.id,
+                                    clipId: clip.id,
+                                    clipKind: 'midi',
+                                  });
+                                }}
+                                className="px-1 py-0.2 rounded bg-white/10 text-white font-mono text-[7.5px] font-bold hover:bg-white/20 cursor-pointer"
+                                title="Copy clip (Ctrl+C)"
+                              >
+                                Copy
+                              </button>
+                            )}
                             {isWholeMidiClipSelected && clipWidth >= 115 && onRenderClipInPlace && (
                               <button
                                 onMouseDown={(e) => e.stopPropagation()}
@@ -2659,7 +2844,9 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                                 draggingSelection?.hasMoved ? 'opacity-35' : 'opacity-100'
                               }`}
                               style={{ left: `${selLeftPx}px`, width: `${selWidthPx}px` }}
-                            />
+                            >
+                              <AnimatedSelectionTrace variant="portion" radiusPx={2} color="var(--daw-accent)" />
+                            </div>
                           )}
                         </div>
 
@@ -2724,18 +2911,40 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                   const panRoutingText = describePanAudioRouting(track.pan, meterLevel, isEffectivelyMuted);
                   const volumeFaderPct = Math.max(0, Math.min(100, (track.volume / 1.2) * 100));
                   const hasActiveSignal = meterLevel.left > 1 || meterLevel.right > 1;
+                  const ctrlTokens = deriveTrackVisualTokens(track.color, isSelected);
+                  const symbolId = resolveTrackSymbolId(track);
 
                   if (isTrackControlsMinimized) {
                     return (
                       <div
-                        className="sticky right-0 w-9 border-l border-[#252c28] py-1 flex flex-col items-center justify-between shrink-0 bg-[#181c1a] z-30 shadow-[-4px_0_12px_rgba(0,0,0,0.5)] overflow-hidden"
-                        style={{ borderRight: `3px solid ${track.color}` }}
+                        className="sticky right-0 w-9 border-l border-[var(--daw-border)] py-1 flex flex-col items-center justify-between shrink-0 bg-[var(--daw-surface)] z-30 shadow-[-4px_0_16px_rgba(0,0,0,0.45)] overflow-hidden"
+                        style={{ borderRight: `3px solid ${ctrlTokens.outlineColor}` }}
                       >
                         <span
-                          className="w-2 h-2 rounded-full shrink-0 mt-0.5"
-                          style={{ backgroundColor: track.color }}
-                          title={track.name}
-                        />
+                          role="button"
+                          tabIndex={0}
+                          data-track-appearance-trigger="true"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openAppearancePopover(track.id, e.currentTarget);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              openAppearancePopover(track.id, e.currentTarget);
+                            }
+                          }}
+                          className="w-5 h-5 rounded-[4px] border shrink-0 mt-0.5 flex items-center justify-center cursor-pointer liquid-glass-interactive"
+                          style={{
+                            backgroundColor: ctrlTokens.badgeFill,
+                            borderColor: ctrlTokens.badgeBorder,
+                            color: ctrlTokens.badgeIconColor,
+                          }}
+                          title={`${track.name} — Customize color & instrument symbol`}
+                        >
+                          <InstrumentSymbolIcon symbolId={symbolId} className="w-3 h-3" />
+                        </span>
                         <div
                           data-testid={`track-meter-mini-${track.id}`}
                           className="flex items-end gap-0.5 h-5 w-4 px-0.5 bg-[#0f1311] rounded-xs border border-[#232b26] py-0.5"
@@ -2760,10 +2969,10 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               e.stopPropagation();
                               onUpdateTrack(track.id, { solo: !track.solo });
                             }}
-                            className={`w-5 h-3.5 text-[8px] font-bold rounded flex items-center justify-center transition-colors ${
+                            className={`w-5 h-3.5 text-[8px] font-bold rounded-[4px] flex items-center justify-center liquid-glass-interactive cursor-pointer ${
                               track.solo
                                 ? 'bg-blue-400 text-stone-950'
-                                : 'bg-[#222825] text-[#8e9e95] hover:text-white'
+                                : 'bg-white/[0.06] text-[#8e9e95] hover:text-white hover:bg-white/[0.12]'
                             }`}
                           >
                             S
@@ -2773,10 +2982,10 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               e.stopPropagation();
                               onUpdateTrack(track.id, { mute: !track.mute });
                             }}
-                            className={`w-5 h-3.5 text-[8px] font-bold rounded flex items-center justify-center transition-colors ${
+                            className={`w-5 h-3.5 text-[8px] font-bold rounded-[4px] flex items-center justify-center liquid-glass-interactive cursor-pointer ${
                               track.mute
                                 ? 'bg-red-500 text-white'
-                                : 'bg-[#222825] text-[#8e9e95] hover:text-white'
+                                : 'bg-white/[0.06] text-[#8e9e95] hover:text-white hover:bg-white/[0.12]'
                             }`}
                           >
                             M
@@ -2788,15 +2997,37 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
 
                   return (
                     <div
-                      className="sticky right-0 w-64 border-l border-[#252c28] p-2 flex flex-col justify-between shrink-0 bg-[#181c1a] z-30 shadow-[-4px_0_12px_rgba(0,0,0,0.5)] overflow-hidden"
-                      style={{ borderRight: `4px solid ${track.color}` }}
+                      className="sticky right-0 w-64 border-l border-[var(--daw-border)] px-2 py-1 flex flex-col justify-between shrink-0 bg-[var(--daw-surface)] z-30 shadow-[-4px_0_16px_rgba(0,0,0,0.45)] overflow-hidden"
+                      style={{ borderRight: `3px solid ${ctrlTokens.outlineColor}` }}
                     >
                       <div className="flex items-center justify-between gap-1">
                         <div className="flex items-center gap-1.5 overflow-hidden">
                           <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: track.color }}
-                          />
+                            role="button"
+                            tabIndex={0}
+                            data-track-appearance-trigger="true"
+                            data-testid={`track-appearance-trigger-${track.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openAppearancePopover(track.id, e.currentTarget);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                openAppearancePopover(track.id, e.currentTarget);
+                              }
+                            }}
+                            className="w-5 h-5 rounded-[4px] border shrink-0 flex items-center justify-center cursor-pointer liquid-glass-interactive shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
+                            style={{
+                              backgroundColor: ctrlTokens.badgeFill,
+                              borderColor: ctrlTokens.badgeBorder,
+                              color: ctrlTokens.badgeIconColor,
+                            }}
+                            title="Tap to customize infinite track color & major instrument symbol"
+                          >
+                            <InstrumentSymbolIcon symbolId={symbolId} className="w-3 h-3" />
+                          </span>
                           <span className="text-xs font-bold text-[#e6ece9] truncate">
                             {track.name}
                           </span>
@@ -2804,12 +3035,12 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         <div className="flex items-center gap-1 shrink-0">
                           <span
                             data-testid={`track-pan-routing-${track.id}`}
-                            className={`text-[8px] font-mono px-1 py-0.5 rounded border whitespace-nowrap ${
+                            className={`text-[8px] font-mono px-1 py-0.5 rounded-[4px] border whitespace-nowrap transition-colors ${
                               isEffectivelyMuted
                                 ? 'bg-red-950/50 border-red-500/40 text-red-300'
                                 : hasActiveSignal
                                 ? 'bg-[#14231b] border-[#57d99f]/50 text-[#57d99f]'
-                                : 'bg-[#131715] border-[#252e29] text-[#7e8f86]'
+                                : 'bg-white/[0.03] border-white/[0.08] text-[#7e8f86]'
                             }`}
                             title="Real-time stereo audio routing according to applied panning"
                           >
@@ -2818,13 +3049,13 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           {Boolean(track.masterFxChain && track.masterFxChain.length > 0) && (
                             <span
                               data-testid={`track-fx-badge-${track.id}`}
-                              className="text-[8px] font-mono font-bold px-1 py-0.5 rounded bg-[#14231b] border border-[#2d4a3a] text-[#57d99f]"
+                              className="text-[8px] font-mono font-bold px-1 py-0.5 rounded-[4px] bg-[#14231b] border border-[#2d4a3a] text-[#57d99f]"
                               title={`${track.masterFxChain!.length} FX node(s) applied`}
                             >
                               FX {track.masterFxChain!.length}
                             </span>
                           )}
-                          <span className="text-[9px] font-mono uppercase bg-[#141615] px-1 py-0.5 rounded text-[#6c7d74]">
+                          <span className="text-[9px] font-mono uppercase bg-white/[0.04] border border-white/[0.06] px-1 py-0.5 rounded-[4px] text-[#7d8e85]">
                             {track.instrumentType || track.type}
                           </span>
                           <button
@@ -2832,7 +3063,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                               e.stopPropagation();
                               onDeleteTrack(track.id);
                             }}
-                            className="p-1 rounded text-[#6c7d74] hover:text-red-400 hover:bg-red-950/30 transition-colors"
+                            className="p-1 rounded-[4px] text-[#74857c] hover:text-red-400 hover:bg-red-950/30 liquid-glass-interactive cursor-pointer"
                             title="Delete Track"
                           >
                             <Trash2 className="w-3 h-3" />
@@ -2840,16 +3071,16 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 mt-0.5">
+                      <div className="flex items-center gap-1.5">
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
                             onUpdateTrack(track.id, { solo: !track.solo });
                           }}
-                          className={`px-2 py-0.5 text-[10px] font-bold rounded transition-colors ${
+                          className={`px-2 py-0.5 text-[10px] font-bold rounded-[4px] border liquid-glass-interactive cursor-pointer ${
                             track.solo
-                              ? 'bg-blue-400 text-stone-950'
-                              : 'bg-[#252c28] text-[#a5b5ad] hover:text-white'
+                              ? 'bg-blue-400 border-blue-300 text-stone-950'
+                              : 'bg-white/[0.05] border-white/[0.08] text-[#a5b5ad] hover:text-white hover:bg-white/[0.1]'
                           }`}
                         >
                           S
@@ -2859,10 +3090,10 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                             e.stopPropagation();
                             onUpdateTrack(track.id, { mute: !track.mute });
                           }}
-                          className={`px-2 py-0.5 text-[10px] font-bold rounded transition-colors ${
+                          className={`px-2 py-0.5 text-[10px] font-bold rounded-[4px] border liquid-glass-interactive cursor-pointer ${
                             track.mute
-                              ? 'bg-red-500 text-white'
-                              : 'bg-[#252c28] text-[#a5b5ad] hover:text-white'
+                              ? 'bg-red-500 border-red-400 text-white'
+                              : 'bg-white/[0.05] border-white/[0.08] text-[#a5b5ad] hover:text-white hover:bg-white/[0.1]'
                           }`}
                         >
                           M
@@ -2929,7 +3160,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
 
                     {!isCompact && (
                       <div
-                        className="flex items-center justify-around pt-1 border-t border-[#202723]"
+                        className="flex items-center justify-around pt-0.5 border-t border-white/[0.06]"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <RotaryKnob
@@ -2939,7 +3170,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           max={1}
                           step={0.02}
                           defaultValue={0}
-                          size={trackH > 100 ? 28 : 22}
+                          size={trackH > 108 ? 26 : 18}
                           color="#57d99f"
                           formatValue={(v) => {
                             if (Math.abs(v) < 0.04) return 'C';
@@ -2955,26 +3186,11 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           max={1}
                           step={0.01}
                           defaultValue={0}
-                          size={trackH > 100 ? 28 : 22}
+                          size={trackH > 108 ? 26 : 18}
                           color="#9be28f"
                           formatValue={(v) => `${Math.round(v * 100)}%`}
                           onChange={(newRev) =>
                             onUpdateTrack(track.id, { fx: { ...track.fx, reverbMix: newRev } })
-                          }
-                        />
-
-                        <RotaryKnob
-                          label="PITCH"
-                          value={track.fx.pitchSemitones ?? 0}
-                          min={-24}
-                          max={24}
-                          step={1}
-                          defaultValue={0}
-                          size={trackH > 100 ? 28 : 22}
-                          color="#c0a9cc"
-                          formatValue={(v) => (v > 0 ? `+${v}st` : `${v}st`)}
-                          onChange={(newPitch) =>
-                            onUpdateTrack(track.id, { fx: { ...track.fx, pitchSemitones: newPitch } })
                           }
                         />
                       </div>
@@ -3025,8 +3241,8 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
         </div>
       </div>
 
-      {/* Master Output Bar */}
-      <div className="h-6 bg-[#161a18] border-t border-[#252c28] px-3 flex items-center justify-between text-xs text-[#a5b5ad] shrink-0">
+      {/* Master Output Bar (Solid studio bus bar) */}
+      <div className="h-6 bg-[var(--daw-surface-alt)] border-t border-[var(--daw-border)] px-3 flex items-center justify-between text-xs text-[#a5b5ad] shrink-0">
         <div className="flex items-center gap-3">
           <span className="font-bold text-[10px] text-[#57d99f] uppercase tracking-wide">
             Master Bus
@@ -3065,6 +3281,37 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Liquid Glass Track Color & Major Instrument Symbol Popover */}
+      {(() => {
+        const activePopTrack = appearancePopover
+          ? tracks.find((t) => t.id === appearancePopover.trackId)
+          : undefined;
+        return (
+          <TrackAppearancePopover
+            isOpen={Boolean(appearancePopover && activePopTrack)}
+            anchorRect={appearancePopover?.rect || null}
+            trackName={activePopTrack?.name || ''}
+            color={activePopTrack?.color || '#284a40'}
+            symbolId={
+              activePopTrack
+                ? resolveTrackSymbolId(activePopTrack)
+                : ('synth' as InstrumentSymbolId)
+            }
+            onChangeColor={(hex) => {
+              if (activePopTrack) {
+                onUpdateTrack(activePopTrack.id, { color: hex });
+              }
+            }}
+            onChangeSymbol={(symId) => {
+              if (activePopTrack) {
+                onUpdateTrack(activePopTrack.id, { instrumentSymbol: symId });
+              }
+            }}
+            onClose={() => setAppearancePopover(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

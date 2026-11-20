@@ -180,9 +180,9 @@ export const DrumVocalInstrumentFaceplate: React.FC<DrumVocalInstrumentFaceplate
   return (
     <div
       data-testid="drumvocal-faceplate-vocal_chop_slicer"
-      className="flex-1 flex flex-col bg-[#121514] text-[#e8dfd8] overflow-hidden min-h-0"
+      className="flex-1 flex flex-col liquid-glass-surface text-[#e8dfd8] overflow-hidden min-h-0"
     >
-      <div className="flex items-center justify-between px-3 py-1.5 bg-[#161b18] border-b border-[#25302a] shrink-0 text-[10.5px]">
+      <div className="flex items-center justify-between px-3 py-1.5 bg-white/[0.04] border-b border-white/[0.08] shrink-0 text-[10.5px]">
         <div className="flex items-center gap-2 min-w-0">
           <span className="w-2 h-2 rounded-xs shrink-0 bg-[#e5989b]" />
           <span className="font-bold text-[#e8dfd8] tracking-tight truncate">
@@ -199,7 +199,7 @@ export const DrumVocalInstrumentFaceplate: React.FC<DrumVocalInstrumentFaceplate
             type="button"
             data-testid="instrument-preview-btn"
             onClick={() => triggerSliceVisual(selectedSliceIdx)}
-            className="px-2.5 py-1 rounded text-[10px] font-bold flex items-center gap-1 bg-[#1e2622] hover:bg-[#57d99f] hover:text-stone-950 text-[#9be28f] border border-[#2a3830] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="px-2.5 py-1 rounded-[6px] text-[10px] font-bold flex items-center gap-1 bg-white/[0.05] hover:bg-[#57d99f] hover:text-stone-950 text-[#9be28f] border border-white/[0.1] transition-colors cursor-pointer whitespace-nowrap shrink-0 liquid-glass-interactive"
             title="Trigger active slice preview"
           >
             <Sparkles className="w-3 h-3" />
@@ -209,7 +209,7 @@ export const DrumVocalInstrumentFaceplate: React.FC<DrumVocalInstrumentFaceplate
           <button
             type="button"
             onClick={handleResetDefaults}
-            className="px-2 py-1 rounded bg-[#1c211e] hover:bg-[#28312c] text-[#8e9e95] hover:text-white border border-[#28302b] text-[10px] flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="px-2 py-1 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-[#8e9e95] hover:text-white border border-white/[0.09] text-[10px] flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 liquid-glass-interactive"
             title="Reset controls to factory defaults"
           >
             <RotateCcw className="w-3 h-3" />
@@ -238,7 +238,7 @@ export const DrumVocalInstrumentFaceplate: React.FC<DrumVocalInstrumentFaceplate
       />
 
       {/* Slicer Mode & Grid Bar */}
-      <div className="px-3 py-1.5 bg-[#161a18] border-b border-[#242e28] flex flex-wrap items-center justify-between gap-2 shrink-0 text-[9.5px] font-mono">
+      <div className="px-3 py-1.5 bg-white/[0.025] border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2 shrink-0 text-[9.5px] font-mono">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -253,7 +253,7 @@ export const DrumVocalInstrumentFaceplate: React.FC<DrumVocalInstrumentFaceplate
             {bpmSync ? `BPM Sync: ON (${bpm} BPM · ${syncRatioPct}%)` : 'BPM Sync: OFF'}
           </button>
 
-          <div className="flex items-center gap-0.5 bg-[#101412] p-0.5 rounded border border-[#242e28]">
+          <div className="flex items-center gap-0.5 bg-white/[0.04] backdrop-blur-md p-0.5 rounded-[6px] border border-white/[0.09]">
             <span className="px-1.5 text-[#7e8f86]">Snap:</span>
             {(['1/8', '1/16'] as VocalSliceGrid[]).map((g) => (
               <button
@@ -286,7 +286,7 @@ export const DrumVocalInstrumentFaceplate: React.FC<DrumVocalInstrumentFaceplate
             type="button"
             data-testid="vocal-split-slice-btn"
             onClick={handleSplitActiveSlice}
-            className="px-2 py-0.5 rounded bg-[#1b221e] hover:bg-[#25302a] text-[#e6ece9] border border-[#2d3b33] flex items-center gap-1 cursor-pointer"
+            className="px-2 py-0.5 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-[#e6ece9] border border-white/[0.09] flex items-center gap-1 cursor-pointer liquid-glass-interactive"
           >
             <Scissors className="w-3 h-3 text-[#57d99f]" />
             <span>Split Slice</span>
@@ -298,7 +298,7 @@ export const DrumVocalInstrumentFaceplate: React.FC<DrumVocalInstrumentFaceplate
           <button
             type="button"
             onClick={() => vocalFileInputRef.current?.click()}
-            className="px-2 py-0.5 rounded bg-[#1b221e] hover:bg-[#57d99f] hover:text-stone-950 text-[#57d99f] border border-[#2d3b33] flex items-center gap-1 cursor-pointer transition-colors"
+            className="px-2 py-0.5 rounded-[6px] bg-white/[0.04] hover:bg-[#57d99f] hover:text-stone-950 text-[#57d99f] border border-white/[0.09] flex items-center gap-1 cursor-pointer transition-colors"
           >
             <Upload className="w-3 h-3" />
             <span>Load Loop</span>
@@ -309,7 +309,7 @@ export const DrumVocalInstrumentFaceplate: React.FC<DrumVocalInstrumentFaceplate
       {/* Main High-Resolution Waveform & Transient Marker Canvas */}
       <div className="flex-1 flex flex-col justify-between gap-2.5 p-3 overflow-auto min-h-0">
         <div
-          className="relative rounded-lg border border-[#242e28] bg-[#0e1210] p-2 shadow-inner"
+          className="relative rounded-lg border border-white/[0.09] bg-black/35 p-2 shadow-inner"
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
@@ -453,7 +453,7 @@ export const DrumVocalInstrumentFaceplate: React.FC<DrumVocalInstrumentFaceplate
         </div>
 
         {/* Bottom Function Controls */}
-        <div className="rounded-lg border border-[#242e28] bg-[#161b18] px-4 py-2 flex flex-wrap items-center justify-between gap-4 shrink-0">
+        <div className="rounded-lg border border-white/[0.09] liquid-glass-card px-4 py-2 flex flex-wrap items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-5">
             <RotaryKnob
               label="PITCH"

@@ -9,7 +9,7 @@
  * - Real hardware MIDI controller support (Novation MK4, MPK, KeyLab) with MIDI Learn
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AudioEngine } from './audio/AudioEngine';
 import {
   AudioClipData,
@@ -24,7 +24,8 @@ import {
   VstPluginDefinition,
   VstPluginInstance,
 } from './types/daw';
-import { createDefaultDrumPads, createDefaultProject, MINT_MOCHA_COLORS } from './utils/defaults';
+import { createDefaultDrumPads, createDefaultProject } from './utils/defaults';
+import { getDefaultDarkTrackColor } from './utils/trackAppearance';
 import { createMasterFxCard } from './utils/masterFxRack';
 import { TopBar } from './components/TopBar';
 import { SideDashboard } from './components/SideDashboard';
@@ -69,6 +70,18 @@ import {
   sliceMidiClipAndNotes,
 } from './utils/timelineClips';
 import { StereoLevels, stepMeterBallistics } from './utils/trackMetering';
+import {
+  TimelineClipboardItem,
+  copyFromTimelineSelection,
+  copyFromWholeClip,
+  pasteClipboardOntoTracks,
+} from './utils/timelineClipboard';
+import {
+  DawThemeId,
+  applyDawAppearanceToRoot,
+  loadDawAppearanceState,
+  saveDawAppearanceState,
+} from './utils/dawTheme';
 
 export default function App() {
   const [project, setProject] = useState<ProjectState>(() => {
@@ -82,6 +95,26 @@ export default function App() {
     }
     return createDefaultProject();
   });
+
+  // Whole-DAW Theme, Apple Translucent Liquid Glass & High Contrast state
+  const [initialAppearance] = useState(() => loadDawAppearanceState());
+  const [dawThemeId, setDawThemeId] = useState<DawThemeId>(initialAppearance.themeId);
+  const [glassBlend, setGlassBlend] = useState<number>(initialAppearance.glassBlend);
+  const [highContrast, setHighContrast] = useState<boolean>(initialAppearance.highContrast);
+  const [highContrastLevel, setHighContrastLevel] = useState<number>(
+    initialAppearance.highContrastLevel
+  );
+  const [timelineClipboard, setTimelineClipboard] = useState<TimelineClipboardItem | null>(null);
+
+  useLayoutEffect(() => {
+    applyDawAppearanceToRoot(dawThemeId, glassBlend, highContrast, highContrastLevel);
+    saveDawAppearanceState({
+      themeId: dawThemeId,
+      glassBlend,
+      highContrast,
+      highContrastLevel,
+    });
+  }, [dawThemeId, glassBlend, highContrast, highContrastLevel]);
 
   // Undo / Redo History Stacks
   const [historyStack, setHistoryStack] = useState<ProjectState[]>([]);
@@ -440,7 +473,7 @@ export default function App() {
       id: `trk_${Date.now()}`,
       name: `${nextNum} MIDI Track`,
       type: 'midi',
-      color: MINT_MOCHA_COLORS.mint,
+      color: getDefaultDarkTrackColor(project.tracks.length, 'empty'),
       volume: 0.85,
       pan: 0,
       mute: false,
@@ -474,7 +507,7 @@ export default function App() {
       id: `trk_audio_${Date.now()}`,
       name: `${nextNum} Audio Track`,
       type: 'audio',
-      color: MINT_MOCHA_COLORS.sage,
+      color: getDefaultDarkTrackColor(project.tracks.length, 'sampler'),
       volume: 0.9,
       pan: 0,
       mute: false,
@@ -525,7 +558,7 @@ export default function App() {
         id: `trk_audio_${Date.now()}`,
         name: `${nextNum} ${file.name.replace(/\.[^/.]+$/, '')}`,
         type: 'audio',
-        color: MINT_MOCHA_COLORS.mint,
+        color: getDefaultDarkTrackColor(project.tracks.length, 'sampler'),
         volume: 0.9,
         pan: 0,
         mute: false,
@@ -584,7 +617,7 @@ export default function App() {
         id: `trk_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
         name: samplerPreset ? `${nextNum} ${samplerPreset.name}` : `${nextNum} Simpler`,
         type: 'midi',
-        color: preset.color || '#57d99f',
+        color: getDefaultDarkTrackColor(project.tracks.length, 'sampler'),
         volume: 0.9,
         pan: 0,
         mute: false,
@@ -679,7 +712,7 @@ export default function App() {
       id: `trk_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
       name: `${nextNum} ${preset.name}`,
       type: preset.type,
-      color: preset.color,
+      color: getDefaultDarkTrackColor(project.tracks.length, preset.instrumentType),
       volume: 0.85,
       pan: 0,
       mute: false,
@@ -762,7 +795,7 @@ export default function App() {
       id: `trk_audio_${Date.now()}`,
       name: `${nextNum} ${sampleItem.name.replace(/\.[^/.]+$/, '')}`,
       type: 'audio',
-      color: sampleItem.color || MINT_MOCHA_COLORS.mint,
+      color: getDefaultDarkTrackColor(project.tracks.length, 'sampler'),
       volume: 0.9,
       pan: 0,
       mute: false,
@@ -830,7 +863,7 @@ export default function App() {
       id: `trk_audio_${Date.now()}`,
       name: `${nextNum} ${smp.name}`,
       type: 'audio',
-      color: MINT_MOCHA_COLORS.mint,
+      color: getDefaultDarkTrackColor(project.tracks.length, 'sampler'),
       volume: 0.9,
       pan: 0,
       mute: false,
@@ -868,7 +901,7 @@ export default function App() {
       id: `trk_vst_${Date.now()}`,
       name: `${nextNum} ${definition.name}`,
       type: 'midi',
-      color: MINT_MOCHA_COLORS.mint,
+      color: getDefaultDarkTrackColor(project.tracks.length, 'synth'),
       volume: 0.85,
       pan: 0,
       mute: false,
@@ -912,7 +945,7 @@ export default function App() {
           id: `trk_fx_${Date.now()}`,
           name: `${nextNum} ${definition.name}`,
           type: 'midi',
-          color: definition.color || MINT_MOCHA_COLORS.mint,
+          color: getDefaultDarkTrackColor(p.tracks.length, 'synth'),
           volume: 0.85,
           pan: 0,
           mute: false,
@@ -988,8 +1021,7 @@ export default function App() {
 
     if (!fallbackTarget || targetTrackId === '__new__') {
       const newTrackId = `trk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-      const palette = Object.values(MINT_MOCHA_COLORS);
-      const color = palette[current.tracks.length % palette.length];
+      const color = getDefaultDarkTrackColor(current.tracks.length, 'synth');
       const newTrack: Track = {
         id: newTrackId,
         name: `${current.tracks.length + 1} Synth`,
@@ -1883,6 +1915,48 @@ export default function App() {
     });
   };
 
+  const handleCopyTimelineSelection = (sel: TimelineSelection) => {
+    const copied = copyFromTimelineSelection(projectRef.current.tracks, sel);
+    if (copied) {
+      setTimelineClipboard(copied);
+    }
+  };
+
+  const handleCopyWholeClip = (target: {
+    trackId: string;
+    clipId: string;
+    clipKind: 'audio' | 'midi';
+  }) => {
+    const copied = copyFromWholeClip(projectRef.current.tracks, target);
+    if (copied) {
+      setTimelineClipboard(copied);
+    }
+  };
+
+  const handlePasteAtPlayhead = (preferredTrackId?: string) => {
+    if (!timelineClipboard) return;
+    const pasteBeat = Math.max(0, currentBeat);
+    const result = pasteClipboardOntoTracks(
+      projectRef.current.tracks,
+      timelineClipboard,
+      preferredTrackId || projectRef.current.selectedTrackId,
+      pasteBeat
+    );
+    if (!result) return;
+
+    pushUndoSnapshot();
+    setProject((p) => ({
+      ...p,
+      tracks: result.tracks,
+      selectedTrackId: result.pastedTrackId,
+    }));
+    audioEngine.setPlayheadBeat(result.nextPlayheadBeat);
+    setCurrentBeat(result.nextPlayheadBeat);
+    setBarNumber(Math.floor(result.nextPlayheadBeat / 4) + 1);
+    setQuarterBeat((Math.floor(result.nextPlayheadBeat) % 4) + 1);
+    setSixteenth((Math.floor(result.nextPlayheadBeat * 4) % 4) + 1);
+  };
+
   const handleRenderClipInPlace = async (target: RenderClipInPlaceTarget) => {
     const curProject = projectRef.current;
     const srcTrack = curProject.tracks.find((t) => t.id === target.trackId);
@@ -2214,7 +2288,7 @@ export default function App() {
           id: `trk_audio_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
           name: `${p.tracks.length + 1} ${newClip!.name.replace(/\.[^/.]+$/, '')}`,
           type: 'audio',
-          color: MINT_MOCHA_COLORS.mint,
+          color: getDefaultDarkTrackColor(p.tracks.length, 'sampler'),
           volume: 0.9,
           pan: 0,
           mute: false,
@@ -2495,8 +2569,8 @@ export default function App() {
   }, []);
 
   return (
-    <div className="fixed inset-0 flex flex-col h-screen max-h-screen w-screen bg-[#141615] text-[#d6ded9] overflow-hidden select-none font-sans">
-      {/* Mint Mocha Top Bar */}
+    <div className="fixed inset-0 flex flex-col h-screen max-h-screen w-screen daw-ambient-canvas text-[var(--daw-text)] overflow-hidden select-none font-sans">
+      {/* Studio Top Bar */}
       <TopBar
         bpm={project.bpm}
         onBpmChange={handleBpmChange}
@@ -2548,6 +2622,15 @@ export default function App() {
             selectedTrackId: '',
           });
         }}
+        dawThemeId={dawThemeId}
+        onChangeDawTheme={setDawThemeId}
+        glassBlend={glassBlend}
+        onChangeGlassBlend={setGlassBlend}
+        highContrast={highContrast}
+        highContrastLevel={highContrastLevel}
+        onToggleHighContrast={() => setHighContrast((hc) => !hc)}
+        onSetHighContrast={setHighContrast}
+        onChangeHighContrastLevel={setHighContrastLevel}
       />
 
       {/* Main Workspace (Minimizable Side Dashboard + Multitrack Arrangement Timeline) */}
@@ -2618,6 +2701,11 @@ export default function App() {
           onSplitSelectionInPlace={handleSplitSelectionInPlace}
           onDeleteClipSelection={handleDeleteClipSelection}
           onRenderClipInPlace={handleRenderClipInPlace}
+          hasClipboardItem={Boolean(timelineClipboard)}
+          clipboardLabel={timelineClipboard?.name}
+          onCopyTimelineSelection={handleCopyTimelineSelection}
+          onCopyWholeClip={handleCopyWholeClip}
+          onPasteAtPlayhead={handlePasteAtPlayhead}
           bpm={project.bpm}
         />
       </div>

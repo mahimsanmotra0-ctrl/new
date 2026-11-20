@@ -13,16 +13,24 @@ import {
   Plus,
   Zap,
   SlidersHorizontal,
-  Radio,
   Undo2,
   Redo2,
   Save,
   FolderOpen,
   Clock,
-  Check,
   Settings,
+  Palette,
+  Sparkles,
 } from 'lucide-react';
 import { WebMidiDevice, MidiActivityEvent } from '../utils/midiManager';
+import {
+  DawThemeId,
+  DEFAULT_DAW_THEME_ID,
+  DEFAULT_GLASS_BLEND,
+  DEFAULT_HIGH_CONTRAST_LEVEL,
+  getDawThemeById,
+} from '../utils/dawTheme';
+import { DawThemePopover } from './DawThemePopover';
 
 interface TopBarProps {
   bpm: number;
@@ -60,6 +68,16 @@ interface TopBarProps {
   onExportProjectFile?: () => void;
   onImportProjectFile?: (file: File) => void;
   onNewBlankProject?: () => void;
+  // Whole-DAW Theme, Apple Translucent Liquid Glass & High Contrast
+  dawThemeId?: DawThemeId;
+  onChangeDawTheme?: (id: DawThemeId) => void;
+  glassBlend?: number;
+  onChangeGlassBlend?: (blend: number) => void;
+  highContrast?: boolean;
+  highContrastLevel?: number;
+  onToggleHighContrast?: () => void;
+  onSetHighContrast?: (enabled: boolean) => void;
+  onChangeHighContrastLevel?: (level: number) => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -96,9 +114,41 @@ export const TopBar: React.FC<TopBarProps> = ({
   onExportProjectFile,
   onImportProjectFile,
   onNewBlankProject,
+  dawThemeId = DEFAULT_DAW_THEME_ID,
+  onChangeDawTheme,
+  glassBlend = DEFAULT_GLASS_BLEND,
+  onChangeGlassBlend,
+  highContrast = false,
+  highContrastLevel = DEFAULT_HIGH_CONTRAST_LEVEL,
+  onToggleHighContrast,
+  onSetHighContrast,
+  onChangeHighContrastLevel,
 }) => {
   const [isAutoSaveOpen, setIsAutoSaveOpen] = useState<boolean>(false);
+  const [isThemeMenuOpen, setIsThemeMenuOpen] = useState<boolean>(false);
+  const [themeAnchorRect, setThemeAnchorRect] = useState<DOMRect | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const themeButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const activeTheme = getDawThemeById(dawThemeId);
+  const isAppleTranslucent = glassBlend < 0.5;
+  const sliderValue = Math.round(glassBlend * 100);
+
+  const handleToggleTranslucent = () => {
+    if (!onChangeGlassBlend) return;
+    onChangeGlassBlend(isAppleTranslucent ? 1 : 0);
+  };
+
+  const handleToggleThemePopover = () => {
+    if (isThemeMenuOpen) {
+      setIsThemeMenuOpen(false);
+      return;
+    }
+    if (themeButtonRef.current) {
+      setThemeAnchorRect(themeButtonRef.current.getBoundingClientRect());
+    }
+    setIsThemeMenuOpen(true);
+  };
 
   const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -109,7 +159,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   return (
-    <header className="flex flex-col bg-[#191c1b] border-b border-[#252c28] select-none text-[#d6ded9] shrink-0">
+    <header className="flex flex-col liquid-glass-topbar border-b border-[var(--daw-border)] select-none text-[var(--daw-text)] shrink-0 z-40">
       <input
         type="file"
         ref={fileInputRef}
@@ -119,12 +169,12 @@ export const TopBar: React.FC<TopBarProps> = ({
       />
 
       {/* Row 1: App Menu Bar */}
-      <div className="flex items-center justify-between px-3 h-7 bg-[#161918] border-b border-[#232926] text-xs">
+      <div className="flex items-center justify-between px-3 h-7 bg-black/20 border-b border-white/[0.06] text-xs">
         <div className="flex items-center gap-4">
-          {/* Mint Brand Logo Icon */}
+          {/* Studio Brand Logo Icon */}
           <div className="flex items-center gap-1.5 cursor-pointer">
-            <span className="text-[#57d99f] font-black text-sm tracking-tighter">///</span>
-            <span className="font-bold text-xs text-[#57d99f] tracking-tight">AbleMini</span>
+            <span className="text-[var(--daw-accent)] font-black text-sm tracking-tighter">///</span>
+            <span className="font-bold text-xs text-[var(--daw-accent)] tracking-tight">AbleMini</span>
           </div>
 
           <div className="flex items-center gap-3 text-[11px] text-[#a5b5ad]">
@@ -341,15 +391,15 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
-      {/* Row 2: Transport & Global Controls (Identical to reference image) */}
-      <div className="flex items-center justify-between px-3 h-11 bg-[#1a1d1c] gap-3">
+      {/* Row 2: Transport, Apple Glass & Theme Controls, and MIDI/Audio */}
+      <div className="flex items-center justify-between px-3 h-11 gap-2">
         {/* Left Section: Tap, BPM, Time Sig, Metronome */}
-        <div className="flex items-center gap-2 shrink-0">
-          <button className="px-2 py-1 text-[11px] font-semibold rounded bg-[#252b28] hover:bg-[#303834] text-[#a5b5ad] hover:text-white border border-[#2f3833]">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button className="px-2 py-1 text-[11px] font-semibold rounded-[5px] bg-white/[0.05] hover:bg-white/[0.1] text-[var(--daw-text-muted)] hover:text-white border border-white/[0.08] liquid-glass-interactive cursor-pointer">
             Tap
           </button>
 
-          <div className="flex items-center bg-[#252b28] px-2 py-1 rounded border border-[#2f3833]">
+          <div className="flex items-center bg-black/25 px-2 py-1 rounded-[5px] border border-white/[0.08]">
             <input
               type="number"
               min="40"
@@ -357,55 +407,55 @@ export const TopBar: React.FC<TopBarProps> = ({
               step="0.1"
               value={bpm.toFixed(2)}
               onChange={(e) => onBpmChange(Number(e.target.value))}
-              className="w-[4.5rem] bg-transparent font-mono text-xs font-bold tabular-nums text-[#e6ece9] focus:outline-none"
+              className="w-[4.25rem] bg-transparent font-mono text-xs font-bold tabular-nums text-[var(--daw-text)] focus:outline-none"
             />
           </div>
 
-          <div className="flex items-center text-[#7e8f86] px-1 font-mono text-xs">
+          <div className="hidden xl:flex items-center text-[var(--daw-text-subtle)] px-0.5 font-mono text-xs">
             |||
           </div>
 
-          <div className="flex items-center bg-[#252b28] px-2 py-1 rounded border border-[#2f3833] text-xs font-mono font-semibold text-[#a5b5ad]">
+          <div className="flex items-center bg-white/[0.05] px-2 py-1 rounded-[5px] border border-white/[0.08] text-xs font-mono font-semibold text-[var(--daw-text-muted)]">
             4 / 4
           </div>
 
           {/* Metronome */}
           <button
             onClick={onToggleMetronome}
-            className={`p-1.5 rounded border transition-colors ${
+            className={`p-1.5 rounded-[5px] border liquid-glass-interactive cursor-pointer ${
               isMetronomeOn
-                ? 'bg-[#57d99f] text-stone-950 border-[#57d99f]'
-                : 'bg-[#252b28] text-[#7e8f86] hover:text-[#e6ece9] border-[#2f3833]'
+                ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-[var(--daw-accent)]'
+                : 'bg-white/[0.05] text-[var(--daw-text-subtle)] hover:text-white border-white/[0.08]'
             }`}
             title="Metronome"
           >
             <div className="w-2.5 h-2.5 rounded-full border border-current" />
           </button>
 
-          <span className="text-[11px] font-mono text-[#7e8f86]">1 Bar ▾</span>
+          <span className="hidden lg:inline text-[11px] font-mono text-[var(--daw-text-subtle)]">1 Bar ▾</span>
         </div>
 
         {/* Center Section: Play, Stop, Record, Counter, Loop Markers */}
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Big Mint Triangle Play Button */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Play Button */}
           <button
             onClick={() => {
               if (!isPlaying) onTogglePlay();
             }}
-            className={`w-9 h-7 rounded flex items-center justify-center transition-all ${
+            className={`w-9 h-7 rounded-[5px] flex items-center justify-center liquid-glass-interactive cursor-pointer ${
               isPlaying
-                ? 'bg-[#57d99f] text-stone-950 shadow-sm shadow-[#57d99f]/50'
-                : 'bg-[#28312d] hover:bg-[#323d38] text-[#57d99f]'
+                ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] shadow-sm'
+                : 'bg-white/[0.08] hover:bg-white/[0.14] text-[var(--daw-accent)] border border-white/[0.08]'
             }`}
             title="Play"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
           </button>
 
-          {/* Square Stop Button (Stops and rewinds playhead back to start) */}
+          {/* Square Stop Button */}
           <button
             onClick={onStop}
-            className="w-7 h-7 rounded bg-[#252b28] hover:bg-[#303834] border border-[#2f3833] flex items-center justify-center text-[#a5b5ad] hover:text-white transition-colors"
+            className="w-7 h-7 rounded-[5px] bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.08] flex items-center justify-center text-[var(--daw-text-muted)] hover:text-white liquid-glass-interactive cursor-pointer"
             title="Stop & Rewind to Start"
           >
             <Square className="w-3 h-3 fill-current" />
@@ -414,10 +464,10 @@ export const TopBar: React.FC<TopBarProps> = ({
           {/* Record Button */}
           <button
             onClick={onToggleRecord}
-            className={`w-7 h-7 rounded border flex items-center justify-center transition-all ${
+            className={`w-7 h-7 rounded-[5px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
               isRecording
                 ? 'bg-red-600 text-white border-red-500 animate-pulse'
-                : 'bg-[#252b28] hover:bg-[#303834] border-[#2f3833] text-[#a5b5ad] hover:text-red-400'
+                : 'bg-white/[0.05] hover:bg-white/[0.11] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-red-400'
             }`}
             title="Record"
           >
@@ -425,36 +475,141 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
 
           {/* Time Position Counter: 1. 1. 1. */}
-          <div className="flex items-center px-2 py-1 bg-[#141615] rounded border border-[#252c28] font-mono text-xs font-bold text-[#e6ece9] min-w-[70px] justify-center">
-            <span className="text-[#57d99f]">{barNumber}</span>
-            <span className="text-[#49544e]">.</span>
+          <div className="flex items-center px-2 py-1 bg-black/30 rounded-[5px] border border-white/[0.08] font-mono text-xs font-bold text-[var(--daw-text)] min-w-[66px] justify-center">
+            <span className="text-[var(--daw-accent)]">{barNumber}</span>
+            <span className="opacity-45">.</span>
             <span>{quarterBeat}</span>
-            <span className="text-[#49544e]">.</span>
-            <span className="text-[#8e9e95]">{sixteenth}</span>
+            <span className="opacity-45">.</span>
+            <span className="text-[var(--daw-text-muted)]">{sixteenth}</span>
           </div>
 
-          <div className="h-4 w-px bg-[#2f3833] mx-1" />
+          <div className="h-4 w-px bg-white/[0.1] mx-0.5" />
 
           {/* Loop Marker controls */}
-          <div className="flex items-center gap-1 font-mono text-xs text-[#a5b5ad]">
-            <span>1. 1. 1</span>
+          <div className="flex items-center gap-1 font-mono text-xs text-[var(--daw-text-muted)]">
+            <span className="hidden lg:inline">1. 1. 1</span>
             <button
               onClick={onToggleLoop}
-              className={`p-1 rounded border transition-colors ${
+              className={`p-1 rounded-[5px] border liquid-glass-interactive cursor-pointer ${
                 isLooping
-                  ? 'bg-[#57d99f] text-stone-950 border-[#57d99f]'
-                  : 'bg-[#252b28] text-[#7e8f86] border-[#2f3833]'
+                  ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-[var(--daw-accent)]'
+                  : 'bg-white/[0.05] text-[var(--daw-text-subtle)] border-white/[0.08]'
               }`}
               title="Toggle Arrangement Loop"
             >
               <Repeat className="w-3 h-3" />
             </button>
-            <span>9. 1. 1</span>
+            <span className="hidden lg:inline">9. 1. 1</span>
           </div>
         </div>
 
-        {/* Right Section: Hardware MIDI Activity, MIDI Learn, & Controller Mapping */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right Section: Apple Liquid Glass Toggle + Slider, Theme Logo Button, Hardware MIDI & Audio */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Apple Translucent Liquid Glass & Whole-DAW Theme Cluster */}
+          <div className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-[7px] bg-white/[0.04] border border-white/[0.09] shadow-inner">
+            {/* Translucent Liquid Glass Toggle Button */}
+            <button
+              type="button"
+              data-testid="translucent-glass-toggle"
+              onClick={handleToggleTranslucent}
+              aria-pressed={isAppleTranslucent}
+              className={`flex items-center gap-1 px-1.5 py-1 rounded-[5px] text-[10px] font-semibold border liquid-glass-interactive cursor-pointer whitespace-nowrap ${
+                isAppleTranslucent
+                  ? 'bg-white/[0.18] text-white border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]'
+                  : 'bg-white/[0.04] text-[var(--daw-text-muted)] hover:text-white border-white/[0.08]'
+              }`}
+              title={
+                isAppleTranslucent
+                  ? 'Apple Translucent Liquid Glass: ON (Click to restore Original)'
+                  : 'Enable Apple Translucent Liquid Glass'
+              }
+            >
+              <Sparkles
+                className="w-3 h-3 shrink-0"
+                style={{ color: isAppleTranslucent ? activeTheme.accent : undefined }}
+              />
+              <span>Glass</span>
+            </button>
+
+            {/* Separate Slider: Left = Apple Translucent (0) | Right = Original (100) */}
+            <div
+              data-testid="translucent-glass-slider"
+              className="flex items-center gap-1 px-1"
+              title="Slide Left for Apple Translucent Liquid Glass • Slide Right for Original Studio Glass"
+            >
+              <button
+                type="button"
+                onClick={() => onChangeGlassBlend?.(0)}
+                className={`text-[9px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                  isAppleTranslucent ? 'text-[var(--daw-accent)]' : 'text-[var(--daw-text-subtle)] hover:text-white'
+                }`}
+                title="Apple Translucent (Left)"
+              >
+                Trans
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={sliderValue}
+                onChange={(e) => onChangeGlassBlend?.(Number(e.target.value) / 100)}
+                className="apple-glass-range w-14"
+                aria-label="Liquid Glass balance: Left for Apple Translucent, Right for Original"
+              />
+              <button
+                type="button"
+                onClick={() => onChangeGlassBlend?.(1)}
+                className={`text-[9px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                  !isAppleTranslucent ? 'text-white' : 'text-[var(--daw-text-subtle)] hover:text-white'
+                }`}
+                title="Original Default Liquid Glass (Right)"
+              >
+                Orig
+              </button>
+            </div>
+
+            {/* Single-Logo Whole-DAW Theme Button */}
+            <button
+              ref={themeButtonRef}
+              type="button"
+              data-testid="daw-theme-trigger"
+              data-daw-theme-trigger="true"
+              onClick={handleToggleThemePopover}
+              aria-expanded={isThemeMenuOpen}
+              className={`relative w-7 h-7 rounded-[5px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
+                isThemeMenuOpen
+                  ? 'bg-white/[0.16] border-white/30 text-white'
+                  : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
+              }`}
+              title={`Whole-DAW Color Theme: ${activeTheme.name}`}
+            >
+              <Palette className="w-3.5 h-3.5" style={{ color: activeTheme.accent }} />
+              <span
+                className="absolute bottom-0.5 right-0.5 w-1.5 h-1.5 rounded-full border border-black/60"
+                style={{ backgroundColor: activeTheme.accent }}
+              />
+            </button>
+          </div>
+
+          <DawThemePopover
+            isOpen={isThemeMenuOpen}
+            anchorRect={themeAnchorRect}
+            activeThemeId={dawThemeId}
+            highContrast={highContrast}
+            highContrastLevel={highContrastLevel}
+            onToggleHighContrast={onToggleHighContrast}
+            onChangeHighContrastLevel={(lvl) => {
+              onSetHighContrast?.(true);
+              onChangeHighContrastLevel?.(lvl);
+            }}
+            onSelectTheme={(id) => {
+              onChangeDawTheme?.(id);
+              setIsThemeMenuOpen(false);
+            }}
+            onClose={() => setIsThemeMenuOpen(false)}
+          />
+
           {/* Active MIDI Learn Alert Pill */}
           {isMidiLearning && (
             <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-purple-900/70 border border-purple-500 text-purple-200 text-[11px] animate-pulse">

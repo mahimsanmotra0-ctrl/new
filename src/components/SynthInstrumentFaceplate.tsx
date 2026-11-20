@@ -135,7 +135,7 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
   };
 
   const renderFaceplateToolbar = (accentHex: string, subtitleText: string) => (
-    <div className="flex items-center justify-between px-3 py-1.5 bg-[#121514] border-b border-[#252c28] shrink-0 text-[10.5px]">
+    <div className="flex items-center justify-between px-3 py-1.5 bg-white/[0.04] border-b border-white/[0.08] shrink-0 text-[10.5px]">
       <div className="flex items-center gap-2 min-w-0">
         <span
           className="w-2 h-2 rounded-xs shrink-0"
@@ -148,7 +148,7 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
         <span className="text-[#8e9e95] font-mono text-[10px] hidden sm:inline truncate">
           {subtitleText}
         </span>
-        <span className="px-1.5 py-0.5 rounded bg-[#1b221e] border border-[#2a3830] text-[9px] font-mono text-[#8ea89a] whitespace-nowrap shrink-0">
+        <span className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.1] text-[9px] font-mono text-[#8ea89a] whitespace-nowrap shrink-0">
           UI Preview · No Audio
         </span>
       </div>
@@ -162,10 +162,10 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
           onPointerLeave={() => {
             if (isHoldingPreview) releasePreviewNote();
           }}
-          className={`flex items-center gap-1 px-2.5 py-1 rounded border font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-[6px] border font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer liquid-glass-interactive ${
             isHoldingPreview
               ? 'bg-[#2a3a31] border-[#57d99f] text-[#57d99f]'
-              : 'bg-[#1d2622] hover:bg-[#27352e] text-[#e6ece9] border-[#2f4237]'
+              : 'bg-white/[0.05] hover:bg-white/[0.11] text-[#e6ece9] border-white/[0.1]'
           }`}
           title="Pulse synth visual response (UI Preview only — no audio)"
         >
@@ -176,7 +176,7 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
         <button
           type="button"
           onClick={handleResetDefaults}
-          className="flex items-center gap-1 px-2 py-1 rounded bg-[#191d1b] hover:bg-[#232926] text-[#9ab0a4] hover:text-white border border-[#27302b] font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          className="flex items-center gap-1 px-2 py-1 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-[#9ab0a4] hover:text-white border border-white/[0.09] font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer liquid-glass-interactive"
           title="Reset synth panel to factory defaults"
         >
           <RotateCcw className="w-3 h-3" />
@@ -220,12 +220,12 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
     return (
       <div
         data-testid="faceplate-supersaw_lead"
-        className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-[#0b1016] select-none"
+        className="flex-1 flex flex-col min-h-0 overflow-y-auto liquid-glass-surface select-none"
       >
         {renderFaceplateToolbar('#38bdf8', `${unisonVoices} Voices · Stereo Width ${stereoSpread}% · HPF ${hpfCutoffHz} Hz`)}
 
         <div className="flex-1 p-3 flex items-stretch justify-center min-h-0">
-          <div className="w-full max-w-5xl rounded border border-[#1e3a52] bg-gradient-to-b from-[#0e1822] to-[#0a1118] shadow-xl p-3.5 grid grid-cols-12 gap-4 items-center min-h-[210px]">
+          <div className="w-full max-w-5xl rounded border border-sky-400/25 liquid-glass-card shadow-xl p-3.5 grid grid-cols-12 gap-4 items-center min-h-[210px]">
             {/* Left 6 Cols: 7 Glowing Parallel Waveform Fan Scope */}
             <div className="col-span-12 md:col-span-6 flex flex-col gap-1.5">
               <div className="flex items-center justify-between text-[10px] font-mono">
@@ -240,7 +240,7 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
                 </span>
               </div>
 
-              <div className="rounded border border-[#1c354c] bg-[#060a0f] p-1.5 relative overflow-hidden">
+              <div className="rounded-[7px] border border-sky-300/20 bg-black/30 backdrop-blur-md p-1.5 relative overflow-hidden">
                 <svg
                   data-testid="supersaw-fan-graph"
                   data-fan-span={fanSpanPx.toFixed(1)}
@@ -282,7 +282,7 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
                   <span className="text-[#8cb4cc]">Unison Voice Count</span>
                   <span className="text-[#38bdf8] font-bold">{unisonVoices} Voices</span>
                 </div>
-                <div className="grid grid-cols-4 gap-1 bg-[#070b10] p-1 rounded border border-[#192f42] font-mono text-[11px]">
+                <div className="grid grid-cols-4 gap-1 bg-black/25 backdrop-blur-md p-1 rounded-[7px] border border-white/[0.1] font-mono text-[11px]">
                   {([3, 5, 7, 9] as UnisonVoiceCount[]).map((cnt) => (
                     <button
                       key={cnt}
@@ -292,7 +292,7 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
                       className={`py-1 rounded font-bold transition-colors cursor-pointer ${
                         unisonVoices === cnt
                           ? 'bg-[#38bdf8] text-[#05111a]'
-                          : 'text-[#7392a8] hover:text-white hover:bg-[#101c27]'
+                          : 'text-[#7392a8] hover:text-white hover:bg-white/[0.07]'
                       }`}
                     >
                       {cnt} Voices
@@ -302,7 +302,7 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
               </div>
 
               {/* Width & Detune Knobs + High-Pass Filter */}
-              <div className="grid grid-cols-12 gap-3 items-center rounded border border-[#192f42] bg-[#080d12] p-2.5">
+              <div className="grid grid-cols-12 gap-3 items-center rounded-[7px] border border-white/[0.1] bg-black/25 backdrop-blur-md p-2.5">
                 <div className="col-span-4 flex justify-center">
                   <RotaryKnob
                     label="Detune"
@@ -429,16 +429,16 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
     return (
       <div
         data-testid="faceplate-analog_poly"
-        className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-[#17120f] select-none"
+        className="flex-1 flex flex-col min-h-0 overflow-y-auto liquid-glass-surface select-none"
       >
         {renderFaceplateToolbar('#f97316', `Dual-Osc SVF · ${svfCutoffHz} Hz · Q ${svfResonanceQ.toFixed(1)}`)}
 
         <div className="flex-1 p-3 flex items-stretch justify-center min-h-0">
-          <div className="w-full max-w-5xl rounded border border-[#523320] bg-[#1c1613] shadow-xl p-3 grid grid-cols-12 gap-3 items-center min-h-[210px]">
+          <div className="w-full max-w-5xl rounded border border-orange-400/25 liquid-glass-card shadow-xl p-3 grid grid-cols-12 gap-3 items-center min-h-[210px]">
             {/* Left 4 Cols: Dual-Oscillator Block + Osc Mix + LFO Routing Matrix */}
             <div className="col-span-12 md:col-span-4 flex flex-col gap-2">
               <div className="grid grid-cols-2 gap-1.5">
-                <div className="rounded border border-[#3a2a20] bg-[#120e0c] p-2">
+                <div className="rounded-[7px] border border-white/[0.1] bg-black/25 backdrop-blur-md p-2">
                   <div className="flex items-center justify-between text-[9px] font-mono text-[#fdba74] font-bold">
                     <span>OSC 1</span>
                     <span>SAW</span>
@@ -447,7 +447,7 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
                     {100 - oscMix}%
                   </div>
                 </div>
-                <div className="rounded border border-[#3a2a20] bg-[#120e0c] p-2">
+                <div className="rounded-[7px] border border-white/[0.1] bg-black/25 backdrop-blur-md p-2">
                   <div className="flex items-center justify-between text-[9px] font-mono text-[#fb923c] font-bold">
                     <span>OSC 2</span>
                     <span>SQR</span>
@@ -458,7 +458,7 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
                 </div>
               </div>
 
-              <div className="rounded border border-[#3a2a20] bg-[#120e0c] p-2 flex flex-col gap-1.5">
+              <div className="rounded-[7px] border border-white/[0.1] bg-black/25 backdrop-blur-md p-2 flex flex-col gap-1.5">
                 <div className="flex items-center justify-between text-[9.5px] font-mono">
                   <span className="text-[#c2a896]">Osc Mix (Saw / Square)</span>
                   <span
@@ -481,14 +481,14 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
                 />
               </div>
 
-              <label className="flex flex-col gap-1 rounded border border-[#3a2a20] bg-[#120e0c] p-2">
+              <label className="flex flex-col gap-1 rounded-[7px] border border-white/[0.1] bg-black/25 backdrop-blur-md p-2">
                 <span className="text-[9.5px] font-mono text-[#c2a896]">LFO Routing Matrix</span>
                 <select
                   aria-label="LFO Routing Matrix"
                   data-testid="analog-lfo-route-select"
                   value={lfoRoute}
                   onChange={(e) => updateSettings({ lfoRoute: e.target.value as AnalogLfoTarget })}
-                  className="bg-[#1c1512] border border-[#4a3324] rounded px-2 py-1 text-[10.5px] font-mono text-[#f7e7da] focus:outline-none focus:border-[#f97316]"
+                  className="bg-black/35 border border-white/[0.12] rounded px-2 py-1 text-[10.5px] font-mono text-[#f7e7da] focus:outline-none focus:border-[#f97316]"
                 >
                   {ANALOG_LFO_TARGETS.map((target) => (
                     <option key={target} value={target}>
@@ -510,7 +510,7 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
                   {svfCutoffHz >= 1000 ? `${(svfCutoffHz / 1000).toFixed(2)} kHz` : `${svfCutoffHz} Hz`} · Q {svfResonanceQ.toFixed(1)}
                 </span>
               </div>
-              <div className="rounded border border-[#3a2a20] bg-[#0d0a08] p-1.5">
+              <div className="rounded-[7px] border border-white/[0.1] bg-black/30 backdrop-blur-md p-1.5">
                 <svg
                   ref={svfSvgRef}
                   data-testid="svf-filter-graph"
@@ -559,7 +559,7 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
             </div>
 
             {/* Right 4 Cols: ADSR Envelope Sliders with numerical ms/sec readouts */}
-            <div className="col-span-12 md:col-span-4 rounded border border-[#3a2a20] bg-[#120e0c] p-2.5 flex flex-col gap-1.5">
+            <div className="col-span-12 md:col-span-4 rounded-[7px] border border-white/[0.1] bg-black/25 backdrop-blur-md p-2.5 flex flex-col gap-1.5">
               <div className="text-[9.5px] font-mono font-bold text-[#fed7aa]">
                 ADSR Amplitude &amp; Filter Envelope
               </div>
@@ -656,17 +656,19 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
     return (
       <div
         data-testid="faceplate-fm_crystal_bell"
-        className="flex-1 flex flex-col min-h-0 overflow-y-auto select-none"
-        style={{
-          background:
-            'radial-gradient(circle at 20% 20%, rgba(34, 211, 238, 0.16), transparent 55%), radial-gradient(circle at 80% 80%, rgba(167, 139, 250, 0.16), transparent 55%), #0c121a',
-        }}
+        className="flex-1 flex flex-col min-h-0 overflow-y-auto liquid-glass-surface select-none"
       >
         {renderFaceplateToolbar('#67e8f9', `FM Ratio ${fmRatio.toFixed(2)}x · Mod Decay ${modDecayMs} ms`)}
 
-        <div className="flex-1 p-3 flex items-stretch justify-center min-h-0">
+        <div
+          className="flex-1 p-3 flex items-stretch justify-center min-h-0"
+          style={{
+            background:
+              'radial-gradient(circle at 20% 20%, rgba(34, 211, 238, 0.14), transparent 55%), radial-gradient(circle at 80% 80%, rgba(167, 139, 250, 0.14), transparent 55%)',
+          }}
+        >
           {/* Glass-Morphism Translucent Panel */}
-          <div className="w-full max-w-5xl rounded-lg border border-cyan-200/25 bg-white/[0.06] backdrop-blur-md shadow-2xl p-3.5 grid grid-cols-12 gap-4 items-center min-h-[210px]">
+          <div className="w-full max-w-5xl rounded-lg border border-cyan-200/25 liquid-glass-card shadow-2xl p-3.5 grid grid-cols-12 gap-4 items-center min-h-[210px]">
             {/* Left 6 Cols: Fast-Decaying Harmonic Spectrum Bar Graph */}
             <div className="col-span-12 md:col-span-6 flex flex-col gap-1.5">
               <div className="flex items-center justify-between text-[10px] font-mono">
@@ -848,12 +850,12 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
     return (
       <div
         data-testid="faceplate-warm_ambient_pad"
-        className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-[#120e1b] select-none"
+        className="flex-1 flex flex-col min-h-0 overflow-y-auto liquid-glass-surface select-none"
       >
         {renderFaceplateToolbar('#c084fc', `Cloud Morph · Attack ${padAttackSec.toFixed(1)}s · LFO ${padLfoSweepHz.toFixed(2)} Hz`)}
 
         <div className="flex-1 p-3 flex items-stretch justify-center min-h-0">
-          <div className="w-full max-w-5xl rounded border border-[#3e2b5c] bg-gradient-to-b from-[#1a1328] to-[#130e1e] shadow-xl p-3.5 grid grid-cols-12 gap-4 items-center min-h-[210px]">
+          <div className="w-full max-w-5xl rounded border border-purple-400/25 liquid-glass-card shadow-xl p-3.5 grid grid-cols-12 gap-4 items-center min-h-[210px]">
             {/* Left 5 Cols: Soft Floating Cloud Morph Animation */}
             <div className="col-span-12 md:col-span-5 flex flex-col gap-1.5">
               <div className="flex items-center justify-between text-[10px] font-mono">
@@ -863,7 +865,7 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
                 </span>
               </div>
 
-              <div className="rounded border border-[#352452] bg-[#0b0813] p-1 overflow-hidden">
+              <div className="rounded-[7px] border border-purple-300/20 bg-black/30 backdrop-blur-md p-1 overflow-hidden">
                 <svg
                   data-testid="pad-cloud-svg"
                   viewBox={`0 0 ${svgW} ${svgH}`}
@@ -891,7 +893,7 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
             </div>
 
             {/* Right 7 Cols: Slow Attack (up to 10s), Filter LFO Sweep Speed, Chorus Blend, Air Boost */}
-            <div className="col-span-12 md:col-span-7 grid grid-cols-12 gap-3 items-center rounded border border-[#32224c] bg-[#100b1a] p-3">
+            <div className="col-span-12 md:col-span-7 grid grid-cols-12 gap-3 items-center rounded-[7px] border border-white/[0.1] bg-black/25 backdrop-blur-md p-3">
               <div className="col-span-7 flex flex-col gap-3">
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between text-[10px] font-mono">
@@ -1014,17 +1016,17 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
   return (
     <div
       data-testid="faceplate-chiptune_retro"
-      className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-[#070d08] select-none"
+      className="flex-1 flex flex-col min-h-0 overflow-y-auto liquid-glass-surface select-none"
     >
       {renderFaceplateToolbar('#4ade80', `CRT 8-Bit · PWM ${pwmDutyPct}% · ${bitcrushBits}-Bit · Arp ${arpMode}`)}
 
       <div className="flex-1 p-2.5 flex items-stretch justify-center min-h-0">
         {/* Retro CRT Chassis with Subtle Scanlines */}
         <div
-          className="w-full max-w-5xl border-2 border-[#2a4d30] bg-[#071108] shadow-xl p-3 flex flex-col justify-between gap-2.5 relative overflow-hidden min-h-[214px]"
+          className="w-full max-w-5xl border-2 border-[#2a4d30] liquid-glass-card shadow-xl p-3 flex flex-col justify-between gap-2.5 relative overflow-hidden min-h-[214px]"
           style={{
             backgroundImage:
-              'repeating-linear-gradient(0deg, rgba(0,0,0,0.28) 0px, rgba(0,0,0,0.28) 1px, transparent 1px, transparent 3px)',
+              'repeating-linear-gradient(0deg, rgba(0,0,0,0.22) 0px, rgba(0,0,0,0.22) 1px, transparent 1px, transparent 3px), var(--glass-card-bg)',
           }}
         >
           {/* Upper Row: CRT Phosphor Pulse Scope + PWM / Bitcrush / Arp Controls */}

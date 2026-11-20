@@ -513,12 +513,12 @@ export function buildPianoRollGridBackground(params: {
 
   const backgroundColor =
     variant === 'drum'
-      ? '#101312'
+      ? 'rgba(16, 19, 18, 0.54)'
       : isBlackKey
-      ? '#111413'
+      ? 'rgba(12, 15, 14, 0.62)'
       : isCKey
-      ? '#17201b'
-      : '#141816';
+      ? 'rgba(23, 32, 27, 0.52)'
+      : 'rgba(20, 24, 22, 0.42)';
 
   return {
     backgroundImage: layers.join(', '),

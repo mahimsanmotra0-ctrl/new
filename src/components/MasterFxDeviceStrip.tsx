@@ -576,12 +576,12 @@ const MasterFxCard: React.FC<{
         data-collapsed="true"
         draggable={!inRack}
         onDragStart={onDragStartCard}
-        className={`w-[60px] shrink-0 rounded-md bg-[#161a18] border flex flex-col items-center justify-between py-1 px-1 select-none transition-colors ${
+        className={`w-[60px] shrink-0 rounded-md liquid-glass-card border flex flex-col items-center justify-between py-1 px-1 select-none transition-colors ${
           isFocused
             ? 'border-[#57d99f] ring-1 ring-[#57d99f]/70'
             : card.enabled
-            ? 'border-[#27322b]'
-            : 'border-[#202823] opacity-65'
+            ? 'border-white/[0.1]'
+            : 'border-white/[0.06] opacity-65'
         }`}
       >
         <div className="flex flex-col items-center gap-0.5 w-full">
@@ -658,14 +658,14 @@ const MasterFxCard: React.FC<{
       data-testid={`fx-card-${card.effectId}`}
       data-instance-id={card.instanceId}
       data-collapsed="false"
-      className={`${cardWidthClass} shrink-0 rounded-md bg-[#161a18] border flex overflow-hidden shadow-md transition-colors ${
+      className={`${cardWidthClass} shrink-0 rounded-md liquid-glass-card border flex overflow-hidden shadow-md transition-colors ${
         isFocused
           ? 'border-[#57d99f] ring-1 ring-[#57d99f]/70'
           : isSelectedForGroup
           ? 'border-[#9be28f] ring-1 ring-[#9be28f]/45'
           : card.enabled
-          ? 'border-[#27322b]'
-          : 'border-[#202823] opacity-70'
+          ? 'border-white/[0.1]'
+          : 'border-white/[0.06] opacity-70'
       }`}
     >
       {/* Left Edge Input Meter & Trim */}
@@ -683,7 +683,7 @@ const MasterFxCard: React.FC<{
         <div
           draggable={!inRack}
           onDragStart={onDragStartCard}
-          className="h-6 px-1.5 bg-[#191f1c] border-b border-[#253029] flex items-center justify-between gap-1 cursor-grab active:cursor-grabbing shrink-0"
+          className="h-6 px-1.5 bg-white/[0.04] border-b border-white/[0.08] flex items-center justify-between gap-1 cursor-grab active:cursor-grabbing shrink-0"
         >
           <div className="flex items-center gap-1.5 min-w-0">
             {!inRack && (
@@ -1548,10 +1548,10 @@ const MasterFxMacroRackView: React.FC<{
   return (
     <div
       data-testid="fx-macro-rack"
-      className="shrink-0 rounded-md bg-[#141816] border border-[#57d99f]/50 flex overflow-hidden shadow-lg"
+      className="shrink-0 rounded-md liquid-glass-card border border-[#57d99f]/50 flex overflow-hidden shadow-lg"
     >
       {/* Left 4-Macro + Parallel Wet Mixer Panel */}
-      <div className="w-[186px] shrink-0 bg-[#111513] border-r border-[#242e28] p-1.5 flex flex-col justify-between">
+      <div className="w-[186px] shrink-0 bg-white/[0.03] border-r border-white/[0.08] p-1.5 flex flex-col justify-between">
         <div
           draggable
           onDragStart={onDragStartRack}
@@ -1613,7 +1613,7 @@ const MasterFxMacroRackView: React.FC<{
                 {m.mappings.length} map{m.mappings.length === 1 ? '' : 's'}
               </button>
               {mapMenuMacro === m.id && (
-                <div className="absolute left-0 top-full mt-1 w-44 bg-[#0f1311] border border-[#2a3830] rounded shadow-xl p-1.5 z-50 text-[8px] font-mono space-y-1">
+                <div className="absolute left-0 top-full mt-1 w-44 liquid-glass-popover rounded shadow-xl p-1.5 z-50 text-[8px] font-mono space-y-1">
                   <div className="text-[#a5b5ad] font-bold">Bind to Child Param:</div>
                   {rack.children.map((ch) => {
                     const chDef = getMasterFxCatalogItem(ch.effectId);
@@ -1669,7 +1669,7 @@ const MasterFxMacroRackView: React.FC<{
       </div>
 
       {/* Grouped Child Cards */}
-      <div className="flex items-stretch gap-1.5 p-1.5 bg-[#121614]">
+      <div className="flex items-stretch gap-1.5 p-1.5 bg-transparent">
         {rack.children.map((ch, idx) => (
           <MasterFxCard
             key={ch.instanceId}
@@ -1794,13 +1794,13 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
   return (
     <div
       data-testid="master-fx-device-strip"
-      className="flex flex-col flex-1 min-h-0 bg-[#111413] text-[#e8dfd8] select-none overflow-hidden"
+      className="flex flex-col flex-1 min-h-0 liquid-glass-surface text-[#e8dfd8] select-none overflow-hidden"
     >
       {/* Top Signal Flow & Add Toolbar */}
       <div
         className={`px-3 ${
           compactHeader ? 'py-1' : 'py-1.5'
-        } bg-[#161b18] border-b border-[#242e28] flex flex-wrap items-center justify-between gap-2 shrink-0`}
+        } bg-white/[0.04] border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2 shrink-0`}
       >
         <div className="flex items-center gap-2 text-[10px] font-mono">
           <span

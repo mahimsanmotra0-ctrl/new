@@ -1,0 +1,397 @@
+import { InstrumentSymbolId, KeyInstrumentId, Track } from '../types/daw';
+
+export interface DarkPaletteSwatch {
+  name: string;
+  hex: string;
+}
+
+/**
+ * Curated dark, non-neon default track & clip color palette.
+ * Restrained saturation and deep tonal values keep timeline clips sharp and calm.
+ */
+export const DARK_TRACK_PALETTE: ReadonlyArray<DarkPaletteSwatch> = [
+  { name: 'Deep Slate Pine', hex: '#284a40' },
+  { name: 'Midnight Teal', hex: '#254756' },
+  { name: 'Obsidian Indigo', hex: '#323d5e' },
+  { name: 'Dark Aubergine', hex: '#4a3254' },
+  { name: 'Smoked Bronze', hex: '#59422b' },
+  { name: 'Deep Oxide', hex: '#592e37' },
+  { name: 'Charcoal Moss', hex: '#394c35' },
+  { name: 'Graphite Steel', hex: '#37424b' },
+  { name: 'Umber Copper', hex: '#54392c' },
+  { name: 'Abyssal Cobalt', hex: '#28405c' },
+];
+
+export interface InstrumentSymbolMeta {
+  id: InstrumentSymbolId;
+  label: string;
+  shortLabel: string;
+  category: string;
+}
+
+export const MAJOR_INSTRUMENT_SYMBOLS: ReadonlyArray<InstrumentSymbolMeta> = [
+  { id: 'piano', label: 'Piano / Keys', shortLabel: 'Piano', category: 'Keys' },
+  { id: 'synth', label: 'Synth / Lead', shortLabel: 'Synth', category: 'Synths' },
+  { id: 'bass', label: 'Bass / Sub', shortLabel: 'Bass', category: 'Low End' },
+  { id: 'sub808', label: '808 / Sub Boom', shortLabel: '808', category: 'Low End' },
+  { id: 'guitar', label: 'Acoustic Guitar', shortLabel: 'Acoustic', category: 'Strings' },
+  { id: 'electric_guitar', label: 'Electric Guitar', shortLabel: 'Elec Gtr', category: 'Strings' },
+  { id: 'strings', label: 'Strings / Violin', shortLabel: 'Strings', category: 'Orchestra' },
+  { id: 'brass', label: 'Brass / Horn', shortLabel: 'Brass', category: 'Orchestra' },
+  { id: 'woodwind', label: 'Flute / Winds', shortLabel: 'Winds', category: 'Orchestra' },
+  { id: 'sax', label: 'Saxophone / Reed', shortLabel: 'Sax', category: 'Orchestra' },
+  { id: 'drums', label: 'Drums / Kit', shortLabel: 'Drums', category: 'Rhythm' },
+  { id: 'percussion', label: 'Percussion', shortLabel: 'Perc', category: 'Rhythm' },
+  { id: 'pad', label: 'Pad / Ambient', shortLabel: 'Pad', category: 'Texture' },
+  { id: 'arp', label: 'Arp / Sequencer', shortLabel: 'Arp', category: 'Synths' },
+  { id: 'bell', label: 'Bell / Mallet', shortLabel: 'Bell', category: 'Keys' },
+  { id: 'vocal', label: 'Vocal / Mic', shortLabel: 'Vocal', category: 'Voice' },
+  { id: 'choir', label: 'Choir / Harmony', shortLabel: 'Choir', category: 'Voice' },
+  { id: 'organ', label: 'Organ / Pipes', shortLabel: 'Organ', category: 'Keys' },
+  { id: 'pluck', label: 'Pluck / World', shortLabel: 'Pluck', category: 'World' },
+  { id: 'harp', label: 'Harp / Celesta', shortLabel: 'Harp', category: 'Orchestra' },
+  { id: 'sampler', label: 'Sampler / Audio', shortLabel: 'Sample', category: 'Audio' },
+  { id: 'loop', label: 'Loop / Slicer', shortLabel: 'Loop', category: 'Audio' },
+  { id: 'fx', label: 'FX / Riser', shortLabel: 'FX', category: 'Routing' },
+  { id: 'bus', label: 'Bus / Group', shortLabel: 'Bus', category: 'Routing' },
+];
+
+const INSTRUMENT_FAMILY_COLOR_MAP: Partial<Record<Track['instrumentType'], string>> = {
+  piano: '#59422b',
+  rhodes: '#37424b',
+  harpsichord: '#54392c',
+  organ: '#59422b',
+  keys: '#59422b',
+  synth: '#254756',
+  lead: '#323d5e',
+  pad: '#4a3254',
+  bass: '#28405c',
+  guitar: '#54392c',
+  strings: '#592e37',
+  brass: '#59422b',
+  pluck: '#284a40',
+  drums: '#592e37',
+  vocal: '#4a3254',
+  sampler: '#284a40',
+  empty: '#37424b',
+  none: '#37424b',
+};
+
+export function getDefaultDarkTrackColor(
+  trackIndex: number,
+  instrumentType?: Track['instrumentType']
+): string {
+  if (instrumentType && INSTRUMENT_FAMILY_COLOR_MAP[instrumentType]) {
+    if (trackIndex === 0 || instrumentType === 'empty' || instrumentType === 'none') {
+      return INSTRUMENT_FAMILY_COLOR_MAP[instrumentType]!;
+    }
+    const baseIdx = DARK_TRACK_PALETTE.findIndex(
+      (s) => s.hex === INSTRUMENT_FAMILY_COLOR_MAP[instrumentType]
+    );
+    const resolvedIdx =
+      baseIdx >= 0
+        ? (baseIdx + Math.max(0, trackIndex)) % DARK_TRACK_PALETTE.length
+        : Math.abs(trackIndex) % DARK_TRACK_PALETTE.length;
+    return DARK_TRACK_PALETTE[resolvedIdx].hex;
+  }
+  const safeIdx = Math.abs(Math.floor(trackIndex)) % DARK_TRACK_PALETTE.length;
+  return DARK_TRACK_PALETTE[safeIdx].hex;
+}
+
+export function normalizeHexColor(input: string, fallback: string = '#284a40'): string {
+  const trimmed = (input || '').trim();
+  const six = /^#?([0-9a-fA-F]{6})$/.exec(trimmed);
+  if (six) return `#${six[1].toLowerCase()}`;
+  const three = /^#?([0-9a-fA-F]{3})$/.exec(trimmed);
+  if (three) {
+    const [r, g, b] = three[1].toLowerCase().split('');
+    return `#${r}${r}${g}${g}${b}${b}`;
+  }
+  return fallback;
+}
+
+export function hexToRgb(hex: string): { r: number; g: number; b: number } {
+  const norm = normalizeHexColor(hex);
+  const num = parseInt(norm.slice(1), 16);
+  return {
+    r: (num >> 16) & 255,
+    g: (num >> 8) & 255,
+    b: num & 255,
+  };
+}
+
+export function rgbToHex(r: number, g: number, b: number): string {
+  const clampByte = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  return (
+    '#' +
+    [clampByte(r), clampByte(g), clampByte(b)]
+      .map((c) => c.toString(16).padStart(2, '0'))
+      .join('')
+  );
+}
+
+export function hsvToHex(h: number, s: number, v: number): string {
+  const hue = ((h % 360) + 360) % 360;
+  const sat = Math.max(0, Math.min(100, s)) / 100;
+  const val = Math.max(0, Math.min(100, v)) / 100;
+
+  const c = val * sat;
+  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const m = val - c;
+
+  let rPrime = 0;
+  let gPrime = 0;
+  let bPrime = 0;
+
+  if (hue < 60) {
+    rPrime = c;
+    gPrime = x;
+  } else if (hue < 120) {
+    rPrime = x;
+    gPrime = c;
+  } else if (hue < 180) {
+    gPrime = c;
+    bPrime = x;
+  } else if (hue < 240) {
+    gPrime = x;
+    bPrime = c;
+  } else if (hue < 300) {
+    rPrime = x;
+    bPrime = c;
+  } else {
+    rPrime = c;
+    bPrime = x;
+  }
+
+  return rgbToHex((rPrime + m) * 255, (gPrime + m) * 255, (bPrime + m) * 255);
+}
+
+export function hexToHsv(hex: string): { h: number; s: number; v: number } {
+  const { r, g, b } = hexToRgb(hex);
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const delta = max - min;
+
+  let h = 0;
+  if (delta > 1e-6) {
+    if (max === rn) {
+      h = 60 * (((gn - bn) / delta) % 6);
+    } else if (max === gn) {
+      h = 60 * ((bn - rn) / delta + 2);
+    } else {
+      h = 60 * ((rn - gn) / delta + 4);
+    }
+  }
+  if (h < 0) h += 360;
+
+  const s = max <= 1e-6 ? 0 : (delta / max) * 100;
+  const v = max * 100;
+
+  return {
+    h: Math.round(h),
+    s: Math.round(s),
+    v: Math.round(v),
+  };
+}
+
+export function mixHexColors(hexA: string, hexB: string, weightB: number): string {
+  const w = Math.max(0, Math.min(1, weightB));
+  const a = hexToRgb(hexA);
+  const b = hexToRgb(hexB);
+  return rgbToHex(
+    a.r + (b.r - a.r) * w,
+    a.g + (b.g - a.g) * w,
+    a.b + (b.b - a.b) * w
+  );
+}
+
+export function hexToRgba(hex: string, alpha: number): string {
+  const { r, g, b } = hexToRgb(hex);
+  const clamped = Math.max(0, Math.min(1, alpha));
+  return `rgba(${r}, ${g}, ${b}, ${clamped})`;
+}
+
+export function getRelativeLuminance(hex: string): number {
+  const { r, g, b } = hexToRgb(hex);
+  const toLinear = (c: number) => {
+    const srgb = c / 255;
+    return srgb <= 0.03928 ? srgb / 12.92 : Math.pow((srgb + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+}
+
+export interface TrackVisualTokens {
+  baseColor: string;
+  outlineColor: string;
+  selectedOutlineColor: string;
+  headerBg: string;
+  bodyBg: string;
+  headerInkColor: string;
+  waveformColor: string;
+  noteColor: string;
+  badgeFill: string;
+  badgeBorder: string;
+  badgeIconColor: string;
+}
+
+/**
+ * Derives crisp, legible, non-neon outline, glass tint, and high-contrast ink tokens
+ * from any arbitrary user-selected track hex color (dark or light).
+ */
+export function deriveTrackVisualTokens(baseHex: string, isSelected: boolean = false): TrackVisualTokens {
+  const base = normalizeHexColor(baseHex, '#284a40');
+  const lum = getRelativeLuminance(base);
+
+  // Ensure dark base colors still show a razor-sharp outline on #111513 timeline canvas
+  const outlineColor =
+    lum < 0.07
+      ? mixHexColors(base, '#9bb3a8', 0.28)
+      : lum < 0.16
+      ? mixHexColors(base, '#b8cbc1', 0.16)
+      : base;
+
+  const selectedOutlineColor = mixHexColors(outlineColor, '#e2ece7', isSelected ? 0.38 : 0.26);
+
+  // Keep clip header text & waveform crisp and WCAG-readable regardless of how dark baseHex is
+  const headerInkColor =
+    lum < 0.14
+      ? mixHexColors(base, '#eef5f1', 0.68)
+      : lum < 0.28
+      ? mixHexColors(base, '#f2f7f4', 0.45)
+      : base;
+
+  const waveformColor =
+    lum < 0.14
+      ? mixHexColors(base, '#dce8e1', 0.48)
+      : lum < 0.26
+      ? mixHexColors(base, '#e4eee9', 0.28)
+      : base;
+
+  const noteColor =
+    lum < 0.14
+      ? mixHexColors(base, '#e5efe9', 0.52)
+      : lum < 0.28
+      ? mixHexColors(base, '#ebf2ee', 0.3)
+      : base;
+
+  const badgeIconColor =
+    lum < 0.18
+      ? mixHexColors(base, '#f3f7f5', 0.72)
+      : lum > 0.62
+      ? '#0d1411'
+      : mixHexColors(base, '#ffffff', 0.65);
+
+  return {
+    baseColor: base,
+    outlineColor,
+    selectedOutlineColor,
+    headerBg: hexToRgba(base, 0.26),
+    bodyBg: hexToRgba(base, 0.08),
+    headerInkColor,
+    waveformColor,
+    noteColor,
+    badgeFill: hexToRgba(base, lum < 0.14 ? 0.42 : 0.28),
+    badgeBorder: hexToRgba(outlineColor, 0.78),
+    badgeIconColor,
+  };
+}
+
+const KEY_INSTRUMENT_TO_SYMBOL: Partial<Record<KeyInstrumentId, InstrumentSymbolId>> = {
+  grand_piano: 'piano',
+  upright_felt: 'piano',
+  electric_piano: 'piano',
+  harpsichord_clav: 'organ',
+  pipe_organ: 'organ',
+  supersaw_lead: 'synth',
+  analog_poly: 'synth',
+  fm_crystal_bell: 'bell',
+  warm_ambient_pad: 'pad',
+  chiptune_retro: 'arp',
+  acoustic_steel_guitar: 'guitar',
+  clean_electric_guitar: 'electric_guitar',
+  orchestral_string_ensemble: 'strings',
+  solo_violin_cello: 'strings',
+  symphonic_brass_section: 'brass',
+  world_plucks: 'pluck',
+  vocal_chop_slicer: 'loop',
+  aether_wave: 'synth',
+};
+
+export function resolveTrackSymbolId(
+  track: Pick<Track, 'instrumentSymbol' | 'instrumentType' | 'keyInstrumentId' | 'type' | 'name'>
+): InstrumentSymbolId {
+  if (track.instrumentSymbol) {
+    return track.instrumentSymbol;
+  }
+  if (track.keyInstrumentId && KEY_INSTRUMENT_TO_SYMBOL[track.keyInstrumentId]) {
+    return KEY_INSTRUMENT_TO_SYMBOL[track.keyInstrumentId]!;
+  }
+  switch (track.instrumentType) {
+    case 'piano':
+    case 'rhodes':
+    case 'keys':
+      return 'piano';
+    case 'organ':
+    case 'harpsichord':
+      return 'organ';
+    case 'synth':
+    case 'lead':
+      return 'synth';
+    case 'bass':
+      return 'bass';
+    case 'guitar':
+      return 'guitar';
+    case 'strings':
+      return 'strings';
+    case 'brass':
+      return 'brass';
+    case 'drums':
+      return 'drums';
+    case 'pad':
+      return 'pad';
+    case 'vocal':
+      return 'vocal';
+    case 'pluck':
+      return 'pluck';
+    case 'sampler':
+      return 'sampler';
+    default: {
+      const lower = (track.name || '').toLowerCase();
+      if (lower.includes('808') || lower.includes('sub boom')) {
+        return 'sub808';
+      }
+      if (lower.includes('sax')) {
+        return 'sax';
+      }
+      if (lower.includes('flute') || lower.includes('wind') || lower.includes('clarinet') || lower.includes('oboe')) {
+        return 'woodwind';
+      }
+      if (lower.includes('perc') || lower.includes('shaker') || lower.includes('hat')) {
+        return 'percussion';
+      }
+      if (lower.includes('bell') || lower.includes('chime') || lower.includes('marimba')) {
+        return 'bell';
+      }
+      if (lower.includes('arp') || lower.includes('seq')) {
+        return 'arp';
+      }
+      if (lower.includes('choir') || lower.includes('vox')) {
+        return 'choir';
+      }
+      if (lower.includes('harp')) {
+        return 'harp';
+      }
+      if (lower.includes('bus') || lower.includes('group')) {
+        return 'bus';
+      }
+      if (lower.includes('fx') || lower.includes('riser')) {
+        return 'fx';
+      }
+      return track.type === 'audio' ? 'sampler' : 'synth';
+    }
+  }
+}

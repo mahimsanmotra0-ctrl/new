@@ -63,7 +63,7 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
   // Minimized Bar in bottom corner
   if (isMinimized) {
     return (
-      <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2 bg-[#1b201d] border border-[#39483f] rounded-lg px-3 py-2 shadow-2xl text-xs select-none">
+      <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2 liquid-glass-popover rounded-lg px-3 py-2 shadow-2xl text-xs select-none">
         <div
           className="w-2.5 h-2.5 rounded-full"
           style={{ backgroundColor: definition.color }}
@@ -89,10 +89,10 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 select-none">
-      <div className="relative w-full max-w-2xl bg-[#161918] border border-[#2f3933] rounded-lg shadow-2xl flex flex-col text-[#d6ded9] overflow-hidden max-h-[90vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4 select-none">
+      <div className="relative w-full max-w-2xl liquid-glass-popover rounded-lg shadow-2xl flex flex-col text-[#d6ded9] overflow-hidden max-h-[90vh]">
         {/* VST Top Window Bar */}
-        <div className="flex items-center justify-between px-3.5 py-2.5 bg-[#121413] border-b border-[#242b27]">
+        <div className="flex items-center justify-between px-3.5 py-2.5 bg-white/[0.04] border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5">
             <div
               className="w-3 h-3 rounded-full shadow-sm"
@@ -130,7 +130,7 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
         </div>
 
         {/* Preset Selector & Format Bar */}
-        <div className="flex items-center justify-between px-4 py-2 bg-[#1a1e1c] border-b border-[#28322c] text-xs">
+        <div className="flex items-center justify-between px-4 py-2 bg-white/[0.025] border-b border-white/[0.07] text-xs">
           <div className="flex items-center gap-2">
             <span className="text-[11px] text-[#8e9e95] flex items-center gap-1">
               <Sparkles className="w-3 h-3 text-[#57d99f]" />
@@ -157,11 +157,11 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
 
         {/* Plugin Body: Parameters Grid */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          <div className="p-2.5 rounded bg-[#1c221f] border border-[#29352e] flex items-center justify-between">
+          <div className="p-2.5 rounded liquid-glass-card flex items-center justify-between">
             <span className="text-[11px] text-[#8e9e95]">
               {definition.description}
             </span>
-            <span className="text-[10px] font-mono text-[#57d99f] uppercase px-2 py-0.5 rounded bg-[#141816] border border-[#27322b]">
+            <span className="text-[10px] font-mono text-[#57d99f] uppercase px-2 py-0.5 rounded bg-black/30 border border-white/[0.08]">
               Audio Engine Active
             </span>
           </div>
@@ -175,7 +175,7 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
               return (
                 <div
                   key={param.id}
-                  className="p-2.5 rounded bg-[#181c1a] border border-[#252e29] hover:border-[#38483f] flex flex-col justify-between transition-colors"
+                  className="p-2.5 rounded liquid-glass-card flex flex-col justify-between transition-colors"
                 >
                   <div className="flex items-center justify-between text-[11px] mb-1.5">
                     <span className="text-[#c7d3cd] font-medium truncate pr-1">
@@ -216,7 +216,7 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
 
         {/* Audition Strip for Instruments */}
         {definition.type === 'instrument' && (
-          <div className="px-4 py-3 bg-[#131615] border-t border-[#222825] flex items-center justify-between">
+          <div className="px-4 py-3 bg-white/[0.025] border-t border-white/[0.07] flex items-center justify-between">
             <span className="text-[11px] text-[#8e9e95] flex items-center gap-1.5">
               <Play className="w-3 h-3 text-[#57d99f]" />
               Audition Notes (C3 - C5):
@@ -234,7 +234,7 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
                 <button
                   key={key.pitch}
                   onClick={() => onAuditionNote?.(key.pitch)}
-                  className="px-2.5 py-1 rounded bg-[#202623] hover:bg-[#57d99f] text-[#c2d0c8] hover:text-stone-950 font-mono text-[10px] font-bold border border-[#2b3530] transition-colors"
+                  className="px-2.5 py-1 rounded bg-white/[0.05] hover:bg-[#57d99f] text-[#c2d0c8] hover:text-stone-950 font-mono text-[10px] font-bold border border-white/[0.1] transition-colors"
                 >
                   {key.name}
                 </button>
@@ -244,7 +244,7 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
         )}
 
         {/* Footer */}
-        <div className="px-4 py-2 bg-[#101211] border-t border-[#202523] flex items-center justify-between text-[11px] text-[#7e8f86]">
+        <div className="px-4 py-2 bg-black/25 border-t border-white/[0.07] flex items-center justify-between text-[11px] text-[#7e8f86]">
           <span>
             You can minimize this window at any time. The plugin remains active and responds to Piano Roll notes and MIDI controllers.
           </span>

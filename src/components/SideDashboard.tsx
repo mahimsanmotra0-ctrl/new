@@ -68,6 +68,8 @@ import {
 } from '../utils/customSampleStorage';
 import { AdSenseBanner } from './AdSenseBanner';
 import { AudioEngine } from '../audio/AudioEngine';
+import { InstrumentSymbolIcon } from './InstrumentSymbolIcon';
+import { deriveTrackVisualTokens, resolveTrackSymbolId } from '../utils/trackAppearance';
 
 interface SideDashboardProps {
   selectedTrack?: Track;
@@ -415,10 +417,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
   if (isMinimized) {
     return (
-      <div className="w-7 bg-[#181b1a] border-r border-[#242b27] flex flex-col items-center py-2 select-none shrink-0">
+      <div className="w-7 liquid-glass-surface border-r border-white/[0.08] flex flex-col items-center py-2 select-none shrink-0">
         <button
           onClick={() => setIsMinimized(false)}
-          className="text-[#7e8f86] hover:text-[#57d99f] p-1 rounded"
+          className="text-[#8fa197] hover:text-white p-1 rounded-[4px] liquid-glass-interactive cursor-pointer"
           title="Open Studio Browser"
         >
           <ChevronRight className="w-4 h-4" />
@@ -512,16 +514,19 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   const currentSamples = CATEGORIZED_SAMPLE_LIBRARY[sampleCategoryFilter] || [];
 
   return (
-    <aside className="w-72 bg-[#181b1a] border-r border-[#242b27] flex flex-col select-none text-xs text-[#a5b5ad] shrink-0 h-full min-h-0 overflow-hidden">
+    <aside
+      data-testid="studio-browser"
+      className="w-72 liquid-glass-surface border-r border-white/[0.08] flex flex-col select-none text-xs text-[#a5b5ad] shrink-0 h-full min-h-0 overflow-hidden"
+    >
       {/* Side Bar Header with Minimize Button */}
-      <div className="p-2 border-b border-[#242b27] flex items-center justify-between bg-[#161817] shrink-0">
+      <div className="p-2 border-b border-white/[0.08] flex items-center justify-between bg-white/[0.025] shrink-0">
         <div className="flex items-center gap-1.5">
-          <SlidersHorizontal className="w-3.5 h-3.5 text-[#57d99f]" />
-          <span className="font-bold text-xs text-[#e6ece9]">Studio Browser</span>
+          <SlidersHorizontal className="w-3.5 h-3.5 text-[#88bba3]" />
+          <span className="font-bold text-xs text-[#e6ece9] tracking-wide">Studio Browser</span>
         </div>
         <button
           onClick={() => setIsMinimized(true)}
-          className="p-1 rounded text-[#7e8f86] hover:text-[#57d99f] transition-colors"
+          className="p-1 rounded-[4px] text-[#8fa197] hover:text-white hover:bg-white/[0.08] liquid-glass-interactive cursor-pointer"
           title="Minimize Studio Browser"
         >
           <ChevronLeft className="w-3.5 h-3.5" />
@@ -541,19 +546,19 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
         <div className="grid grid-cols-2 gap-1.5 shrink-0">
           <button
             onClick={() => fileInputRef.current?.click()}
-            className="py-1.5 px-2 rounded bg-[#1e2722] hover:bg-[#28372f] border border-[#2f4237] text-[#57d99f] font-bold text-[9.5px] flex items-center justify-center gap-1.5 transition-colors shadow-xs"
+            className="py-1.5 px-2 rounded-[5px] liquid-glass-item text-[#89cbb0] hover:text-[#b7e8d3] font-bold text-[9.5px] flex items-center justify-center gap-1.5 cursor-pointer"
             title="Load Audio File (.wav, .mp3, .flac, .ogg)"
           >
-            <Upload className="w-3 h-3 text-[#57d99f]" />
+            <Upload className="w-3 h-3 text-[#89cbb0]" />
             <span>+ Load Audio</span>
           </button>
 
           <button
             onClick={onAddMidiTrack}
-            className="py-1.5 px-2 rounded bg-[#1f2228] hover:bg-[#2b303b] border border-[#313947] text-[#60a5fa] font-bold text-[9.5px] flex items-center justify-center gap-1.5 transition-colors shadow-xs"
+            className="py-1.5 px-2 rounded-[5px] liquid-glass-item text-[#8db8e8] hover:text-[#bedbff] font-bold text-[9.5px] flex items-center justify-center gap-1.5 cursor-pointer"
             title="Add blank empty MIDI track ready for notes"
           >
-            <Music className="w-3 h-3 text-[#60a5fa]" />
+            <Music className="w-3 h-3 text-[#8db8e8]" />
             <span>+ Blank MIDI</span>
           </button>
         </div>
@@ -573,15 +578,15 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
         />
 
         {/* 4 CLEAN LIBRARY TABS: INSTRUMENTS, LOOPS & SOUNDS, FX EFFECTS, MY LIBRARY */}
-        <div className="space-y-2 pt-1 border-t border-[#232b26]">
-          <div className="grid grid-cols-2 gap-1 bg-[#131615] p-1 rounded border border-[#232b26] text-[8.5px] font-mono">
+        <div className="space-y-2 pt-1.5 border-t border-white/[0.07]">
+          <div className="grid grid-cols-2 gap-1 bg-black/30 p-1 rounded-[6px] border border-white/[0.08] text-[8.5px] font-mono backdrop-blur-md">
             <button
               data-testid="browser-tab-instruments"
               onClick={() => setLibraryTab('instruments')}
-              className={`py-1 px-1.5 rounded text-center uppercase font-bold transition-colors cursor-pointer ${
+              className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive cursor-pointer ${
                 libraryTab === 'instruments'
-                  ? 'bg-[#57d99f] text-[#0d1410] shadow-xs'
-                  : 'text-[#7e8f86] hover:text-[#cfdad4]'
+                  ? 'bg-[#284a40] border border-white/[0.16] text-[#e7f3ed] shadow-xs'
+                  : 'text-[#84958c] hover:text-[#dce7e1] hover:bg-white/[0.04]'
               }`}
             >
               Instruments
@@ -589,10 +594,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
             <button
               data-testid="browser-tab-samples"
               onClick={() => setLibraryTab('samples')}
-              className={`py-1 px-1.5 rounded text-center uppercase font-bold transition-colors cursor-pointer ${
+              className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive cursor-pointer ${
                 libraryTab === 'samples'
-                  ? 'bg-[#57d99f] text-[#0d1410] shadow-xs'
-                  : 'text-[#7e8f86] hover:text-[#cfdad4]'
+                  ? 'bg-[#284a40] border border-white/[0.16] text-[#e7f3ed] shadow-xs'
+                  : 'text-[#84958c] hover:text-[#dce7e1] hover:bg-white/[0.04]'
               }`}
             >
               Loops &amp; Sounds
@@ -600,10 +605,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
             <button
               data-testid="browser-tab-fx"
               onClick={() => setLibraryTab('fx')}
-              className={`py-1 px-1.5 rounded text-center uppercase font-bold transition-colors flex items-center justify-center gap-1 cursor-pointer ${
+              className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive flex items-center justify-center gap-1 cursor-pointer ${
                 libraryTab === 'fx'
-                  ? 'bg-[#57d99f] text-[#0d1410] shadow-xs'
-                  : 'text-[#7e8f86] hover:text-[#cfdad4]'
+                  ? 'bg-[#284a40] border border-white/[0.16] text-[#e7f3ed] shadow-xs'
+                  : 'text-[#84958c] hover:text-[#dce7e1] hover:bg-white/[0.04]'
               }`}
               title="12 Core Studio FX Effects (Drag onto any clip, track, or FX Device Strip)"
             >
@@ -613,10 +618,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
             <button
               data-testid="browser-tab-mylibrary"
               onClick={() => setLibraryTab('mylibrary')}
-              className={`py-1 px-1.5 rounded text-center uppercase font-bold transition-colors flex items-center justify-center gap-1 cursor-pointer ${
+              className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive flex items-center justify-center gap-1 cursor-pointer ${
                 libraryTab === 'mylibrary'
-                  ? 'bg-[#60a5fa] text-[#0d1410] shadow-xs'
-                  : 'text-[#7e8f86] hover:text-[#cfdad4]'
+                  ? 'bg-[#28405c] border border-white/[0.16] text-[#e4eef9] shadow-xs'
+                  : 'text-[#84958c] hover:text-[#dce7e1] hover:bg-white/[0.04]'
               }`}
               title="Permanent Custom Sample Library (Persists across all projects)"
             >
@@ -627,13 +632,13 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
           {/* TAB 1: ALL REAL INSTRUMENTS & SYNTHS (Instruments section maintained, items cleared per instruction) */}
           {libraryTab === 'instruments' && (
-            <div className="space-y-2.5">
-              <div className="p-2.5 rounded bg-[#151a17] border border-[#233128] space-y-2">
+            <div className="space-y-2.5 liquid-tab-enter">
+              <div className="p-2.5 rounded-[6px] liquid-glass-card space-y-2">
                 <div className="text-[9px] font-bold text-[#e6ece9] uppercase tracking-wide flex items-center gap-1.5">
-                  <SlidersHorizontal className="w-3 h-3 text-[#57d99f]" />
+                  <SlidersHorizontal className="w-3 h-3 text-[#88bba3]" />
                   <span>Instrument Track Bay</span>
                 </div>
-                <p className="text-[8px] text-[#7e8f86] leading-relaxed">
+                <p className="text-[8px] text-[#83958b] leading-relaxed">
                   Click to add a track or drag any instrument directly onto any timeline track lane to apply it to existing notes.
                 </p>
 
@@ -653,17 +658,17 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           attack: 0.01,
                           release: 0.3,
                           filterCutoff: 10000,
-                          color: '#57d99f',
+                          color: '#254756',
                         })
                       );
                       e.dataTransfer.setData('text/plain', 'Poly Synth');
                     }}
                     onClick={onAddMidiTrack}
-                    className="p-2 rounded bg-[#1e2722] hover:bg-[#283830] border border-[#2f4237] text-[#57d99f] font-bold flex items-center justify-between transition-colors shadow-xs cursor-grab active:cursor-grabbing"
+                    className="p-2 rounded-[5px] liquid-glass-item text-[#8fd0b3] hover:text-[#c7ebda] font-bold flex items-center justify-between cursor-grab active:cursor-grabbing"
                     title="Click to add Blank MIDI Track or drag to apply Poly Synth to any lane"
                   >
                     <div className="flex items-center gap-1.5 truncate">
-                      <Music className="w-3 h-3 shrink-0 text-[#57d99f]" />
+                      <Music className="w-3 h-3 shrink-0 text-[#8fd0b3]" />
                       <span className="truncate">+ Blank Instrument Track</span>
                     </div>
                     <Plus className="w-3 h-3 shrink-0" />
@@ -679,7 +684,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           name: 'Simpler',
                           type: 'midi',
                           instrumentType: 'sampler',
-                          color: '#57d99f',
+                          color: '#284a40',
                         })
                       );
                       e.dataTransfer.setData('text/plain', 'Simpler');
@@ -689,14 +694,14 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         name: 'Simpler',
                         type: 'midi',
                         instrumentType: 'sampler',
-                        color: '#57d99f',
+                        color: '#284a40',
                       })
                     }
-                    className="p-2 rounded bg-[#16221c] hover:bg-[#20332a] border border-[#284133] text-[#57d99f] font-semibold flex items-center justify-between transition-colors shadow-xs cursor-grab active:cursor-grabbing"
+                    className="p-2 rounded-[5px] liquid-glass-item text-[#a4d4bc] hover:text-white font-semibold flex items-center justify-between cursor-grab active:cursor-grabbing"
                     title="Click or drag Simpler onto any timeline track"
                   >
                     <div className="flex items-center gap-1.5 truncate">
-                      <Sparkles className="w-3 h-3 shrink-0 text-[#57d99f]" />
+                      <Sparkles className="w-3 h-3 shrink-0 text-[#8fd0b3]" />
                       <span className="truncate">+ Simpler</span>
                     </div>
                     <Plus className="w-3 h-3 shrink-0" />
@@ -712,7 +717,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           name: 'Drum Rack',
                           type: 'midi',
                           instrumentType: 'drums',
-                          color: '#e5989b',
+                          color: '#592e37',
                         })
                       );
                       e.dataTransfer.setData('text/plain', 'Drum Rack');
@@ -722,14 +727,14 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         name: 'Drum Rack',
                         type: 'midi',
                         instrumentType: 'drums',
-                        color: '#e5989b',
+                        color: '#592e37',
                       })
                     }
-                    className="p-2 rounded bg-[#20181b] hover:bg-[#2f2227] border border-[#402a32] text-[#e5989b] font-semibold flex items-center justify-between transition-colors shadow-xs cursor-grab active:cursor-grabbing"
+                    className="p-2 rounded-[5px] liquid-glass-item text-[#d9a6af] hover:text-white font-semibold flex items-center justify-between cursor-grab active:cursor-grabbing"
                     title="Click or drag Drum Rack onto any timeline track"
                   >
                     <div className="flex items-center gap-1.5 truncate">
-                      <Layers className="w-3 h-3 shrink-0 text-[#e5989b]" />
+                      <Layers className="w-3 h-3 shrink-0 text-[#d9a6af]" />
                       <span className="truncate">+ Drum Rack</span>
                     </div>
                     <Plus className="w-3 h-3 shrink-0" />
@@ -760,11 +765,11 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       e.dataTransfer.setData('text/plain', AETHER_WAVE_CATALOG_ITEM.name);
                     }}
                     onClick={() => handleAddKeyInstrumentTrack(AETHER_WAVE_CATALOG_ITEM)}
-                    className="p-2 rounded bg-[#14211b] hover:bg-[#1b2e25] border border-[#2a4a3a] text-[#57d99f] font-bold flex items-center justify-between transition-colors shadow-xs cursor-grab active:cursor-grabbing"
+                    className="p-2 rounded-[5px] liquid-glass-item text-[#a8d8c2] hover:text-white font-bold flex items-center justify-between cursor-grab active:cursor-grabbing"
                     title="Flagship Master Wavetable Synth (3 Osc + Dual Filter + Drag-Drop Matrix)"
                   >
                     <div className="flex items-center gap-1.5 truncate">
-                      <Sparkles className="w-3 h-3 shrink-0 text-[#57d99f]" />
+                      <Sparkles className="w-3 h-3 shrink-0 text-[#88bba3]" />
                       <span className="truncate">+ Aether Wave (Synth)</span>
                     </div>
                     <Plus className="w-3 h-3 shrink-0" />
@@ -773,7 +778,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               </div>
 
               {/* Group A: Keys & Pianos */}
-              <div className="p-2.5 rounded bg-[#141816] border border-[#232e27] space-y-2">
+              <div className="p-2.5 rounded-[6px] liquid-glass-card space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[9.5px] font-bold text-[#e6ece9] tracking-wide">
                     Group A: Keys &amp; Pianos
@@ -809,7 +814,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           );
                           e.dataTransfer.setData('text/plain', item.name);
                         }}
-                        className="p-1.5 rounded bg-[#181d1a] hover:bg-[#1f2722] border border-[#27332c] flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing transition-colors"
+                        className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing"
                         title={`Click + to add ${item.name} or drag onto any timeline track`}
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -865,7 +870,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               {/* Group C: Synths & Leads (UI Preview · No Audio) */}
               <div
                 data-testid="instrument-group-c"
-                className="p-2.5 rounded bg-[#141816] border border-[#232e27] space-y-2"
+                className="p-2.5 rounded-[6px] liquid-glass-card space-y-2"
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[9.5px] font-bold text-[#e6ece9] tracking-wide truncate">
@@ -903,7 +908,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           );
                           e.dataTransfer.setData('text/plain', item.name);
                         }}
-                        className="p-1.5 rounded bg-[#181d1a] hover:bg-[#1f2722] border border-[#27332c] flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing transition-colors"
+                        className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing"
                         title={`Click + to open ${item.name} UI Preview or drag onto timeline`}
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -955,7 +960,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               {/* Group D: Guitars, Strings & Orchestra (UI Preview · No Audio) */}
               <div
                 data-testid="instrument-group-d"
-                className="p-2.5 rounded bg-[#141816] border border-[#232e27] space-y-2"
+                className="p-2.5 rounded-[6px] liquid-glass-card space-y-2"
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[9.5px] font-bold text-[#e6ece9] tracking-wide truncate">
@@ -993,7 +998,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           );
                           e.dataTransfer.setData('text/plain', item.name);
                         }}
-                        className="p-1.5 rounded bg-[#181d1a] hover:bg-[#1f2722] border border-[#27332c] flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing transition-colors"
+                        className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing"
                         title={`Click + to open ${item.name} UI Preview or drag onto timeline`}
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -1045,7 +1050,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               {/* Group E: Vocals & Loops (UI Preview · No Audio) */}
               <div
                 data-testid="instrument-group-e"
-                className="p-2.5 rounded bg-[#141816] border border-[#232e27] space-y-2"
+                className="p-2.5 rounded-[6px] liquid-glass-card space-y-2"
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[9.5px] font-bold text-[#e6ece9] tracking-wide truncate">
@@ -1083,7 +1088,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           );
                           e.dataTransfer.setData('text/plain', item.name);
                         }}
-                        className="p-1.5 rounded bg-[#181d1a] hover:bg-[#1f2722] border border-[#27332c] flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing transition-colors"
+                        className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing"
                         title={`Click + to open ${item.name} UI Preview or drag onto timeline`}
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -1136,17 +1141,17 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
           {/* TAB 2: LOOPS & SAMPLES */}
           {libraryTab === 'samples' && (
-            <div className="space-y-2">
+            <div className="space-y-2 liquid-tab-enter">
               {/* Category Pills */}
               <div className="flex items-center gap-1 overflow-x-auto pb-1 text-[7.5px] font-mono no-scrollbar">
                 {sampleCategories.map((cat) => (
                   <button
                     key={cat}
                     onClick={() => setSampleCategoryFilter(cat)}
-                    className={`px-1.5 py-0.5 rounded shrink-0 border transition-colors ${
+                    className={`px-1.5 py-0.5 rounded-[4px] shrink-0 border liquid-glass-interactive cursor-pointer ${
                       sampleCategoryFilter === cat
-                        ? 'bg-[#57d99f]/20 border-[#57d99f] text-[#57d99f] font-bold'
-                        : 'bg-[#141716] border-[#242b27] text-[#7e8f86] hover:text-white'
+                        ? 'bg-[#284a40] border-white/[0.16] text-[#e7f3ed] font-bold'
+                        : 'bg-white/[0.03] border-white/[0.07] text-[#84958c] hover:text-white hover:bg-white/[0.08]'
                     }`}
                   >
                     {cat}
@@ -1169,16 +1174,16 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         );
                         e.dataTransfer.setData('text/plain', smp.name);
                       }}
-                      className="p-1.5 rounded bg-[#141917] hover:bg-[#1d2722] border border-[#233128] flex items-center justify-between group cursor-grab transition-colors"
+                      className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between group cursor-grab"
                       title={`Drag ${smp.name} onto any timeline track`}
                     >
                       <div className="flex items-center gap-1.5 truncate">
                         <button
                           onClick={() => handleToggleAuditionSample(smp)}
-                          className={`w-5 h-5 rounded flex items-center justify-center transition-colors shrink-0 ${
+                          className={`w-5 h-5 rounded-[4px] flex items-center justify-center liquid-glass-interactive shrink-0 cursor-pointer ${
                             isAuditioning
-                              ? 'bg-[#57d99f] text-black animate-pulse'
-                              : 'bg-[#1e2722] text-[#7e8f86] group-hover:text-[#57d99f]'
+                              ? 'bg-[#284a40] text-white'
+                              : 'bg-white/[0.06] text-[#7e8f86] group-hover:text-[#a4d4bc]'
                           }`}
                           title={isAuditioning ? 'Stop audition' : 'Audition sample'}
                         >
@@ -1196,7 +1201,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
                       <button
                         onClick={() => onAddSampleItemTrack?.(smp)}
-                        className="px-1.5 py-0.5 rounded bg-[#1f2823] hover:bg-[#57d99f] hover:text-black text-[#57d99f] font-semibold text-[8px] flex items-center gap-0.5 transition-colors shrink-0"
+                        className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] text-[#9ec9b5] hover:text-white font-semibold text-[8px] flex items-center gap-0.5 liquid-glass-interactive shrink-0 cursor-pointer"
                         title="Add as audio track"
                       >
                         <Plus className="w-2.5 h-2.5" />
@@ -1211,9 +1216,9 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
           {/* TAB 2.5: FX EFFECTS (12 Core Effects Categorized) */}
           {libraryTab === 'fx' && (
-            <div data-testid="browser-fx-effects-list" className="space-y-2.5">
-              <div className="p-2 rounded bg-[#141816] border border-[#24322b] text-[8px] font-mono text-[#9db2a7] leading-relaxed">
-                Drag onto any <span className="text-[#57d99f] font-bold">Audio/MIDI clip</span> or track lane, then click the effect in <span className="text-[#e6ece9] font-bold">Selected Track</span> to open its strip below.
+            <div data-testid="browser-fx-effects-list" className="space-y-2.5 liquid-tab-enter">
+              <div className="p-2 rounded-[6px] liquid-glass-card text-[8px] font-mono text-[#9db2a7] leading-relaxed">
+                Drag onto any <span className="text-[#a4d4bc] font-bold">Audio/MIDI clip</span> or track lane, then click the effect in <span className="text-[#e6ece9] font-bold">Selected Track</span> to open its strip below.
               </div>
 
               {(
@@ -1227,7 +1232,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 return (
                   <div
                     key={group.cat}
-                    className="p-2 rounded bg-[#141816] border border-[#232e27] space-y-1.5"
+                    className="p-2 rounded-[6px] liquid-glass-card space-y-1.5"
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-[9px] font-bold text-[#e6ece9] tracking-wide">
@@ -1253,12 +1258,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                             );
                             e.dataTransfer.setData('text/plain', fx.name);
                           }}
-                          className="p-1.5 rounded bg-[#181d1a] hover:bg-[#1f2722] border border-[#27332c] flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing transition-colors"
+                          className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
                           title={`Drag ${fx.name} onto any clip or track lane`}
                         >
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span
-                              className="w-2 h-2 rounded-full shrink-0"
+                              className="w-2 h-2 rounded-[2px] shrink-0"
                               style={{ backgroundColor: fx.accentColor }}
                             />
                             <div className="min-w-0">
@@ -1275,7 +1280,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                             type="button"
                             data-testid={`add-fx-${fx.id}`}
                             onClick={() => onAddMasterFxEffect?.(fx.id)}
-                            className="px-1.5 py-0.5 rounded bg-[#1c2922] hover:bg-[#57d99f] hover:text-stone-950 border border-[#2d4638] text-[#57d99f] font-bold text-[8px] flex items-center gap-0.5 shrink-0 cursor-pointer transition-colors"
+                            className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 shrink-0 cursor-pointer liquid-glass-interactive"
                             title={`Insert ${fx.name} onto track FX Rack`}
                           >
                             <Plus className="w-2.5 h-2.5" />
@@ -1292,15 +1297,15 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
           {/* TAB 3: PERMANENT USER CUSTOM SAMPLE LIBRARY */}
           {libraryTab === 'mylibrary' && (
-            <div className="space-y-2">
+            <div className="space-y-2 liquid-tab-enter">
               <div className="flex items-center justify-between">
-                <span className="text-[8px] font-mono text-[#60a5fa] uppercase font-bold">
+                <span className="text-[8px] font-mono text-[#90bce8] uppercase font-bold">
                   Permanent Samples ({userSamples.length})
                 </span>
                 <button
                   onClick={() => userSampleInputRef.current?.click()}
                   disabled={isUploadingUserSample}
-                  className="py-1 px-2 rounded bg-[#17253b] hover:bg-[#203657] border border-[#2b4c7c] text-[#60a5fa] font-bold text-[8.5px] flex items-center gap-1 transition-colors"
+                  className="py-1 px-2 rounded-[5px] bg-sky-500/12 hover:bg-sky-500/20 border border-sky-400/25 text-[#9bc6f2] font-bold text-[8.5px] flex items-center gap-1 liquid-glass-interactive cursor-pointer"
                   title="Upload audio file to save permanently for all future projects"
                 >
                   <Plus className="w-2.5 h-2.5" />
@@ -1317,9 +1322,9 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               />
 
               {userSamples.length === 0 ? (
-                <div className="p-3 bg-[#141716] border border-dashed border-[#242c27] rounded text-center text-[#7e8f86] text-[8.5px] space-y-1">
+                <div className="p-3 liquid-glass-card border-dashed rounded-[6px] text-center text-[#7e8f86] text-[8.5px] space-y-1">
                   <div>No custom samples uploaded yet.</div>
-                  <div className="text-[#57d99f]">Upload kicks, loops, or vocals to keep them permanently across all projects!</div>
+                  <div className="text-[#8fc8af]">Upload kicks, loops, or vocals to keep them permanently across all projects!</div>
                 </div>
               ) : (
                 <div className="space-y-1 pr-0.5">
@@ -1345,16 +1350,16 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           );
                           e.dataTransfer.setData('text/plain', smp.name);
                         }}
-                        className="p-1.5 rounded bg-[#131a22] hover:bg-[#1a2533] border border-[#233549] flex items-center justify-between group cursor-grab transition-colors"
+                        className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between group cursor-grab"
                         title={`Drag ${smp.name} onto any timeline track`}
                       >
                         <div className="flex items-center gap-1.5 truncate">
                           <button
                             onClick={() => handleToggleAuditionUserSample(smp)}
-                            className={`w-5 h-5 rounded flex items-center justify-center transition-colors shrink-0 ${
+                            className={`w-5 h-5 rounded-[4px] flex items-center justify-center liquid-glass-interactive shrink-0 ${
                               isAuditioning
-                                ? 'bg-[#60a5fa] text-black animate-pulse'
-                                : 'bg-[#1b2636] text-[#7e8f86] group-hover:text-[#60a5fa]'
+                                ? 'bg-sky-500/30 border border-sky-400/50 text-sky-100'
+                                : 'bg-white/[0.04] border border-white/[0.06] text-[#83968c] group-hover:text-sky-200'
                             }`}
                             title={isAuditioning ? 'Stop audition' : 'Audition sample'}
                           >
@@ -1373,7 +1378,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             onClick={() => onAddUserSampleTrack?.(smp)}
-                            className="px-1.5 py-0.5 rounded bg-[#1e2e42] hover:bg-[#60a5fa] hover:text-black text-[#60a5fa] font-semibold text-[8px] flex items-center gap-0.5 transition-colors"
+                            className="px-1.5 py-0.5 rounded-[4px] bg-sky-500/12 hover:bg-sky-500/24 border border-sky-400/25 text-[#9bc6f2] font-semibold text-[8px] flex items-center gap-0.5 liquid-glass-interactive cursor-pointer"
                             title="Add to song as audio track"
                           >
                             <Plus className="w-2.5 h-2.5" />
@@ -1381,7 +1386,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           </button>
                           <button
                             onClick={(e) => handleDeleteUserSample(smp.id, e)}
-                            className="p-1 rounded text-[#6c7d74] hover:text-red-400 hover:bg-red-950/30 transition-colors"
+                            className="p-1 rounded-[4px] text-[#6c7d74] hover:text-red-300 hover:bg-red-950/35 liquid-glass-interactive cursor-pointer"
                             title="Delete sample from library"
                           >
                             <Trash2 className="w-2.5 h-2.5" />
@@ -1398,14 +1403,14 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
         {/* -------------------- SELECTED TRACK INSPECTOR & 10+ QUICK SOUND KNOBS -------------------- */}
         {selectedTrack ? (
-          <div className="space-y-2.5 pt-2 border-t border-[#242b27]">
+          <div className="space-y-2.5 pt-2 border-t border-white/[0.08]">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] uppercase font-bold text-[#6c7d74] tracking-wider">
+              <span className="text-[10px] uppercase font-bold text-[#7c8e84] tracking-wider">
                 Selected Track
               </span>
               <button
                 onClick={() => onDeleteSelectedTrack(selectedTrack.id)}
-                className="flex items-center gap-1 text-[9px] text-red-400 hover:text-red-300 transition-colors p-1 rounded hover:bg-red-950/40"
+                className="flex items-center gap-1 text-[9px] text-red-400 hover:text-red-300 liquid-glass-interactive p-1 rounded-[4px] hover:bg-red-950/40 cursor-pointer"
                 title="Delete this track"
               >
                 <Trash2 className="w-3 h-3" />
@@ -1413,31 +1418,43 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               </button>
             </div>
 
-            {/* Track Name & Type */}
-            <div className="p-2 bg-[#141615] border border-[#242b27] rounded space-y-1">
-              <div className="flex items-center gap-2">
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: selectedTrack.color }}
-                />
-                <input
-                  type="text"
-                  value={selectedTrack.name}
-                  onChange={(e) =>
-                    onUpdateTrack(selectedTrack.id, { name: e.target.value })
-                  }
-                  className="font-bold text-xs text-[#e6ece9] bg-transparent focus:outline-none w-full border-b border-transparent focus:border-[#57d99f]"
-                />
-              </div>
-              <div className="flex items-center justify-between text-[8px] font-mono text-[#6c7d74]">
-                <span className="uppercase">{selectedTrack.type} Track</span>
-                <span className={selectedTrack.instrumentType === 'empty' || selectedTrack.instrumentType === 'none' ? 'text-amber-400 font-bold' : 'text-[#57d99f]'}>
-                  {selectedTrack.instrumentType === 'empty' || selectedTrack.instrumentType === 'none'
-                    ? 'Empty (Notes Only • Drop Instrument)'
-                    : (selectedTrack.instrumentType || 'synth')}
-                </span>
-              </div>
-            </div>
+            {/* Track Name, Symbol & Type */}
+            {(() => {
+              const selTokens = deriveTrackVisualTokens(selectedTrack.color, true);
+              const selSymbol = resolveTrackSymbolId(selectedTrack);
+              return (
+                <div className="p-2 rounded-[6px] liquid-glass-card space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="w-5 h-5 rounded-[4px] border shrink-0 flex items-center justify-center"
+                      style={{
+                        backgroundColor: selTokens.badgeFill,
+                        borderColor: selTokens.badgeBorder,
+                        color: selTokens.badgeIconColor,
+                      }}
+                    >
+                      <InstrumentSymbolIcon symbolId={selSymbol} className="w-3 h-3" />
+                    </span>
+                    <input
+                      type="text"
+                      value={selectedTrack.name}
+                      onChange={(e) =>
+                        onUpdateTrack(selectedTrack.id, { name: e.target.value })
+                      }
+                      className="font-bold text-xs text-[#e6ece9] bg-transparent focus:outline-none w-full border-b border-transparent focus:border-[#88bba3]"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[8px] font-mono text-[#7a8b82]">
+                    <span className="uppercase">{selectedTrack.type} Track</span>
+                    <span className={selectedTrack.instrumentType === 'empty' || selectedTrack.instrumentType === 'none' ? 'text-amber-300/90 font-bold' : 'text-[#9ec9b5]'}>
+                      {selectedTrack.instrumentType === 'empty' || selectedTrack.instrumentType === 'none'
+                        ? 'Empty (Notes Only • Drop Instrument)'
+                        : (selectedTrack.instrumentType || 'synth')}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* APPLIED FX LIST FOR SELECTED TRACK (Click any item to inspect in bottom FX Strip) */}
             {(() => {
@@ -1445,10 +1462,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               return (
                 <div
                   data-testid="selected-track-applied-fx"
-                  className="p-2 bg-[#141715] border border-[#242e28] rounded space-y-1.5"
+                  className="p-2 rounded-[6px] liquid-glass-card space-y-1.5"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-[9.5px] uppercase font-bold text-[#9be28f] tracking-wider">
+                    <span className="text-[9.5px] uppercase font-bold text-[#a4d4bc] tracking-wider">
                       Applied FX
                     </span>
                     <span className="text-[8px] font-mono text-[#7a8b82] tabular-nums">
@@ -1479,16 +1496,14 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                                 onInspectTrackFx?.(selectedTrack.id, card.instanceId);
                               }
                             }}
-                            className={`px-1.5 py-1 rounded border flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
-                              card.enabled
-                                ? 'bg-[#181d1a] hover:bg-[#1f2823] border-[#29362e]'
-                                : 'bg-[#121514] hover:bg-[#181c1a] border-[#212824] opacity-60'
+                            className={`px-1.5 py-1 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-pointer ${
+                              card.enabled ? '' : 'opacity-60'
                             }`}
                             title="Click to open and inspect this effect in the bottom FX Strip"
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span
-                                className="w-2 h-2 rounded-full shrink-0"
+                                className="w-2 h-2 rounded-[2px] shrink-0"
                                 style={{ backgroundColor: catalog.accentColor }}
                               />
                               <div className="min-w-0">
@@ -1513,10 +1528,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                                     ),
                                   });
                                 }}
-                                className={`w-5 h-5 rounded flex items-center justify-center border transition-colors ${
+                                className={`w-5 h-5 rounded-[4px] flex items-center justify-center border liquid-glass-interactive cursor-pointer ${
                                   card.enabled
-                                    ? 'bg-[#1d2b23] border-[#355644] text-[#57d99f]'
-                                    : 'bg-[#161a18] border-[#27312b] text-[#6a7a72]'
+                                    ? 'bg-[#284a40] border-white/[0.16] text-[#cfe8dc]'
+                                    : 'bg-white/[0.04] border-white/[0.07] text-[#6a7a72]'
                                 }`}
                                 title={card.enabled ? 'Bypass effect' : 'Enable effect'}
                               >
@@ -1533,7 +1548,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                                     ),
                                   });
                                 }}
-                                className="w-5 h-5 rounded flex items-center justify-center border border-[#27312b] bg-[#161a18] text-[#7a8b82] hover:text-red-400 hover:border-red-500/40 transition-colors"
+                                className="w-5 h-5 rounded-[4px] flex items-center justify-center border border-white/[0.07] bg-white/[0.04] text-[#7a8b82] hover:text-red-400 hover:border-red-500/40 liquid-glass-interactive cursor-pointer"
                                 title="Remove effect"
                               >
                                 <Trash2 className="w-2.5 h-2.5" />
@@ -1551,17 +1566,16 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
             {/* 10+ DIRECT SOUND SHAPING ROTARY KNOBS (NO CLUNKY VST EFFECTS RACK) */}
             <div className="space-y-1.5 pt-1">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] uppercase font-bold text-[#57d99f] tracking-wider block">
+                <span className="text-[10px] uppercase font-bold text-[#9ec9b5] tracking-wider block">
                   Sound Knobs
                 </span>
-                <span className="text-[8px] font-mono text-[#57d99f] flex items-center gap-1 font-semibold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#57d99f] inline-block" />
+                <span className="text-[8px] font-mono text-[#8fb8a4] flex items-center gap-1 font-semibold">
                   Real-Time FX
                 </span>
               </div>
 
               {/* 10-12 Precision Rotary Controls Grid */}
-              <div className="grid grid-cols-3 gap-2 bg-[#131615] p-2 rounded border border-[#232b27]">
+              <div className="grid grid-cols-3 gap-2 p-2 rounded-[6px] liquid-glass-card">
                 {/* 1. CUTOFF */}
                 <RotaryKnob
                   label="CUTOFF"

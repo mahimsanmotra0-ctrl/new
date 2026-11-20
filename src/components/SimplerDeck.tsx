@@ -549,10 +549,10 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
   return (
     <div
       data-testid="simpler-deck"
-      className="flex-1 min-h-0 h-full flex flex-col bg-[#131614] select-none text-[#d6ded9] overflow-hidden relative"
+      className="flex-1 min-h-0 h-full flex flex-col liquid-glass-surface select-none text-[#d6ded9] overflow-hidden relative"
     >
       {/* Top Device Header: Title ("Simpler"), Sample Name, Audition, Reverse, Load File, Custom Presets, Piano Roll */}
-      <div className="min-h-[34px] bg-[#171b19] border-b border-[#252c28] px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+      <div className="min-h-[34px] bg-white/[0.04] border-b border-white/[0.08] px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
         <div className="flex items-center gap-2.5 overflow-hidden">
           <div className="flex items-center gap-1.5 font-bold text-[#e6ece9] shrink-0">
             <span className="w-2.5 h-2.5 rounded-full bg-[#57d99f]" />
@@ -631,7 +631,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
             </button>
 
             {isPresetsOpen && (
-              <div className="flex flex-col absolute right-0 top-full mt-1 bg-[#1b211e] border border-[#2c3731] rounded shadow-2xl py-1.5 z-50 w-60 text-[10px]">
+              <div className="flex flex-col absolute right-0 top-full mt-1 liquid-glass-popover rounded shadow-2xl py-1.5 z-50 w-60 text-[10px]">
                 <div className="px-2.5 py-1 text-[8.5px] uppercase font-mono font-bold text-[#57d99f] border-b border-[#252f29] flex items-center justify-between">
                   <span>My Saved Presets</span>
                   <button
@@ -719,8 +719,8 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
 
       {/* Save Custom Preset Dialog */}
       {isSaveModalOpen && (
-        <div className="absolute inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-[#171b19] border border-[#2d3a32] rounded-md p-4 w-96 max-w-full shadow-2xl space-y-3 text-xs">
+        <div className="absolute inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="liquid-glass-popover rounded-md p-4 w-96 max-w-full shadow-2xl space-y-3 text-xs">
             <div className="flex items-center justify-between border-b border-[#242e27] pb-2">
               <div className="flex items-center gap-2 font-bold text-white">
                 <Bookmark className="w-4 h-4 text-[#57d99f]" />
@@ -783,8 +783,8 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
 
       {/* Main Waveform Workspace */}
       <div
-        className={`flex-1 flex flex-col p-2 bg-[#101211] relative transition-colors overflow-hidden min-h-0 ${
-          isDropHover ? 'bg-[#18261e] border-2 border-dashed border-[#57d99f]' : ''
+        className={`flex-1 flex flex-col p-2 relative transition-colors overflow-hidden min-h-0 ${
+          isDropHover ? 'bg-[#57d99f]/10 border-2 border-dashed border-[#57d99f]' : 'bg-transparent'
         }`}
         onDragOver={(e) => {
           e.preventDefault();
@@ -801,7 +801,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
         }}
       >
         {/* TOP DETAILED TIMELINE RULER (Click to Play, Hold & Drag Left/Right to Slide, Drag Down/Up to Zoom) */}
-        <div className="h-7 bg-[#151917] border border-[#232c26] rounded-t flex items-center shrink-0 select-none overflow-hidden">
+        <div className="h-7 bg-white/[0.04] border border-white/[0.08] rounded-t flex items-center shrink-0 select-none overflow-hidden">
           <div
             ref={rulerRef}
             data-testid="simpler-ruler"

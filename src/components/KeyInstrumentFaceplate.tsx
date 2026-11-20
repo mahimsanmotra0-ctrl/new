@@ -223,7 +223,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
 
   // Shared top instrument sub-header bar
   const renderFaceplateToolbar = (accentHex: string, subtitleText: string) => (
-    <div className="flex items-center justify-between px-3 py-1.5 bg-[#121514] border-b border-[#252c28] shrink-0 text-[10.5px]">
+    <div className="flex items-center justify-between px-3 py-1.5 bg-white/[0.04] border-b border-white/[0.08] shrink-0 text-[10.5px]">
       <div className="flex items-center gap-2 min-w-0">
         <span
           className="w-2 h-2 rounded-xs shrink-0"
@@ -246,7 +246,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
           onPointerLeave={() => {
             if (isHoldingPreviewNote) releasePreviewNote();
           }}
-          className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#1d2622] hover:bg-[#27352e] text-[#e6ece9] border border-[#2f4237] font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          className="flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.11] text-[#e6ece9] border border-white/[0.1] font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer liquid-glass-interactive"
           title="Hold to audition instrument tone and drive live meters"
         >
           <Volume2 className="w-3 h-3 text-[#57d99f]" />
@@ -255,7 +255,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
 
         <button
           onClick={handleResetDefaults}
-          className="flex items-center gap-1 px-2 py-1 rounded bg-[#191d1b] hover:bg-[#232926] text-[#9ab0a4] hover:text-white border border-[#27302b] font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors"
+          className="flex items-center gap-1 px-2 py-1 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-[#9ab0a4] hover:text-white border border-white/[0.09] font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors liquid-glass-interactive"
           title="Reset hardware parameters to factory defaults"
         >
           <RotateCcw className="w-3 h-3" />
@@ -317,13 +317,13 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
     return (
       <div
         data-testid="faceplate-grand_piano"
-        className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-[#141210] select-none"
+        className="flex-1 flex flex-col min-h-0 overflow-y-auto liquid-glass-surface select-none"
       >
         {renderFaceplateToolbar('#c59b5f', `Acoustic Concert Grand · ${lidPosition} Lid`)}
 
-        {/* Walnut Chassis Frame & Matte Dark Studio Faceplate */}
+        {/* Walnut Chassis Frame & Smoked Liquid Glass Studio Faceplate */}
         <div className="flex-1 p-3 flex items-stretch justify-center min-h-0">
-          <div className="w-full max-w-5xl rounded border border-[#4a3322] bg-[#1a1614] shadow-xl flex overflow-hidden min-h-[210px]">
+          <div className="w-full max-w-5xl rounded border border-[#6f4b2c]/55 liquid-glass-card shadow-xl flex overflow-hidden min-h-[210px]">
             {/* Left Walnut Cheek */}
             <div className="w-3 bg-gradient-to-b from-[#4f321f] via-[#3a2315] to-[#2a180d] border-r border-[#6f4b2c]/40 shrink-0" />
 
@@ -339,7 +339,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                   </span>
                 </div>
 
-                <div className="rounded border border-[#2f2822] bg-[#110f0e] p-1.5">
+                <div className="rounded-[7px] border border-white/[0.09] bg-black/30 backdrop-blur-md p-1.5">
                   <svg
                     data-testid="velocity-curve-graph"
                     viewBox={`0 0 ${svgW} ${svgH}`}
@@ -441,7 +441,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                       onChange={(e) =>
                         updateSettings({ velocityCurve: e.target.value as VelocityCurveMode })
                       }
-                      className="bg-[#110f0e] border border-[#3a3027] rounded px-2.5 py-1.5 text-xs text-[#efe5d5] font-mono focus:outline-none focus:border-[#c59b5f]"
+                      className="bg-black/35 backdrop-blur-md border border-white/[0.1] rounded-[6px] px-2.5 py-1.5 text-xs text-[#efe5d5] font-mono focus:outline-none focus:border-[#c59b5f]"
                     >
                       <option value="Linear">Linear</option>
                       <option value="Soft">Soft</option>
@@ -460,10 +460,10 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                       onPointerDown={() => setIsDamperHeld(true)}
                       onPointerUp={() => setIsDamperHeld(false)}
                       onPointerLeave={() => setIsDamperHeld(false)}
-                      className={`px-2.5 py-1.5 rounded border font-mono text-[10px] font-bold flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`px-2.5 py-1.5 rounded-[6px] border font-mono text-[10px] font-bold flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap ${
                         isDamperHeld
                           ? 'bg-[#d9aa63] border-[#f6d99f] text-[#17120c] shadow-[0_0_12px_rgba(217,170,99,0.55)]'
-                          : 'bg-[#12100e] border-[#332a22] text-[#8d8173] hover:border-[#63513e]'
+                          : 'bg-black/30 backdrop-blur-md border-white/[0.1] text-[#8d8173] hover:border-[#63513e]'
                       }`}
                       title="Lights up when Spacebar / Sustain Pedal is held (or hold here)"
                     >
@@ -528,7 +528,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                       {(lidCutoffHz / 1000).toFixed(1)} kHz
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-1 bg-[#110f0e] p-1 rounded border border-[#2f2822] font-mono text-[10.5px]">
+                  <div className="grid grid-cols-3 gap-1 bg-black/30 backdrop-blur-md p-1 rounded-[7px] border border-white/[0.09] font-mono text-[10.5px]">
                     {(['Closed', 'Half', 'Full'] as LidPosition[]).map((pos) => (
                       <button
                         key={pos}
@@ -576,7 +576,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
     return (
       <div
         data-testid="faceplate-upright_felt"
-        className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-[#1b1916] select-none"
+        className="flex-1 flex flex-col min-h-0 overflow-y-auto liquid-glass-surface select-none"
       >
         {renderFaceplateToolbar('#d9b66c', `Intimate Felt Upright · ${(feltCutoffHz / 1000).toFixed(2)} kHz`)}
 
@@ -772,7 +772,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
     return (
       <div
         data-testid="faceplate-electric_piano"
-        className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-[#16191d] select-none"
+        className="flex-1 flex flex-col min-h-0 overflow-y-auto liquid-glass-surface select-none"
       >
         {renderFaceplateToolbar('#94a3b8', `${epVoicing} Classic · ${tremoloDivision} (${tremoloHz} Hz)`)}
 
@@ -962,13 +962,13 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
     return (
       <div
         data-testid="faceplate-harpsichord_clav"
-        className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-[#11100d] select-none"
+        className="flex-1 flex flex-col min-h-0 overflow-y-auto liquid-glass-surface select-none"
       >
         {renderFaceplateToolbar('#d4af37', `${clavMode} · Pickup ${pickup} (${(profile.cutoffHz / 1000).toFixed(1)} kHz)`)}
 
         <div className="flex-1 p-3 flex items-stretch justify-center min-h-0">
-          {/* Stark Black-and-Gold Baroque Wood-Trim Chassis */}
-          <div className="w-full max-w-5xl rounded border border-[#b59438]/60 bg-[#12110f] shadow-xl flex overflow-hidden min-h-[210px]">
+          {/* Stark Black-and-Gold Baroque Wood-Trim Glass Chassis */}
+          <div className="w-full max-w-5xl rounded border border-[#b59438]/55 liquid-glass-card shadow-xl flex overflow-hidden min-h-[210px]">
             <div className="w-3 bg-gradient-to-b from-[#4c2e16] via-[#2e1a0c] to-[#1f1208] border-r border-[#d4af37]/30 shrink-0" />
 
             <div className="flex-1 p-3.5 grid grid-cols-12 gap-4 items-center">
@@ -980,7 +980,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                     {(profile.cutoffHz / 1000).toFixed(1)} kHz · {decayMs} ms
                   </span>
                 </div>
-                <div className="rounded border border-[#3c321a] bg-[#090806] p-2">
+                <div className="rounded-[7px] border border-white/[0.09] bg-black/30 backdrop-blur-md p-2">
                   <svg
                     data-testid="pluck-transient-graph"
                     viewBox={`0 0 ${gW} ${gH}`}
@@ -1011,7 +1011,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
               <div className="col-span-12 md:col-span-6 flex flex-col gap-3.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-mono text-[#a3946c]">Voicing Style</span>
-                  <div className="flex gap-1 bg-[#0a0908] p-0.5 rounded border border-[#352d17] text-[10px] font-mono">
+                  <div className="flex gap-1 bg-black/30 backdrop-blur-md p-0.5 rounded-[6px] border border-white/[0.09] text-[10px] font-mono">
                     {(['Harpsichord', 'Clavinet'] as const).map((m) => (
                       <button
                         key={m}
@@ -1037,7 +1037,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                       {pickup === 'A' ? 'A · Warm Neck' : pickup === 'B' ? 'B · Balanced' : 'C · Bright Bridge'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-1.5 bg-[#0a0908] p-1 rounded border border-[#352d17] font-mono text-xs">
+                  <div className="grid grid-cols-3 gap-1.5 bg-black/30 backdrop-blur-md p-1 rounded-[7px] border border-white/[0.09] font-mono text-xs">
                     {(['A', 'B', 'C'] as PickupPosition[]).map((pos) => (
                       <button
                         key={pos}
@@ -1129,13 +1129,13 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
   return (
     <div
       data-testid="faceplate-pipe_organ"
-      className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-[#171310] select-none"
+      className="flex-1 flex flex-col min-h-0 overflow-y-auto liquid-glass-surface select-none"
     >
       {renderFaceplateToolbar('#d97706', `Hammond Registration ${registrationString} · Leslie ${leslieSpeed}`)}
 
       <div className="flex-1 p-3 flex items-stretch justify-center min-h-0">
-        {/* Oiled Walnut Hammond Console + Drawbar Bank */}
-        <div className="w-full max-w-5xl rounded border border-[#5c3e26] bg-[#1b1714] shadow-xl flex overflow-hidden min-h-[220px]">
+        {/* Oiled Walnut Hammond Glass Console + Drawbar Bank */}
+        <div className="w-full max-w-5xl rounded border border-[#7c5333]/55 liquid-glass-card shadow-xl flex overflow-hidden min-h-[220px]">
           <div className="w-3 bg-gradient-to-b from-[#5a3a22] via-[#3c2515] to-[#28180d] border-r border-[#7c5333]/40 shrink-0" />
 
           <div className="flex-1 p-3 grid grid-cols-12 gap-3.5 items-center">
@@ -1153,7 +1153,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                 </span>
               </div>
 
-              <div className="grid grid-cols-9 gap-1.5 rounded border border-[#312822] bg-[#110f0d] p-2">
+              <div className="grid grid-cols-9 gap-1.5 rounded-[7px] border border-white/[0.09] bg-black/30 backdrop-blur-md p-2">
                 {DRAWBAR_FOOTAGES.map((bar, idx) => {
                   const val = drawbars[idx] ?? 0;
                   const fillPct = (val / 8) * 100;
@@ -1231,7 +1231,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
             {/* Right 4 Cols: Leslie Rotary Speaker (Slow/Fast smooth ramp) + Percussion 3rd + Overdrive */}
             <div className="col-span-12 lg:col-span-4 flex flex-col gap-2.5">
               {/* Leslie Rotary Speaker Module */}
-              <div className="rounded border border-[#3a2e25] bg-[#13100e] p-2.5 flex items-center justify-between gap-2.5">
+              <div className="rounded border border-white/[0.1] liquid-glass-card p-2.5 flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5">
                   {/* Animated Spinning Horn Graphic */}
                   <div className="w-11 h-11 rounded-full bg-[#0a0908] border border-[#4a3c30] relative flex items-center justify-center shrink-0">
@@ -1277,7 +1277,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
               </div>
 
               {/* Percussion 3rd Harmonic + Overdrive Knob */}
-              <div className="grid grid-cols-2 gap-2.5 rounded border border-[#3a2e25] bg-[#13100e] p-2.5 items-center">
+              <div className="grid grid-cols-2 gap-2.5 rounded border border-white/[0.1] liquid-glass-card p-2.5 items-center">
                 <div className="flex flex-col gap-1.5 items-center">
                   <span className="text-[9.5px] font-mono text-[#c7b59b] text-center">
                     Percussion 3rd

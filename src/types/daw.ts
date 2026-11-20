@@ -513,11 +513,38 @@ export interface AetherWaveSettings {
   };
 }
 
+export type InstrumentSymbolId =
+  | 'piano'
+  | 'synth'
+  | 'bass'
+  | 'guitar'
+  | 'electric_guitar'
+  | 'strings'
+  | 'brass'
+  | 'woodwind'
+  | 'sax'
+  | 'drums'
+  | 'percussion'
+  | 'sub808'
+  | 'pad'
+  | 'arp'
+  | 'bell'
+  | 'vocal'
+  | 'choir'
+  | 'organ'
+  | 'pluck'
+  | 'harp'
+  | 'sampler'
+  | 'loop'
+  | 'fx'
+  | 'bus';
+
 export interface Track {
   id: string;
   name: string;
   type: TrackType;
   color: string;
+  instrumentSymbol?: InstrumentSymbolId;
   volume: number; // 0 to 1.2
   pan: number; // -1 to 1
   mute: boolean;

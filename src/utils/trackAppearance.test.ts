@@ -1,0 +1,102 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DARK_TRACK_PALETTE,
+  MAJOR_INSTRUMENT_SYMBOLS,
+  deriveTrackVisualTokens,
+  getDefaultDarkTrackColor,
+  getRelativeLuminance,
+  hexToHsv,
+  hsvToHex,
+  normalizeHexColor,
+  resolveTrackSymbolId,
+} from './trackAppearance';
+
+describe('trackAppearance dark palette & infinite color math', () => {
+  it('provides restrained dark non-neon default swatches', () => {
+    assert.ok(DARK_TRACK_PALETTE.length >= 8);
+    for (const swatch of DARK_TRACK_PALETTE) {
+      assert.match(swatch.hex, /^#[0-9a-f]{6}$/);
+      const lum = getRelativeLuminance(swatch.hex);
+      assert.ok(lum < 0.12, `Expected dark non-neon luminance for ${swatch.name}, got ${lum}`);
+      const { s, v } = hexToHsv(swatch.hex);
+      assert.ok(s <= 65, `Expected muted non-neon saturation for ${swatch.name}, got ${s}`);
+      assert.ok(v <= 42, `Expected dark value for ${swatch.name}, got ${v}`);
+    }
+  });
+
+  it('cycles dark default colors cleanly for new tracks', () => {
+    const c0 = getDefaultDarkTrackColor(0, 'empty');
+    const c1 = getDefaultDarkTrackColor(1, 'synth');
+    const c2 = getDefaultDarkTrackColor(2, 'drums');
+    assert.match(c0, /^#[0-9a-f]{6}$/);
+    assert.match(c1, /^#[0-9a-f]{6}$/);
+    assert.match(c2, /^#[0-9a-f]{6}$/);
+    assert.ok(getRelativeLuminance(c0) < 0.12);
+    assert.ok(getRelativeLuminance(c1) < 0.12);
+  });
+
+  it('round-trips HSV and Hex conversions accurately for infinite color selection', () => {
+    const samples = ['#284a40', '#3b82f6', '#d97706', '#9333ea', '#14b8a6', '#ffffff', '#000000'];
+    for (const hex of samples) {
+      const hsv = hexToHsv(hex);
+      const back = hsvToHex(hsv.h, hsv.s, hsv.v);
+      const backHsv = hexToHsv(back);
+      assert.ok(Math.abs(backHsv.s - hsv.s) <= 2);
+      assert.ok(Math.abs(backHsv.v - hsv.v) <= 2);
+    }
+    assert.equal(hsvToHex(0, 100, 100), '#ff0000');
+    assert.equal(hsvToHex(120, 100, 100), '#00ff00');
+    assert.equal(hsvToHex(240, 100, 100), '#0000ff');
+  });
+
+  it('normalizes 3-digit and 6-digit hex inputs safely', () => {
+    assert.equal(normalizeHexColor('abc'), '#aabbcc');
+    assert.equal(normalizeHexColor('#284A40'), '#284a40');
+    assert.equal(normalizeHexColor('invalid', '#323d5e'), '#323d5e');
+  });
+
+  it('derives readable high-contrast clip ink and crisp outline tokens even from dark base colors', () => {
+    const tokens = deriveTrackVisualTokens('#284a40', false);
+    assert.match(tokens.outlineColor, /^#[0-9a-f]{6}$/);
+    assert.match(tokens.waveformColor, /^#[0-9a-f]{6}$/);
+    assert.ok(getRelativeLuminance(tokens.headerInkColor) > 0.35);
+    assert.ok(getRelativeLuminance(tokens.waveformColor) > 0.18);
+    assert.ok(getRelativeLuminance(tokens.badgeIconColor) > 0.4);
+  });
+
+  it('includes 24 major & studio instrument symbols and resolves defaults + explicit overrides', () => {
+    assert.equal(MAJOR_INSTRUMENT_SYMBOLS.length, 24);
+    const ids = MAJOR_INSTRUMENT_SYMBOLS.map((s) => s.id);
+    for (const req of [
+      'piano', 'synth', 'bass', 'sub808', 'guitar', 'electric_guitar',
+      'strings', 'brass', 'woodwind', 'sax', 'drums', 'percussion',
+      'pad', 'arp', 'bell', 'vocal', 'choir', 'organ',
+      'pluck', 'harp', 'sampler', 'loop', 'fx', 'bus',
+    ]) {
+      assert.ok(ids.includes(req as any), `Missing symbol ${req}`);
+    }
+
+    assert.equal(
+      resolveTrackSymbolId({ instrumentType: 'guitar', type: 'midi', name: 'Lead Guitar' }),
+      'guitar'
+    );
+    assert.equal(
+      resolveTrackSymbolId({
+        instrumentSymbol: 'brass',
+        instrumentType: 'guitar',
+        type: 'midi',
+        name: 'Override Brass',
+      }),
+      'brass'
+    );
+    assert.equal(
+      resolveTrackSymbolId({ instrumentType: 'empty', type: 'audio', name: 'Audio Stem' }),
+      'sampler'
+    );
+    assert.equal(
+      resolveTrackSymbolId({ instrumentType: 'empty', type: 'midi', name: 'Heavy 808 Sub' }),
+      'sub808'
+    );
+  });
+});

@@ -120,6 +120,13 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
     ? value.toString()
     : value.toFixed(2);
 
+  const resolvedColor =
+    color === '#57d99f'
+      ? 'var(--daw-accent)'
+      : color === '#9be28f'
+      ? 'var(--daw-accent-2)'
+      : color;
+
   // SVG Arc calculation for 270 deg
   const radius = (size - 6) / 2;
   const center = size / 2;
@@ -147,13 +154,13 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
         <div
           className={`absolute rounded-full border transition-all duration-75 ${
             isDragging
-              ? 'border-[#57d99f] shadow-[0_0_8px_rgba(87,217,159,0.35)]'
-              : 'border-[#2d3832] bg-[#161a18] group-hover:border-[#3e4f45]'
+              ? 'border-[var(--daw-accent)] shadow-[0_0_8px_var(--daw-accent-ring)]'
+              : 'border-[var(--daw-border-strong)] bg-[var(--daw-surface)] group-hover:border-white/25'
           }`}
           style={{
             width: `${size - 2}px`,
             height: `${size - 2}px`,
-            background: 'radial-gradient(circle, #212824 0%, #151817 100%)',
+            background: 'radial-gradient(circle, var(--daw-surface-elevated) 0%, var(--daw-surface-alt) 100%)',
           }}
         />
 
@@ -169,7 +176,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
             cy={center}
             r={radius}
             fill="transparent"
-            stroke="#26312a"
+            stroke="var(--daw-border-strong)"
             strokeWidth="2"
             strokeDasharray={`${arcLength} ${circumference}`}
             strokeDashoffset={-circumference * 0.125}
@@ -181,7 +188,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
             cy={center}
             r={radius}
             fill="transparent"
-            stroke={color}
+            stroke={resolvedColor}
             strokeWidth="2.5"
             strokeDasharray={`${arcLength} ${circumference}`}
             strokeDashoffset={strokeDashoffset - circumference * 0.125}
@@ -198,7 +205,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
             className="w-0.5 rounded-full"
             style={{
               height: `${size * 0.32}px`,
-              backgroundColor: isDragging ? '#ffffff' : color,
+              backgroundColor: isDragging ? '#ffffff' : resolvedColor,
               marginTop: `-${size * 0.28}px`,
               boxShadow: '0 0 2px rgba(0,0,0,0.8)',
             }}
@@ -207,12 +214,12 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
 
         {/* Center Pivot Dot */}
         <div
-          className="w-1.5 h-1.5 rounded-full bg-[#35433b] pointer-events-none z-10"
+          className="w-1.5 h-1.5 rounded-full bg-[var(--daw-border-strong)] pointer-events-none z-10"
         />
 
         {/* Rotating Live Tooltip */}
         {(isDragging || isHovered) && (
-          <div className="absolute -top-6 left-1/2 -translate-x-1/2 bg-[#0d100f] text-[#57d99f] border border-[#2f3c34] font-mono text-[9px] px-1 py-0.2 rounded shadow-lg pointer-events-none z-50 whitespace-nowrap">
+          <div className="absolute -top-6 left-1/2 -translate-x-1/2 bg-[var(--daw-bg)] text-[var(--daw-accent)] border border-[var(--daw-border-strong)] font-mono text-[9px] px-1 py-0.2 rounded shadow-lg pointer-events-none z-50 whitespace-nowrap">
             {displayString}
           </div>
         )}
@@ -224,13 +231,13 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
           <span
             className={`${compact ? 'text-[7px] mt-0 leading-[8px]' : 'text-[8px] mt-0.5 leading-none'} font-mono font-bold uppercase whitespace-nowrap ${
               size >= 36 ? 'tracking-tight' : 'tracking-tighter truncate max-w-[42px]'
-            } ${labelClassName || 'text-[#8a9b91]'}`}
+            } ${labelClassName || 'text-[var(--daw-text-muted)]'}`}
           >
             {label}
           </span>
           <span
             className={`${compact ? 'text-[7.5px] mt-0 leading-[8.5px]' : 'text-[8.5px] mt-0.5 leading-none'} font-mono tabular-nums ${
-              valueClassName || 'text-[#57d99f]'
+              valueClassName || 'text-[var(--daw-accent)]'
             }`}
           >
             {displayString}

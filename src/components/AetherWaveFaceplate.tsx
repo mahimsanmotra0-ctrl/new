@@ -429,10 +429,10 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
   return (
     <div
       data-testid="aether-wave-faceplate"
-      className="flex-1 flex flex-col bg-[#121514] text-[#e8dfd8] overflow-hidden min-h-0"
+      className="flex-1 flex flex-col liquid-glass-surface text-[#e8dfd8] overflow-hidden min-h-0"
     >
       {/* Top Flagship Header + Tabs (OSC, MATRIX, FX, ADV) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-[#161b18] border-b border-[#25302a] shrink-0 text-[10.5px]">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-white/[0.04] backdrop-blur-md border-b border-white/[0.08] shrink-0 text-[10.5px]">
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex items-center gap-1.5 shrink-0">
             <span className="w-2.5 h-2.5 rounded-xs bg-gradient-to-br from-[#57d99f] to-[#d4a359]" />
@@ -442,7 +442,7 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
           </div>
 
           {/* 4 Main Architecture Tabs */}
-          <div className="flex items-center gap-0.5 bg-[#101412] p-0.5 rounded border border-[#242e28] font-mono text-[10px]">
+          <div className="flex items-center gap-0.5 bg-white/[0.04] backdrop-blur-md p-0.5 rounded-[7px] border border-white/[0.09] font-mono text-[10px]">
             {(['OSC', 'MATRIX', 'FX', 'ADV'] as AetherTab[]).map((tab) => (
               <button
                 key={tab}
@@ -482,7 +482,7 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
               setPulseBoost(1);
               window.setTimeout(() => setPulseBoost(0), 320);
             }}
-            className="px-2 py-1 rounded bg-[#1d2621] hover:bg-[#57d99f] hover:text-stone-950 text-[#9be28f] border border-[#2a3830] text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+            className="px-2 py-1 rounded-[6px] bg-white/[0.05] hover:bg-[#57d99f] hover:text-stone-950 text-[#9be28f] border border-white/[0.1] text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer liquid-glass-interactive"
           >
             <Sparkles className="w-3 h-3" />
             <span>Pulse Mod</span>
@@ -490,7 +490,7 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
           <button
             type="button"
             onClick={() => updateSynth(createDefaultAetherWaveSettings())}
-            className="px-2 py-1 rounded bg-[#1a201d] hover:bg-[#242e28] text-[#8e9e95] hover:text-white border border-[#27322b] text-[10px] flex items-center gap-1 cursor-pointer"
+            className="px-2 py-1 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-[#8e9e95] hover:text-white border border-white/[0.09] text-[10px] flex items-center gap-1 cursor-pointer liquid-glass-interactive"
           >
             <RotateCcw className="w-3 h-3" />
             <span className="hidden sm:inline">Reset</span>
@@ -545,10 +545,10 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
                 <div
                   key={oscIdx}
                   data-testid={`aether-osc-${oscIdx + 1}`}
-                  className={`rounded-lg border p-2 flex flex-col gap-1.5 transition-opacity ${
+                  className={`rounded-lg border p-2 flex flex-col gap-1.5 transition-opacity liquid-glass-card ${
                     osc.enabled
-                      ? 'bg-[#161b18] border-[#27332c]'
-                      : 'bg-[#121614] border-[#1f2823] opacity-65'
+                      ? 'border-white/[0.12]'
+                      : 'border-white/[0.06] opacity-65'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -576,7 +576,7 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
                   </div>
 
                   {/* 3D / 2D Morphing Wavetable SVG Box */}
-                  <div className="rounded border border-[#232e28] bg-[#0e1210] p-1">
+                  <div className="rounded-[7px] border border-white/[0.09] bg-black/30 backdrop-blur-md p-1">
                     <svg
                       viewBox="0 0 212 72"
                       data-testid={`aether-osc-${oscIdx + 1}-wave`}
@@ -616,7 +616,7 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
                     {/* Unison Stereo Spread Visualizer */}
                     <div
                       data-testid={`aether-osc-${oscIdx + 1}-unison-viz`}
-                      className="relative h-3.5 mt-0.5 rounded bg-[#121815] border border-[#222d26] overflow-hidden"
+                      className="relative h-3.5 mt-0.5 rounded bg-black/30 border border-white/[0.08] overflow-hidden"
                       title={`Unison: ${osc.unisonVoices} voices across stereo field`}
                     >
                       {unisonLines.map((line, idx) => (
@@ -645,7 +645,7 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
                       onChange={(e) =>
                         updateOsc(oscIdx, { warpMode: e.target.value as AetherWarpMode })
                       }
-                      className="bg-[#0e1210] border border-[#242f28] rounded px-1.5 py-0.5 text-[#e6ece9] focus:outline-none focus:border-[#57d99f]"
+                      className="bg-black/35 border border-white/[0.1] rounded px-1.5 py-0.5 text-[#e6ece9] focus:outline-none focus:border-[#57d99f]"
                     >
                       {AETHER_WARP_MODES.map((m) => (
                         <option key={m} value={m}>
@@ -653,7 +653,7 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
                         </option>
                       ))}
                     </select>
-                    <label className="flex items-center justify-between bg-[#0e1210] border border-[#242f28] rounded px-1.5 py-0.5">
+                    <label className="flex items-center justify-between bg-black/35 border border-white/[0.1] rounded px-1.5 py-0.5">
                       <span className="text-[#8e9e95]">Uni</span>
                       <input
                         type="number"
@@ -746,10 +746,10 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
             {/* 4th Module: Noise / Sub Sampler */}
             <div
               data-testid="aether-noise-sub"
-              className={`rounded-lg border p-2 flex flex-col justify-between gap-1.5 ${
+              className={`rounded-lg border p-2 flex flex-col justify-between gap-1.5 liquid-glass-card ${
                 synth.noise.enabled
-                  ? 'bg-[#161b18] border-[#27332c]'
-                  : 'bg-[#121614] border-[#1f2823] opacity-65'
+                  ? 'border-white/[0.1]'
+                  : 'border-white/[0.06] opacity-65'
               }`}
             >
               <div className="flex items-center justify-between gap-1">
@@ -894,10 +894,10 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
                   <div
                     key={fIdx}
                     data-testid={`aether-filter-${fIdx + 1}`}
-                    className={`rounded-lg border p-2 flex flex-col gap-1.5 ${
+                    className={`rounded-lg border p-2 flex flex-col gap-1.5 liquid-glass-card ${
                       flt.enabled
-                        ? 'bg-[#161b18] border-[#27332c]'
-                        : 'bg-[#121614] border-[#1f2823] opacity-65'
+                        ? 'border-white/[0.12]'
+                        : 'border-white/[0.06] opacity-65'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
@@ -1102,7 +1102,7 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
               {/* 4 Macro Performance Knobs (3 Cols) */}
               <div
                 data-testid="aether-macros-panel"
-                className="lg:col-span-3 rounded-lg border border-[#27332c] bg-[#161b18] p-2 flex flex-col justify-between gap-1.5"
+                className="lg:col-span-3 rounded-lg border border-white/[0.1] liquid-glass-card p-2 flex flex-col justify-between gap-1.5"
               >
                 <span className="text-[9.5px] font-mono font-bold text-[#d4a359]">
                   MACROS (DRAG TO KNOBS)
@@ -1139,7 +1139,7 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
               {/* 3 DAHDSR Envelopes (4 Cols) */}
               <div
                 data-testid="aether-envelopes-panel"
-                className="lg:col-span-4 rounded-lg border border-[#27332c] bg-[#161b18] p-2 flex flex-col justify-between gap-1.5"
+                className="lg:col-span-4 rounded-lg border border-white/[0.1] liquid-glass-card p-2 flex flex-col justify-between gap-1.5"
               >
                 <div className="flex items-center justify-between gap-1">
                   <div className="flex items-center gap-0.5 bg-[#101412] p-0.5 rounded border border-[#242e28]">
@@ -1250,7 +1250,7 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
               {/* 4 Custom Drawable LFOs (5 Cols) */}
               <div
                 data-testid="aether-lfos-panel"
-                className="lg:col-span-5 rounded-lg border border-[#27332c] bg-[#161b18] p-2 flex flex-col justify-between gap-1.5"
+                className="lg:col-span-5 rounded-lg border border-white/[0.1] liquid-glass-card p-2 flex flex-col justify-between gap-1.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <div className="flex items-center gap-0.5 bg-[#101412] p-0.5 rounded border border-[#242e28]">
@@ -1460,7 +1460,7 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
             {synth.modRoutes.map((route) => (
               <div
                 key={route.id}
-                className="rounded border border-[#242e28] bg-[#161b18] px-3 py-2 grid grid-cols-12 items-center gap-2 text-[10px] font-mono"
+                className="rounded border border-white/[0.08] liquid-glass-card px-3 py-2 grid grid-cols-12 items-center gap-2 text-[10px] font-mono"
               >
                 <button
                   type="button"
@@ -1585,7 +1585,7 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
           data-testid="aether-panel-ADV"
           className="flex-1 overflow-auto p-3 grid grid-cols-1 md:grid-cols-2 gap-3 min-h-0"
         >
-          <div className="rounded-lg border border-[#242e28] bg-[#161b18] p-3 space-y-2.5">
+          <div className="rounded-lg border border-white/[0.09] liquid-glass-card p-3 space-y-2.5">
             <div className="text-xs font-bold text-[#9be28f] flex items-center gap-2">
               <Cpu className="w-4 h-4" />
               <span>Wavetable Engine &amp; Voice Allocation</span>
@@ -1667,7 +1667,7 @@ export const AetherWaveFaceplate: React.FC<AetherWaveFaceplateProps> = ({
             </div>
           </div>
 
-          <div className="rounded-lg border border-[#242e28] bg-[#161b18] p-3 space-y-2.5">
+          <div className="rounded-lg border border-white/[0.09] liquid-glass-card p-3 space-y-2.5">
             <div className="text-xs font-bold text-[#57d99f] flex items-center gap-2">
               <Activity className="w-4 h-4" />
               <span>Mip-Mapped Wavetable Frame Spec (Rust-Ready)</span>

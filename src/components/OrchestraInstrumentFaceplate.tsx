@@ -100,7 +100,7 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
   const elapsedSincePulseSec = Math.max(0, (Date.now() - pulseTimestampMs) / 1000);
 
   const renderFaceplateToolbar = (accentHex: string, subtitleText: string) => (
-    <div className="flex items-center justify-between px-3 py-1.5 bg-[#121514] border-b border-[#252c28] shrink-0 text-[10.5px]">
+    <div className="flex items-center justify-between px-3 py-1.5 bg-white/[0.04] border-b border-white/[0.08] shrink-0 text-[10.5px]">
       <div className="flex items-center gap-2 min-w-0">
         <span
           className="w-2 h-2 rounded-xs shrink-0"
@@ -113,7 +113,7 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
         <span className="text-[#8e9e95] font-mono text-[10px] hidden sm:inline truncate">
           {subtitleText}
         </span>
-        <span className="px-1.5 py-0.5 rounded bg-[#1b221e] border border-[#2a3830] text-[9px] font-mono text-[#8ea89a] whitespace-nowrap shrink-0">
+        <span className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.1] text-[9px] font-mono text-[#8ea89a] whitespace-nowrap shrink-0">
           UI Preview · No Audio
         </span>
       </div>
@@ -123,10 +123,10 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
           type="button"
           data-testid="instrument-preview-btn"
           onClick={triggerVisualPulse}
-          className={`flex items-center gap-1 px-2.5 py-1 rounded border font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-[6px] border font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer liquid-glass-interactive ${
             isPulsing
               ? 'bg-[#2a3a31] border-[#57d99f] text-[#57d99f]'
-              : 'bg-[#1d2622] hover:bg-[#27352e] text-[#e6ece9] border-[#2f4237]'
+              : 'bg-white/[0.05] hover:bg-white/[0.11] text-[#e6ece9] border-white/[0.1]'
           }`}
           title="Pulse instrument visual response (UI Preview only — no audio)"
         >
@@ -137,7 +137,7 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
         <button
           type="button"
           onClick={handleResetDefaults}
-          className="flex items-center gap-1 px-2 py-1 rounded bg-[#191d1b] hover:bg-[#232926] text-[#9ab0a4] hover:text-white border border-[#27302b] font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          className="flex items-center gap-1 px-2 py-1 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-[#9ab0a4] hover:text-white border border-white/[0.09] font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer liquid-glass-interactive"
           title="Reset parameters to factory defaults"
         >
           <RotateCcw className="w-3 h-3" />
@@ -147,7 +147,7 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
         <button
           type="button"
           onClick={onOpenPianoRoll}
-          className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#1f2923] hover:bg-[#57d99f] hover:text-stone-950 text-[#57d99f] border border-[#2d4035] font-bold text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          className="flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-white/[0.06] hover:bg-[#57d99f] hover:text-stone-950 text-[#57d99f] border border-white/[0.1] font-bold text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer liquid-glass-interactive"
           title="Open Piano Roll step sequencer"
         >
           <Music className="w-3 h-3" />
@@ -176,11 +176,11 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
     return (
       <div
         data-testid="orchestra-faceplate-acoustic_steel_guitar"
-        className="flex-1 flex flex-col bg-[#161310] overflow-hidden min-h-0"
+        className="flex-1 flex flex-col liquid-glass-surface overflow-hidden min-h-0"
       >
         {renderFaceplateToolbar('#d97706', 'Spruce Top · Piezo & Body IR')}
 
-        <div className="flex-1 flex flex-col sm:flex-row items-center justify-center gap-5 px-5 py-3 overflow-auto bg-[radial-gradient(circle_at_28%_45%,#3c2714_0%,#1c140d_62%,#120e0a_100%)]">
+        <div className="flex-1 flex flex-col sm:flex-row items-center justify-center gap-5 px-5 py-3 overflow-auto bg-[radial-gradient(circle_at_28%_45%,rgba(120,74,30,0.22)_0%,transparent_72%)]">
           {/* Wooden Soundhole Graphic with Amplitude Pulse */}
           <div className="relative w-52 h-44 shrink-0 rounded-lg border border-[#5b3d22] bg-[#2a1c10] shadow-xl flex items-center justify-center overflow-hidden">
             <svg viewBox="0 0 220 180" className="w-full h-full">
@@ -260,7 +260,7 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
           </div>
 
           {/* 4 Acoustic Guitar Controls */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 items-center bg-[#18130e]/85 border border-[#3d2d1d] rounded-lg px-5 py-3.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 items-center liquid-glass-card border-[#3d2d1d]/70 rounded-lg px-5 py-3.5">
             <RotaryKnob
               label="BODY IR"
               value={bodyResonance}
@@ -342,11 +342,11 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
     return (
       <div
         data-testid="orchestra-faceplate-clean_electric_guitar"
-        className="flex-1 flex flex-col bg-[#1b1915] overflow-hidden min-h-0"
+        className="flex-1 flex flex-col liquid-glass-surface overflow-hidden min-h-0"
       >
         {renderFaceplateToolbar('#f5deb3', 'Twin Cream Amp · Spring Reverb & Tone Stack')}
 
-        <div className="flex-1 flex items-center justify-center p-3 overflow-auto bg-[#161411]">
+        <div className="flex-1 flex items-center justify-center p-3 overflow-auto bg-transparent">
           {/* Fender-style Cream Grill Cloth Amp Head */}
           <div
             className="w-full max-w-3xl rounded-lg border-4 border-[#c9a86a] shadow-2xl overflow-hidden flex flex-col"
@@ -505,13 +505,13 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
     return (
       <div
         data-testid="orchestra-faceplate-orchestral_string_ensemble"
-        className="flex-1 flex flex-col bg-[#161114] overflow-hidden min-h-0"
+        className="flex-1 flex flex-col liquid-glass-surface overflow-hidden min-h-0"
       >
         {renderFaceplateToolbar('#e11d48', '60-Piece Symphonic Hall · CC11 Bowing')}
 
-        <div className="flex-1 flex flex-col sm:flex-row items-center justify-center gap-5 px-5 py-3 overflow-auto bg-[radial-gradient(circle_at_30%_30%,#34121f_0%,#170e12_68%,#100c0e_100%)]">
+        <div className="flex-1 flex flex-col sm:flex-row items-center justify-center gap-5 px-5 py-3 overflow-auto bg-[radial-gradient(circle_at_30%_30%,rgba(159,18,57,0.22)_0%,transparent_72%)]">
           {/* Dynamic Bowing Expression Wave Display */}
-          <div className="w-full max-w-sm rounded-lg border border-[#562235] bg-[#120b0e] p-2.5 flex flex-col gap-2 shadow-xl">
+          <div className="w-full max-w-sm rounded-lg border border-rose-500/30 liquid-glass-card p-2.5 flex flex-col gap-2 shadow-xl">
             <div className="flex items-center justify-between text-[9.5px] font-mono text-rose-200/80">
               <span>BOWING EXPRESSION WAVE</span>
               <span className="text-rose-400 font-bold">CC11: {Math.round(ccExpression)}</span>
@@ -538,7 +538,7 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
           </div>
 
           {/* 4 String Ensemble Controls */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 bg-[#1a1014]/85 border border-[#451d2d] rounded-lg px-5 py-3.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 liquid-glass-card border-rose-500/25 rounded-lg px-5 py-3.5">
             <RotaryKnob
               label="SWELL ATK"
               value={swellAttack}
@@ -621,13 +621,13 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
     return (
       <div
         data-testid="orchestra-faceplate-solo_violin_cello"
-        className="flex-1 flex flex-col bg-[#161215] overflow-hidden min-h-0"
+        className="flex-1 flex flex-col liquid-glass-surface overflow-hidden min-h-0"
       >
         {renderFaceplateToolbar('#fb7185', `${soloVoice} · Micro-Pitch Vibrato & Glide`)}
 
-        <div className="flex-1 flex flex-col sm:flex-row items-center justify-center gap-5 px-5 py-3 overflow-auto bg-[radial-gradient(circle_at_30%_35%,#311521_0%,#161015_70%,#0f0c0f_100%)]">
+        <div className="flex-1 flex flex-col sm:flex-row items-center justify-center gap-5 px-5 py-3 overflow-auto bg-[radial-gradient(circle_at_30%_35%,rgba(159,18,57,0.20)_0%,transparent_72%)]">
           {/* Pitch-Bend Vibrato Wave Visualizer */}
-          <div className="w-full max-w-sm rounded-lg border border-[#522437] bg-[#110c10] p-2.5 flex flex-col gap-2 shadow-xl">
+          <div className="w-full max-w-sm rounded-lg border border-rose-400/30 liquid-glass-card p-2.5 flex flex-col gap-2 shadow-xl">
             <div className="flex items-center justify-between">
               <span className="text-[9.5px] font-mono text-rose-200/80">
                 PITCH-BEND VIBRATO TRACE
@@ -678,7 +678,7 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
           </div>
 
           {/* Vibrato & Portamento Controls */}
-          <div className="grid grid-cols-3 gap-4 bg-[#1a1116]/85 border border-[#442131] rounded-lg px-5 py-4">
+          <div className="grid grid-cols-3 gap-4 liquid-glass-card border-rose-400/25 rounded-lg px-5 py-4">
             <RotaryKnob
               label="VIB RATE"
               value={vibRate}
@@ -740,13 +740,13 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
     return (
       <div
         data-testid="orchestra-faceplate-symphonic_brass_section"
-        className="flex-1 flex flex-col bg-[#16140f] overflow-hidden min-h-0"
+        className="flex-1 flex flex-col liquid-glass-surface overflow-hidden min-h-0"
       >
         {renderFaceplateToolbar('#eab308', 'Horns & Trombones · Dynamic Brass Bell')}
 
-        <div className="flex-1 flex flex-col sm:flex-row items-center justify-center gap-5 px-5 py-3 overflow-auto bg-[radial-gradient(circle_at_28%_45%,#3c2e0f_0%,#19140c_66%,#100e0a_100%)]">
+        <div className="flex-1 flex flex-col sm:flex-row items-center justify-center gap-5 px-5 py-3 overflow-auto bg-[radial-gradient(circle_at_28%_45%,rgba(161,98,7,0.20)_0%,transparent_72%)]">
           {/* Golden Brass Horn Bell + Dynamic Pressure Meters */}
-          <div className="flex items-center gap-4 rounded-lg border border-[#5b481c] bg-[#14110b] p-3 shadow-xl">
+          <div className="flex items-center gap-4 rounded-lg border border-amber-400/30 liquid-glass-card p-3 shadow-xl">
             <svg viewBox="0 0 120 120" className="w-28 h-28 shrink-0">
               <defs>
                 <radialGradient id="brassBellGrad" cx="42%" cy="40%" r="60%">
@@ -790,7 +790,7 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
           </div>
 
           {/* 4 Brass Section Controls */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 bg-[#1a160e]/85 border border-[#443619] rounded-lg px-5 py-3.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 liquid-glass-card border-amber-400/25 rounded-lg px-5 py-3.5">
             <RotaryKnob
               label="ATK SNAP"
               value={attackSnap}
@@ -864,14 +864,14 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
   return (
     <div
       data-testid="orchestra-faceplate-world_plucks"
-      className="flex-1 flex flex-col bg-[#101615] overflow-hidden min-h-0"
+      className="flex-1 flex flex-col liquid-glass-surface overflow-hidden min-h-0"
     >
       {renderFaceplateToolbar('#14b8a6', `${worldVoice} · Sympathetic Bridge & Nodes`)}
 
-      <div className="flex-1 flex flex-col sm:flex-row items-center justify-center gap-5 px-5 py-3 overflow-auto bg-[radial-gradient(circle_at_30%_30%,#12312e_0%,#0e1918_70%,#0a1010_100%)]">
+      <div className="flex-1 flex flex-col sm:flex-row items-center justify-center gap-5 px-5 py-3 overflow-auto bg-[radial-gradient(circle_at_30%_30%,rgba(20,184,166,0.18)_0%,transparent_72%)]">
         {/* Traditional Ornamental Filigree Border + String Tension Nodes */}
-        <div className="w-full max-w-sm rounded-lg p-1 bg-gradient-to-br from-amber-500/40 via-teal-500/40 to-amber-500/40 shadow-xl">
-          <div className="rounded-md bg-[#0c1413] border border-amber-300/30 p-2.5 flex flex-col gap-2">
+        <div className="w-full max-w-sm rounded-lg p-1 bg-gradient-to-br from-amber-500/35 via-teal-500/35 to-amber-500/35 shadow-xl">
+          <div className="rounded-md liquid-glass-card border border-amber-300/30 p-2.5 flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <span className="text-[9.5px] font-mono text-amber-200/85 tracking-wide">
                 ❖ STRING TENSION NODES
@@ -925,7 +925,7 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
         </div>
 
         {/* 4 World Pluck Controls */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 bg-[#101c1a]/85 border border-teal-900/60 rounded-lg px-5 py-3.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 liquid-glass-card border-teal-500/25 rounded-lg px-5 py-3.5">
           <RotaryKnob
             label="BRIDGE BUZZ"
             value={bridgeBuzz}

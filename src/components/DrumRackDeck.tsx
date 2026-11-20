@@ -516,9 +516,9 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
   );
 
   return (
-    <div data-testid="drum-rack-deck" className="flex-1 flex flex-col bg-[#141615] select-none text-[#d6ded9] overflow-hidden">
+    <div data-testid="drum-rack-deck" className="flex-1 flex flex-col liquid-glass-surface select-none text-[#d6ded9] overflow-hidden">
       {/* Top Deck Toolbar */}
-      <div className="h-7 bg-[#171a18] border-b border-[#242b27] px-3 flex items-center justify-between text-xs shrink-0">
+      <div className="h-7 bg-white/[0.04] border-b border-white/[0.08] px-3 flex items-center justify-between text-xs shrink-0">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5 font-bold text-[#e6ece9]">
             <Layers className="w-3.5 h-3.5 text-[#57d99f]" />
@@ -564,7 +564,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                     <span>My Kits ({customKits.length}) ▾</span>
                   </button>
 
-                  <div className="hidden group-hover:flex flex-col absolute left-0 top-full bg-[#1b211e] border border-[#2c3731] rounded shadow-2xl py-1.5 z-50 w-52 text-[10px]">
+                  <div className="hidden group-hover:flex flex-col absolute left-0 top-full liquid-glass-popover rounded shadow-2xl py-1.5 z-50 w-52 text-[10px]">
                     <div className="px-2.5 py-1 text-[8.5px] uppercase font-mono font-bold text-[#57d99f] border-b border-[#252f29] flex items-center justify-between">
                       <span>Saved Drum Kits</span>
                       <span className="text-[#7e8f86]">{customKits.length} kits</span>
@@ -695,8 +695,8 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
 
       {/* Save Custom Drum Kit Modal Dialog */}
       {isSaveKitModalOpen && (
-        <div className="absolute inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-[#171b19] border border-[#2d3a32] rounded-md p-4 w-96 max-w-full shadow-2xl space-y-3 text-xs">
+        <div className="absolute inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="liquid-glass-popover rounded-md p-4 w-96 max-w-full shadow-2xl space-y-3 text-xs">
             <div className="flex items-center justify-between border-b border-[#242e27] pb-2">
               <div className="flex items-center gap-2 font-bold text-white">
                 <Bookmark className="w-4 h-4 text-[#57d99f]" />
@@ -768,7 +768,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
       <div className="flex-1 flex overflow-hidden">
         {/* Left: 4x4 or 6x6 Drum Pad Grid (hidden if expanded waveform) */}
         {!isExpandedWaveform && (
-          <div className="w-80 border-r border-[#242b27] p-2 flex flex-col bg-[#161917] shrink-0">
+          <div className="w-80 border-r border-white/[0.08] p-2 flex flex-col bg-white/[0.02] shrink-0">
             <div className="flex items-center justify-between pb-1.5 text-[9px] uppercase font-mono text-[#6c7d74]">
               <span>Drag & Drop Any Sample Onto Pad</span>
               <span>Keys 1-4, Q-R</span>
@@ -862,9 +862,9 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
         )}
 
         {/* Right: Pad Detailed PCM Waveform Editor */}
-        <div className="flex-1 flex flex-col bg-[#121513] overflow-hidden">
+        <div className="flex-1 flex flex-col bg-transparent overflow-hidden">
           {/* Header Strip with Pad Info & File Drop Prompt */}
-          <div className="h-7 bg-[#151916] border-b border-[#222925] px-3 flex items-center justify-between text-xs">
+          <div className="h-7 bg-white/[0.03] border-b border-white/[0.07] px-3 flex items-center justify-between text-xs">
             <div className="flex items-center gap-2">
               <span
                 className="w-2.5 h-2.5 rounded-full"
@@ -911,7 +911,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                   <RefreshCw className="w-3 h-3" />
                   <span>Swap Pad ▾</span>
                 </button>
-                <div className="hidden group-hover:flex flex-col absolute right-0 top-full bg-[#1b211e] border border-[#2c3731] rounded shadow-xl py-1 z-50 w-44 max-h-48 overflow-y-auto text-[10px]">
+                <div className="hidden group-hover:flex flex-col absolute right-0 top-full liquid-glass-popover rounded shadow-xl py-1 z-50 w-44 max-h-48 overflow-y-auto text-[10px]">
                   <span className="px-2 py-0.5 text-[8.5px] uppercase font-mono text-[#6c7d74] block border-b border-[#242d27]">
                     Swap With Pad:
                   </span>
@@ -970,7 +970,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
             }}
           >
             {/* Dynamic Timeline Ruler (Hold & Drag Left/Right to Slide, Down/Up to Zoom) + Zoom Slider */}
-            <div className="h-6 bg-[#171b18] border-t border-x border-[#28332c] rounded-t flex items-center shrink-0 select-none overflow-hidden">
+            <div className="h-6 bg-white/[0.04] border-t border-x border-white/[0.08] rounded-t flex items-center shrink-0 select-none overflow-hidden">
               <div
                 ref={rulerRef}
                 data-testid="drum-rack-ruler"
@@ -1012,7 +1012,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                 ))}
               </div>
 
-              <div className="flex items-center gap-1.5 px-2 h-full border-l border-[#28332c] bg-[#131715] text-[8.5px] font-mono shrink-0">
+              <div className="flex items-center gap-1.5 px-2 h-full border-l border-white/[0.08] bg-black/25 text-[8.5px] font-mono shrink-0">
                 <span className="text-[#6c7d74]">Zoom</span>
                 <input
                   type="range"
@@ -1148,7 +1148,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
             )}
 
             {/* Pad Controls Bar: Trim sliders, Volume, Pitch transpose */}
-            <div className="h-14 mt-1.5 bg-[#161a18] border border-[#242b27] rounded p-2 flex items-center justify-between text-xs font-mono gap-4 shrink-0">
+            <div className="h-14 mt-1.5 liquid-glass-card rounded p-2 flex items-center justify-between text-xs font-mono gap-4 shrink-0">
               {/* Start Trim Slider */}
               <div className="flex-1 space-y-1">
                 <div className="flex justify-between text-[10px] text-[#8e9e95]">
