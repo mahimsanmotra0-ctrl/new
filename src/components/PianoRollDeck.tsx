@@ -69,6 +69,7 @@ interface PianoRollDeckProps {
   trackLevels?: Record<string, StereoLevels>;
   bpm?: number;
   openSignal?: { trackId: string; openTab?: 'piano' | 'fx'; fxInstanceId?: string; seq: number };
+  onOverlayHeightChange?: (heightPx: number) => void;
 }
 
 export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
@@ -90,6 +91,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   trackLevels,
   bpm = 120,
   openSignal,
+  onOverlayHeightChange,
 }) => {
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
@@ -100,6 +102,14 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   const [isDraggingDeckHeight, setIsDraggingDeckHeight] = useState<boolean>(false);
   const [dragStartY, setDragStartY] = useState<number>(0);
   const [startDeckHeight, setStartDeckHeight] = useState<number>(330);
+
+  useLayoutEffect(() => {
+    if (!selectedTrack) {
+      onOverlayHeightChange?.(0);
+      return;
+    }
+    onOverlayHeightChange?.(isFullScreen ? 0 : isMinimized ? 28 : customDeckHeight);
+  }, [selectedTrack, isFullScreen, isMinimized, customDeckHeight, onOverlayHeightChange]);
 
   // Ghost Notes State (FL Studio Alt+V & Ableton Multi-Clip reference overlay)
   const [showGhostNotes, setShowGhostNotes] = useState<boolean>(true);
@@ -980,12 +990,12 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   return (
     <div
       data-testid="piano-roll-deck"
-      className={`liquid-glass-surface flex flex-col select-none shrink-0 min-h-0 border-t border-white/[0.1] ${
+      className={`liquid-glass-surface flex flex-col select-none shrink-0 min-h-0 border-t border-white/[0.12] ${
         isFullScreen
           ? 'fixed inset-0 z-50 h-screen w-screen'
           : isMinimized
-          ? 'h-7'
-          : 'relative'
+          ? 'absolute bottom-0 left-0 right-0 z-30 h-7'
+          : 'absolute bottom-0 left-0 right-0 z-30'
       }`}
       style={!isMinimized && !isFullScreen ? { height: `${customDeckHeight}px` } : {}}
     >
@@ -1001,7 +1011,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       )}
 
       {/* Header Bar with View Switchers & Controls */}
-      <div className="min-h-[46px] w-full bg-white/[0.03] backdrop-blur-md border-b border-white/[0.08] px-4 py-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-[#a5b5ad] shrink-0">
+      <div className="min-h-[46px] w-full bg-white/[0.02] border-b border-white/[0.08] px-4 py-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-[#a5b5ad] shrink-0">
         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
           <span className="font-bold text-xs text-[#e6ece9] flex items-center gap-2 whitespace-nowrap shrink-0 pr-1">
             <span
@@ -1013,7 +1023,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 
           {/* 1. SIMPLER TRACK: Only 2 options (Simpler or Piano Roll Keys) */}
           {isSimplerTrack && (
-            <div className="flex items-center gap-0.5 bg-white/[0.04] backdrop-blur-md p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shadow-inner">
+            <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shadow-inner">
               <button
                 onClick={() => setActiveTab('simpler')}
                 className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors ${
@@ -1056,7 +1066,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 
           {/* 2. DRUM TRACK: Drum Lanes, Piano Keys, Pad, FX Rack */}
           {isDrumTrack && (
-            <div className="flex items-center gap-0.5 bg-white/[0.04] backdrop-blur-md p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shrink-0 shadow-inner">
+            <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shrink-0 shadow-inner">
               <button
                 onClick={() => setActiveTab('drumlanes')}
                 className={`flex items-center gap-1.5 px-2.5 py-1 rounded whitespace-nowrap transition-colors ${
@@ -1111,7 +1121,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 
           {/* 3. KEY INSTRUMENT TRACK: Instrument Faceplate, Piano Roll Keys, FX Rack */}
           {isKeyInstrumentTrack && (
-            <div className="flex items-center gap-0.5 bg-white/[0.04] backdrop-blur-md p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shrink-0 shadow-inner">
+            <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shrink-0 shadow-inner">
               <button
                 data-testid="tab-key-instrument"
                 onClick={() => setActiveTab('instrument')}
@@ -1156,7 +1166,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 
           {/* 4. STANDARD SYNTH / EMPTY / AUDIO TRACK: Piano Roll & FX Rack */}
           {!isSimplerTrack && !isDrumTrack && !isKeyInstrumentTrack && (
-            <div className="flex items-center gap-0.5 bg-white/[0.04] backdrop-blur-md p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shrink-0 shadow-inner">
+            <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shrink-0 shadow-inner">
               <button
                 onClick={() => setActiveTab('piano')}
                 className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
@@ -1186,7 +1196,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 
           {/* Drum Kit Switcher inside Drum Track */}
           {isDrumTrack && onSwitchKit && (
-            <div className="flex items-center gap-1 bg-white/[0.04] backdrop-blur-md p-1 rounded-[7px] border border-white/[0.09] text-[10px] font-mono">
+            <div className="flex items-center gap-1 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10px] font-mono">
               <span className="text-[#6c7d74] px-1.5">Kit:</span>
               {[
                 { id: '808' as const, label: '808' },
@@ -1220,7 +1230,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 
           {/* Ghost Notes Toggle + Source Filter Popover */}
           {(activeTab === 'piano' || activeTab === 'drumlanes') && (
-            <div className="relative flex items-center gap-0.5 bg-white/[0.04] backdrop-blur-md p-1 rounded-[7px] border border-white/[0.09] text-[10px] font-mono">
+            <div className="relative flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10px] font-mono">
               <button
                 data-testid="ghost-notes-toggle"
                 onClick={() => setShowGhostNotes((v) => !v)}
@@ -1360,7 +1370,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 
           {/* Note Duration & Grid Density Selector */}
           {(activeTab === 'piano' || activeTab === 'drumlanes') && (
-            <div className="flex items-center gap-0.5 bg-white/[0.04] backdrop-blur-md p-1 rounded-[7px] border border-white/[0.09] text-[10px] font-mono">
+            <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10px] font-mono">
               <span className="text-[#6c7d74] px-1.5">Grid:</span>
               {[
                 { label: '1/32', val: 0.125 },
@@ -1524,7 +1534,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
           )}
 
           {/* Full Screen Toggle (Custom height is dragged freely via the top splitter bar) */}
-          <div className="flex items-center bg-white/[0.04] backdrop-blur-md p-1 rounded-[7px] border border-white/[0.09] text-[10px] font-mono">
+          <div className="flex items-center bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10px] font-mono">
             <button
               onClick={() => {
                 setIsFullScreen(!isFullScreen);
@@ -1704,7 +1714,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 window.addEventListener('mousemove', onMove);
                 window.addEventListener('mouseup', onUp);
               }}
-              className={`flex-1 overflow-auto bg-black/20 relative min-h-0 overscroll-contain ${
+              className={`flex-1 overflow-auto bg-transparent relative min-h-0 overscroll-contain ${
                 isHandPanning ? 'cursor-grabbing' : ''
               }`}
             >
@@ -2054,7 +2064,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                           style={{ height: `${pianoRowHeight}px` }}
                         >
                           {/* Realistic Acoustic Ivory & 3D Ebony Piano Key */}
-                          <div className="w-16 h-full sticky left-0 z-10 flex items-center shrink-0 border-r border-white/[0.1] bg-black/30 backdrop-blur-sm">
+                          <div className="w-16 h-full sticky left-0 z-10 flex items-center shrink-0 border-r border-white/[0.1] bg-black/15">
                             <button
                               onClick={() => handleAuditionKey(k.pitch)}
                               className={`w-full h-full flex items-center justify-between px-2 text-[8.5px] font-mono transition-colors select-none active:translate-x-0.5 ${
@@ -2241,10 +2251,11 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 {showVelocityLane && (
                   <div
                     data-testid="velocity-lane"
-                    className="sticky bottom-0 z-30 flex flex-col liquid-glass-surface border-t-2 border-white/[0.12] shrink-0 shadow-[0_-4px_12px_rgba(0,0,0,0.45)]"
+                    className="sticky bottom-0 z-30 flex flex-col border-t-2 border-white/[0.14] shrink-0 shadow-[0_-4px_12px_rgba(0,0,0,0.35)]"
                     style={{
                       height: `${velocityLaneHeight}px`,
                       width: `${64 + totalBeats * 4 * stepPixelWidth}px`,
+                      backgroundColor: 'color-mix(in srgb, var(--daw-surface) 86%, transparent)',
                     }}
                   >
                     {/* Resizable Top Border */}
@@ -2266,12 +2277,12 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                         const selNote = selectedTrack.notes.find((n) => n.id === selectedNoteId);
                         const activeVel = selNote ? clampVelocity(selNote.velocity) : defaultDrawVelocity;
                         return (
-                          <div className="w-16 sticky left-0 z-30 liquid-glass-card border-r border-white/[0.1] px-1.5 pt-1 pb-2 flex flex-col justify-between shrink-0 overflow-hidden">
+                          <div className="w-16 sticky left-0 z-30 bg-[var(--daw-surface)] border-r border-[var(--daw-border)] px-1.5 pt-1 pb-2 flex flex-col justify-between shrink-0 overflow-hidden">
                             <div className="flex items-center justify-between text-[8.5px] font-mono leading-none">
-                              <span className="text-[#8e9e95] font-bold">VEL</span>
+                              <span className="text-[var(--daw-text-muted)] font-bold">VEL</span>
                               <span
                                 data-testid="selected-velocity-value"
-                                className="text-[#57d99f] font-bold tabular-nums"
+                                className="text-[var(--daw-accent)] font-bold tabular-nums"
                               >
                                 {activeVel}
                               </span>
@@ -2291,7 +2302,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                     setDefaultDrawVelocity(val);
                                   }
                                 }}
-                                className="w-full max-w-full block m-0 accent-[#57d99f] cursor-pointer h-1.5"
+                                className="w-full max-w-full block m-0 accent-[var(--daw-accent)] cursor-pointer h-1.5"
                                 title={
                                   selNote
                                     ? `Adjust selected note velocity (${activeVel})`
@@ -2299,7 +2310,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                 }
                               />
                             </div>
-                            <span className="text-[7.5px] font-mono text-[#7e8f86] truncate leading-tight">
+                            <span className="text-[7.5px] font-mono text-[var(--daw-text-subtle)] truncate leading-tight">
                               {selNote ? 'Selected' : 'Draw Vel'}
                             </span>
                           </div>

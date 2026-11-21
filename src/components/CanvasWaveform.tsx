@@ -64,9 +64,12 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
       const effDprX = w * rawDpr > maxBackingWidth ? maxBackingWidth / w : rawDpr;
       const effDprY = rawDpr;
 
-      const nextW = Math.max(16, Math.floor(w * effDprX));
+      const rawNextW = Math.max(16, Math.floor(w * effDprX));
+      const bucketedW = Math.min(maxBackingWidth, Math.max(128, Math.ceil(rawNextW / 128) * 128));
       const nextH = Math.max(16, Math.floor(h * effDprY));
-      if (canvas.width !== nextW) canvas.width = nextW;
+      if (canvas.width < rawNextW || canvas.width > bucketedW + 256) {
+        canvas.width = bucketedW;
+      }
       if (canvas.height !== nextH) canvas.height = nextH;
 
       ctx.resetTransform?.();

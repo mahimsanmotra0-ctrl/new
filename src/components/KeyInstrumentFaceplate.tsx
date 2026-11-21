@@ -223,17 +223,17 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
 
   // Shared top instrument sub-header bar
   const renderFaceplateToolbar = (accentHex: string, subtitleText: string) => (
-    <div className="flex items-center justify-between px-3 py-1.5 bg-white/[0.04] border-b border-white/[0.08] shrink-0 text-[10.5px]">
+    <div className="flex items-center justify-between px-3 py-1.5 bg-[var(--daw-control-bg)] border-b border-[var(--daw-border)] shrink-0 text-[10.5px]">
       <div className="flex items-center gap-2 min-w-0">
         <span
           className="w-2 h-2 rounded-xs shrink-0"
           style={{ backgroundColor: accentHex }}
         />
-        <span className="font-bold text-[#edf2ef] tracking-tight truncate">
+        <span className="font-bold text-[var(--daw-text)] tracking-tight truncate">
           {catalog?.name || track.name}
         </span>
-        <span className="text-[#6c7d74] hidden sm:inline whitespace-nowrap">·</span>
-        <span className="text-[#8e9e95] font-mono text-[10px] hidden sm:inline truncate">
+        <span className="text-[var(--daw-text-subtle)] hidden sm:inline whitespace-nowrap">·</span>
+        <span className="text-[var(--daw-text-muted)] font-mono text-[10px] hidden sm:inline truncate">
           {subtitleText}
         </span>
       </div>
@@ -246,16 +246,16 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
           onPointerLeave={() => {
             if (isHoldingPreviewNote) releasePreviewNote();
           }}
-          className="flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.11] text-[#e6ece9] border border-white/[0.1] font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer liquid-glass-interactive"
+          className="flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-[var(--daw-control-bg)] hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-text)] border border-[var(--daw-control-border)] font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors cursor-pointer liquid-glass-interactive"
           title="Hold to audition instrument tone and drive live meters"
         >
-          <Volume2 className="w-3 h-3 text-[#57d99f]" />
+          <Volume2 className="w-3 h-3 text-[var(--daw-accent)]" />
           <span>Audition C4</span>
         </button>
 
         <button
           onClick={handleResetDefaults}
-          className="flex items-center gap-1 px-2 py-1 rounded-[6px] bg-white/[0.04] hover:bg-white/[0.09] text-[#9ab0a4] hover:text-white border border-white/[0.09] font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors liquid-glass-interactive"
+          className="flex items-center gap-1 px-2 py-1 rounded-[6px] bg-[var(--daw-control-bg)] hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] border border-[var(--daw-control-border)] font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors liquid-glass-interactive cursor-pointer"
           title="Reset hardware parameters to factory defaults"
         >
           <RotateCcw className="w-3 h-3" />
@@ -264,7 +264,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
 
         <button
           onClick={onOpenPianoRoll}
-          className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#57d99f] hover:bg-[#6ae2ad] text-stone-950 font-bold font-mono text-[10px] whitespace-nowrap shrink-0 transition-colors"
+          className="flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--daw-accent)] hover:brightness-110 text-[var(--daw-accent-ink)] font-bold font-mono text-[10px] whitespace-nowrap shrink-0 transition-all cursor-pointer"
           title="Switch to Piano Roll Keys"
         >
           <Music className="w-3 h-3" />
@@ -331,15 +331,15 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
               {/* Left 6 Cols: Interactive Velocity Response Curve Graph */}
               <div className="col-span-12 md:col-span-6 flex flex-col gap-1.5">
                 <div className="flex items-center justify-between text-[10px] font-mono">
-                  <span className="text-[#d6c2a3] font-semibold tracking-wide">
+                  <span className="text-[var(--daw-text)] font-semibold tracking-wide">
                     Velocity Response Curve
                   </span>
-                  <span className="text-[#c59b5f] tabular-nums">
+                  <span className="text-[var(--daw-accent)] font-bold tabular-nums">
                     In {previewVelocity} · Out {Math.round(activeOutNorm * 100)}%
                   </span>
                 </div>
 
-                <div className="rounded-[7px] border border-white/[0.09] bg-black/30 backdrop-blur-md p-1.5">
+                <div className="rounded-[7px] border border-[var(--daw-border-strong)] bg-[#14110e] p-1.5 shadow-inner">
                   <svg
                     data-testid="velocity-curve-graph"
                     viewBox={`0 0 ${svgW} ${svgH}`}
@@ -433,7 +433,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                 {/* Row 1: Velocity Curve Dropdown + Mini Damper Pedal Indicator */}
                 <div className="grid grid-cols-12 gap-3 items-end">
                   <label className="col-span-7 flex flex-col gap-1">
-                    <span className="text-[10px] font-mono text-[#a99c8c]">Velocity Curve</span>
+                    <span className="text-[10px] font-mono text-[var(--daw-text-muted)]">Velocity Curve</span>
                     <select
                       aria-label="Velocity Curve"
                       data-testid="grand-velocity-curve-select"
@@ -441,7 +441,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                       onChange={(e) =>
                         updateSettings({ velocityCurve: e.target.value as VelocityCurveMode })
                       }
-                      className="bg-black/35 backdrop-blur-md border border-white/[0.1] rounded-[6px] px-2.5 py-1.5 text-xs text-[#efe5d5] font-mono focus:outline-none focus:border-[#c59b5f]"
+                      className="bg-[var(--daw-control-bg)] border border-[var(--daw-control-border)] rounded-[6px] px-2.5 py-1.5 text-xs text-[var(--daw-text)] font-mono focus:outline-none focus:border-[var(--daw-accent)]"
                     >
                       <option value="Linear">Linear</option>
                       <option value="Soft">Soft</option>
@@ -452,7 +452,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
 
                   {/* Mini Damper Pedal Indicator */}
                   <div className="col-span-5 flex flex-col gap-1">
-                    <span className="text-[10px] font-mono text-[#a99c8c]">Damper Pedal (Space)</span>
+                    <span className="text-[10px] font-mono text-[var(--daw-text-muted)]">Damper Pedal (Space)</span>
                     <button
                       type="button"
                       data-testid="damper-pedal-indicator"
@@ -463,7 +463,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                       className={`px-2.5 py-1.5 rounded-[6px] border font-mono text-[10px] font-bold flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap ${
                         isDamperHeld
                           ? 'bg-[#d9aa63] border-[#f6d99f] text-[#17120c] shadow-[0_0_12px_rgba(217,170,99,0.55)]'
-                          : 'bg-black/30 backdrop-blur-md border-white/[0.1] text-[#8d8173] hover:border-[#63513e]'
+                          : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:border-[var(--daw-border-strong)] hover:text-[var(--daw-text)]'
                       }`}
                       title="Lights up when Spacebar / Sustain Pedal is held (or hold here)"
                     >
@@ -472,7 +472,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                           className={`w-2.5 h-3.5 rounded-xs border ${
                             isDamperHeld
                               ? 'bg-[#3d280f] border-[#17120c]'
-                              : 'bg-[#2a221b] border-[#524334]'
+                              : 'bg-[var(--daw-well-bg)] border-[var(--daw-border-strong)]'
                           }`}
                         />
                         <span>PEDAL</span>
@@ -485,10 +485,10 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                 {/* Row 2: Hammer Hardness Slider with Live Readout */}
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between text-[10px] font-mono">
-                    <span className="text-[#a99c8c]">Hammer Hardness</span>
+                    <span className="text-[var(--daw-text-muted)]">Hammer Hardness</span>
                     <span
                       data-testid="hammer-hardness-readout"
-                      className="text-[#f0d5a4] font-bold tabular-nums"
+                      className="text-[var(--daw-accent)] font-bold tabular-nums"
                     >
                       {hammerHardness}%
                     </span>
@@ -513,22 +513,22 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                         }
                       );
                     }}
-                    className="w-full h-1.5 bg-[#29221c] rounded appearance-none cursor-pointer accent-[#d9aa63]"
+                    className="w-full h-1.5 bg-[var(--daw-well-bg)] rounded appearance-none cursor-pointer accent-[#d9aa63]"
                   />
                 </div>
 
                 {/* Row 3: Lid Position Toggle (Closed, Half, Full -> filters high frequencies) */}
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between text-[10px] font-mono">
-                    <span className="text-[#a99c8c]">Lid Position Tone Filter</span>
+                    <span className="text-[var(--daw-text-muted)]">Lid Position Tone Filter</span>
                     <span
                       data-testid="lid-cutoff-readout"
-                      className="text-[#c59b5f] tabular-nums"
+                      className="text-[var(--daw-accent)] font-bold tabular-nums"
                     >
                       {(lidCutoffHz / 1000).toFixed(1)} kHz
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-1 bg-black/30 backdrop-blur-md p-1 rounded-[7px] border border-white/[0.09] font-mono text-[10.5px]">
+                  <div className="grid grid-cols-3 gap-1 bg-[var(--daw-well-bg)] p-1 rounded-[7px] border border-[var(--daw-control-border)] font-mono text-[10.5px]">
                     {(['Closed', 'Half', 'Full'] as LidPosition[]).map((pos) => (
                       <button
                         key={pos}
@@ -544,7 +544,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                         className={`py-1 rounded font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           lidPosition === pos
                             ? 'bg-[#c59b5f] text-[#17120c] font-bold'
-                            : 'text-[#8e8274] hover:text-[#efe5d5]'
+                            : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
                         }`}
                       >
                         {pos}

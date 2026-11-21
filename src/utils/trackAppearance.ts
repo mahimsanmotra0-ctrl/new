@@ -10,16 +10,16 @@ export interface DarkPaletteSwatch {
  * Restrained saturation and deep tonal values keep timeline clips sharp and calm.
  */
 export const DARK_TRACK_PALETTE: ReadonlyArray<DarkPaletteSwatch> = [
-  { name: 'Deep Slate Pine', hex: '#284a40' },
-  { name: 'Midnight Teal', hex: '#254756' },
-  { name: 'Obsidian Indigo', hex: '#323d5e' },
-  { name: 'Dark Aubergine', hex: '#4a3254' },
-  { name: 'Smoked Bronze', hex: '#59422b' },
-  { name: 'Deep Oxide', hex: '#592e37' },
-  { name: 'Charcoal Moss', hex: '#394c35' },
-  { name: 'Graphite Steel', hex: '#37424b' },
-  { name: 'Umber Copper', hex: '#54392c' },
-  { name: 'Abyssal Cobalt', hex: '#28405c' },
+  { name: 'Muted Pine', hex: '#283832' },
+  { name: 'Slate Mist', hex: '#26353c' },
+  { name: 'Deep Indigo', hex: '#2c3242' },
+  { name: 'Smoked Plum', hex: '#382c3d' },
+  { name: 'Espresso Bronze', hex: '#3f3429' },
+  { name: 'Oxide Slate', hex: '#3f2b2f' },
+  { name: 'Mineral Moss', hex: '#2f3a2e' },
+  { name: 'Carbon Steel', hex: '#2c3339' },
+  { name: 'Raw Umber', hex: '#3c2f28' },
+  { name: 'Harbor Navy', hex: '#243140' },
 ];
 
 export interface InstrumentSymbolMeta {
@@ -57,24 +57,24 @@ export const MAJOR_INSTRUMENT_SYMBOLS: ReadonlyArray<InstrumentSymbolMeta> = [
 ];
 
 const INSTRUMENT_FAMILY_COLOR_MAP: Partial<Record<Track['instrumentType'], string>> = {
-  piano: '#59422b',
-  rhodes: '#37424b',
-  harpsichord: '#54392c',
-  organ: '#59422b',
-  keys: '#59422b',
-  synth: '#254756',
-  lead: '#323d5e',
-  pad: '#4a3254',
-  bass: '#28405c',
-  guitar: '#54392c',
-  strings: '#592e37',
-  brass: '#59422b',
-  pluck: '#284a40',
-  drums: '#592e37',
-  vocal: '#4a3254',
-  sampler: '#284a40',
-  empty: '#37424b',
-  none: '#37424b',
+  piano: '#3f3429',
+  rhodes: '#2c3339',
+  harpsichord: '#3c2f28',
+  organ: '#3f3429',
+  keys: '#3f3429',
+  synth: '#26353c',
+  lead: '#2c3242',
+  pad: '#382c3d',
+  bass: '#243140',
+  guitar: '#3c2f28',
+  strings: '#3f2b2f',
+  brass: '#3f3429',
+  pluck: '#283832',
+  drums: '#3f2b2f',
+  vocal: '#382c3d',
+  sampler: '#283832',
+  empty: '#2c3339',
+  none: '#2c3339',
 };
 
 export function getDefaultDarkTrackColor(

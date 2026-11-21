@@ -9,10 +9,13 @@ export type DawThemeId =
   | 'amber_console'
   | 'velvet_rose';
 
-export interface DawThemeDefinition {
-  id: DawThemeId;
-  name: string;
-  subtitle: string;
+export type DawColorMode = 'dark' | 'light';
+
+export type DawScreenDensity = 'congested' | 'compact' | 'standard' | 'spacious' | 'custom';
+
+export type DawFontFamilyId = 'jakarta' | 'dm_sans' | 'manrope' | 'outfit' | 'ibm_plex';
+
+export interface DawThemePalette {
   bg: string;
   surface: string;
   surfaceAlt: string;
@@ -29,12 +32,95 @@ export interface DawThemeDefinition {
   meshGlowB: string;
 }
 
+export interface DawThemeDefinition extends DawThemePalette {
+  id: DawThemeId;
+  name: string;
+  subtitle: string;
+  light: DawThemePalette;
+}
+
+export interface DawDisplaySettings {
+  densityPreset: DawScreenDensity;
+  uiScale: number;
+  fontSizePx: number;
+  fontFamily: DawFontFamilyId;
+  fontBold: boolean;
+  fontItalic: boolean;
+}
+
+export interface DawFontOption {
+  id: DawFontFamilyId;
+  label: string;
+  subtitle: string;
+  cssFamily: string;
+}
+
+export interface DawDensityPresetOption {
+  id: Exclude<DawScreenDensity, 'custom'>;
+  label: string;
+  scale: number;
+  description: string;
+}
+
+export const DAW_FONT_FAMILIES: ReadonlyArray<DawFontOption> = [
+  {
+    id: 'jakarta',
+    label: 'Plus Jakarta Sans',
+    subtitle: 'Studio Geometric',
+    cssFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+  },
+  {
+    id: 'dm_sans',
+    label: 'DM Sans',
+    subtitle: 'Swiss Clean',
+    cssFamily: "'DM Sans', system-ui, -apple-system, sans-serif",
+  },
+  {
+    id: 'manrope',
+    label: 'Manrope',
+    subtitle: 'Crisp Technical',
+    cssFamily: "'Manrope', system-ui, -apple-system, sans-serif",
+  },
+  {
+    id: 'outfit',
+    label: 'Outfit',
+    subtitle: 'Modern Minimal',
+    cssFamily: "'Outfit', system-ui, -apple-system, sans-serif",
+  },
+  {
+    id: 'ibm_plex',
+    label: 'IBM Plex Sans',
+    subtitle: 'Console Precision',
+    cssFamily: "'IBM Plex Sans', system-ui, -apple-system, sans-serif",
+  },
+];
+
+export const DAW_DENSITY_PRESETS: ReadonlyArray<DawDensityPresetOption> = [
+  { id: 'congested', label: 'Congested', scale: 0.84, description: 'Max workspace density' },
+  { id: 'compact', label: 'Compact', scale: 0.92, description: 'Tighter studio chrome' },
+  { id: 'standard', label: 'Default', scale: 1.0, description: 'Balanced AbleMini grid' },
+  { id: 'spacious', label: 'Spacious', scale: 1.12, description: 'Airy comfortable spacing' },
+];
+
 export const DEFAULT_DAW_THEME_ID: DawThemeId = 'mint_mocha';
+export const DEFAULT_COLOR_MODE: DawColorMode = 'dark';
 /**
- * 1 = Right side (Original Studio Liquid Glass, default)
- * 0 = Left side (Apple Translucent Liquid Glass)
+ * 1 = Right side (Original Studio Liquid Glass)
+ * 0 = Left side (Apple iOS Translucent Liquid Glass)
+ * Default leans balanced-translucent while preserving crisp studio readability.
  */
-export const DEFAULT_GLASS_BLEND = 1;
+export const DEFAULT_GLASS_BLEND = 0.25;
+export const DEFAULT_HIGH_CONTRAST = false;
+export const DEFAULT_HIGH_CONTRAST_LEVEL = 0.75;
+
+export const DEFAULT_DISPLAY_SETTINGS: DawDisplaySettings = {
+  densityPreset: 'standard',
+  uiScale: 1.0,
+  fontSizePx: 14,
+  fontFamily: 'jakarta',
+  fontBold: false,
+  fontItalic: false,
+};
 
 export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
   {
@@ -55,6 +141,22 @@ export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
     textSubtle: '#7c8e84',
     meshGlowA: '#235943',
     meshGlowB: '#283f52',
+    light: {
+      bg: '#d7deda',
+      surface: '#e4e9e6',
+      surfaceAlt: '#ccd5d0',
+      surfaceElevated: '#eef2ef',
+      border: '#aab7b0',
+      borderStrong: '#88988f',
+      accent: '#158258',
+      accent2: '#2d7a47',
+      accentInk: '#f4faf7',
+      text: '#141c18',
+      textMuted: '#3b4942',
+      textSubtle: '#586760',
+      meshGlowA: '#94c9b0',
+      meshGlowB: '#9bb8cc',
+    },
   },
   {
     id: 'obsidian_noir',
@@ -74,6 +176,22 @@ export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
     textSubtle: '#71717a',
     meshGlowA: '#2a2d36',
     meshGlowB: '#1c1e24',
+    light: {
+      bg: '#d8dadc',
+      surface: '#e5e7e9',
+      surfaceAlt: '#cdcfd3',
+      surfaceElevated: '#eff1f2',
+      border: '#adb1b8',
+      borderStrong: '#878c96',
+      accent: '#272a30',
+      accent2: '#4b505c',
+      accentInk: '#f5f6f7',
+      text: '#141619',
+      textMuted: '#3f444d',
+      textSubtle: '#5d636e',
+      meshGlowA: '#b4bac4',
+      meshGlowB: '#c2c7d1',
+    },
   },
   {
     id: 'slate_graphite',
@@ -93,6 +211,22 @@ export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
     textSubtle: '#828b98',
     meshGlowA: '#3a4250',
     meshGlowB: '#2b323d',
+    light: {
+      bg: '#d4d8de',
+      surface: '#e1e4e9',
+      surfaceAlt: '#c9cfd7',
+      surfaceElevated: '#ebedf1',
+      border: '#a5aeb9',
+      borderStrong: '#828d9b',
+      accent: '#334155',
+      accent2: '#475569',
+      accentInk: '#f1f5f9',
+      text: '#161b22',
+      textMuted: '#3f4a59',
+      textSubtle: '#5c6878',
+      meshGlowA: '#aebacc',
+      meshGlowB: '#bbc4d4',
+    },
   },
   {
     id: 'midnight_cobalt',
@@ -112,6 +246,22 @@ export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
     textSubtle: '#6f85a6',
     meshGlowA: '#1c3b6b',
     meshGlowB: '#16455c',
+    light: {
+      bg: '#d4dce7',
+      surface: '#e1e7f0',
+      surfaceAlt: '#c8d2e0',
+      surfaceElevated: '#ebf0f6',
+      border: '#a4b2c7',
+      borderStrong: '#7e91ad',
+      accent: '#1d56a8',
+      accent2: '#0f749c',
+      accentInk: '#f2f7fd',
+      text: '#121a27',
+      textMuted: '#394860',
+      textSubtle: '#566884',
+      meshGlowA: '#9ab6df',
+      meshGlowB: '#97c4d8',
+    },
   },
   {
     id: 'warm_titanium',
@@ -131,6 +281,22 @@ export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
     textSubtle: '#8c8378',
     meshGlowA: '#4a3d2e',
     meshGlowB: '#2f2d2a',
+    light: {
+      bg: '#dcd8d2',
+      surface: '#e7e4de',
+      surfaceAlt: '#d1ccc4',
+      surfaceElevated: '#f0ede9',
+      border: '#b5afa5',
+      borderStrong: '#91897d',
+      accent: '#6e5739',
+      accent2: '#856c4c',
+      accentInk: '#faf7f2',
+      text: '#1c1915',
+      textMuted: '#4a433b',
+      textSubtle: '#696056',
+      meshGlowA: '#cbbba4',
+      meshGlowB: '#c2bdb5',
+    },
   },
   {
     id: 'amber_console',
@@ -150,6 +316,22 @@ export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
     textSubtle: '#8b806d',
     meshGlowA: '#543b18',
     meshGlowB: '#3b2b1a',
+    light: {
+      bg: '#ded8ce',
+      surface: '#e9e4db',
+      surfaceAlt: '#d2cbbd',
+      surfaceElevated: '#f1ede6',
+      border: '#b8ae9c',
+      borderStrong: '#948872',
+      accent: '#9c5f14',
+      accent2: '#824916',
+      accentInk: '#fbf8f3',
+      text: '#1c1710',
+      textMuted: '#4c4234',
+      textSubtle: '#6c5f4c',
+      meshGlowA: '#d4b887',
+      meshGlowB: '#c9b399',
+    },
   },
   {
     id: 'velvet_rose',
@@ -169,11 +351,31 @@ export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
     textSubtle: '#897787',
     meshGlowA: '#4d2740',
     meshGlowB: '#33244a',
+    light: {
+      bg: '#ddd6dc',
+      surface: '#e8e2e7',
+      surfaceAlt: '#d1c8d0',
+      surfaceElevated: '#f0ecf0',
+      border: '#b5a7b4',
+      borderStrong: '#8f7d8e',
+      accent: '#8c3b55',
+      accent2: '#6b4782',
+      accentInk: '#fbf5f8',
+      text: '#1c141b',
+      textMuted: '#4a3c48',
+      textSubtle: '#695867',
+      meshGlowA: '#cfa6b8',
+      meshGlowB: '#bca8cf',
+    },
   },
 ];
 
 export function getDawThemeById(id?: string | null): DawThemeDefinition {
   return DAW_THEMES.find((t) => t.id === id) || DAW_THEMES[0];
+}
+
+export function getDawFontOptionById(id?: string | null): DawFontOption {
+  return DAW_FONT_FAMILIES.find((f) => f.id === id) || DAW_FONT_FAMILIES[0];
 }
 
 export function clampGlassBlend(value: number): number {
@@ -185,89 +387,156 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-export const DEFAULT_HIGH_CONTRAST = false;
-export const DEFAULT_HIGH_CONTRAST_LEVEL = 0.75;
-
 export function clampHighContrastLevel(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_HIGH_CONTRAST_LEVEL;
   return Math.max(0.1, Math.min(1, value));
 }
 
+export function clampUiScale(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_DISPLAY_SETTINGS.uiScale;
+  return Number(Math.max(0.8, Math.min(1.24, value)).toFixed(3));
+}
+
+export function clampFontSizePx(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_DISPLAY_SETTINGS.fontSizePx;
+  return Math.round(Math.max(12, Math.min(18, value)));
+}
+
+export function getDensityPresetScale(preset: DawScreenDensity, customScale?: number): number {
+  if (preset === 'custom') return clampUiScale(customScale ?? DEFAULT_DISPLAY_SETTINGS.uiScale);
+  const found = DAW_DENSITY_PRESETS.find((p) => p.id === preset);
+  return found ? found.scale : 1.0;
+}
+
 /**
- * Computes CSS custom properties for the active whole-DAW theme, Apple Liquid Glass blend, and High Contrast mode.
- * - glassBlend = 0 (Left): Apple Translucent Liquid Glass (high frost, lower surface opacity, crisp refraction rim)
- * - glassBlend = 1 (Right, Default): Original Studio Liquid Glass from our baseline design
- * - highContrast = true: Crisp minimal high-contrast palette scaled by highContrastLevel (0.1..1.0)
+ * Computes CSS custom properties for the active whole-DAW theme (Dark or Light),
+ * Apple iOS Liquid Glass blend, and Contrast mode.
+ * - glassBlend = 0 (Left): Apple iOS Translucent Liquid Glass (high frost, multi-layer specular refraction)
+ * - glassBlend = 1 (Right): Rich Studio Liquid Glass
+ * - highContrast = true:
+ *   - In Dark Mode: deepens surfaces cleanly while keeping borders dark/subtle (zero harsh white outlines)
+ *   - In Light Mode: deepens ink, borders, and surface stepping cleanly (zero glaring washed-out white)
  */
 export function computeAppleLiquidGlassVars(
   theme: DawThemeDefinition,
   glassBlend: number,
   highContrast: boolean = false,
-  highContrastLevel: number = 1
+  highContrastLevel: number = 1,
+  colorMode: DawColorMode = 'dark'
 ): Record<string, string> {
   const blend = clampGlassBlend(glassBlend);
-  const appleAmount = 1 - blend; // 1 when fully Left (Apple Translucent), 0 when fully Right (Original)
+  const appleAmount = 1 - blend;
   const hcAmount = highContrast ? clampHighContrastLevel(highContrastLevel) : 0;
+  const isLight = colorMode === 'light';
+  const palette: DawThemePalette = isLight ? theme.light : theme;
 
-  // Aesthetic darkening Contrast: deepens backgrounds & recessed wells while keeping borders dark/subtle (never white outlines)
-  const hcBg = mixHexColors('#020303', theme.bg, 0.16);
-  const hcSurfaceAlt = mixHexColors('#050707', theme.surfaceAlt, 0.22);
-  const hcSurface = mixHexColors('#090b0b', theme.surface, 0.28);
-  const hcSurfaceElevated = mixHexColors('#111514', theme.surfaceElevated, 0.42);
-  const hcBorder = mixHexColors('#050706', theme.border, 0.55);
-  const hcBorderStrong = mixHexColors('#0a0d0c', theme.borderStrong, 0.65);
-  const hcTextMuted = '#dce6e0';
-  const hcTextSubtle = '#a8b8af';
+  let resolvedBg: string;
+  let resolvedSurface: string;
+  let resolvedSurfaceAlt: string;
+  let resolvedSurfaceElevated: string;
+  let resolvedBorder: string;
+  let resolvedBorderStrong: string;
+  let resolvedText: string;
+  let resolvedTextMuted: string;
+  let resolvedTextSubtle: string;
 
-  const resolvedBg = hcAmount > 0 ? mixHexColors(theme.bg, hcBg, hcAmount) : theme.bg;
-  const resolvedSurface = hcAmount > 0 ? mixHexColors(theme.surface, hcSurface, hcAmount) : theme.surface;
-  const resolvedSurfaceAlt = hcAmount > 0 ? mixHexColors(theme.surfaceAlt, hcSurfaceAlt, hcAmount) : theme.surfaceAlt;
-  const resolvedSurfaceElevated =
-    hcAmount > 0 ? mixHexColors(theme.surfaceElevated, hcSurfaceElevated, hcAmount) : theme.surfaceElevated;
-  const resolvedBorder = hcAmount > 0 ? mixHexColors(theme.border, hcBorder, hcAmount) : theme.border;
-  const resolvedBorderStrong =
-    hcAmount > 0 ? mixHexColors(theme.borderStrong, hcBorderStrong, hcAmount) : theme.borderStrong;
-  const resolvedText = hcAmount > 0 ? mixHexColors(theme.text, '#f4f8f6', hcAmount) : theme.text;
-  const resolvedTextMuted = hcAmount > 0 ? mixHexColors(theme.textMuted, hcTextMuted, hcAmount) : theme.textMuted;
-  const resolvedTextSubtle = hcAmount > 0 ? mixHexColors(theme.textSubtle, hcTextSubtle, hcAmount) : theme.textSubtle;
+  if (isLight) {
+    // Sculpted mineral-stone Contrast in Light Mode: deeper crisp edges & ink without glaring pure white
+    const hcLightBg = mixHexColors('#c2cbc6', palette.bg, 0.35);
+    const hcLightSurfaceAlt = mixHexColors('#b4c0ba', palette.surfaceAlt, 0.35);
+    const hcLightSurface = mixHexColors('#e9eeeb', palette.surface, 0.45);
+    const hcLightSurfaceElev = mixHexColors('#f2f5f3', palette.surfaceElevated, 0.5);
+    const hcLightBorder = mixHexColors('#5b6a62', palette.border, 0.35);
+    const hcLightBorderStrong = mixHexColors('#3d4a43', palette.borderStrong, 0.35);
+    const hcLightText = '#0a0f0c';
+    const hcLightTextMuted = '#26322c';
+    const hcLightTextSubtle = '#425049';
 
-  const surfRgb = hexToRgb(resolvedSurface);
-  const altRgb = hexToRgb(resolvedSurfaceAlt);
-  const elevRgb = hexToRgb(resolvedSurfaceElevated);
+    resolvedBg = hcAmount > 0 ? mixHexColors(palette.bg, hcLightBg, hcAmount) : palette.bg;
+    resolvedSurface = hcAmount > 0 ? mixHexColors(palette.surface, hcLightSurface, hcAmount) : palette.surface;
+    resolvedSurfaceAlt = hcAmount > 0 ? mixHexColors(palette.surfaceAlt, hcLightSurfaceAlt, hcAmount) : palette.surfaceAlt;
+    resolvedSurfaceElevated =
+      hcAmount > 0 ? mixHexColors(palette.surfaceElevated, hcLightSurfaceElev, hcAmount) : palette.surfaceElevated;
+    resolvedBorder = hcAmount > 0 ? mixHexColors(palette.border, hcLightBorder, hcAmount) : palette.border;
+    resolvedBorderStrong =
+      hcAmount > 0 ? mixHexColors(palette.borderStrong, hcLightBorderStrong, hcAmount) : palette.borderStrong;
+    resolvedText = hcAmount > 0 ? mixHexColors(palette.text, hcLightText, hcAmount) : palette.text;
+    resolvedTextMuted = hcAmount > 0 ? mixHexColors(palette.textMuted, hcLightTextMuted, hcAmount) : palette.textMuted;
+    resolvedTextSubtle = hcAmount > 0 ? mixHexColors(palette.textSubtle, hcLightTextSubtle, hcAmount) : palette.textSubtle;
+  } else {
+    // Aesthetic darkening Contrast in Dark Mode: deepens backgrounds & recessed wells while keeping borders dark/subtle
+    const hcBg = mixHexColors('#020303', palette.bg, 0.16);
+    const hcSurfaceAlt = mixHexColors('#050707', palette.surfaceAlt, 0.22);
+    const hcSurface = mixHexColors('#090b0b', palette.surface, 0.28);
+    const hcSurfaceElevated = mixHexColors('#111514', palette.surfaceElevated, 0.42);
+    const hcBorder = mixHexColors('#050706', palette.border, 0.55);
+    const hcBorderStrong = mixHexColors('#0a0d0c', palette.borderStrong, 0.65);
+    const hcTextMuted = '#dce6e0';
+    const hcTextSubtle = '#a8b8af';
+
+    resolvedBg = hcAmount > 0 ? mixHexColors(palette.bg, hcBg, hcAmount) : palette.bg;
+    resolvedSurface = hcAmount > 0 ? mixHexColors(palette.surface, hcSurface, hcAmount) : palette.surface;
+    resolvedSurfaceAlt = hcAmount > 0 ? mixHexColors(palette.surfaceAlt, hcSurfaceAlt, hcAmount) : palette.surfaceAlt;
+    resolvedSurfaceElevated =
+      hcAmount > 0 ? mixHexColors(palette.surfaceElevated, hcSurfaceElevated, hcAmount) : palette.surfaceElevated;
+    resolvedBorder = hcAmount > 0 ? mixHexColors(palette.border, hcBorder, hcAmount) : palette.border;
+    resolvedBorderStrong =
+      hcAmount > 0 ? mixHexColors(palette.borderStrong, hcBorderStrong, hcAmount) : palette.borderStrong;
+    resolvedText = hcAmount > 0 ? mixHexColors(palette.text, '#f4f8f6', hcAmount) : palette.text;
+    resolvedTextMuted = hcAmount > 0 ? mixHexColors(palette.textMuted, hcTextMuted, hcAmount) : palette.textMuted;
+    resolvedTextSubtle = hcAmount > 0 ? mixHexColors(palette.textSubtle, hcTextSubtle, hcAmount) : palette.textSubtle;
+  }
+
   const bgRgb = hexToRgb(resolvedBg);
-  const accentRgb = hexToRgb(theme.accent);
-  const accent2Rgb = hexToRgb(theme.accent2);
+  const borderRgb = hexToRgb(resolvedBorderStrong);
 
-  // Darken & deepen surface alpha slightly under Contrast without losing frosted glass clarity
+  // Clean neutral Apple frosted glass base (never washes dock or glass panels with theme colors)
+  const glassBaseRgb = isLight ? { r: 242, g: 244, b: 247 } : { r: 22, g: 24, b: 27 };
+  const glassDeepRgb = isLight ? { r: 230, g: 234, b: 239 } : { r: 15, g: 17, b: 20 };
+  const glassCardRgb = isLight ? { r: 248, g: 250, b: 252 } : { r: 30, g: 32, b: 36 };
+
+  // Surface opacity & blur calibrated for real Apple iOS/macOS frosted translucency
+  // blend = 0 (Left = Frosted Translucent): background elements visibly frost through with crisp blur
+  // blend = 1 (Right = Solid Studio): higher opacity for traditional opaque studio panels
   const hcOpacityLift = 0.08 * hcAmount;
-  const surfaceTopAlpha = Number(Math.min(0.94, lerp(0.36, 0.78, blend) + hcOpacityLift).toFixed(3));
-  const surfaceBotAlpha = Number(Math.min(0.97, lerp(0.48, 0.88, blend) + hcOpacityLift).toFixed(3));
-  const cardTopAlpha = Number(Math.min(0.90, lerp(0.24, 0.56, blend) + hcOpacityLift).toFixed(3));
-  const cardBotAlpha = Number(Math.min(0.94, lerp(0.34, 0.72, blend) + hcOpacityLift).toFixed(3));
-  const itemTopAlpha = Number(Math.min(0.88, lerp(0.22, 0.52, blend) + hcOpacityLift).toFixed(3));
-  const itemBotAlpha = Number(Math.min(0.92, lerp(0.32, 0.68, blend) + hcOpacityLift).toFixed(3));
-  const itemHoverTopAlpha = Number(Math.min(0.94, lerp(0.36, 0.70, blend) + hcOpacityLift).toFixed(3));
-  const itemHoverBotAlpha = Number(Math.min(0.96, lerp(0.48, 0.82, blend) + hcOpacityLift).toFixed(3));
-  const popoverTopAlpha = Number(Math.min(0.95, lerp(0.48, 0.84, blend) + hcOpacityLift).toFixed(3));
-  const popoverBotAlpha = Number(Math.min(0.98, lerp(0.62, 0.92, blend) + hcOpacityLift).toFixed(3));
+  const dockTopAlpha = Number(Math.min(0.94, lerp(isLight ? 0.36 : 0.30, isLight ? 0.90 : 0.88, blend) + hcOpacityLift).toFixed(3));
+  const dockBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.48 : 0.42, isLight ? 0.94 : 0.93, blend) + hcOpacityLift).toFixed(3));
+  const surfaceTopAlpha = Number(Math.min(0.95, lerp(isLight ? 0.40 : 0.33, isLight ? 0.88 : 0.86, blend) + hcOpacityLift).toFixed(3));
+  const surfaceBotAlpha = Number(Math.min(0.97, lerp(isLight ? 0.52 : 0.45, isLight ? 0.93 : 0.92, blend) + hcOpacityLift).toFixed(3));
+  const trackCtrlTopAlpha = Number(Math.min(0.93, lerp(isLight ? 0.38 : 0.30, isLight ? 0.86 : 0.82, blend) + hcOpacityLift).toFixed(3));
+  const trackCtrlBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.50 : 0.42, isLight ? 0.92 : 0.89, blend) + hcOpacityLift).toFixed(3));
+  const cardTopAlpha = Number(Math.min(0.92, lerp(isLight ? 0.34 : 0.22, isLight ? 0.78 : 0.64, blend) + hcOpacityLift).toFixed(3));
+  const cardBotAlpha = Number(Math.min(0.95, lerp(isLight ? 0.46 : 0.32, isLight ? 0.86 : 0.76, blend) + hcOpacityLift).toFixed(3));
+  const itemTopAlpha = Number(Math.min(0.90, lerp(isLight ? 0.32 : 0.20, isLight ? 0.76 : 0.58, blend) + hcOpacityLift).toFixed(3));
+  const itemBotAlpha = Number(Math.min(0.94, lerp(isLight ? 0.44 : 0.29, isLight ? 0.84 : 0.72, blend) + hcOpacityLift).toFixed(3));
+  const itemHoverTopAlpha = Number(Math.min(0.95, lerp(isLight ? 0.48 : 0.32, isLight ? 0.85 : 0.74, blend) + hcOpacityLift).toFixed(3));
+  const itemHoverBotAlpha = Number(Math.min(0.97, lerp(isLight ? 0.60 : 0.42, isLight ? 0.92 : 0.84, blend) + hcOpacityLift).toFixed(3));
+  const popoverTopAlpha = Number(Math.min(0.96, lerp(isLight ? 0.54 : 0.46, isLight ? 0.92 : 0.88, blend) + hcOpacityLift).toFixed(3));
+  const popoverBotAlpha = Number(Math.min(0.98, lerp(isLight ? 0.66 : 0.58, isLight ? 0.96 : 0.94, blend) + hcOpacityLift).toFixed(3));
 
-  const blurSurfacePx = Math.round(lerp(32, 18, blend));
-  const blurCardPx = Math.round(lerp(24, 14, blend));
-  const blurPopoverPx = Math.round(lerp(38, 28, blend));
-  const saturatePct = Math.round(lerp(205, 142, blend));
+  const blurSurfacePx = Math.round(lerp(22, 12, blend));
+  const blurCardPx = Math.round(lerp(18, 10, blend));
+  const blurPopoverPx = Math.round(lerp(28, 18, blend));
+  const saturatePct = Math.round(lerp(180, 125, blend));
 
-  // Keep hairline specular & border restrained (even lower under Contrast so no harsh white outlines appear)
-  const hcEdgeDamp = 1 - 0.42 * hcAmount;
-  const specularAlpha = Number((lerp(0.22, 0.075, blend) * hcEdgeDamp).toFixed(3));
-  const specularHoverAlpha = Number((lerp(0.30, 0.12, blend) * hcEdgeDamp).toFixed(3));
-  const borderAlpha = Number((lerp(0.16, 0.08, blend) * (1 - 0.48 * hcAmount)).toFixed(3));
-  const refractionAlpha = Number((lerp(0.13, 0.025, blend) * (1 - 0.25 * hcAmount)).toFixed(3));
-  const tintGlowAlpha = Number((lerp(0.12, 0.02, blend) * (1 - 0.35 * hcAmount)).toFixed(3));
-  const meshOpacity = Number((lerp(0.78, 0.20, blend) * (1 - 0.30 * hcAmount)).toFixed(3));
+  const hcEdgeDamp = isLight ? 1 : 1 - 0.42 * hcAmount;
+  const specularAlpha = Number(
+    (isLight ? lerp(0.75, 0.45, blend) : lerp(0.20, 0.08, blend) * hcEdgeDamp).toFixed(3)
+  );
+  const specularHoverAlpha = Number(
+    (isLight ? lerp(0.88, 0.62, blend) : lerp(0.28, 0.13, blend) * hcEdgeDamp).toFixed(3)
+  );
+  const borderAlpha = Number(
+    (isLight
+      ? Math.min(0.45, lerp(0.18, 0.24, blend) + 0.14 * hcAmount)
+      : lerp(0.14, 0.08, blend) * (1 - 0.48 * hcAmount)).toFixed(3)
+  );
+  const refractionAlpha = Number((lerp(0.085, 0.02, blend) * (isLight ? 1.35 : 1 - 0.25 * hcAmount)).toFixed(3));
+  const meshOpacity = Number((lerp(isLight ? 0.36 : 0.58, isLight ? 0.20 : 0.20, blend) * (1 - 0.25 * hcAmount)).toFixed(3));
 
-  // Keep timeline grid tokens steady & untouched by Contrast toggles
-  const gridBeatColor = mixHexColors(theme.bg, theme.accent, 0.16);
-  const gridBarColor = mixHexColors(theme.bg, theme.accent, 0.34);
+  // Keep timeline grid tokens steady & crisp in active Dark/Light theme (untouched by Contrast toggles)
+  const gridBeatColor = mixHexColors(palette.bg, palette.accent, isLight ? 0.18 : 0.16);
+  const gridBarColor = mixHexColors(palette.bg, palette.accent, isLight ? 0.36 : 0.34);
 
   return {
     '--daw-bg': resolvedBg,
@@ -277,36 +546,80 @@ export function computeAppleLiquidGlassVars(
     '--daw-surface-elevated': resolvedSurfaceElevated,
     '--daw-border': resolvedBorder,
     '--daw-border-strong': resolvedBorderStrong,
-    '--daw-accent': theme.accent,
-    '--daw-accent-2': theme.accent2,
-    '--daw-accent-ink': theme.accentInk,
-    '--daw-accent-soft': hexToRgba(theme.accent, 0.14 + 0.06 * hcAmount),
-    '--daw-accent-ring': hexToRgba(theme.accent, 0.35),
+    '--daw-accent': palette.accent,
+    '--daw-accent-2': palette.accent2,
+    '--daw-accent-ink': palette.accentInk,
+    '--daw-accent-soft': hexToRgba(palette.accent, isLight ? 0.12 + 0.05 * hcAmount : 0.14 + 0.06 * hcAmount),
+    '--daw-accent-ring': hexToRgba(palette.accent, 0.35),
     '--daw-text': resolvedText,
     '--daw-text-muted': resolvedTextMuted,
     '--daw-text-subtle': resolvedTextSubtle,
-    '--daw-grid-beat': hexToRgba(gridBeatColor, 0.45),
-    '--daw-grid-bar': hexToRgba(gridBarColor, 0.72),
-    '--daw-mesh-a': hexToRgba(theme.meshGlowA, meshOpacity),
-    '--daw-mesh-b': hexToRgba(theme.meshGlowB, meshOpacity * 0.85),
+    '--daw-grid-beat': hexToRgba(gridBeatColor, isLight ? 0.42 : 0.45),
+    '--daw-grid-bar': hexToRgba(gridBarColor, isLight ? 0.65 : 0.72),
+    '--daw-mesh-a': hexToRgba(palette.meshGlowA, meshOpacity),
+    '--daw-mesh-b': hexToRgba(palette.meshGlowB, meshOpacity * 0.85),
     '--daw-apple-amount': String(Number(appleAmount.toFixed(3))),
     '--daw-hc-amount': String(Number(hcAmount.toFixed(3))),
 
-    '--glass-surface-bg': `linear-gradient(180deg, rgba(${surfRgb.r}, ${surfRgb.g}, ${surfRgb.b}, ${surfaceTopAlpha}) 0%, rgba(${altRgb.r}, ${altRgb.g}, ${altRgb.b}, ${surfaceBotAlpha}) 100%)`,
-    '--glass-card-bg': `linear-gradient(160deg, rgba(${elevRgb.r}, ${elevRgb.g}, ${elevRgb.b}, ${cardTopAlpha}) 0%, rgba(${surfRgb.r}, ${surfRgb.g}, ${surfRgb.b}, ${cardBotAlpha}) 100%)`,
-    '--glass-item-bg': `linear-gradient(180deg, rgba(${elevRgb.r}, ${elevRgb.g}, ${elevRgb.b}, ${itemTopAlpha}) 0%, rgba(${surfRgb.r}, ${surfRgb.g}, ${surfRgb.b}, ${itemBotAlpha}) 100%)`,
-    '--glass-item-hover-bg': `linear-gradient(180deg, rgba(${elevRgb.r}, ${elevRgb.g}, ${elevRgb.b}, ${itemHoverTopAlpha}) 0%, rgba(${surfRgb.r}, ${surfRgb.g}, ${surfRgb.b}, ${itemHoverBotAlpha}) 100%)`,
-    '--glass-popover-bg': `linear-gradient(155deg, rgba(${elevRgb.r}, ${elevRgb.g}, ${elevRgb.b}, ${popoverTopAlpha}) 0%, rgba(${altRgb.r}, ${altRgb.g}, ${altRgb.b}, ${popoverBotAlpha}) 100%)`,
-    '--glass-topbar-bg': `linear-gradient(180deg, rgba(${surfRgb.r}, ${surfRgb.g}, ${surfRgb.b}, ${Number(Math.min(0.98, lerp(0.42, 0.94, blend) + hcOpacityLift).toFixed(3))}) 0%, rgba(${altRgb.r}, ${altRgb.g}, ${altRgb.b}, ${Number(Math.min(0.99, lerp(0.54, 0.96, blend) + hcOpacityLift).toFixed(3))}) 100%)`,
+    // Semantic control tokens for Light & Dark dual-theme fidelity
+    '--daw-control-bg': isLight
+      ? `rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${lerp(0.62, 0.82, blend).toFixed(3)})`
+      : `rgba(255, 255, 255, ${lerp(0.06, 0.04, blend).toFixed(3)})`,
+    '--daw-control-hover-bg': isLight
+      ? `rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${lerp(0.84, 0.96, blend).toFixed(3)})`
+      : `rgba(255, 255, 255, ${lerp(0.115, 0.085, blend).toFixed(3)})`,
+    '--daw-control-border': isLight
+      ? `rgba(${borderRgb.r}, ${borderRgb.g}, ${borderRgb.b}, ${(0.28 + 0.22 * hcAmount).toFixed(3)})`
+      : `rgba(255, 255, 255, ${(0.095 * hcEdgeDamp).toFixed(3)})`,
+    '--daw-well-bg': isLight
+      ? `rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, 0.78)`
+      : 'rgba(0, 0, 0, 0.24)',
+    '--daw-hover-glow': hexToRgba(palette.accent, isLight ? 0.07 : 0.055),
+
+    '--glass-dock-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${dockTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${dockBotAlpha}) 100%)`,
+    '--glass-surface-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${surfaceTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${surfaceBotAlpha}) 100%)`,
+    '--glass-track-controls-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${trackCtrlTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${trackCtrlBotAlpha}) 100%)`,
+    '--glass-card-bg': `linear-gradient(160deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${cardTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${cardBotAlpha}) 100%)`,
+    '--glass-item-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${itemTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${itemBotAlpha}) 100%)`,
+    '--glass-item-hover-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${itemHoverTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${itemHoverBotAlpha}) 100%)`,
+    '--glass-popover-bg': `linear-gradient(155deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${popoverTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${popoverBotAlpha}) 100%)`,
+    '--glass-topbar-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${Number(Math.min(0.98, lerp(isLight ? 0.44 : 0.36, isLight ? 0.90 : 0.92, blend) + hcOpacityLift).toFixed(3))}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${Number(Math.min(0.99, lerp(isLight ? 0.56 : 0.46, isLight ? 0.94 : 0.95, blend) + hcOpacityLift).toFixed(3))}) 100%)`,
 
     '--glass-blur-surface': `${blurSurfacePx}px`,
     '--glass-blur-card': `${blurCardPx}px`,
     '--glass-blur-popover': `${blurPopoverPx}px`,
     '--glass-saturate': `${saturatePct}%`,
     '--glass-specular': `rgba(255, 255, 255, ${specularAlpha})`,
-    '--glass-specular-hover': `rgba(255, 255, 255, ${specularHoverAlpha})`,
-    '--glass-border': `rgba(255, 255, 255, ${borderAlpha})`,
-    '--glass-refraction': `radial-gradient(85% 65% at 14% 0%, rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, ${tintGlowAlpha}) 0%, transparent 62%), radial-gradient(70% 60% at 88% 100%, rgba(${accent2Rgb.r}, ${accent2Rgb.g}, ${accent2Rgb.b}, ${(tintGlowAlpha * 0.72).toFixed(3)}) 0%, transparent 65%), linear-gradient(135deg, rgba(255, 255, 255, ${refractionAlpha}) 0%, rgba(255, 255, 255, 0) 44%, rgba(255, 255, 255, ${(refractionAlpha * 0.48).toFixed(3)}) 100%)`,
+    '--glass-specular-hover': isLight
+      ? `rgba(${borderRgb.r}, ${borderRgb.g}, ${borderRgb.b}, ${(0.38 + 0.16 * hcAmount).toFixed(3)})`
+      : `rgba(255, 255, 255, ${specularHoverAlpha})`,
+    '--glass-border': isLight
+      ? `rgba(${borderRgb.r}, ${borderRgb.g}, ${borderRgb.b}, ${borderAlpha})`
+      : `rgba(255, 255, 255, ${borderAlpha})`,
+    '--glass-inner-rim': isLight
+      ? `rgba(255, 255, 255, ${lerp(0.68, 0.42, blend).toFixed(3)})`
+      : `rgba(255, 255, 255, ${(lerp(0.11, 0.035, blend) * hcEdgeDamp).toFixed(3)})`,
+    '--glass-refraction': `linear-gradient(135deg, rgba(255, 255, 255, ${refractionAlpha}) 0%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, ${(refractionAlpha * 0.45).toFixed(3)}) 100%)`,
+  };
+}
+
+export function computeDisplayCssVars(display: DawDisplaySettings): Record<string, string> {
+  const scale = getDensityPresetScale(display.densityPreset, display.uiScale);
+  const fontSizePx = clampFontSizePx(display.fontSizePx);
+  const fontOption = getDawFontOptionById(display.fontFamily);
+  const sidebarW = Math.round(288 * scale);
+  const trackCtrlW = Math.round(256 * scale);
+  const textZoom = Number((fontSizePx / 14).toFixed(3));
+
+  return {
+    '--daw-ui-scale': String(scale),
+    '--daw-font-size-px': `${fontSizePx}px`,
+    '--daw-text-zoom': String(textZoom),
+    '--daw-font-family': fontOption.cssFamily,
+    '--daw-font-weight-base': display.fontBold ? '600' : '400',
+    '--daw-font-style': display.fontItalic ? 'italic' : 'normal',
+    '--daw-sidebar-w': `${sidebarW}px`,
+    '--daw-track-ctrl-w': `${trackCtrlW}px`,
   };
 }
 
@@ -314,52 +627,76 @@ export function applyDawAppearanceToRoot(
   themeId: DawThemeId,
   glassBlend: number,
   highContrast: boolean = false,
-  highContrastLevel: number = DEFAULT_HIGH_CONTRAST_LEVEL
+  highContrastLevel: number = DEFAULT_HIGH_CONTRAST_LEVEL,
+  colorMode: DawColorMode = DEFAULT_COLOR_MODE,
+  display: DawDisplaySettings = DEFAULT_DISPLAY_SETTINGS
 ): void {
   if (typeof document === 'undefined') return;
   const theme = getDawThemeById(themeId);
   const resolvedLevel = clampHighContrastLevel(highContrastLevel);
-  const vars = computeAppleLiquidGlassVars(theme, glassBlend, highContrast, resolvedLevel);
+  const resolvedMode: DawColorMode = colorMode === 'light' ? 'light' : 'dark';
+  const vars = computeAppleLiquidGlassVars(theme, glassBlend, highContrast, resolvedLevel, resolvedMode);
+  const displayVars = computeDisplayCssVars(display);
   const root = document.documentElement;
+
+  if (resolvedMode === 'dark') {
+    root.classList.add('dark');
+  } else {
+    root.classList.remove('dark');
+  }
+
+  root.setAttribute('data-color-mode', resolvedMode);
   root.setAttribute('data-daw-theme', theme.id);
   root.setAttribute('data-glass-mode', clampGlassBlend(glassBlend) < 0.5 ? 'translucent' : 'studio');
   root.setAttribute('data-high-contrast', highContrast ? 'true' : 'false');
   root.setAttribute('data-high-contrast-level', highContrast ? String(Math.round(resolvedLevel * 100)) : '0');
-  for (const [key, value] of Object.entries(vars)) {
+  root.setAttribute('data-ui-density', display.densityPreset);
+  root.setAttribute('data-font-family', display.fontFamily);
+  root.setAttribute('data-font-bold', display.fontBold ? 'true' : 'false');
+  root.setAttribute('data-font-italic', display.fontItalic ? 'true' : 'false');
+
+  for (const [key, value] of Object.entries({ ...vars, ...displayVars })) {
     root.style.setProperty(key, value);
   }
 }
 
-export const DAW_APPEARANCE_STORAGE_KEY = 'ablemini_daw_appearance_v1';
+export const DAW_APPEARANCE_STORAGE_KEY = 'ablemini_daw_appearance_v2';
 
 export interface DawAppearanceState {
   themeId: DawThemeId;
+  colorMode: DawColorMode;
   glassBlend: number;
   highContrast: boolean;
   highContrastLevel: number;
+  display: DawDisplaySettings;
 }
 
+const VALID_DENSITIES: ReadonlyArray<DawScreenDensity> = [
+  'congested',
+  'compact',
+  'standard',
+  'spacious',
+  'custom',
+];
+
 export function loadDawAppearanceState(): DawAppearanceState {
+  const fallback: DawAppearanceState = {
+    themeId: DEFAULT_DAW_THEME_ID,
+    colorMode: DEFAULT_COLOR_MODE,
+    glassBlend: DEFAULT_GLASS_BLEND,
+    highContrast: DEFAULT_HIGH_CONTRAST,
+    highContrastLevel: DEFAULT_HIGH_CONTRAST_LEVEL,
+    display: { ...DEFAULT_DISPLAY_SETTINGS },
+  };
   try {
-    if (typeof localStorage === 'undefined') {
-      return {
-        themeId: DEFAULT_DAW_THEME_ID,
-        glassBlend: DEFAULT_GLASS_BLEND,
-        highContrast: DEFAULT_HIGH_CONTRAST,
-        highContrastLevel: DEFAULT_HIGH_CONTRAST_LEVEL,
-      };
-    }
-    const raw = localStorage.getItem(DAW_APPEARANCE_STORAGE_KEY);
-    if (!raw) {
-      return {
-        themeId: DEFAULT_DAW_THEME_ID,
-        glassBlend: DEFAULT_GLASS_BLEND,
-        highContrast: DEFAULT_HIGH_CONTRAST,
-        highContrastLevel: DEFAULT_HIGH_CONTRAST_LEVEL,
-      };
-    }
+    if (typeof localStorage === 'undefined') return fallback;
+    const raw =
+      localStorage.getItem(DAW_APPEARANCE_STORAGE_KEY) ||
+      localStorage.getItem('ablemini_daw_appearance_v1');
+    if (!raw) return fallback;
     const parsed = JSON.parse(raw);
     const theme = getDawThemeById(parsed?.themeId);
+    const colorMode: DawColorMode = parsed?.colorMode === 'light' ? 'light' : 'dark';
     const glassBlend = clampGlassBlend(
       typeof parsed?.glassBlend === 'number' ? parsed.glassBlend : DEFAULT_GLASS_BLEND
     );
@@ -369,14 +706,24 @@ export function loadDawAppearanceState(): DawAppearanceState {
         ? parsed.highContrastLevel
         : DEFAULT_HIGH_CONTRAST_LEVEL
     );
-    return { themeId: theme.id, glassBlend, highContrast, highContrastLevel };
-  } catch {
-    return {
-      themeId: DEFAULT_DAW_THEME_ID,
-      glassBlend: DEFAULT_GLASS_BLEND,
-      highContrast: DEFAULT_HIGH_CONTRAST,
-      highContrastLevel: DEFAULT_HIGH_CONTRAST_LEVEL,
+    const d = parsed?.display || {};
+    const densityPreset: DawScreenDensity = VALID_DENSITIES.includes(d.densityPreset)
+      ? d.densityPreset
+      : DEFAULT_DISPLAY_SETTINGS.densityPreset;
+    const fontFamily = getDawFontOptionById(d.fontFamily).id;
+    const display: DawDisplaySettings = {
+      densityPreset,
+      uiScale: getDensityPresetScale(densityPreset, typeof d.uiScale === 'number' ? d.uiScale : 1),
+      fontSizePx: clampFontSizePx(
+        typeof d.fontSizePx === 'number' ? d.fontSizePx : DEFAULT_DISPLAY_SETTINGS.fontSizePx
+      ),
+      fontFamily,
+      fontBold: typeof d.fontBold === 'boolean' ? d.fontBold : false,
+      fontItalic: typeof d.fontItalic === 'boolean' ? d.fontItalic : false,
     };
+    return { themeId: theme.id, colorMode, glassBlend, highContrast, highContrastLevel, display };
+  } catch {
+    return fallback;
   }
 }
 
@@ -387,9 +734,18 @@ export function saveDawAppearanceState(state: DawAppearanceState): void {
       DAW_APPEARANCE_STORAGE_KEY,
       JSON.stringify({
         themeId: getDawThemeById(state.themeId).id,
+        colorMode: state.colorMode === 'light' ? 'light' : 'dark',
         glassBlend: clampGlassBlend(state.glassBlend),
         highContrast: Boolean(state.highContrast),
         highContrastLevel: clampHighContrastLevel(state.highContrastLevel),
+        display: {
+          densityPreset: state.display.densityPreset,
+          uiScale: clampUiScale(state.display.uiScale),
+          fontSizePx: clampFontSizePx(state.display.fontSizePx),
+          fontFamily: getDawFontOptionById(state.display.fontFamily).id,
+          fontBold: Boolean(state.display.fontBold),
+          fontItalic: Boolean(state.display.fontItalic),
+        },
       })
     );
   } catch {

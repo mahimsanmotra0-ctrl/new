@@ -105,6 +105,91 @@ export function getVisibleGridLines(
   return lines;
 }
 
+export interface TimelineGridBackgroundParams {
+  pixelsPerBar: number;
+  gridStepBeats: number;
+  majorBarColor: string;
+  barColor: string;
+  beatColor: string;
+  subColor: string;
+  phaseOffsetPx?: number;
+}
+
+export interface TimelineGridBackgroundStyle {
+  backgroundImage: string;
+  backgroundSize: string;
+  backgroundPositionX: string;
+  effectiveStepBeats: number;
+}
+
+/**
+ * Builds a single-element layered CSS repeating-linear-gradient grid for the Arrangement
+ * Timeline and Clips so zooming from 40px/bar to 4.19M px/bar runs with zero DOM churn.
+ */
+export function buildTimelineGridBackground(
+  params: TimelineGridBackgroundParams
+): TimelineGridBackgroundStyle {
+  const {
+    pixelsPerBar,
+    gridStepBeats,
+    majorBarColor,
+    barColor,
+    beatColor,
+    subColor,
+    phaseOffsetPx = 0,
+  } = params;
+
+  const safeBarPx = Math.max(8, pixelsPerBar);
+  const pxPerBeat = safeBarPx / 4;
+  const pxPerMajorBar = safeBarPx * 4;
+
+  let effectiveStep = Math.max(0.000244140625, gridStepBeats || 0.25);
+  while (effectiveStep < 16 && effectiveStep * pxPerBeat < 4) {
+    effectiveStep *= 2;
+  }
+  const pxPerSub = effectiveStep * pxPerBeat;
+
+  const layers: string[] = [];
+  const sizes: string[] = [];
+
+  // 1. Major 4-bar boundary (2px crisp line)
+  layers.push(
+    `repeating-linear-gradient(to right, ${majorBarColor} 0, ${majorBarColor} 2px, transparent 2px, transparent ${pxPerMajorBar}px)`
+  );
+  sizes.push(`${pxPerMajorBar}px 100%`);
+
+  // 2. Bar boundary (1px)
+  layers.push(
+    `repeating-linear-gradient(to right, ${barColor} 0, ${barColor} 1px, transparent 1px, transparent ${safeBarPx}px)`
+  );
+  sizes.push(`${safeBarPx}px 100%`);
+
+  // 3. Beat boundary (1px when spaced >= 6px)
+  if (pxPerBeat >= 6) {
+    layers.push(
+      `repeating-linear-gradient(to right, ${beatColor} 0, ${beatColor} 1px, transparent 1px, transparent ${pxPerBeat}px)`
+    );
+    sizes.push(`${pxPerBeat}px 100%`);
+  }
+
+  // 4. Subdivision line (1px when distinct from beat and bar and spaced >= 4px)
+  if (pxPerSub >= 4 && Math.abs(pxPerSub - pxPerBeat) > 0.5 && Math.abs(pxPerSub - safeBarPx) > 0.5) {
+    layers.push(
+      `repeating-linear-gradient(to right, ${subColor} 0, ${subColor} 1px, transparent 1px, transparent ${pxPerSub}px)`
+    );
+    sizes.push(`${pxPerSub}px 100%`);
+  }
+
+  const normalizedOffset = Math.abs(phaseOffsetPx) < 0.001 ? 0 : -phaseOffsetPx;
+
+  return {
+    backgroundImage: layers.join(', '),
+    backgroundSize: sizes.join(', '),
+    backgroundPositionX: `${normalizedOffset}px`,
+    effectiveStepBeats: effectiveStep,
+  };
+}
+
 export function getGridSubdivisionsPerBar(division: GridDivision, pixelsPerBar: number = 84): number {
   const stepBeats = getGridStepBeats(division, pixelsPerBar);
   return Math.max(1, Math.round(4 / stepBeats));

@@ -218,15 +218,15 @@ test('buildPianoRollGridBackground omits tiny overlapping subdivision lines when
     variant: 'chromatic',
     isCKey: true,
   });
-  assert.equal(zoomedOut.backgroundColor, 'rgba(23, 32, 27, 0.52)');
-  assert.ok(!zoomedOut.backgroundImage.includes('#1b221e'));
+  assert.equal(zoomedOut.backgroundColor, 'rgba(255, 255, 255, 0.055)');
+  assert.ok(!zoomedOut.backgroundImage.includes('rgba(255,255,255,0.032)'));
 
   const zoomedIn = buildPianoRollGridBackground({
     stepPixelWidth: 36,
     noteDuration: 0.25,
     variant: 'drum',
   });
-  assert.ok(zoomedIn.backgroundImage.includes('#1b221e'));
+  assert.ok(zoomedIn.backgroundImage.includes('rgba(255,255,255,0.032)'));
   assert.ok(zoomedIn.backgroundImage.includes('rgba(255,255,255,0.015)'));
 });
 

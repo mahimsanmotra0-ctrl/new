@@ -8,7 +8,7 @@ interface AnimatedSelectionTraceProps {
 }
 
 /**
- * Negligible, non-distracting circularly-moving dotted glowing outline
+ * Minimal, negligible, non-bright circularly-moving dotted outline
  * rendered ONLY around selected partial clip portions (never whole tracks or whole clips).
  */
 export const AnimatedSelectionTrace: React.FC<AnimatedSelectionTraceProps> = ({
@@ -17,9 +17,9 @@ export const AnimatedSelectionTrace: React.FC<AnimatedSelectionTraceProps> = ({
   radiusPx = 2,
   zIndexClass = 'z-30',
 }) => {
-  const opacity = 0.62;
-  const strokeWidth = 1.45;
-  const dashArray = '2 5';
+  const opacity = 0.34;
+  const strokeWidth = 1.1;
+  const dashArray = '1.5 6';
 
   return (
     <svg
@@ -41,9 +41,6 @@ export const AnimatedSelectionTrace: React.FC<AnimatedSelectionTraceProps> = ({
         strokeOpacity={opacity}
         strokeDasharray={dashArray}
         className="daw-dotted-trace"
-        style={{
-          filter: `drop-shadow(0 0 2px ${color})`,
-        }}
       />
     </svg>
   );

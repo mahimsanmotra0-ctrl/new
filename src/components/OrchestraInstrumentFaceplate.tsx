@@ -100,20 +100,20 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
   const elapsedSincePulseSec = Math.max(0, (Date.now() - pulseTimestampMs) / 1000);
 
   const renderFaceplateToolbar = (accentHex: string, subtitleText: string) => (
-    <div className="flex items-center justify-between px-3 py-1.5 bg-white/[0.04] border-b border-white/[0.08] shrink-0 text-[10.5px]">
+    <div className="flex items-center justify-between px-3 py-1.5 bg-[var(--daw-control-bg)] border-b border-[var(--daw-border)] shrink-0 text-[10.5px]">
       <div className="flex items-center gap-2 min-w-0">
         <span
           className="w-2 h-2 rounded-xs shrink-0"
           style={{ backgroundColor: accentHex }}
         />
-        <span className="font-bold text-[#edf2ef] tracking-tight truncate">
+        <span className="font-bold text-[var(--daw-text)] tracking-tight truncate">
           {catalog?.name || track.name}
         </span>
-        <span className="text-[#6c7d74] hidden sm:inline whitespace-nowrap">·</span>
-        <span className="text-[#8e9e95] font-mono text-[10px] hidden sm:inline truncate">
+        <span className="text-[var(--daw-text-subtle)] hidden sm:inline whitespace-nowrap">·</span>
+        <span className="text-[var(--daw-text-muted)] font-mono text-[10px] hidden sm:inline truncate">
           {subtitleText}
         </span>
-        <span className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.1] text-[9px] font-mono text-[#8ea89a] whitespace-nowrap shrink-0">
+        <span className="px-1.5 py-0.5 rounded bg-[var(--daw-control-bg)] border border-[var(--daw-control-border)] text-[9px] font-mono text-[var(--daw-text-muted)] whitespace-nowrap shrink-0">
           UI Preview · No Audio
         </span>
       </div>
@@ -868,7 +868,7 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
     >
       {renderFaceplateToolbar('#14b8a6', `${worldVoice} · Sympathetic Bridge & Nodes`)}
 
-      <div className="flex-1 flex flex-col sm:flex-row items-center justify-center gap-5 px-5 py-3 overflow-auto bg-[radial-gradient(circle_at_30%_30%,rgba(20,184,166,0.18)_0%,transparent_72%)]">
+      <div className="flex-1 flex flex-col sm:flex-row items-center justify-center gap-5 px-5 py-3 overflow-auto">
         {/* Traditional Ornamental Filigree Border + String Tension Nodes */}
         <div className="w-full max-w-sm rounded-lg p-1 bg-gradient-to-br from-amber-500/35 via-teal-500/35 to-amber-500/35 shadow-xl">
           <div className="rounded-md liquid-glass-card border border-amber-300/30 p-2.5 flex flex-col gap-2">

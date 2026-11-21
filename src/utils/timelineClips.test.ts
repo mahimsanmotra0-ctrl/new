@@ -20,6 +20,7 @@ import {
   mergeExtendedAudioClips,
   getAdaptiveGridLabel,
   getVisibleGridLines,
+  buildTimelineGridBackground,
   quantizeMidiNotes,
 } from './timelineClips';
 import { AudioClipData, MidiClipData, MidiNote, Track } from '../types/daw';
@@ -445,6 +446,37 @@ test('quantizeMidiNotes snaps off-grid notes across all or targeted notes while 
   assert.equal(singleTargeted[1].startBeat, 1.5);
   assert.equal(singleTargeted[2].startBeat, 2.89);
 });
+
+test('buildTimelineGridBackground generates bounded multi-layer gradients with exact phase alignment', () => {
+  const normal = buildTimelineGridBackground({
+    pixelsPerBar: 84,
+    gridStepBeats: 0.5,
+    majorBarColor: 'rgba(87,217,159,0.4)',
+    barColor: 'rgba(255,255,255,0.2)',
+    beatColor: 'rgba(255,255,255,0.1)',
+    subColor: 'rgba(255,255,255,0.05)',
+    phaseOffsetPx: 42,
+  });
+  assert.ok(normal.backgroundImage.includes('336px')); // 4 bars = 336px
+  assert.ok(normal.backgroundImage.includes('84px')); // 1 bar = 84px
+  assert.ok(normal.backgroundImage.includes('21px')); // 1 beat = 21px
+  assert.ok(normal.backgroundImage.includes('10.5px')); // 1/2 beat = 10.5px
+  assert.equal(normal.backgroundPositionX, '-42px');
+  assert.equal(normal.effectiveStepBeats, 0.5);
+
+  // Tiny subdivision steps double automatically when zoomed far out (<4px)
+  const zoomedOut = buildTimelineGridBackground({
+    pixelsPerBar: 40,
+    gridStepBeats: 0.125,
+    majorBarColor: '#a',
+    barColor: '#b',
+    beatColor: '#c',
+    subColor: '#d',
+  });
+  assert.ok(zoomedOut.effectiveStepBeats >= 0.5);
+  assert.equal(zoomedOut.backgroundPositionX, '0px');
+});
+
 
 
 

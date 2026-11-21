@@ -95,6 +95,7 @@ interface SideDashboardProps {
   onInspectTrackFx?: (trackId: string, fxInstanceId: string) => void;
   onDeleteSelectedTrack: (trackId: string) => void;
   onUpdateTrack: (trackId: string, updates: Partial<Track>) => void;
+  bottomClearancePx?: number;
 }
 
 function flattenTrackFxCards(chain?: MasterFxChainNode[]): Array<{ card: MasterFxCardNode; rackName?: string }> {
@@ -152,6 +153,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   onInspectTrackFx,
   onDeleteSelectedTrack,
   onUpdateTrack,
+  bottomClearancePx = 0,
 }) => {
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
 
@@ -417,7 +419,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
   if (isMinimized) {
     return (
-      <div className="w-7 liquid-glass-surface border-r border-white/[0.08] flex flex-col items-center py-2 select-none shrink-0">
+      <div className="relative z-0 w-7 liquid-glass-surface border-r border-white/[0.08] flex flex-col items-center py-2 select-none shrink-0">
         <button
           onClick={() => setIsMinimized(false)}
           className="text-[#8fa197] hover:text-white p-1 rounded-[4px] liquid-glass-interactive cursor-pointer"
@@ -516,7 +518,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   return (
     <aside
       data-testid="studio-browser"
-      className="w-72 liquid-glass-surface border-r border-white/[0.08] flex flex-col select-none text-xs text-[#a5b5ad] shrink-0 h-full min-h-0 overflow-hidden"
+      className="relative z-0 w-72 liquid-glass-surface border-r border-white/[0.08] flex flex-col select-none text-xs text-[#a5b5ad] shrink-0 h-full min-h-0 overflow-hidden"
     >
       {/* Side Bar Header with Minimize Button */}
       <div className="p-2 border-b border-white/[0.08] flex items-center justify-between bg-white/[0.025] shrink-0">
@@ -536,10 +538,11 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
       {/* DEDICATED FULL-HEIGHT SCROLL CONTAINER WITH FRICTIONLESS VERTICAL SCROLLING */}
       <div
         tabIndex={0}
-        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden touch-pan-y overscroll-contain p-2.5 space-y-3.5 scrollbar-thin scrollbar-thumb-[#33473d] hover:scrollbar-thumb-[#4b6658] pb-36 focus:outline-none scroll-smooth"
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden touch-pan-y overscroll-contain p-2.5 space-y-3.5 scrollbar-thin scrollbar-thumb-[#33473d] hover:scrollbar-thumb-[#4b6658] focus:outline-none scroll-smooth"
         style={{
           scrollbarGutter: 'stable',
           WebkitOverflowScrolling: 'touch',
+          paddingBottom: `${Math.max(144, bottomClearancePx + 32)}px`,
         }}
       >
         {/* TWO PRIMARY MAIN ACTIONS AT THE TOP */}

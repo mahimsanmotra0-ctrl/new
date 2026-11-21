@@ -29,6 +29,7 @@ import { getDefaultDarkTrackColor } from './utils/trackAppearance';
 import { createMasterFxCard } from './utils/masterFxRack';
 import { TopBar } from './components/TopBar';
 import { SideDashboard } from './components/SideDashboard';
+import { SpecularCursorGlow } from './components/SpecularCursorGlow';
 import {
   ArrangementTimeline,
   DroppedAssetPayload,
@@ -77,6 +78,8 @@ import {
   pasteClipboardOntoTracks,
 } from './utils/timelineClipboard';
 import {
+  DawColorMode,
+  DawDisplaySettings,
   DawThemeId,
   applyDawAppearanceToRoot,
   loadDawAppearanceState,
@@ -96,25 +99,39 @@ export default function App() {
     return createDefaultProject();
   });
 
-  // Whole-DAW Theme, Apple Translucent Liquid Glass & High Contrast state
+  // Whole-DAW Theme, Color Mode, Apple Translucent Liquid Glass, Contrast & Display Density state
   const [initialAppearance] = useState(() => loadDawAppearanceState());
   const [dawThemeId, setDawThemeId] = useState<DawThemeId>(initialAppearance.themeId);
+  const [colorMode, setColorMode] = useState<DawColorMode>(initialAppearance.colorMode);
   const [glassBlend, setGlassBlend] = useState<number>(initialAppearance.glassBlend);
   const [highContrast, setHighContrast] = useState<boolean>(initialAppearance.highContrast);
   const [highContrastLevel, setHighContrastLevel] = useState<number>(
     initialAppearance.highContrastLevel
   );
+  const [displaySettings, setDisplaySettings] = useState<DawDisplaySettings>(
+    initialAppearance.display
+  );
   const [timelineClipboard, setTimelineClipboard] = useState<TimelineClipboardItem | null>(null);
+  const [dockOverlayPx, setDockOverlayPx] = useState<number>(330);
 
   useLayoutEffect(() => {
-    applyDawAppearanceToRoot(dawThemeId, glassBlend, highContrast, highContrastLevel);
-    saveDawAppearanceState({
-      themeId: dawThemeId,
+    applyDawAppearanceToRoot(
+      dawThemeId,
       glassBlend,
       highContrast,
       highContrastLevel,
+      colorMode,
+      displaySettings
+    );
+    saveDawAppearanceState({
+      themeId: dawThemeId,
+      colorMode,
+      glassBlend,
+      highContrast,
+      highContrastLevel,
+      display: displaySettings,
     });
-  }, [dawThemeId, glassBlend, highContrast, highContrastLevel]);
+  }, [dawThemeId, colorMode, glassBlend, highContrast, highContrastLevel, displaySettings]);
 
   // Undo / Redo History Stacks
   const [historyStack, setHistoryStack] = useState<ProjectState[]>([]);
@@ -441,6 +458,37 @@ export default function App() {
           return nextTrack;
         }
         const nextTrack = { ...t, ...updates };
+        audioEngine.registerTrack(nextTrack);
+        return nextTrack;
+      }),
+    }));
+  };
+
+  const handleRenameClip = (
+    trackId: string,
+    clipId: string,
+    clipKind: 'audio' | 'midi',
+    nextName: string
+  ) => {
+    const trimmed = nextName.trim();
+    if (!trimmed) return;
+    pushUndoSnapshot();
+    setProject((p) => ({
+      ...p,
+      tracks: p.tracks.map((t) => {
+        if (t.id !== trackId) return t;
+        if (clipKind === 'audio') {
+          const clips = getTrackAudioClips(t).map((c) =>
+            c.id === clipId ? { ...c, name: trimmed } : c
+          );
+          const nextTrack = { ...t, ...buildAudioClipUpdates(clips) };
+          audioEngine.registerTrack(nextTrack);
+          return nextTrack;
+        }
+        const midiClips = getTrackMidiClips(t).map((c) =>
+          c.id === clipId ? { ...c, name: trimmed } : c
+        );
+        const nextTrack = { ...t, midiClips };
         audioEngine.registerTrack(nextTrack);
         return nextTrack;
       }),
@@ -2624,6 +2672,8 @@ export default function App() {
         }}
         dawThemeId={dawThemeId}
         onChangeDawTheme={setDawThemeId}
+        colorMode={colorMode}
+        onChangeColorMode={setColorMode}
         glassBlend={glassBlend}
         onChangeGlassBlend={setGlassBlend}
         highContrast={highContrast}
@@ -2631,10 +2681,12 @@ export default function App() {
         onToggleHighContrast={() => setHighContrast((hc) => !hc)}
         onSetHighContrast={setHighContrast}
         onChangeHighContrastLevel={setHighContrastLevel}
+        displaySettings={displaySettings}
+        onChangeDisplaySettings={setDisplaySettings}
       />
 
-      {/* Main Workspace (Minimizable Side Dashboard + Multitrack Arrangement Timeline) */}
-      <div className="flex-1 flex overflow-hidden min-h-0">
+      {/* Main Workspace (Side Dashboard + Arrangement Timeline with Floating Frosted Bottom Dock) */}
+      <div className="relative flex-1 flex overflow-hidden min-h-0">
         {/* Left Side Dashboard: Track adding, active sound & simple effects, minimizable */}
         <SideDashboard
           selectedTrack={activeTrack}
@@ -2647,6 +2699,7 @@ export default function App() {
           onInspectTrackFx={handleInspectTrackFx}
           onDeleteSelectedTrack={handleDeleteTrack}
           onUpdateTrack={handleUpdateTrack}
+          bottomClearancePx={activeTrack ? dockOverlayPx : 0}
         />
 
         {/* Center Arrangement Timeline: Track controls next to each lane, real waveforms, no clutter */}
@@ -2706,31 +2759,34 @@ export default function App() {
           onCopyTimelineSelection={handleCopyTimelineSelection}
           onCopyWholeClip={handleCopyWholeClip}
           onPasteAtPlayhead={handlePasteAtPlayhead}
+          onRenameClip={handleRenameClip}
+          bottomClearancePx={activeTrack ? dockOverlayPx : 0}
           bpm={project.bpm}
         />
-      </div>
 
-      {/* Bottom Deck: Piano Roll, Drum Rack, and Simpler */}
-      <PianoRollDeck
-        selectedTrack={activeTrack}
-        allTracks={project.tracks}
-        onSelectTrack={(trkId) => setProject((p) => ({ ...p, selectedTrackId: trkId }))}
-        drumPads={activeTrack?.drumPads || createDefaultDrumPads(activeTrack?.drumKitName || '808')}
-        onUpdateDrumPads={handleUpdateDrumPads}
-        onAddNote={handleAddNote}
-        onDeleteNote={handleDeleteNote}
-        onClearNotes={handleClearNotes}
-        onQuantizeNotes={handleQuantizeTrackNotes}
-        onUpdateTrack={handleUpdateTrack}
-        isRecording={isRecording}
-        onLiveRecordNote={handleLiveRecordNote}
-        onSwitchKit={handleSwitchDrumKit}
-        currentBeat={currentBeat}
-        isPlaying={isPlaying}
-        trackLevels={trackLevels}
-        bpm={project.bpm}
-        openSignal={openPianoRollSignal}
-      />
+        {/* Floating Frosted Bottom Dock: Piano Roll, Instruments, Drum Rack, FX Strip */}
+        <PianoRollDeck
+          selectedTrack={activeTrack}
+          allTracks={project.tracks}
+          onSelectTrack={(trkId) => setProject((p) => ({ ...p, selectedTrackId: trkId }))}
+          drumPads={activeTrack?.drumPads || createDefaultDrumPads(activeTrack?.drumKitName || '808')}
+          onUpdateDrumPads={handleUpdateDrumPads}
+          onAddNote={handleAddNote}
+          onDeleteNote={handleDeleteNote}
+          onClearNotes={handleClearNotes}
+          onQuantizeNotes={handleQuantizeTrackNotes}
+          onUpdateTrack={handleUpdateTrack}
+          isRecording={isRecording}
+          onLiveRecordNote={handleLiveRecordNote}
+          onSwitchKit={handleSwitchDrumKit}
+          currentBeat={currentBeat}
+          isPlaying={isPlaying}
+          trackLevels={trackLevels}
+          bpm={project.bpm}
+          openSignal={openPianoRollSignal}
+          onOverlayHeightChange={setDockOverlayPx}
+        />
+      </div>
 
       {/* Audio Rendering & WAV Export Modal */}
       <AudioExporter
@@ -2804,6 +2860,8 @@ export default function App() {
           }
         }}
       />
+
+      <SpecularCursorGlow />
     </div>
   );
 }

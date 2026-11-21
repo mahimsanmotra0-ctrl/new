@@ -24,8 +24,12 @@ import {
 } from 'lucide-react';
 import { WebMidiDevice, MidiActivityEvent } from '../utils/midiManager';
 import {
+  DawColorMode,
+  DawDisplaySettings,
   DawThemeId,
+  DEFAULT_COLOR_MODE,
   DEFAULT_DAW_THEME_ID,
+  DEFAULT_DISPLAY_SETTINGS,
   DEFAULT_GLASS_BLEND,
   DEFAULT_HIGH_CONTRAST_LEVEL,
   getDawThemeById,
@@ -68,9 +72,11 @@ interface TopBarProps {
   onExportProjectFile?: () => void;
   onImportProjectFile?: (file: File) => void;
   onNewBlankProject?: () => void;
-  // Whole-DAW Theme, Apple Translucent Liquid Glass & High Contrast
+  // Whole-DAW Theme, Color Mode, Apple Translucent Liquid Glass, Contrast & Display Density
   dawThemeId?: DawThemeId;
   onChangeDawTheme?: (id: DawThemeId) => void;
+  colorMode?: DawColorMode;
+  onChangeColorMode?: (mode: DawColorMode) => void;
   glassBlend?: number;
   onChangeGlassBlend?: (blend: number) => void;
   highContrast?: boolean;
@@ -78,6 +84,8 @@ interface TopBarProps {
   onToggleHighContrast?: () => void;
   onSetHighContrast?: (enabled: boolean) => void;
   onChangeHighContrastLevel?: (level: number) => void;
+  displaySettings?: DawDisplaySettings;
+  onChangeDisplaySettings?: (next: DawDisplaySettings) => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -116,6 +124,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onNewBlankProject,
   dawThemeId = DEFAULT_DAW_THEME_ID,
   onChangeDawTheme,
+  colorMode = DEFAULT_COLOR_MODE,
+  onChangeColorMode,
   glassBlend = DEFAULT_GLASS_BLEND,
   onChangeGlassBlend,
   highContrast = false,
@@ -123,6 +133,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleHighContrast,
   onSetHighContrast,
   onChangeHighContrastLevel,
+  displaySettings = DEFAULT_DISPLAY_SETTINGS,
+  onChangeDisplaySettings,
 }) => {
   const [isAutoSaveOpen, setIsAutoSaveOpen] = useState<boolean>(false);
   const [isThemeMenuOpen, setIsThemeMenuOpen] = useState<boolean>(false);
@@ -133,11 +145,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   const activeTheme = getDawThemeById(dawThemeId);
   const isAppleTranslucent = glassBlend < 0.5;
   const sliderValue = Math.round(glassBlend * 100);
-
-  const handleToggleTranslucent = () => {
-    if (!onChangeGlassBlend) return;
-    onChangeGlassBlend(isAppleTranslucent ? 1 : 0);
-  };
 
   const handleToggleThemePopover = () => {
     if (isThemeMenuOpen) {
@@ -267,12 +274,12 @@ export const TopBar: React.FC<TopBarProps> = ({
               </div>
             </div>
 
-            {/* Quick Undo / Redo Buttons */}
-            <div className="flex items-center gap-0.5 border-l border-[#2c3731] pl-2">
+            {/* Quick Undo / Redo Buttons & Screen Density / Font Control */}
+            <div className="flex items-center gap-0.5 border-l border-[var(--daw-control-border)] pl-2">
               <button
                 onClick={onUndo}
                 disabled={!canUndo}
-                className="p-1 rounded hover:bg-[#252c28] text-[#a5b5ad] hover:text-white disabled:opacity-30 disabled:hover:bg-transparent transition-colors"
+                className="p-1 rounded hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] disabled:opacity-30 disabled:hover:bg-transparent transition-colors liquid-glass-interactive"
                 title="Undo (Ctrl+Z)"
               >
                 <Undo2 className="w-3 h-3" />
@@ -280,7 +287,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <button
                 onClick={onRedo}
                 disabled={!canRedo}
-                className="p-1 rounded hover:bg-[#252c28] text-[#a5b5ad] hover:text-white disabled:opacity-30 disabled:hover:bg-transparent transition-colors"
+                className="p-1 rounded hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] disabled:opacity-30 disabled:hover:bg-transparent transition-colors liquid-glass-interactive"
                 title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
               >
                 <Redo2 className="w-3 h-3" />
@@ -503,49 +510,29 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
 
-        {/* Right Section: Apple Liquid Glass Toggle + Slider, Theme Logo Button, Hardware MIDI & Audio */}
+        {/* Right Section: United Single Glass Slider, Theme Logo Button, Hardware MIDI & Audio */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Apple Translucent Liquid Glass & Whole-DAW Theme Cluster */}
+          {/* United Apple Frosted Glass Slider & Whole-DAW Theme Button */}
           <div className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-[7px] bg-white/[0.04] border border-white/[0.09] shadow-inner">
-            {/* Translucent Liquid Glass Toggle Button */}
-            <button
-              type="button"
-              data-testid="translucent-glass-toggle"
-              onClick={handleToggleTranslucent}
-              aria-pressed={isAppleTranslucent}
-              className={`flex items-center gap-1 px-1.5 py-1 rounded-[5px] text-[10px] font-semibold border liquid-glass-interactive cursor-pointer whitespace-nowrap ${
-                isAppleTranslucent
-                  ? 'bg-white/[0.18] text-white border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]'
-                  : 'bg-white/[0.04] text-[var(--daw-text-muted)] hover:text-white border-white/[0.08]'
-              }`}
-              title={
-                isAppleTranslucent
-                  ? 'Apple Translucent Liquid Glass: ON (Click to restore Original)'
-                  : 'Enable Apple Translucent Liquid Glass'
-              }
+            {/* Single United Glass Slider: Left = Frosted Translucent (0) | Right = Solid Studio (100) */}
+            <div
+              data-testid="translucent-glass-slider"
+              className="flex items-center gap-1 px-1"
+              title="Slide Left for Apple Frosted Glass • Slide Right for Solid Studio"
             >
               <Sparkles
                 className="w-3 h-3 shrink-0"
                 style={{ color: isAppleTranslucent ? activeTheme.accent : undefined }}
               />
-              <span>Glass</span>
-            </button>
-
-            {/* Separate Slider: Left = Apple Translucent (0) | Right = Original (100) */}
-            <div
-              data-testid="translucent-glass-slider"
-              className="flex items-center gap-1 px-1"
-              title="Slide Left for Apple Translucent Liquid Glass • Slide Right for Original Studio Glass"
-            >
               <button
                 type="button"
                 onClick={() => onChangeGlassBlend?.(0)}
                 className={`text-[9px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                   isAppleTranslucent ? 'text-[var(--daw-accent)]' : 'text-[var(--daw-text-subtle)] hover:text-white'
                 }`}
-                title="Apple Translucent (Left)"
+                title="Frosted Glass (Left)"
               >
-                Trans
+                Frost
               </button>
               <input
                 type="range"
@@ -555,17 +542,17 @@ export const TopBar: React.FC<TopBarProps> = ({
                 value={sliderValue}
                 onChange={(e) => onChangeGlassBlend?.(Number(e.target.value) / 100)}
                 className="apple-glass-range w-14"
-                aria-label="Liquid Glass balance: Left for Apple Translucent, Right for Original"
+                aria-label="Frosted Glass balance: Left for Frosted, Right for Solid"
               />
               <button
                 type="button"
                 onClick={() => onChangeGlassBlend?.(1)}
                 className={`text-[9px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                  !isAppleTranslucent ? 'text-white' : 'text-[var(--daw-text-subtle)] hover:text-white'
+                  !isAppleTranslucent ? 'text-[var(--daw-text)]' : 'text-[var(--daw-text-subtle)] hover:text-white'
                 }`}
-                title="Original Default Liquid Glass (Right)"
+                title="Solid Studio Glass (Right)"
               >
-                Orig
+                Solid
               </button>
             </div>
 
@@ -596,6 +583,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             isOpen={isThemeMenuOpen}
             anchorRect={themeAnchorRect}
             activeThemeId={dawThemeId}
+            colorMode={colorMode}
+            onChangeColorMode={onChangeColorMode}
+            glassBlend={glassBlend}
+            onChangeGlassBlend={onChangeGlassBlend}
             highContrast={highContrast}
             highContrastLevel={highContrastLevel}
             onToggleHighContrast={onToggleHighContrast}
@@ -603,9 +594,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               onSetHighContrast?.(true);
               onChangeHighContrastLevel?.(lvl);
             }}
+            display={displaySettings}
+            onChangeDisplay={onChangeDisplaySettings}
             onSelectTheme={(id) => {
               onChangeDawTheme?.(id);
-              setIsThemeMenuOpen(false);
             }}
             onClose={() => setIsThemeMenuOpen(false)}
           />

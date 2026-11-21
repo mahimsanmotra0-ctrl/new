@@ -135,20 +135,20 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
   };
 
   const renderFaceplateToolbar = (accentHex: string, subtitleText: string) => (
-    <div className="flex items-center justify-between px-3 py-1.5 bg-white/[0.04] border-b border-white/[0.08] shrink-0 text-[10.5px]">
+    <div className="flex items-center justify-between px-3 py-1.5 bg-[var(--daw-control-bg)] border-b border-[var(--daw-border)] shrink-0 text-[10.5px]">
       <div className="flex items-center gap-2 min-w-0">
         <span
           className="w-2 h-2 rounded-xs shrink-0"
           style={{ backgroundColor: accentHex }}
         />
-        <span className="font-bold text-[#edf2ef] tracking-tight truncate">
+        <span className="font-bold text-[var(--daw-text)] tracking-tight truncate">
           {catalog?.name || track.name}
         </span>
-        <span className="text-[#6c7d74] hidden sm:inline whitespace-nowrap">·</span>
-        <span className="text-[#8e9e95] font-mono text-[10px] hidden sm:inline truncate">
+        <span className="text-[var(--daw-text-subtle)] hidden sm:inline whitespace-nowrap">·</span>
+        <span className="text-[var(--daw-text-muted)] font-mono text-[10px] hidden sm:inline truncate">
           {subtitleText}
         </span>
-        <span className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.1] text-[9px] font-mono text-[#8ea89a] whitespace-nowrap shrink-0">
+        <span className="px-1.5 py-0.5 rounded bg-[var(--daw-control-bg)] border border-[var(--daw-control-border)] text-[9px] font-mono text-[var(--daw-text-muted)] whitespace-nowrap shrink-0">
           UI Preview · No Audio
         </span>
       </div>

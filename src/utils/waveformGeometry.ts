@@ -485,20 +485,20 @@ export function buildPianoRollGridBackground(params: {
 
   // 1. Bar boundary line (right edge of every 4 beats)
   layers.push(
-    `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerBar - 1)}px, #334238 ${Math.max(1, pxPerBar - 1)}px, #334238 ${pxPerBar}px)`
+    `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerBar - 1)}px, rgba(255,255,255,0.14) ${Math.max(1, pxPerBar - 1)}px, rgba(255,255,255,0.14) ${pxPerBar}px)`
   );
   sizes.push(`${pxPerBar}px 100%`);
 
   // 2. Beat boundary line
   layers.push(
-    `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerBeat - 1)}px, #26332b ${Math.max(1, pxPerBeat - 1)}px, #26332b ${pxPerBeat}px)`
+    `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerBeat - 1)}px, rgba(255,255,255,0.075) ${Math.max(1, pxPerBeat - 1)}px, rgba(255,255,255,0.075) ${pxPerBeat}px)`
   );
   sizes.push(`${pxPerBeat}px 100%`);
 
   // 3. Active subdivision line (only when spaced enough to remain clean)
   if (pxPerSub >= 6 && Math.abs(pxPerSub - pxPerBeat) > 0.5) {
     layers.push(
-      `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerSub - 1)}px, #1b221e ${Math.max(1, pxPerSub - 1)}px, #1b221e ${pxPerSub}px)`
+      `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerSub - 1)}px, rgba(255,255,255,0.032) ${Math.max(1, pxPerSub - 1)}px, rgba(255,255,255,0.032) ${pxPerSub}px)`
     );
     sizes.push(`${pxPerSub}px 100%`);
   }
@@ -513,12 +513,12 @@ export function buildPianoRollGridBackground(params: {
 
   const backgroundColor =
     variant === 'drum'
-      ? 'rgba(16, 19, 18, 0.54)'
+      ? 'rgba(255, 255, 255, 0.02)'
       : isBlackKey
-      ? 'rgba(12, 15, 14, 0.62)'
+      ? 'rgba(0, 0, 0, 0.16)'
       : isCKey
-      ? 'rgba(23, 32, 27, 0.52)'
-      : 'rgba(20, 24, 22, 0.42)';
+      ? 'rgba(255, 255, 255, 0.055)'
+      : 'rgba(255, 255, 255, 0.018)';
 
   return {
     backgroundImage: layers.join(', '),

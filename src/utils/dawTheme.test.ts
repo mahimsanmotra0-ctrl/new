@@ -1,18 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DAW_DENSITY_PRESETS,
+  DAW_FONT_FAMILIES,
   DAW_THEMES,
   DEFAULT_DAW_THEME_ID,
+  DEFAULT_DISPLAY_SETTINGS,
   DEFAULT_GLASS_BLEND,
+  clampFontSizePx,
   clampGlassBlend,
   clampHighContrastLevel,
+  clampUiScale,
   computeAppleLiquidGlassVars,
+  computeDisplayCssVars,
   getDawThemeById,
+  getDensityPresetScale,
 } from './dawTheme';
 import { getRelativeLuminance } from './trackAppearance';
 
-test('dawTheme catalog & Apple Liquid Glass blend calculation', async (t) => {
-  await t.test('provides Mint Mocha plus 6 curated whole-DAW studio themes with valid contrast', () => {
+test('dawTheme catalog, Light/Dark modes, Display Settings & Apple Liquid Glass', async (t) => {
+  await t.test('provides Mint Mocha plus 6 curated whole-DAW studio themes with valid Dark & Light contrast', () => {
     assert.ok(DAW_THEMES.length >= 6);
     assert.equal(DAW_THEMES[0].id, DEFAULT_DAW_THEME_ID);
 
@@ -29,10 +36,17 @@ test('dawTheme catalog & Apple Liquid Glass blend calculation', async (t) => {
       assert.match(theme.text, /^#[0-9a-f]{6}$/i);
       assert.ok(getRelativeLuminance(theme.text) > getRelativeLuminance(theme.bg) + 0.45);
       assert.ok(getRelativeLuminance(theme.accent) > getRelativeLuminance(theme.accentInk) + 0.18);
+
+      // Light mode palette: sculpted stone (never blinding pure white), crisp dark ink
+      const lightBgLum = getRelativeLuminance(theme.light.bg);
+      const lightTextLum = getRelativeLuminance(theme.light.text);
+      assert.ok(lightBgLum > 0.55 && lightBgLum < 0.85, `Expected non-glaring light bg for ${theme.id}, got ${lightBgLum}`);
+      assert.ok(lightTextLum < 0.05, `Expected crisp dark text for light mode ${theme.id}, got ${lightTextLum}`);
+      assert.ok(lightBgLum - lightTextLum > 0.5);
     }
   });
 
-  await t.test('interpolates smoothly between Left (0 = Apple Translucent) and Right (1 = Original Default)', () => {
+  await t.test('interpolates smoothly between Left (0 = Apple Translucent) and Right (1 = Original Studio)', () => {
     const theme = getDawThemeById('obsidian_noir');
     const appleVars = computeAppleLiquidGlassVars(theme, 0);
     const midVars = computeAppleLiquidGlassVars(theme, 0.5);
@@ -45,6 +59,19 @@ test('dawTheme catalog & Apple Liquid Glass blend calculation', async (t) => {
     assert.ok(appleBlur > midBlur && midBlur > origBlur);
     assert.equal(appleVars['--daw-apple-amount'], '1');
     assert.equal(originalVars['--daw-apple-amount'], '0');
+    assert.ok(appleVars['--glass-track-controls-bg'].includes('linear-gradient'));
+    assert.ok(appleVars['--glass-dock-bg'].includes('linear-gradient'));
+    const mintDockVars = computeAppleLiquidGlassVars(getDawThemeById('mint_mocha'), 0);
+    const cobaltDockVars = computeAppleLiquidGlassVars(getDawThemeById('midnight_cobalt'), 0);
+    assert.equal(
+      mintDockVars['--glass-dock-bg'],
+      cobaltDockVars['--glass-dock-bg'],
+      'Frosted dock glass must stay neutral and not wash with theme colors'
+    );
+    assert.ok(mintDockVars['--glass-dock-bg'].includes('0.3)'), 'Expected lighter see-through frosted dock dark top alpha');
+    const lightMintDockVars = computeAppleLiquidGlassVars(getDawThemeById('mint_mocha'), 0, false, 1, 'light');
+    assert.ok(lightMintDockVars['--glass-dock-bg'].includes('0.36)'), 'Expected lighter see-through frosted dock light top alpha');
+    assert.ok(!mintDockVars['--glass-refraction'].includes('radial-gradient'));
     assert.equal(clampGlassBlend(-1), 0);
     assert.equal(clampGlassBlend(3), 1);
     assert.equal(clampGlassBlend(Number.NaN), DEFAULT_GLASS_BLEND);
@@ -55,23 +82,65 @@ test('dawTheme catalog & Apple Liquid Glass blend calculation', async (t) => {
     assert.equal(getDawThemeById(undefined).id, DEFAULT_DAW_THEME_ID);
   });
 
-  await t.test('scales contrast luminance/depth darkening smoothly with highContrastLevel without whitening borders or touching grid tokens', () => {
+  await t.test('scales contrast luminance/depth darkening smoothly in Dark mode without whitening borders or touching grid tokens', () => {
     const theme = getDawThemeById('slate_graphite');
-    const normalVars = computeAppleLiquidGlassVars(theme, 0.5, false, 1);
-    const softHcVars = computeAppleLiquidGlassVars(theme, 0.5, true, 0.3);
-    const maxHcVars = computeAppleLiquidGlassVars(theme, 0.5, true, 1);
+    const normalVars = computeAppleLiquidGlassVars(theme, 0.5, false, 1, 'dark');
+    const softHcVars = computeAppleLiquidGlassVars(theme, 0.5, true, 0.3, 'dark');
+    const maxHcVars = computeAppleLiquidGlassVars(theme, 0.5, true, 1, 'dark');
 
     assert.ok(getRelativeLuminance(softHcVars['--daw-text']) >= getRelativeLuminance(normalVars['--daw-text']));
     assert.ok(getRelativeLuminance(maxHcVars['--daw-text']) >= getRelativeLuminance(softHcVars['--daw-text']));
     assert.ok(getRelativeLuminance(softHcVars['--daw-bg']) < getRelativeLuminance(normalVars['--daw-bg']));
     assert.ok(getRelativeLuminance(maxHcVars['--daw-bg']) < getRelativeLuminance(softHcVars['--daw-bg']));
     assert.ok(getRelativeLuminance(maxHcVars['--daw-surface']) < getRelativeLuminance(normalVars['--daw-surface']));
-    // Borders must darken/stay restrained (never whiten into bright white outlines)
     assert.ok(getRelativeLuminance(maxHcVars['--daw-border']) <= getRelativeLuminance(normalVars['--daw-border']));
     assert.ok(getRelativeLuminance(maxHcVars['--daw-border-strong']) <= getRelativeLuminance(normalVars['--daw-border-strong']));
     assert.equal(softHcVars['--daw-grid-beat'], normalVars['--daw-grid-beat']);
     assert.equal(maxHcVars['--daw-grid-bar'], normalVars['--daw-grid-bar']);
     assert.equal(clampHighContrastLevel(-1), 0.1);
     assert.equal(clampHighContrastLevel(5), 1);
+  });
+
+  await t.test('scales Light mode Contrast smoothly (deeper ink & sculpted borders without glaring white) and keeps grid steady', () => {
+    const theme = getDawThemeById('mint_mocha');
+    const lightNormal = computeAppleLiquidGlassVars(theme, 0.35, false, 1, 'light');
+    const lightHc = computeAppleLiquidGlassVars(theme, 0.35, true, 1, 'light');
+
+    assert.ok(getRelativeLuminance(lightHc['--daw-text']) <= getRelativeLuminance(lightNormal['--daw-text']));
+    assert.ok(getRelativeLuminance(lightHc['--daw-border']) < getRelativeLuminance(lightNormal['--daw-border']));
+    assert.ok(getRelativeLuminance(lightHc['--daw-surface']) < 0.9, 'Light surface must stay mineral-toned, not pure white');
+    assert.equal(lightHc['--daw-grid-beat'], lightNormal['--daw-grid-beat']);
+    assert.equal(lightHc['--daw-grid-bar'], lightNormal['--daw-grid-bar']);
+  });
+
+  await t.test('computes screen density presets, custom UI scaling, practical font families, and bold/italic CSS tokens', () => {
+    assert.ok(DAW_FONT_FAMILIES.length >= 4);
+    assert.ok(DAW_DENSITY_PRESETS.some((p) => p.id === 'congested'));
+    assert.ok(DAW_DENSITY_PRESETS.some((p) => p.id === 'compact'));
+    assert.ok(DAW_DENSITY_PRESETS.some((p) => p.id === 'spacious'));
+
+    assert.ok(getDensityPresetScale('congested') < getDensityPresetScale('compact'));
+    assert.ok(getDensityPresetScale('compact') < getDensityPresetScale('standard'));
+    assert.ok(getDensityPresetScale('standard') < getDensityPresetScale('spacious'));
+    assert.equal(getDensityPresetScale('custom', 1.17), 1.17);
+    assert.equal(clampUiScale(0.2), 0.8);
+    assert.equal(clampUiScale(2.5), 1.24);
+    assert.equal(clampFontSizePx(8), 12);
+    assert.equal(clampFontSizePx(30), 18);
+
+    const vars = computeDisplayCssVars({
+      ...DEFAULT_DISPLAY_SETTINGS,
+      densityPreset: 'compact',
+      fontSizePx: 16,
+      fontFamily: 'ibm_plex',
+      fontBold: true,
+      fontItalic: true,
+    });
+    assert.equal(vars['--daw-font-size-px'], '16px');
+    assert.equal(vars['--daw-font-weight-base'], '600');
+    assert.equal(vars['--daw-font-style'], 'italic');
+    assert.ok(vars['--daw-font-family'].includes('IBM Plex Sans'));
+    assert.ok(parseInt(vars['--daw-sidebar-w'], 10) < 288);
+    assert.ok(parseInt(vars['--daw-track-ctrl-w'], 10) < 256);
   });
 });
