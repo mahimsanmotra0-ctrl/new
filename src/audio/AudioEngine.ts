@@ -23,6 +23,23 @@ import {
   computeNext16thStepIndex,
   computeScheduledClipDurationSec,
 } from '../utils/loopSchedulerMath';
+import {
+  getEffectiveSampleBufferKey,
+  reverseFloat32Channels,
+} from '../utils/sampleReverse';
+import { PIANO_KEYS_SET_1 } from '../utils/pianoKeysStage';
+import { SpessaSf3WorkletEngine } from './SpessaSf3WorkletEngine';
+import {
+  ActiveNoteSnapshot,
+  AudioRuntimeMode,
+  VoicePoolTracker,
+  resolveSet1VoicingProfile,
+  selectAudioRuntimeMode,
+} from './pianoKeysVoicing';
+
+const SET1_SOUNDFONT_BY_KEY_ID = new Map<string, string>(
+  PIANO_KEYS_SET_1.map((preset) => [preset.keyInstrumentId, preset.soundfontInstrumentId])
+);
 
 export class AudioEngine {
   private static instance: AudioEngine;
@@ -122,8 +139,24 @@ export class AudioEngine {
     { source: AudioBufferSourceNode; gain: GainNode; trackId?: string; basePitch?: number }
   > = new Map();
 
-  // Active soundfont voices: key -> { stop }
-  private activeSoundfontVoices: Map<string, { stop: () => void }> = new Map();
+  // Active soundfont voices: key -> { stop, setBrightness? }
+  private activeSoundfontVoices: Map<
+    string,
+    {
+      stop: (releaseOverrideSec?: number, isVoiceSteal?: boolean) => void;
+      setBrightness?: (cutoffHz: number) => void;
+    }
+  > = new Map();
+
+  // Sustain pedal hold tracking per track for live interactive playability
+  private sustainPedalTracks: Set<string> = new Set();
+  private sustainedNotesByTrack: Map<string, Set<number>> = new Map();
+  private set1VoicePool: VoicePoolTracker = new VoicePoolTracker(24, 16);
+  private sf3Worklet: SpessaSf3WorkletEngine | null = null;
+  private activeSf3Notes: Map<string, { trackId: string; pitch: number }> = new Map();
+  private activeNoteListeners: Set<(trackId: string) => void> = new Set();
+  private lastDesktopMacroByTrack: Map<string, { bank: number; prog: number; cutoff: number; reverb: number; vol: number }> = new Map();
+  private trackPitchBendSemitones: Map<string, number> = new Map();
 
   // Active buffer playback sources & clip live pitch metadata
   private activeBufferSources: AudioBufferSourceNode[] = [];
@@ -178,6 +211,67 @@ export class AudioEngine {
     };
   }
 
+  public subscribeActiveNotes(cb: (trackId: string) => void): () => void {
+    this.activeNoteListeners.add(cb);
+    return () => {
+      this.activeNoteListeners.delete(cb);
+    };
+  }
+
+  private emitActiveNotesChanged(trackId: string) {
+    this.activeNoteListeners.forEach((cb) => {
+      try {
+        cb(trackId);
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+
+  public getActiveNotesForTrack(trackId: string): Map<number, ActiveNoteSnapshot> {
+    return this.set1VoicePool.getActiveNotesForTrack(trackId);
+  }
+
+  private getElectronIpc(): { send: (channel: string, payload: unknown) => void } | null {
+    if (typeof window === 'undefined') return null;
+    const req = (window as unknown as { require?: (mod: string) => { ipcRenderer?: { send: (c: string, p: unknown) => void } } }).require;
+    if (!req) return null;
+    try {
+      return req('electron')?.ipcRenderer ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  public async loadCoreSoundFontBuffer(arrayBuffer: ArrayBuffer): Promise<boolean> {
+    const ctx = await this.initContext();
+    if (!this.sf3Worklet) {
+      this.sf3Worklet = new SpessaSf3WorkletEngine(() => {
+        this.onEngineStatusChange?.(this.getEngineStatus());
+      });
+    }
+    const target = this.masterGain || ctx.destination;
+    const loaded = await this.sf3Worklet.loadSoundFontBuffer(ctx, target, arrayBuffer);
+    if (loaded) {
+      this.onEngineStatusChange?.(this.getEngineStatus());
+    }
+    return loaded;
+  }
+
+  public getSet1RuntimeStatus(): {
+    mode: AudioRuntimeMode;
+    sf3Loaded: boolean;
+    activeVoices: number;
+  } {
+    const isElectronNative = Boolean(this.getElectronIpc());
+    const sf3Ready = Boolean(this.sf3Worklet?.isSoundBankReady());
+    return {
+      mode: selectAudioRuntimeMode({ isElectronNative, sf3Ready }),
+      sf3Loaded: sf3Ready,
+      activeVoices: this.set1VoicePool.getVoiceCount(),
+    };
+  }
+
   private emitBeatTick(beat: number, barNumber: number, quarterBeat: number, sixteenth: number) {
     if (this.onBeatTick) {
       this.onBeatTick(beat, barNumber, quarterBeat, sixteenth);
@@ -192,9 +286,14 @@ export class AudioEngine {
   }
 
   public getEngineStatus(): { isWasmActive: boolean; engineType: string } {
+    const sf3Ready = Boolean(this.sf3Worklet?.isSoundBankReady());
     return {
       isWasmActive: this.isWasmActive,
-      engineType: this.isWasmActive ? 'WebAssembly Two-Thread Engine' : 'WebAudio Engine',
+      engineType: sf3Ready
+        ? 'SpessaSynth SF3 AudioWorklet + WASM DSP'
+        : this.isWasmActive
+        ? 'WebAssembly Two-Thread Engine'
+        : 'WebAudio Engine',
     };
   }
 
@@ -365,6 +464,12 @@ export class AudioEngine {
       });
 
       void this.initWorkletEngine();
+      if (!this.sf3Worklet) {
+        this.sf3Worklet = new SpessaSf3WorkletEngine(() => {
+          this.onEngineStatusChange?.(this.getEngineStatus());
+        });
+      }
+      void this.sf3Worklet.tryAutoInitialize(this.ctx, this.masterGain);
       this.onContextInitialized?.(this.ctx);
     }
 
@@ -403,6 +508,8 @@ export class AudioEngine {
       this.workletNode = null;
       this.workletInitStarted = false;
       this.isWasmActive = false;
+      this.sf3Worklet?.dispose();
+      this.sf3Worklet = null;
       this.trackNodes.clear();
       this.trackSpecTaps.clear();
       this.masterSpecSplitter = null;
@@ -639,30 +746,128 @@ export class AudioEngine {
     return entry;
   }
 
+  private getReversedPreviewChannels(
+    baseKey: string,
+    forward: { sampleRate: number; duration: number; channels: Float32Array[] }
+  ): { sampleRate: number; duration: number; channels: Float32Array[] } {
+    const revKey = getEffectiveSampleBufferKey(baseKey, true);
+    const cached = this.previewChannelsCache.get(revKey);
+    if (cached && cached.channels.length === forward.channels.length && cached.channels[0]?.length === forward.channels[0]?.length) {
+      return cached;
+    }
+    const entry = {
+      sampleRate: forward.sampleRate,
+      duration: forward.duration,
+      channels: reverseFloat32Channels(forward.channels),
+    };
+    this.previewChannelsCache.set(revKey, entry);
+    return entry;
+  }
+
+  private getDrumPadForwardCacheKey(pad: DrumPad): string {
+    return pad.bufferId || `pad_${pad.soundType}_${pad.pitchSemitones || 0}_${pad.durationSeconds}`;
+  }
+
+  public getReversedAudioBuffer(bufferId: string, drumPad?: DrumPad): AudioBuffer | undefined {
+    if (!this.ctx) return undefined;
+    const baseKey = drumPad && !drumPad.bufferId ? this.getDrumPadForwardCacheKey(drumPad) : bufferId;
+    const revKey = getEffectiveSampleBufferKey(baseKey, true);
+    const existingRev = this.audioBuffers.get(revKey);
+    if (existingRev) return existingRev;
+
+    if (drumPad && !drumPad.bufferId) {
+      const revChannels = this.getWaveformChannels(undefined, drumPad, true);
+      if (!revChannels || revChannels.channels.length === 0) return undefined;
+      const buf = this.ctx.createBuffer(
+        revChannels.channels.length,
+        revChannels.channels[0].length,
+        revChannels.sampleRate || this.ctx.sampleRate
+      );
+      for (let c = 0; c < revChannels.channels.length; c++) {
+        buf.getChannelData(c).set(revChannels.channels[c]);
+      }
+      this.audioBuffers.set(revKey, buf);
+      return buf;
+    }
+
+    const orig = this.ensureSamplerAudioBuffer(bufferId);
+    if (!orig) return undefined;
+    const revBuf = this.ctx.createBuffer(orig.numberOfChannels, orig.length, orig.sampleRate);
+    for (let c = 0; c < orig.numberOfChannels; c++) {
+      const src = orig.getChannelData(c);
+      const dest = revBuf.getChannelData(c);
+      const last = orig.length - 1;
+      for (let i = 0; i < orig.length; i++) {
+        dest[i] = src[last - i];
+      }
+    }
+    this.audioBuffers.set(revKey, revBuf);
+    return revBuf;
+  }
+
+  private ensureDrumPadPcmBuffer(pad: DrumPad): { buffer: AudioBuffer; pitchBakedIn: boolean } | undefined {
+    if (!this.ctx) return undefined;
+    if (pad.bufferId) {
+      const buffer = pad.reverse
+        ? this.getReversedAudioBuffer(pad.bufferId)
+        : this.ensureSamplerAudioBuffer(pad.bufferId);
+      return buffer ? { buffer, pitchBakedIn: false } : undefined;
+    }
+    const baseKey = this.getDrumPadForwardCacheKey(pad);
+    const targetKey = getEffectiveSampleBufferKey(baseKey, pad.reverse);
+    const existing = this.audioBuffers.get(targetKey);
+    if (existing) {
+      return { buffer: existing, pitchBakedIn: true };
+    }
+    const pcm = this.getWaveformChannels(undefined, pad, pad.reverse);
+    if (!pcm || pcm.channels.length === 0) return undefined;
+    const buf = this.ctx.createBuffer(
+      pcm.channels.length,
+      pcm.channels[0].length,
+      pcm.sampleRate || this.ctx.sampleRate
+    );
+    for (let c = 0; c < pcm.channels.length; c++) {
+      buf.getChannelData(c).set(pcm.channels[c]);
+    }
+    this.audioBuffers.set(targetKey, buf);
+    return { buffer: buf, pitchBakedIn: true };
+  }
+
   /**
    * Retrieve genuine PCM Float32Array[] channels for high-detail CanvasWaveform rendering.
    */
   public getWaveformChannels(
     bufferId?: string,
-    drumPad?: DrumPad
+    drumPad?: DrumPad,
+    reverse?: boolean
   ): { sampleRate: number; duration: number; channels: Float32Array[] } | null {
+    const wantReverse = Boolean(reverse ?? drumPad?.reverse);
+
     if (bufferId) {
+      let forward: { sampleRate: number; duration: number; channels: Float32Array[] } | null = null;
       const buf = this.audioBuffers.get(bufferId);
       if (buf && buf.length > 0) {
         const channels: Float32Array[] = [];
         for (let c = 0; c < buf.numberOfChannels; c++) {
           channels.push(buf.getChannelData(c));
         }
-        return { sampleRate: buf.sampleRate, duration: buf.duration, channels };
+        forward = { sampleRate: buf.sampleRate, duration: buf.duration, channels };
+      } else {
+        const cached = this.previewChannelsCache.get(bufferId);
+        if (cached) {
+          forward = cached;
+        } else if (bufferId === 'default_sampler') {
+          forward = this.getOrCreateDefaultSamplerChannels();
+        }
       }
-      const cached = this.previewChannelsCache.get(bufferId);
-      if (cached) return cached;
-      if (bufferId === 'default_sampler') {
-        return this.getOrCreateDefaultSamplerChannels();
+      if (forward) {
+        return wantReverse ? this.getReversedPreviewChannels(bufferId, forward) : forward;
       }
     }
     if (drumPad) {
-      return this.getOrCreateDrumPadChannels(drumPad);
+      const forward = this.getOrCreateDrumPadChannels(drumPad);
+      if (!wantReverse) return forward;
+      return this.getReversedPreviewChannels(this.getDrumPadForwardCacheKey(drumPad), forward);
     }
     return null;
   }
@@ -1229,6 +1434,67 @@ export class AudioEngine {
       }
     });
 
+    // Sync Set 1 live macro parameters smoothly across Worklet, Soundfont fallback voices & Desktop Rust Engine
+    const set1Profile = resolveSet1VoicingProfile({
+      keyInstrumentId: track.keyInstrumentId,
+      soundfontInstrumentId: track.soundfontInstrumentId,
+      gmBank: track.gmBank,
+      gmProgram: track.gmProgram,
+    });
+    if (set1Profile) {
+      if (this.sf3Worklet?.isSoundBankReady()) {
+        this.sf3Worklet.syncTrackPreset(track);
+      }
+
+      const cutoffVal = track.fx.filterCutoff || 16000;
+      const reverbVal = track.fx.reverbMix ?? set1Profile.reverbSendDefault;
+      const volVal = effectiveMute ? 0 : track.volume ?? 0.85;
+
+      // Update sounding WebAudio Set 1 fallback voices smoothly without clicks
+      this.activeSoundfontVoices.forEach((sfVoice, voiceKey) => {
+        if (voiceKey.startsWith(`${track.id}_`) && sfVoice.setBrightness) {
+          sfVoice.setBrightness(cutoffVal);
+        }
+      });
+
+      // Sync Native Desktop Electron ASIO / CPAL Engine macros smoothly per block
+      const ipc = this.getElectronIpc();
+      if (ipc) {
+        const prevMacro = this.lastDesktopMacroByTrack.get(track.id);
+        if (
+          !prevMacro ||
+          prevMacro.bank !== set1Profile.gmBank ||
+          prevMacro.prog !== set1Profile.gmProgram
+        ) {
+          ipc.send('asio:program-change', {
+            bank: set1Profile.gmBank,
+            program: set1Profile.gmProgram,
+            skinId: set1Profile.skinId,
+          });
+        }
+        if (
+          !prevMacro ||
+          Math.abs(prevMacro.cutoff - cutoffVal) > 12 ||
+          Math.abs(prevMacro.reverb - reverbVal) > 0.01 ||
+          Math.abs(prevMacro.vol - volVal) > 0.01
+        ) {
+          ipc.send('asio:set-macros', {
+            cutoff: cutoffVal,
+            reverb: reverbVal,
+            volume: volVal,
+            skinId: set1Profile.skinId,
+          });
+        }
+        this.lastDesktopMacroByTrack.set(track.id, {
+          bank: set1Profile.gmBank,
+          prog: set1Profile.gmProgram,
+          cutoff: cutoffVal,
+          reverb: reverbVal,
+          vol: volVal,
+        });
+      }
+    }
+
     // Sync solo/mute across all registered tracks whenever any track changes
     this.pendingTracks.forEach((pt) => {
       const ptNodes = this.trackNodes.get(pt.id);
@@ -1252,6 +1518,11 @@ export class AudioEngine {
 
   public unregisterTrack(trackId: string) {
     this.pendingTracks.delete(trackId);
+    this.set1VoicePool.clearTrack(trackId);
+    this.sustainPedalTracks.delete(trackId);
+    this.sustainedNotesByTrack.delete(trackId);
+    this.trackPitchBendSemitones.delete(trackId);
+    this.lastDesktopMacroByTrack.delete(trackId);
     const tap = this.trackSpecTaps.get(trackId);
     if (tap) {
       try {
@@ -1383,12 +1654,85 @@ export class AudioEngine {
       }
     }
 
-    // 0.5 Soundfont 30+ Instruments Engine
-    if (track.soundfontInstrumentId) {
-      const sfInst = SoundfontManager.getInstance().getInstrumentById(track.soundfontInstrumentId);
+    // Clear any deferred sustain-queue marker on retrigger
+    const roundedPitch = Math.round(pitch);
+    this.sustainedNotesByTrack.get(track.id)?.delete(roundedPitch);
+
+    // 0.5 Soundfont 30+ Instruments & Set 1 Pianos & Keys Dual-Runtime Engine
+    const set1Profile = resolveSet1VoicingProfile({
+      keyInstrumentId: track.keyInstrumentId,
+      soundfontInstrumentId: track.soundfontInstrumentId,
+      gmBank: track.gmBank,
+      gmProgram: track.gmProgram,
+    });
+    const resolvedSoundfontId =
+      track.soundfontInstrumentId ||
+      set1Profile?.soundfontId ||
+      (track.keyInstrumentId ? SET1_SOUNDFONT_BY_KEY_ID.get(track.keyInstrumentId) : undefined);
+
+    if (resolvedSoundfontId) {
+      const bendSemi = this.trackPitchBendSemitones.get(track.id) ?? 0;
+      const effPitch = pitch + (track.fx?.pitchSemitones ?? 0) + ((track.fx?.fineTuneCents ?? 0) / 100) + bendSemi;
+      const noteSource: 'live' | 'timeline' = time === 0 ? 'live' : 'timeline';
+
+      // Enforce capped polyphony & clean voice stealing across active voices
+      const { stolenKeys } = this.set1VoicePool.allocateVoice(key, track.id, pitch, velocity, noteSource);
+      for (const sKey of stolenKeys) {
+        const victim = this.activeSoundfontVoices.get(sKey);
+        if (victim) {
+          try {
+            victim.stop(0.018, true);
+          } catch {
+            // ignore
+          }
+          this.activeSoundfontVoices.delete(sKey);
+        }
+        const sf3Victim = this.activeSf3Notes.get(sKey);
+        if (sf3Victim) {
+          this.sf3Worklet?.noteOff(sf3Victim.trackId, sf3Victim.pitch);
+          this.activeSf3Notes.delete(sKey);
+        }
+      }
+
+      // Track desktop IPC dispatch for Set 1 Native Rust Engine when running under Electron
+      const ipc = this.getElectronIpc();
+      if (ipc && set1Profile) {
+        ipc.send('asio:note-on', {
+          pitch: Math.max(0, Math.min(127, Math.round(effPitch))),
+          velocity: Math.max(1, Math.min(127, Math.round(velocity))),
+          bank: set1Profile.gmBank,
+          program: set1Profile.gmProgram,
+          skinId: set1Profile.skinId,
+          cutoff: track.fx?.filterCutoff ?? (set1Profile.baseCutoffHz + set1Profile.velocityCutoffBoostHz),
+          reverb: track.fx?.reverbMix ?? set1Profile.reverbSendDefault,
+          volume: track.volume ?? 0.85,
+          wt_pos: 38,
+          detune: set1Profile.chorusShimmerCents || 0,
+        });
+      }
+
+      // Runtime 1 (Browser AudioWorklet SF3): off-thread sample playback via spessasynth_lib
+      if (this.sf3Worklet?.isSoundBankReady() && this.sf3Worklet.noteOn(track, effPitch, velocity, time > 0 ? time : undefined)) {
+        this.activeSf3Notes.set(key, { trackId: track.id, pitch: Math.round(effPitch) });
+        this.emitActiveNotesChanged(track.id);
+        return;
+      }
+
+      // Runtime 2 (Browser Fallback): high-musicality Set 1 Web Audio polyphonic synth
+      const sfInst = SoundfontManager.getInstance().getInstrumentById(resolvedSoundfontId);
       if (sfInst) {
-        const handle = SoundfontManager.getInstance().playNote(this.ctx, dest, sfInst, pitch, velocity, 4.0, now);
+        const handle = SoundfontManager.getInstance().playNote(
+          this.ctx,
+          dest,
+          sfInst,
+          effPitch,
+          velocity,
+          set1Profile?.archetype === 'clavinet_pluck' ? 1.8 : 6.0,
+          now,
+          { cutoffOverrideHz: track.fx?.filterCutoff }
+        );
         this.activeSoundfontVoices.set(key, handle);
+        this.emitActiveNotesChanged(track.id);
         return;
       }
     }
@@ -1409,7 +1753,9 @@ export class AudioEngine {
         : undefined;
 
     if (effectiveSampleBufferId) {
-      const buffer = this.audioBuffers.get(effectiveSampleBufferId)!;
+      const buffer = track.sampleReverse
+        ? (this.getReversedAudioBuffer(effectiveSampleBufferId) || this.audioBuffers.get(effectiveSampleBufferId)!)
+        : this.audioBuffers.get(effectiveSampleBufferId)!;
       const source = this.ctx.createBufferSource();
       source.buffer = buffer;
 
@@ -1818,11 +2164,111 @@ export class AudioEngine {
     });
   }
 
+  public isSustainPedalHeld(trackId: string): boolean {
+    return this.sustainPedalTracks.has(trackId) || this.set1VoicePool.isSustainHeld(trackId);
+  }
+
+  public setPitchBend(trackId: string, normalizedMinus1To1: number) {
+    const clamped = Math.max(-1, Math.min(1, normalizedMinus1To1));
+    const semitones = clamped * 2;
+    this.trackPitchBendSemitones.set(trackId, semitones);
+    this.sf3Worklet?.setPitchBend(trackId, clamped);
+    const ipc = this.getElectronIpc();
+    if (ipc) {
+      ipc.send('asio:pitch-bend', { value: clamped, semitones });
+    }
+  }
+
+  public setSustainPedal(trackId: string, held: boolean, releaseTime: number = 0.28) {
+    if (held) {
+      this.sustainPedalTracks.add(trackId);
+    } else {
+      this.sustainPedalTracks.delete(trackId);
+    }
+
+    this.sf3Worklet?.setSustainPedal(trackId, held);
+    const ipc = this.getElectronIpc();
+    if (ipc) {
+      ipc.send('asio:cc', { cc: 64, value: held ? 127 : 0 });
+    }
+
+    const releasedKeys = this.set1VoicePool.setSustain(trackId, held);
+    if (held) {
+      this.emitActiveNotesChanged(trackId);
+      return;
+    }
+
+    for (const rKey of releasedKeys) {
+      const sfVoice = this.activeSoundfontVoices.get(rKey);
+      if (sfVoice) {
+        try {
+          sfVoice.stop(releaseTime);
+        } catch {
+          // ignore
+        }
+        this.activeSoundfontVoices.delete(rKey);
+      }
+      const sf3Note = this.activeSf3Notes.get(rKey);
+      if (sf3Note) {
+        this.sf3Worklet?.noteOff(sf3Note.trackId, sf3Note.pitch);
+        this.activeSf3Notes.delete(rKey);
+      }
+      this.set1VoicePool.removeVoice(rKey);
+    }
+
+    const heldSet = this.sustainedNotesByTrack.get(trackId);
+    if (heldSet && heldSet.size > 0) {
+      const pitchesToRelease = Array.from(heldSet);
+      heldSet.clear();
+      this.sustainedNotesByTrack.delete(trackId);
+      for (const p of pitchesToRelease) {
+        this.noteOff(p, trackId, 0, releaseTime);
+      }
+    }
+    this.emitActiveNotesChanged(trackId);
+  }
+
   public noteOff(pitch: number, trackId: string, time: number = 0, releaseTime: number = 0.15) {
     if (!this.ctx) return;
-    const now = time > 0 ? time : this.ctx.currentTime;
     const isMicrotonal = Math.abs(pitch - Math.round(pitch)) > 1e-4;
     const key = isMicrotonal ? `${trackId}_${pitch.toFixed(4)}` : `${trackId}_${Math.round(pitch)}`;
+
+    // Track CC 64 Sustain Pedal state cleanly across VoicePoolTracker + legacy sustainedNotes
+    const poolResult = this.set1VoicePool.requestRelease(key, trackId, time === 0);
+    if (poolResult.heldByPedal) {
+      let set = this.sustainedNotesByTrack.get(trackId);
+      if (!set) {
+        set = new Set<number>();
+        this.sustainedNotesByTrack.set(trackId, set);
+      }
+      set.add(Math.round(pitch));
+      // Trim overflow sustained voices if runway sustained limit exceeded
+      for (const overflowKey of poolResult.releaseKeys) {
+        const ovSf = this.activeSoundfontVoices.get(overflowKey);
+        if (ovSf) {
+          try {
+            ovSf.stop(releaseTime, true);
+          } catch {
+            // ignore
+          }
+          this.activeSoundfontVoices.delete(overflowKey);
+        }
+        this.set1VoicePool.removeVoice(overflowKey);
+      }
+      this.emitActiveNotesChanged(trackId);
+      return;
+    }
+
+    const now = time > 0 ? time : this.ctx.currentTime;
+
+    // Release SF3 Worklet voice if active
+    const sf3Entry = this.activeSf3Notes.get(key);
+    if (sf3Entry) {
+      this.sf3Worklet?.noteOff(sf3Entry.trackId, sf3Entry.pitch, time > 0 ? time : undefined);
+      this.activeSf3Notes.delete(key);
+      this.set1VoicePool.removeVoice(key);
+      this.emitActiveNotesChanged(trackId);
+    }
 
     if (!isMicrotonal && this.workletNode) {
       const trk = this.pendingTracks.get(trackId);
@@ -1853,26 +2299,30 @@ export class AudioEngine {
       }
     }
 
-    // Smooth release for Soundfont voices
+    // Smooth release for Soundfont / Set 1 Fallback voices
     const sfVoice = this.activeSoundfontVoices.get(key);
     if (sfVoice) {
       const sfDelayMs = Math.max(0, (now - this.ctx.currentTime) * 1000);
       if (sfDelayMs <= 4) {
         try {
-          sfVoice.stop();
+          sfVoice.stop(releaseTime);
         } catch {
           // ignore
         }
         this.activeSoundfontVoices.delete(key);
+        this.set1VoicePool.removeVoice(key);
+        this.emitActiveNotesChanged(trackId);
       } else {
         const timerId = window.setTimeout(() => {
           if (this.activeSoundfontVoices.get(key) === sfVoice) {
             try {
-              sfVoice.stop();
+              sfVoice.stop(releaseTime);
             } catch {
               // ignore
             }
             this.activeSoundfontVoices.delete(key);
+            this.set1VoicePool.removeVoice(key);
+            this.emitActiveNotesChanged(trackId);
           }
         }, sfDelayMs);
         this.scheduledWorkletTimers.push(timerId);
@@ -1896,13 +2346,9 @@ export class AudioEngine {
     // Smooth release for synth & VST instrument voices
     const voice = this.activeVoices.get(key);
 
-    if (typeof window !== 'undefined' && (window as unknown as { require?: (mod: string) => { ipcRenderer?: any } }).require) {
-      try {
-        const electron = (window as unknown as { require: (mod: string) => { ipcRenderer: any } }).require('electron');
-        electron.ipcRenderer.send('asio:note-off', { pitch });
-      } catch {
-        // ignore
-      }
+    const ipc = this.getElectronIpc();
+    if (ipc) {
+      ipc.send('asio:note-off', { pitch });
     }
 
     if (!voice) return;
@@ -1950,12 +2396,14 @@ export class AudioEngine {
 
     const velMul = Math.max(1, Math.min(127, velocity)) / 127;
 
-    if (pad.bufferId) {
-      const buffer = this.audioBuffers.get(pad.bufferId) || this.ensureSamplerAudioBuffer(pad.bufferId);
-      if (buffer) {
+    const hasTrim = (pad.trimStart || 0) > 0.001 || (pad.trimEnd ?? 1) < 0.999;
+    if (pad.bufferId || pad.reverse || hasTrim) {
+      const resolved = this.ensureDrumPadPcmBuffer(pad);
+      if (resolved) {
+        const { buffer, pitchBakedIn } = resolved;
         const source = this.ctx.createBufferSource();
         source.buffer = buffer;
-        const pitchRatio = Math.pow(2, (pad.pitchSemitones || 0) / 12);
+        const pitchRatio = pitchBakedIn ? 1 : Math.pow(2, (pad.pitchSemitones || 0) / 12);
         source.playbackRate.setValueAtTime(pitchRatio, now);
 
         const gain = this.ctx.createGain();
@@ -1968,8 +2416,10 @@ export class AudioEngine {
         gain.connect(panner);
         panner.connect(dest);
 
-        const trimStartSec = (pad.trimStart || 0) * buffer.duration;
-        const trimEndSec = (pad.trimEnd || 1) * buffer.duration;
+        const safeTrimStart = Math.max(0, Math.min(0.9999, pad.trimStart || 0));
+        const safeTrimEnd = Math.max(safeTrimStart + 0.0001, Math.min(1, pad.trimEnd ?? 1));
+        const trimStartSec = safeTrimStart * buffer.duration;
+        const trimEndSec = safeTrimEnd * buffer.duration;
         const durSec = Math.max(0.01, trimEndSec - trimStartSec);
 
         source.start(now, trimStartSec, durSec);
@@ -2306,10 +2756,14 @@ export class AudioEngine {
       await this.ctx.resume();
     }
 
-    const buffer =
+    const forwardBuf =
       this.audioBuffers.get(bufferId) ||
       this.ensureSamplerAudioBuffer(bufferId) ||
       this.ensureSamplerAudioBuffer('default_sampler');
+    const buffer =
+      track?.sampleReverse && forwardBuf
+        ? (this.getReversedAudioBuffer(this.audioBuffers.has(bufferId) ? bufferId : 'default_sampler') || forwardBuf)
+        : forwardBuf;
     if (!buffer) return { started: false, durationSec: 0 };
 
     this.stopSampleAudition();
@@ -2707,12 +3161,16 @@ export class AudioEngine {
 
     this.activeSoundfontVoices.forEach((v) => {
       try {
-        v.stop();
+        v.stop(0.04, true);
       } catch {
         // ignore
       }
     });
     this.activeSoundfontVoices.clear();
+    this.activeSf3Notes.clear();
+    this.sf3Worklet?.stopAll();
+    this.set1VoicePool.clearAll();
+    this.pendingTracks.forEach((_, tid) => this.emitActiveNotesChanged(tid));
     this.activeWorkletNoteSeq.clear();
   }
 
@@ -3058,30 +3516,89 @@ export class AudioEngine {
 
       // Render Sequenced Notes
       if (track.notes && track.notes.length > 0) {
-        if (track.sampleBufferId && this.audioBuffers.has(track.sampleBufferId)) {
-          const sampleBuf = this.audioBuffers.get(track.sampleBufferId)!;
+        if (track.instrumentType === 'drums') {
+          const pads = track.drumPads || [];
           track.notes.forEach((note) => {
+            const padIdx = Math.max(0, Math.min(35, note.pitch - 36));
+            const pad = pads[padIdx];
             const noteStartSec = note.startBeat * (60 / project.bpm);
             if (noteStartSec >= totalDurationSeconds) return;
-
-            const source = offlineCtx.createBufferSource();
-            source.buffer = sampleBuf;
-            const pitchRatio = Math.pow(2, (note.pitch - 60) / 12);
-            source.playbackRate.setValueAtTime(pitchRatio, noteStartSec);
-
-            const noteGain = offlineCtx.createGain();
-            const peak = (note.velocity / 127) * 0.7;
-            noteGain.gain.setValueAtTime(peak, noteStartSec);
-
-            source.connect(noteGain);
-            noteGain.connect(filter);
-            source.start(noteStartSec);
+            if (pad) {
+              const pBuf = this.resolveOfflineAudioBuffer(offlineCtx, pad.bufferId, pad, pad.reverse);
+              if (pBuf) {
+                const src = offlineCtx.createBufferSource();
+                src.buffer = pBuf;
+                if (pad.bufferId && pad.pitchSemitones) {
+                  src.playbackRate.setValueAtTime(Math.pow(2, pad.pitchSemitones / 12), noteStartSec);
+                }
+                const velMul = Math.max(1, Math.min(127, note.velocity ?? 100)) / 127;
+                const g = offlineCtx.createGain();
+                g.gain.setValueAtTime((pad.volume ?? 1) * velMul, noteStartSec);
+                src.connect(g);
+                g.connect(filter);
+                const sOff = (pad.trimStart || 0) * pBuf.duration;
+                const eOff = (pad.trimEnd || 1) * pBuf.duration;
+                src.start(noteStartSec, sOff, Math.max(0.01, eOff - sOff));
+                return;
+              }
+            }
           });
+        } else if (track.sampleBufferId && (this.audioBuffers.has(track.sampleBufferId) || track.sampleReverse)) {
+          const sampleBuf =
+            this.resolveOfflineAudioBuffer(offlineCtx, track.sampleBufferId, undefined, track.sampleReverse) ||
+            this.audioBuffers.get(track.sampleBufferId);
+          if (sampleBuf) {
+            const tStart = Math.max(0, Math.min(0.999, track.sampleTrimStart ?? 0));
+            const tEnd = Math.max(tStart + 0.001, Math.min(1, track.sampleTrimEnd ?? 1));
+            const offSec = tStart * sampleBuf.duration;
+            const sliceSec = Math.max(0.015, (tEnd - tStart) * sampleBuf.duration);
+            track.notes.forEach((note) => {
+              const noteStartSec = note.startBeat * (60 / project.bpm);
+              if (noteStartSec >= totalDurationSeconds) return;
+
+              const source = offlineCtx.createBufferSource();
+              source.buffer = sampleBuf;
+              const pitchRatio = Math.pow(
+                2,
+                (note.pitch - 60 + (track.samplePitchSemitones ?? 0) + (track.fx?.pitchSemitones ?? 0)) / 12
+              );
+              source.playbackRate.setValueAtTime(pitchRatio, noteStartSec);
+
+              const noteGain = offlineCtx.createGain();
+              const peak = (note.velocity / 127) * 0.7;
+              noteGain.gain.setValueAtTime(peak, noteStartSec);
+
+              source.connect(noteGain);
+              noteGain.connect(filter);
+              source.start(noteStartSec, offSec, sliceSec);
+            });
+          }
         } else {
+          const set1OfflineProfile = resolveSet1VoicingProfile({
+            keyInstrumentId: track.keyInstrumentId,
+            soundfontInstrumentId: track.soundfontInstrumentId,
+            gmBank: track.gmBank,
+            gmProgram: track.gmProgram,
+          });
           track.notes.forEach((note) => {
             const noteStartSec = note.startBeat * (60 / project.bpm);
             const noteDurSec = Math.max(0.05, note.durationBeats * (60 / project.bpm));
             if (noteStartSec >= totalDurationSeconds) return;
+
+            if (set1OfflineProfile) {
+              const effPitch = note.pitch + (track.fx?.pitchSemitones ?? 0);
+              SoundfontManager.getInstance().playSet1Voice(
+                offlineCtx,
+                filter,
+                set1OfflineProfile,
+                effPitch,
+                note.velocity ?? 100,
+                noteDurSec,
+                noteStartSec,
+                { cutoffOverrideHz: track.fx?.filterCutoff }
+              );
+              return;
+            }
 
             const freq = 440 * Math.pow(2, (note.pitch - 69) / 12);
             const osc = offlineCtx.createOscillator();
@@ -3214,22 +3731,26 @@ export class AudioEngine {
           if (relStart >= totalDurationSec) return;
           const velMul = Math.max(1, Math.min(127, note.velocity ?? 100)) / 127;
 
-          if (pad?.bufferId && this.ensureSamplerAudioBuffer(pad.bufferId)) {
-            const pBuf = this.ensureSamplerAudioBuffer(pad.bufferId)!;
-            const src = offlineCtx.createBufferSource();
-            src.buffer = pBuf;
-            src.playbackRate.setValueAtTime(Math.pow(2, (pad.pitchSemitones || 0) / 12), relStart);
-            const g = offlineCtx.createGain();
-            g.gain.setValueAtTime((pad.volume ?? 1) * velMul, relStart);
-            const pan = offlineCtx.createStereoPanner();
-            pan.pan.setValueAtTime(pad.pan || 0, relStart);
-            src.connect(g);
-            g.connect(pan);
-            pan.connect(filter);
-            const sOff = (pad.trimStart || 0) * pBuf.duration;
-            const eOff = (pad.trimEnd || 1) * pBuf.duration;
-            src.start(relStart, sOff, Math.max(0.01, eOff - sOff));
-            return;
+          if (pad && (pad.bufferId || pad.reverse || (pad.trimStart || 0) > 0.001 || (pad.trimEnd ?? 1) < 0.999)) {
+            const pBuf = this.resolveOfflineAudioBuffer(offlineCtx, pad.bufferId, pad, pad.reverse);
+            if (pBuf) {
+              const src = offlineCtx.createBufferSource();
+              src.buffer = pBuf;
+              if (pad.bufferId && pad.pitchSemitones) {
+                src.playbackRate.setValueAtTime(Math.pow(2, pad.pitchSemitones / 12), relStart);
+              }
+              const g = offlineCtx.createGain();
+              g.gain.setValueAtTime((pad.volume ?? 1) * velMul, relStart);
+              const pan = offlineCtx.createStereoPanner();
+              pan.pan.setValueAtTime(pad.pan || 0, relStart);
+              src.connect(g);
+              g.connect(pan);
+              pan.connect(filter);
+              const sOff = (pad.trimStart || 0) * pBuf.duration;
+              const eOff = (pad.trimEnd || 1) * pBuf.duration;
+              src.start(relStart, sOff, Math.max(0.01, eOff - sOff));
+              return;
+            }
           }
 
           // Synthesized offline Drum Pad hit
@@ -3305,7 +3826,7 @@ export class AudioEngine {
         });
       } else if (track.instrumentType === 'sampler') {
         const bufId = track.sampleBufferId || 'default_sampler';
-        const sBuf = this.ensureSamplerAudioBuffer(bufId);
+        const sBuf = this.resolveOfflineAudioBuffer(offlineCtx, bufId, undefined, track.sampleReverse);
         if (sBuf) {
           const tStart = Math.max(0, Math.min(0.99, track.sampleTrimStart ?? 0));
           const tEnd = Math.max(tStart + 0.005, Math.min(1, track.sampleTrimEnd ?? 1));
@@ -3352,15 +3873,35 @@ export class AudioEngine {
       ) {
         // Group C, Group D, Group E & Aether Wave preview instruments intentionally render silent for Render-in-Place
       } else {
-        // Polyphonic synthesizer / Piano / Rhodes / Pluck / Lead / Bass / Pad offline render
+        // Polyphonic synthesizer / Set 1 Pianos & Keys / Rhodes / Pluck / Lead / Bass / Pad offline render
+        const set1OfflineProfile = resolveSet1VoicingProfile({
+          keyInstrumentId: track.keyInstrumentId,
+          soundfontInstrumentId: track.soundfontInstrumentId,
+          gmBank: track.gmBank,
+          gmProgram: track.gmProgram,
+        });
         clipNotes.forEach((note) => {
           const clippedStart = Math.max(clipStartBeat, note.startBeat);
           const clippedEnd = Math.min(clipEndBeat, note.startBeat + note.durationBeats);
           const relStart = (clippedStart - clipStartBeat) * secPerBeat;
           const noteDur = Math.max(0.04, (clippedEnd - clippedStart) * secPerBeat);
           const effPitch = note.pitch + (track.fx?.pitchSemitones ?? 0);
-          const freq = 440 * Math.pow(2, (effPitch - 69) / 12);
 
+          if (set1OfflineProfile) {
+            SoundfontManager.getInstance().playSet1Voice(
+              offlineCtx,
+              filter,
+              set1OfflineProfile,
+              effPitch,
+              note.velocity ?? 100,
+              noteDur,
+              relStart,
+              { cutoffOverrideHz: track.fx?.filterCutoff }
+            );
+            return;
+          }
+
+          const freq = 440 * Math.pow(2, (effPitch - 69) / 12);
           const osc = offlineCtx.createOscillator();
           const osc2 = offlineCtx.createOscillator();
           const osc2Gain = offlineCtx.createGain();
@@ -3593,19 +4134,23 @@ export class AudioEngine {
           const relStart = Math.max(0, note.startBeat - minStartBeat) * secPerBeat;
           if (relStart >= totalDurationSec) return;
           const velMul = Math.max(1, Math.min(127, note.velocity ?? 100)) / 127;
-          if (pad?.bufferId && this.ensureSamplerAudioBuffer(pad.bufferId)) {
-            const pBuf = this.ensureSamplerAudioBuffer(pad.bufferId)!;
-            const src = offlineCtx.createBufferSource();
-            src.buffer = pBuf;
-            src.playbackRate.setValueAtTime(Math.pow(2, (pad.pitchSemitones || 0) / 12), relStart);
-            const g = offlineCtx.createGain();
-            g.gain.setValueAtTime((pad.volume ?? 1) * velMul, relStart);
-            src.connect(g);
-            g.connect(filter);
-            const sOff = (pad.trimStart || 0) * pBuf.duration;
-            const eOff = (pad.trimEnd || 1) * pBuf.duration;
-            src.start(relStart, sOff, Math.max(0.01, eOff - sOff));
-            return;
+          if (pad && (pad.bufferId || pad.reverse || (pad.trimStart || 0) > 0.001 || (pad.trimEnd ?? 1) < 0.999)) {
+            const pBuf = this.resolveOfflineAudioBuffer(offlineCtx, pad.bufferId, pad, pad.reverse);
+            if (pBuf) {
+              const src = offlineCtx.createBufferSource();
+              src.buffer = pBuf;
+              if (pad.bufferId && pad.pitchSemitones) {
+                src.playbackRate.setValueAtTime(Math.pow(2, pad.pitchSemitones / 12), relStart);
+              }
+              const g = offlineCtx.createGain();
+              g.gain.setValueAtTime((pad.volume ?? 1) * velMul, relStart);
+              src.connect(g);
+              g.connect(filter);
+              const sOff = (pad.trimStart || 0) * pBuf.duration;
+              const eOff = (pad.trimEnd || 1) * pBuf.duration;
+              src.start(relStart, sOff, Math.max(0.01, eOff - sOff));
+              return;
+            }
           }
           const sType = pad?.soundType || (padIdx === 0 ? 'kick' : padIdx === 1 ? 'snare' : 'hihat');
           const pitchMul = Math.pow(2, (pad?.pitchSemitones || 0) / 12);
@@ -3641,7 +4186,12 @@ export class AudioEngine {
           }
         });
       } else if (track.instrumentType === 'sampler') {
-        const sBuf = this.ensureSamplerAudioBuffer(track.sampleBufferId || 'default_sampler');
+        const sBuf = this.resolveOfflineAudioBuffer(
+          offlineCtx,
+          track.sampleBufferId || 'default_sampler',
+          undefined,
+          track.sampleReverse
+        );
         if (sBuf) {
           const tStart = Math.max(0, Math.min(0.99, track.sampleTrimStart ?? 0));
           const tEnd = Math.max(tStart + 0.005, Math.min(1, track.sampleTrimEnd ?? 1));
@@ -3670,10 +4220,31 @@ export class AudioEngine {
           });
         }
       } else {
+        const set1OfflineProfile = resolveSet1VoicingProfile({
+          keyInstrumentId: track.keyInstrumentId,
+          soundfontInstrumentId: track.soundfontInstrumentId,
+          gmBank: track.gmBank,
+          gmProgram: track.gmProgram,
+        });
         validNotes.forEach((note) => {
           const relStart = Math.max(0, note.startBeat - minStartBeat) * secPerBeat;
           const noteDur = Math.max(0.04, note.durationBeats * secPerBeat);
           const effPitch = note.pitch + (track.fx?.pitchSemitones ?? 0);
+
+          if (set1OfflineProfile) {
+            SoundfontManager.getInstance().playSet1Voice(
+              offlineCtx,
+              filter,
+              set1OfflineProfile,
+              effPitch,
+              note.velocity ?? 100,
+              noteDur,
+              relStart,
+              { cutoffOverrideHz: track.fx?.filterCutoff }
+            );
+            return;
+          }
+
           const freq = 440 * Math.pow(2, (effPitch - 69) / 12);
           const osc = offlineCtx.createOscillator();
           const osc2 = offlineCtx.createOscillator();
@@ -3720,7 +4291,8 @@ export class AudioEngine {
   private resolveOfflineAudioBuffer(
     targetCtx: BaseAudioContext,
     bufferId?: string,
-    drumPad?: DrumPad
+    drumPad?: DrumPad,
+    reverse?: boolean
   ): AudioBuffer | undefined {
     const createFromChannels = (info: { sampleRate: number; channels: Float32Array[] } | null) => {
       if (!info || info.channels.length === 0 || info.channels[0].length === 0) return undefined;
@@ -3732,27 +4304,9 @@ export class AudioEngine {
       return buf;
     };
 
-    if (bufferId) {
-      const existing = this.audioBuffers.get(bufferId);
-      if (existing) {
-        const buf = targetCtx.createBuffer(
-          existing.numberOfChannels,
-          existing.length,
-          existing.sampleRate
-        );
-        for (let c = 0; c < existing.numberOfChannels; c++) {
-          buf.getChannelData(c).set(existing.getChannelData(c));
-        }
-        return buf;
-      }
-      const cached = this.previewChannelsCache.get(bufferId);
-      if (cached) return createFromChannels(cached);
-      if (bufferId === 'default_sampler') {
-        return createFromChannels(this.getOrCreateDefaultSamplerChannels());
-      }
-    }
-    if (drumPad) {
-      return createFromChannels(this.getOrCreateDrumPadChannels(drumPad));
+    const channelsInfo = this.getWaveformChannels(bufferId, drumPad, reverse);
+    if (channelsInfo) {
+      return createFromChannels(channelsInfo);
     }
     return undefined;
   }
@@ -3776,7 +4330,7 @@ export class AudioEngine {
             .slice(0, 36)
             .map(
               (p) =>
-                `${p.soundType}:${p.bufferId || ''}:${p.trimStart}:${p.trimEnd}:${p.pitchSemitones || 0}:${p.volume}`
+                `${p.soundType}:${p.bufferId || ''}:${p.reverse ? 1 : 0}:${p.trimStart}:${p.trimEnd}:${p.pitchSemitones || 0}:${p.volume}`
             )
             .join(';')
         : '';
@@ -3791,6 +4345,7 @@ export class AudioEngine {
       track.release ?? 0.2,
       track.sustain ?? 0.72,
       track.sampleBufferId || '',
+      track.sampleReverse ? 1 : 0,
       track.sampleTrimStart ?? 0,
       track.sampleTrimEnd ?? 1,
       track.samplePitchSemitones ?? 0,
@@ -3894,13 +4449,15 @@ export class AudioEngine {
 
             let pBuf = resolvedPadBufs.get(padIdx);
             if (!pBuf && pad) {
-              pBuf = this.resolveOfflineAudioBuffer(offlineCtx, pad.bufferId, pad);
+              pBuf = this.resolveOfflineAudioBuffer(offlineCtx, pad.bufferId, pad, pad.reverse);
               if (pBuf) resolvedPadBufs.set(padIdx, pBuf);
             }
             if (pBuf && pad) {
               const src = offlineCtx.createBufferSource();
               src.buffer = pBuf;
-              src.playbackRate.setValueAtTime(Math.pow(2, (pad.pitchSemitones || 0) / 12), relStart);
+              if (pad.bufferId && pad.pitchSemitones) {
+                src.playbackRate.setValueAtTime(Math.pow(2, pad.pitchSemitones / 12), relStart);
+              }
               const g = offlineCtx.createGain();
               g.gain.setValueAtTime((pad.volume ?? 1) * velMul, relStart);
               const pan = offlineCtx.createStereoPanner();
@@ -3915,7 +4472,7 @@ export class AudioEngine {
           });
         } else if (track.instrumentType === 'sampler') {
           const bufId = track.sampleBufferId || 'default_sampler';
-          const sBuf = this.resolveOfflineAudioBuffer(offlineCtx, bufId);
+          const sBuf = this.resolveOfflineAudioBuffer(offlineCtx, bufId, undefined, track.sampleReverse);
           if (sBuf) {
             const tStart = Math.max(0, Math.min(0.99, track.sampleTrimStart ?? 0));
             const tEnd = Math.max(tStart + 0.005, Math.min(1, track.sampleTrimEnd ?? 1));
@@ -3954,12 +4511,33 @@ export class AudioEngine {
             });
           }
         } else {
+          const set1OfflineProfile = resolveSet1VoicingProfile({
+            keyInstrumentId: track.keyInstrumentId,
+            soundfontInstrumentId: track.soundfontInstrumentId,
+            gmBank: track.gmBank,
+            gmProgram: track.gmProgram,
+          });
           clipNotes.forEach((note) => {
             const clippedStart = Math.max(clipStartBeat, note.startBeat);
             const clippedEnd = Math.min(clipEndBeat, note.startBeat + note.durationBeats);
             const relStart = (clippedStart - clipStartBeat) * secPerBeat;
             const noteDur = Math.max(0.04, (clippedEnd - clippedStart) * secPerBeat);
             const effPitch = note.pitch + (track.fx?.pitchSemitones ?? 0);
+
+            if (set1OfflineProfile) {
+              SoundfontManager.getInstance().playSet1Voice(
+                offlineCtx,
+                filter,
+                set1OfflineProfile,
+                effPitch,
+                note.velocity ?? 100,
+                noteDur,
+                relStart,
+                { cutoffOverrideHz: track.fx?.filterCutoff }
+              );
+              return;
+            }
+
             const freq = 440 * Math.pow(2, (effPitch - 69) / 12);
 
             const osc = offlineCtx.createOscillator();

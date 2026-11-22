@@ -40,6 +40,7 @@ import {
   computeTimelineRulerTicks,
   computeZoomViewport,
 } from '../utils/waveformGeometry';
+import { mirrorTrimRange, reversePeaksArray } from '../utils/sampleReverse';
 
 interface SimplerDeckProps {
   selectedTrack: Track;
@@ -107,8 +108,9 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
   const audioEngine = AudioEngine.getInstance();
 
   const bufferId = selectedTrack.sampleBufferId || 'default_sampler';
+  const isReversed = Boolean(selectedTrack.sampleReverse);
   const durationSec = Math.max(0.05, selectedTrack.sampleDurationSeconds ?? 1.6);
-  const pcmInfo = audioEngine.getWaveformChannels(bufferId);
+  const pcmInfo = audioEngine.getWaveformChannels(bufferId, undefined, isReversed);
   const totalSamples = pcmInfo?.channels[0]?.length || Math.round(durationSec * 44100);
   const freeTrim = clampFreeTrimRange({
     start: selectedTrack.sampleTrimStart ?? 0,
@@ -304,21 +306,19 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
     void startAuditionFrom(trimStart, trimEnd);
   };
 
-  // Fixed Reverse button: ensures buffer exists (even for built-in default_sampler), reverses PCM, flips trim range
+  // Non-destructive lossless Reverse toggle: flips playback & visual waveform, mirrors trim range cleanly
   const handleReverse = async () => {
     await audioEngine.initContext();
-    const res = audioEngine.reverseAudioBuffer(bufferId);
-    if (res) {
-      const nextStart = Math.max(0, Math.min(0.99, 1 - trimEnd));
-      const nextEnd = Math.max(nextStart + 0.005, Math.min(1, 1 - trimStart));
-      onUpdateTrack(selectedTrack.id, {
-        sampleBufferId: res.bufferId,
-        samplePeaks: res.peaks,
-        sampleDurationSeconds: Math.round(res.buffer.duration * 1000) / 1000,
-        sampleTrimStart: nextStart,
-        sampleTrimEnd: nextEnd,
-      });
-    }
+    const nextReverse = !isReversed;
+    const mirrored = mirrorTrimRange(trimStart, trimEnd);
+    const reversedPeaks =
+      peaks && peaks.length > 0 ? reversePeaksArray(peaks) : peaks;
+    onUpdateTrack(selectedTrack.id, {
+      sampleReverse: nextReverse,
+      samplePeaks: reversedPeaks,
+      sampleTrimStart: mirrored.trimStart,
+      sampleTrimEnd: mirrored.trimEnd,
+    });
   };
 
   // Convert clientX in waveform/ruler to normalized full-buffer coordinate [0..1]
@@ -495,6 +495,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
         sampleDurationSeconds: Math.round(res.buffer.duration * 1000) / 1000,
         sampleTrimStart: 0,
         sampleTrimEnd: 1,
+        sampleReverse: false,
         name:
           selectedTrack.name.includes('Simpler') || selectedTrack.name.includes('MIDI')
             ? `Simpler (${file.name.replace(/\.[^/.]+$/, '').substring(0, 14)})`
@@ -520,6 +521,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
       sampleDurationSeconds: durationSec,
       sampleTrimStart: trimStart,
       sampleTrimEnd: trimEnd,
+      sampleReverse: isReversed,
       samplePitchSemitones: selectedTrack.samplePitchSemitones ?? 0,
       attack: selectedTrack.attack ?? 0.01,
       release: selectedTrack.release ?? 0.35,
@@ -545,6 +547,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
       sampleDurationSeconds: preset.sampleDurationSeconds,
       sampleTrimStart: preset.sampleTrimStart,
       sampleTrimEnd: preset.sampleTrimEnd,
+      sampleReverse: Boolean(preset.sampleReverse),
       samplePitchSemitones: preset.samplePitchSemitones ?? 0,
       attack: preset.attack,
       release: preset.release,
@@ -610,13 +613,20 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
           </button>
 
           <button
+            type="button"
             data-testid="simpler-reverse-btn"
+            aria-pressed={isReversed}
+            data-reversed={isReversed ? 'true' : 'false'}
             onClick={handleReverse}
-            className="flex items-center gap-1 text-[10px] text-[#e6ece9] hover:text-white px-2.5 py-0.5 rounded bg-[#202723] hover:bg-[#2b3530] border border-[#2e3b33] transition-colors font-semibold"
-            title="Reverse loaded audio sample"
+            className={`flex items-center gap-1 text-[10px] px-2.5 py-0.5 rounded border transition-colors font-semibold cursor-pointer ${
+              isReversed
+                ? 'bg-[#57d99f] text-stone-950 border-[#57d99f]'
+                : 'text-[#e6ece9] hover:text-white bg-[#202723] hover:bg-[#2b3530] border-[#2e3b33]'
+            }`}
+            title="Reverse loaded audio sample (non-destructive lossless toggle)"
           >
-            <RotateCcw className="w-3 h-3 text-[#9be28f]" />
-            <span>Reverse</span>
+            <RotateCcw className={`w-3 h-3 ${isReversed ? 'text-stone-950' : 'text-[#9be28f]'}`} />
+            <span>{isReversed ? 'Reversed' : 'Reverse'}</span>
           </button>
 
           <button
@@ -967,6 +977,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
           <div className="absolute inset-0 pointer-events-none">
             <CanvasWaveform
               bufferId={bufferId}
+              reverse={isReversed}
               peaks={peaks}
               color="#57d99f"
               trimStart={trimStart}

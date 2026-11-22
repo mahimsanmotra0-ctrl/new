@@ -8,6 +8,7 @@ export interface SoundfontInstrument {
   id: string;
   name: string;
   category: 'Piano & Keys' | 'Guitar & Pluck' | 'Bass' | 'Strings & Ensemble' | 'Brass & Winds' | 'Synths & Pads' | 'Drums & Kits';
+  gmBank?: number;
   gmProgram: number; // General MIDI 0-127
   color: string;
   fontVarName?: string;
@@ -24,55 +25,87 @@ export const SOUNDFONT_INSTRUMENTS: SoundfontInstrument[] = [
   // 1. Pianos & Keys
   {
     id: 'gm_0_grand_piano',
-    name: 'Acoustic Grand Piano',
+    name: 'Concert Grand Piano',
     category: 'Piano & Keys',
+    gmBank: 0,
     gmProgram: 0,
-    color: '#57d99f',
+    color: '#d4a359',
     description: 'Concert Steinway Model D with warm wooden resonance and wide dynamics',
     waveform: 'triangle',
     harmonics: [1.0, 0.55, 0.28, 0.15, 0.08],
-    filterCutoff: 9000,
+    filterCutoff: 14500,
     attack: 0.005,
-    release: 0.45,
+    release: 0.48,
   },
   {
     id: 'gm_1_bright_piano',
-    name: 'Bright Acoustic Piano',
+    name: 'Bright Pop Piano',
     category: 'Piano & Keys',
+    gmBank: 0,
     gmProgram: 1,
-    color: '#68e2a9',
-    description: 'Yamaha C7 upright with bright upper attack for pop and dance mixes',
+    color: '#7dd3fc',
+    description: 'Satin studio grand with crisp upper attack for pop and dance mixes',
     waveform: 'triangle',
-    harmonics: [1.0, 0.7, 0.4, 0.25, 0.15],
-    filterCutoff: 12000,
+    harmonics: [1.0, 0.72, 0.45, 0.28, 0.18],
+    filterCutoff: 17200,
     attack: 0.004,
-    release: 0.35,
+    release: 0.38,
+  },
+  {
+    id: 'gm_3_felt_piano',
+    name: 'Soft Felt / Upright Piano',
+    category: 'Piano & Keys',
+    gmBank: 0,
+    gmProgram: 3,
+    color: '#e5b87b',
+    description: 'Warm matte walnut upright muted with a soft grey felt rail for intimate wool tone',
+    waveform: 'triangle',
+    harmonics: [1.0, 0.3, 0.08],
+    filterCutoff: 2450,
+    attack: 0.015,
+    release: 0.44,
   },
   {
     id: 'gm_4_rhodes_ep',
-    name: 'Rhodes Electric Piano',
+    name: 'Classic Rhodes EP',
     category: 'Piano & Keys',
+    gmBank: 0,
     gmProgram: 4,
-    color: '#c0a9cc',
-    description: 'Vintage Mark I tine electric piano with bell chime and tube warmth',
+    color: '#94a3b8',
+    description: 'Vintage Mark I tine electric piano with bell chime and warm tube body',
     waveform: 'sine',
     harmonics: [1.0, 0.45, 0.2, 0.08],
-    filterCutoff: 5800,
-    attack: 0.008,
-    release: 0.55,
+    filterCutoff: 6400,
+    attack: 0.007,
+    release: 0.56,
+  },
+  {
+    id: 'gm_5_wurlitzer_ep',
+    name: 'Wurlitzer EP',
+    category: 'Piano & Keys',
+    gmBank: 0,
+    gmProgram: 5,
+    color: '#d97706',
+    description: 'Retro 200A reed electric piano with soulful bark and speaker vibrato',
+    waveform: 'triangle',
+    harmonics: [1.0, 0.62, 0.34, 0.16],
+    filterCutoff: 7400,
+    attack: 0.005,
+    release: 0.48,
   },
   {
     id: 'gm_5_fm_piano',
-    name: 'DX7 FM Electric Piano',
+    name: 'FM Digital EP (DX7 Style)',
     category: 'Piano & Keys',
+    gmBank: 8,
     gmProgram: 5,
-    color: '#06b6d4',
-    description: '80s classic 6-operator digital FM electric piano with crisp bell tines',
+    color: '#57d99f',
+    description: '80s classic 6-operator digital FM electric piano with crystal bell tines',
     waveform: 'sine',
     harmonics: [1.0, 0.2, 0.6, 0.35, 0.18],
-    filterCutoff: 11000,
-    attack: 0.006,
-    release: 0.6,
+    filterCutoff: 13200,
+    attack: 0.004,
+    release: 0.62,
   },
   {
     id: 'gm_6_harpsichord',
@@ -521,6 +554,27 @@ export const SOUNDFONT_INSTRUMENTS: SoundfontInstrument[] = [
   },
 ];
 
+import {
+  PianoKeysVoicingProfile,
+  buildAsymmetricBarkCurve,
+  computeDynamicGain,
+  computeDynamicNoteCutoffHz,
+  computeWurlitzerBarkDrive,
+  resolveSet1VoicingProfile,
+} from './pianoKeysVoicing';
+
+// Reusable cache for waveshaper bark curves quantized to 20 steps to avoid alloc churn during live playing
+const BARK_CURVE_CACHE = new Map<number, Float32Array<ArrayBuffer>>();
+function getCachedBarkCurve(drive01: number): Float32Array<ArrayBuffer> {
+  const bucket = Math.max(0, Math.min(20, Math.round(drive01 * 20)));
+  let curve = BARK_CURVE_CACHE.get(bucket);
+  if (!curve) {
+    curve = buildAsymmetricBarkCurve(bucket / 20, 256);
+    BARK_CURVE_CACHE.set(bucket, curve);
+  }
+  return curve;
+}
+
 export class SoundfontManager {
   private static instance: SoundfontManager;
   private player: any = null;
@@ -571,77 +625,405 @@ export class SoundfontManager {
     pitch: number = 60,
     duration: number = 0.9,
     velocity: number = 0.85
-  ): { stop: () => void } | null {
+  ): { stop: (releaseOverrideSec?: number, isVoiceSteal?: boolean) => void } | null {
     const inst = this.getInstrumentById(instrumentId);
     if (!inst) return null;
     return this.playNote(ctx, ctx.destination, inst, pitch, Math.round(velocity * 127), duration, ctx.currentTime);
   }
 
   /**
-   * Play dynamic soundfont note with high-fidelity synthesis fallback
+   * Dedicated Set 1 Pianos & Keys high-musicality polyphonic synth graph
+   * Supports both real-time AudioContext and OfflineAudioContext cleanly.
+   */
+  public playSet1Voice(
+    ctx: BaseAudioContext,
+    targetNode: AudioNode,
+    profile: PianoKeysVoicingProfile,
+    pitch: number,
+    velocity: number = 100,
+    durationSeconds: number = 5.0,
+    when: number = 0,
+    options?: { cutoffOverrideHz?: number; reverbWetSendNode?: AudioNode; reverbSendAmount?: number }
+  ): { stop: (releaseOverrideSec?: number, isVoiceSteal?: boolean) => void; setBrightness?: (cutoffHz: number) => void } {
+    const startTime = when > 0 ? when : ctx.currentTime;
+    const velNorm = Math.min(1.0, Math.max(0.04, velocity / 127));
+    const freq = 440 * Math.pow(2, (pitch - 69) / 12);
+    const peakGain = computeDynamicGain(profile, velNorm);
+    const attack = Math.max(0.002, profile.attackSec);
+    const decay = Math.max(0.08, profile.decaySec);
+    const release = Math.max(0.05, profile.releaseSec);
+    const stopScheduled: OscillatorNode[] = [];
+    const noteEndMax = startTime + durationSeconds + release + 0.25;
+
+    // Master per-voice envelope & stereo voice panner (natural key position stereo spread)
+    const envGain = ctx.createGain();
+    const keyPanRaw = ((pitch - 60) / 36) * (profile.stereoWidth * 0.42);
+    const basePan = Math.max(-0.65, Math.min(0.65, keyPanRaw));
+    const voicePanner = ctx.createStereoPanner();
+    voicePanner.pan.setValueAtTime(basePan, startTime);
+
+    // Dynamic velocity-mapped lowpass filter + optional body warmth/presence EQ
+    const hpFilter = ctx.createBiquadFilter();
+    hpFilter.type = 'highpass';
+    hpFilter.frequency.setValueAtTime(profile.highpassHz, startTime);
+    hpFilter.Q.setValueAtTime(0.7, startTime);
+
+    const lpFilter = ctx.createBiquadFilter();
+    lpFilter.type = 'lowpass';
+    const initialCutoff = computeDynamicNoteCutoffHz(
+      profile,
+      pitch,
+      velNorm,
+      options?.cutoffOverrideHz
+    );
+    const targetCutoff = Math.max(
+      profile.archetype === 'clavinet_pluck' ? 420 : 280,
+      initialCutoff * profile.cutoffDecayTargetRatio
+    );
+    lpFilter.frequency.setValueAtTime(initialCutoff, startTime);
+    lpFilter.frequency.exponentialRampToValueAtTime(
+      Math.max(220, targetCutoff),
+      startTime + Math.max(0.06, profile.cutoffDecaySec)
+    );
+    lpFilter.Q.setValueAtTime(profile.filterQ, startTime);
+
+    // Warmth / Presence voicing filter (lowshelf / highshelf tone sculpt)
+    const toneFilter = ctx.createBiquadFilter();
+    if (Math.abs(profile.presenceShelfDb) >= Math.abs(profile.warmthShelfDb)) {
+      toneFilter.type = 'highshelf';
+      toneFilter.frequency.setValueAtTime(profile.presenceFreqHz, startTime);
+      toneFilter.gain.setValueAtTime(profile.presenceShelfDb, startTime);
+    } else {
+      toneFilter.type = 'lowshelf';
+      toneFilter.frequency.setValueAtTime(profile.warmthFreqHz, startTime);
+      toneFilter.gain.setValueAtTime(profile.warmthShelfDb, startTime);
+    }
+
+    // Envelope shaping: snappy hammer/tine transient -> natural decay -> sustain bed -> fade tail
+    envGain.gain.setValueAtTime(0.0001, startTime);
+    envGain.gain.linearRampToValueAtTime(peakGain, startTime + attack);
+    const decayStop = startTime + attack + decay;
+    envGain.gain.exponentialRampToValueAtTime(
+      Math.max(0.0002, peakGain * profile.sustainLevel),
+      Math.min(decayStop, startTime + durationSeconds)
+    );
+    envGain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSeconds + release);
+
+    // Wire voice post-chain: hpFilter -> lpFilter -> (optional bark shaper) -> toneFilter -> voicePanner -> target (+ optional reverb send)
+    let voiceStage: AudioNode = envGain;
+
+    const barkDrive = computeWurlitzerBarkDrive(profile, velNorm);
+    if (barkDrive > 0.02) {
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = getCachedBarkCurve(barkDrive);
+      shaper.oversample = '2x';
+      voiceStage.connect(shaper);
+      voiceStage = shaper;
+    }
+
+    voiceStage.connect(hpFilter);
+    hpFilter.connect(lpFilter);
+    lpFilter.connect(toneFilter);
+    toneFilter.connect(voicePanner);
+    voicePanner.connect(targetNode);
+
+    if (options?.reverbWetSendNode && (options.reverbSendAmount ?? 0) > 0.005) {
+      const sendGain = ctx.createGain();
+      sendGain.gain.setValueAtTime(Math.max(0, Math.min(0.85, options.reverbSendAmount ?? 0)), startTime);
+      voicePanner.connect(sendGain);
+      sendGain.connect(options.reverbWetSendNode);
+    }
+
+    // Synthesis archetype excitation stage
+    if (profile.archetype === 'dx7_fm') {
+      // 14:1 Bell modulator + dual detuned chorus carriers
+      const carrierL = ctx.createOscillator();
+      const carrierR = ctx.createOscillator();
+      const body2x = ctx.createOscillator();
+      const modOsc = ctx.createOscillator();
+      const modGain = ctx.createGain();
+      const panL = ctx.createStereoPanner();
+      const panR = ctx.createStereoPanner();
+      const bodyGain = ctx.createGain();
+
+      carrierL.type = 'sine';
+      carrierL.frequency.setValueAtTime(freq * Math.pow(2, -profile.chorusShimmerCents / 1200), startTime);
+      carrierR.type = 'sine';
+      carrierR.frequency.setValueAtTime(freq * Math.pow(2, profile.chorusShimmerCents / 1200), startTime);
+
+      body2x.type = 'sine';
+      body2x.frequency.setValueAtTime(freq * 2.0, startTime);
+      bodyGain.gain.setValueAtTime(0.24 * velNorm, startTime);
+      bodyGain.gain.exponentialRampToValueAtTime(0.03, startTime + 0.65);
+
+      modOsc.type = 'sine';
+      modOsc.frequency.setValueAtTime(freq * profile.fmRatio, startTime);
+      const fmDepthHz = freq * (profile.fmIndexBase + velNorm * profile.fmIndexVelScale);
+      modGain.gain.setValueAtTime(fmDepthHz, startTime);
+      modGain.gain.exponentialRampToValueAtTime(Math.max(0.5, fmDepthHz * 0.015), startTime + profile.fmDecaySec);
+
+      panL.pan.setValueAtTime(-0.34, startTime);
+      panR.pan.setValueAtTime(0.34, startTime);
+
+      const carrierGain = ctx.createGain();
+      carrierGain.gain.setValueAtTime(0.54, startTime);
+
+      modOsc.connect(modGain);
+      modGain.connect(carrierL.frequency);
+      modGain.connect(carrierR.frequency);
+
+      carrierL.connect(panL);
+      carrierR.connect(panR);
+      panL.connect(carrierGain);
+      panR.connect(carrierGain);
+      carrierGain.connect(envGain);
+
+      body2x.connect(bodyGain);
+      bodyGain.connect(envGain);
+
+      carrierL.start(startTime);
+      carrierR.start(startTime);
+      body2x.start(startTime);
+      modOsc.start(startTime);
+      carrierL.stop(noteEndMax);
+      carrierR.stop(noteEndMax);
+      body2x.stop(noteEndMax);
+      modOsc.stop(noteEndMax);
+      stopScheduled.push(carrierL, carrierR, body2x, modOsc);
+    } else if (profile.archetype === 'rhodes_tine' || profile.archetype === 'wurlitzer_reed') {
+      const coreOsc = ctx.createOscillator();
+      coreOsc.type = profile.oscillatorType;
+      coreOsc.frequency.setValueAtTime(freq, startTime);
+      coreOsc.connect(envGain);
+      coreOsc.start(startTime);
+      coreOsc.stop(noteEndMax);
+      stopScheduled.push(coreOsc);
+
+      for (const h of profile.harmonics) {
+        const hOsc = ctx.createOscillator();
+        const hGain = ctx.createGain();
+        hOsc.type = h.wave;
+        const detuneMul = h.detuneCents ? Math.pow(2, h.detuneCents / 1200) : 1;
+        hOsc.frequency.setValueAtTime(freq * h.multiplier * detuneMul, startTime);
+        hGain.gain.setValueAtTime(h.gain * (0.45 + 0.55 * velNorm), startTime);
+        hGain.gain.exponentialRampToValueAtTime(0.001, startTime + Math.max(0.05, h.decaySec));
+        hOsc.connect(hGain);
+        hGain.connect(envGain);
+        hOsc.start(startTime);
+        hOsc.stop(noteEndMax);
+        stopScheduled.push(hOsc);
+      }
+
+      // Smooth stereo auto-pan & tremolo LFO (Mark I suitcase vibrato / Wurlitzer 200A speaker vibrato)
+      if (profile.tremoloRateHz > 0) {
+        const lfo = ctx.createOscillator();
+        const tremGain = ctx.createGain();
+        const panLfoGain = ctx.createGain();
+        lfo.type = 'sine';
+        lfo.frequency.setValueAtTime(profile.tremoloRateHz, startTime);
+        tremGain.gain.setValueAtTime(peakGain * profile.tremoloGainDepth, startTime);
+        panLfoGain.gain.setValueAtTime(profile.stereoAutoPanDepth, startTime);
+        lfo.connect(tremGain);
+        lfo.connect(panLfoGain);
+        tremGain.connect(envGain.gain);
+        panLfoGain.connect(voicePanner.pan);
+        lfo.start(startTime);
+        lfo.stop(noteEndMax);
+        stopScheduled.push(lfo);
+      }
+    } else {
+      // Acoustic pianos (Concert Grand, Bright Pop, Soft Felt) & Clavinet pickup pluck
+      const coreOsc = ctx.createOscillator();
+      coreOsc.type = profile.oscillatorType;
+      coreOsc.frequency.setValueAtTime(freq, startTime);
+      coreOsc.connect(envGain);
+      coreOsc.start(startTime);
+      coreOsc.stop(noteEndMax);
+      stopScheduled.push(coreOsc);
+
+      // Add subtle unison string warmth on Concert Grand / Bright Pop
+      if (profile.archetype === 'acoustic_grand' || profile.archetype === 'acoustic_bright') {
+        const unisonOsc = ctx.createOscillator();
+        const unisonGain = ctx.createGain();
+        unisonOsc.type = profile.oscillatorType;
+        unisonOsc.frequency.setValueAtTime(freq * Math.pow(2, 1.8 / 1200), startTime);
+        unisonGain.gain.setValueAtTime(0.28, startTime);
+        unisonOsc.connect(unisonGain);
+        unisonGain.connect(envGain);
+        unisonOsc.start(startTime);
+        unisonOsc.stop(noteEndMax);
+        stopScheduled.push(unisonOsc);
+      }
+
+      for (const h of profile.harmonics) {
+        const hOsc = ctx.createOscillator();
+        const hGain = ctx.createGain();
+        hOsc.type = h.wave;
+        const detuneMul = h.detuneCents ? Math.pow(2, h.detuneCents / 1200) : 1;
+        hOsc.frequency.setValueAtTime(freq * h.multiplier * detuneMul, startTime);
+        const hAmp = h.gain * (profile.archetype === 'acoustic_felt' ? 0.6 : 0.4 + 0.6 * velNorm);
+        hGain.gain.setValueAtTime(hAmp, startTime);
+        hGain.gain.exponentialRampToValueAtTime(0.001, startTime + Math.max(0.05, h.decaySec));
+        hOsc.connect(hGain);
+        hGain.connect(envGain);
+        hOsc.start(startTime);
+        hOsc.stop(noteEndMax);
+        stopScheduled.push(hOsc);
+      }
+    }
+
+    return {
+      setBrightness: (nextCutoffHz: number) => {
+        try {
+          const t = ctx.currentTime;
+          const clamped = Math.max(260, Math.min(18000, nextCutoffHz));
+          lpFilter.frequency.setTargetAtTime(clamped, t, 0.025);
+        } catch {
+          // ignore
+        }
+      },
+      stop: (releaseOverrideSec?: number, isVoiceSteal?: boolean) => {
+        const stopTime = ctx.currentTime;
+        const rel = isVoiceSteal
+          ? 0.018
+          : Math.max(0.035, releaseOverrideSec ?? Math.min(0.42, release * 0.72));
+        try {
+          envGain.gain.cancelScheduledValues(stopTime);
+          envGain.gain.setValueAtTime(Math.max(0.0001, envGain.gain.value), stopTime);
+          envGain.gain.exponentialRampToValueAtTime(0.00005, stopTime + rel);
+          for (const node of stopScheduled) {
+            node.stop(stopTime + rel + 0.02);
+          }
+        } catch {
+          // ignore
+        }
+      },
+    };
+  }
+
+  /**
+   * Play dynamic soundfont note with high-fidelity per-program physical modeling DSP
    */
   public playNote(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     targetNode: AudioNode,
     instrument: SoundfontInstrument,
     pitch: number,
     velocity: number = 100,
     durationSeconds: number = 0.5,
-    when: number = 0
-  ): { stop: () => void } {
+    when: number = 0,
+    options?: { cutoffOverrideHz?: number; reverbWetSendNode?: AudioNode; reverbSendAmount?: number }
+  ): { stop: (releaseOverrideSec?: number, isVoiceSteal?: boolean) => void; setBrightness?: (cutoffHz: number) => void } {
+    const set1Profile = resolveSet1VoicingProfile({ soundfontInstrumentId: instrument.id });
+    if (set1Profile) {
+      return this.playSet1Voice(
+        ctx,
+        targetNode,
+        set1Profile,
+        pitch,
+        velocity,
+        durationSeconds,
+        when,
+        options
+      );
+    }
+
     const startTime = when > 0 ? when : ctx.currentTime;
     const velNorm = Math.min(1.0, Math.max(0.05, velocity / 127));
+    const freq = 440 * Math.pow(2, (pitch - 69) / 12);
 
-    // High-fidelity physical modeling synth fallback
-    const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     const filter = ctx.createBiquadFilter();
-
-    // Harmonics sub-oscillator for acoustic realism
-    const osc2 = ctx.createOscillator();
-    const gain2 = ctx.createGain();
-
-    const freq = 440 * Math.pow(2, (pitch - 69) / 12);
-    osc.frequency.setValueAtTime(freq, startTime);
-    osc.type = instrument.waveform || 'triangle';
-
-    osc2.frequency.setValueAtTime(freq * 2.001, startTime);
-    osc2.type = 'sine';
-    gain2.gain.setValueAtTime(0.18, startTime);
-
-    const cutoff = instrument.filterCutoff || 8000;
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(cutoff, startTime);
-    filter.Q.setValueAtTime(1.2, startTime);
 
-    const attack = instrument.attack || 0.01;
-    const release = instrument.release || 0.35;
-    const peakGain = velNorm * 0.75;
+    const baseCutoff = options?.cutoffOverrideHz && options.cutoffOverrideHz > 80
+      ? Math.min(options.cutoffOverrideHz, 18000)
+      : instrument.filterCutoff || 8000;
 
-    gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.exponentialRampToValueAtTime(peakGain, startTime + attack);
-    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSeconds + release);
+    const attack = Math.max(0.002, instrument.attack || 0.008);
+    const defaultRelease = Math.max(0.05, instrument.release || 0.35);
+    const stopScheduled: OscillatorNode[] = [];
+    const peakGain = velNorm * 0.72;
 
-    osc.connect(gain);
-    osc2.connect(gain2);
-    gain2.connect(gain);
-    gain.connect(filter);
-    filter.connect(targetNode);
+    if (instrument.id === 'gm_6_harpsichord') {
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const g2 = ctx.createGain();
+      osc1.type = 'sawtooth';
+      osc1.frequency.setValueAtTime(freq, startTime);
+      osc2.type = 'square';
+      osc2.frequency.setValueAtTime(freq * 2.0, startTime);
+      g2.gain.setValueAtTime(0.28, startTime);
 
-    osc.start(startTime);
-    osc2.start(startTime);
-    osc.stop(startTime + durationSeconds + release + 0.1);
-    osc2.stop(startTime + durationSeconds + release + 0.1);
+      const startCut = Math.min(baseCutoff, 5200 + velNorm * 7200);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(startCut, startTime);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(420, startCut * 0.24), startTime + 0.22);
+      filter.Q.setValueAtTime(2.6, startTime);
+
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.linearRampToValueAtTime(peakGain * 0.9, startTime + 0.0025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + Math.min(durationSeconds + 0.18, 0.95));
+
+      osc1.connect(gain);
+      osc2.connect(g2);
+      g2.connect(gain);
+      gain.connect(filter);
+      filter.connect(targetNode);
+
+      const endAt = startTime + durationSeconds + 0.3;
+      osc1.start(startTime);
+      osc2.start(startTime);
+      osc1.stop(endAt);
+      osc2.stop(endAt);
+      stopScheduled.push(osc1, osc2);
+    } else {
+      // Standard fallback physical modeling for other GM instruments
+      const osc = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const gain2 = ctx.createGain();
+
+      osc.frequency.setValueAtTime(freq, startTime);
+      osc.type = instrument.waveform || 'triangle';
+
+      osc2.frequency.setValueAtTime(freq * 2.001, startTime);
+      osc2.type = 'sine';
+      gain2.gain.setValueAtTime(0.18, startTime);
+
+      filter.frequency.setValueAtTime(baseCutoff, startTime);
+      filter.Q.setValueAtTime(1.2, startTime);
+
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.exponentialRampToValueAtTime(peakGain, startTime + attack);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSeconds + defaultRelease);
+
+      osc.connect(gain);
+      osc2.connect(gain2);
+      gain2.connect(gain);
+      gain.connect(filter);
+      filter.connect(targetNode);
+
+      const endAt = startTime + durationSeconds + defaultRelease + 0.15;
+      osc.start(startTime);
+      osc2.start(startTime);
+      osc.stop(endAt);
+      osc2.stop(endAt);
+      stopScheduled.push(osc, osc2);
+    }
 
     return {
-      stop: () => {
+      stop: (releaseOverrideSec?: number, isVoiceSteal?: boolean) => {
         const stopTime = ctx.currentTime;
+        const rel = isVoiceSteal
+          ? 0.018
+          : Math.max(0.04, releaseOverrideSec ?? Math.min(0.28, defaultRelease * 0.45));
         try {
           gain.gain.cancelScheduledValues(stopTime);
-          gain.gain.setValueAtTime(gain.gain.value, stopTime);
-          gain.gain.exponentialRampToValueAtTime(0.0001, stopTime + 0.05);
-          osc.stop(stopTime + 0.06);
-          osc2.stop(stopTime + 0.06);
+          gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), stopTime);
+          gain.gain.exponentialRampToValueAtTime(0.0001, stopTime + rel);
+          for (const node of stopScheduled) {
+            node.stop(stopTime + rel + 0.02);
+          }
         } catch {
           // ignore
         }

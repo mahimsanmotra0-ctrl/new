@@ -321,8 +321,11 @@ export function deriveTrackVisualTokens(baseHex: string, isSelected: boolean = f
 
 const KEY_INSTRUMENT_TO_SYMBOL: Partial<Record<KeyInstrumentId, InstrumentSymbolId>> = {
   grand_piano: 'piano',
+  bright_pop_piano: 'piano',
   upright_felt: 'piano',
   electric_piano: 'piano',
+  wurlitzer_ep: 'piano',
+  fm_digital_ep: 'piano',
   harpsichord_clav: 'organ',
   pipe_organ: 'organ',
   supersaw_lead: 'synth',

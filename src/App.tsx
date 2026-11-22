@@ -48,6 +48,7 @@ import { AudioExporter } from './components/AudioExporter';
 import { MidiSettingsModal } from './components/MidiSettingsModal';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { AudioSettingsState } from './utils/audioDriverSettings';
+import { isPianoKeysSet1Track } from './utils/pianoKeysStage';
 import { VstPluginWindow } from './components/VstPluginWindow';
 import { SpecularCursorGlow } from './components/SpecularCursorGlow';
 import { BUILTIN_VST_PLUGINS, createVstInstance } from './utils/vstPlugins';
@@ -173,23 +174,24 @@ export default function App() {
   const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
   const [isWelcomeOpen, setIsWelcomeOpen] = useState<boolean>(() => project.tracks.length === 0);
   const [isTutorialOpen, setIsTutorialOpen] = useState<boolean>(false);
+  const [tutorialInitialMode, setTutorialInitialMode] = useState<'flashcards' | 'first-song'>('flashcards');
   const [welcomeQuoteIndex, setWelcomeQuoteIndex] = useState<number>(() =>
     Math.floor(Math.random() * STUDIO_INSPIRATION_QUOTES.length)
   );
   const [openPianoRollSignal, setOpenPianoRollSignal] = useState<{
     trackId: string;
-    openTab?: 'piano' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'spectrum';
+    openTab?: 'piano' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'spectrum';
     fxInstanceId?: string;
     seq: number;
   }>({ trackId: '', openTab: 'piano', seq: 0 });
-  const [spectrumTargetSource, setSpectrumTargetSource] = useState<'auto' | 'master' | string>('master');
+  const [spectrumTargetSource, setSpectrumTargetSource] = useState<'auto' | 'master' | 'all' | string>('master');
   const [spectrumPlacement, setSpectrumPlacement] = useState<SpectrumPlacementMode>('dock');
   const [isSpectrumDeckOpen, setIsSpectrumDeckOpen] = useState<boolean>(false);
   const [bottomRightSpectrumDims, setBottomRightSpectrumDims] = useState<BottomRightSpectrumDims>(() => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
     return { width: Math.max(360, Math.min(520, Math.round(vw * 0.36))), height: 330 };
   });
-  const [ceilingSpectrumHeight, setCeilingSpectrumHeight] = useState<number>(168);
+  const [ceilingSpectrumHeight, setCeilingSpectrumHeight] = useState<number>(104);
   const [floatingSpectrumRect, setFloatingSpectrumRect] = useState<FloatingSpectrumRect>(() => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
@@ -204,30 +206,33 @@ export default function App() {
   });
   const isMasterSelected = isSpectrumDeckOpen && spectrumTargetSource === 'master';
 
-  const getDefaultTabForTrack = (trk?: Track): 'piano' | 'instrument' | 'simpler' | 'drumlanes' => {
+  const getDefaultTabForTrack = (trk?: Track): 'piano' | 'letsplay' | 'instrument' | 'simpler' | 'drumlanes' => {
     if (!trk) return 'piano';
     if (trk.instrumentType === 'sampler' || Boolean(trk.sampleBufferId)) return 'simpler';
     if (trk.instrumentType === 'drums') return 'drumlanes';
+    if (isPianoKeysSet1Track(trk)) return 'letsplay';
     if (trk.keyInstrumentId) return 'instrument';
     return 'piano';
   };
 
-  const handleOpenSpectrumAnalyzer = (target: 'auto' | 'master' | string = 'master') => {
+  const handleOpenSpectrumAnalyzer = (target: 'auto' | 'master' | 'all' | string = 'master') => {
     const resolvedTarget =
       target === 'auto'
         ? 'auto'
+        : target === 'all'
+        ? 'all'
         : target !== 'master' && projectRef.current.tracks.some((t) => t.id === target)
         ? target
         : 'master';
     setSpectrumTargetSource(resolvedTarget);
     setIsSpectrumDeckOpen(true);
-    if (resolvedTarget !== 'master' && resolvedTarget !== 'auto') {
+    if (resolvedTarget !== 'master' && resolvedTarget !== 'auto' && resolvedTarget !== 'all') {
       setProject((p) => ({ ...p, selectedTrackId: resolvedTarget }));
     }
     if (spectrumPlacement === 'dock') {
       setOpenPianoRollSignal((prev) => ({
         trackId:
-          resolvedTarget === 'master' || resolvedTarget === 'auto'
+          resolvedTarget === 'master' || resolvedTarget === 'auto' || resolvedTarget === 'all'
             ? projectRef.current.selectedTrackId || '__master__'
             : resolvedTarget,
         openTab: 'spectrum',
@@ -482,6 +487,9 @@ export default function App() {
       }
 
       if (e.code === 'Space') {
+        if (document.querySelector('[data-lets-play-active="true"]')) {
+          return;
+        }
         e.preventDefault();
         if (e.repeat) return;
         void handleTogglePlayRef.current();
@@ -878,6 +886,8 @@ export default function App() {
     keyInstrumentId?: KeyInstrumentId;
     instrumentSettings?: KeyInstrumentSettings;
     soundfontInstrumentId?: string;
+    gmBank?: number;
+    gmProgram?: number;
     waveform?: 'sawtooth' | 'square' | 'triangle' | 'sine';
     attack?: number;
     release?: number;
@@ -1000,6 +1010,8 @@ export default function App() {
       keyInstrumentId: preset.keyInstrumentId,
       instrumentSettings: preset.instrumentSettings,
       soundfontInstrumentId: preset.soundfontInstrumentId,
+      gmBank: preset.gmBank,
+      gmProgram: preset.gmProgram,
       waveform,
       attack,
       release,
@@ -2562,6 +2574,7 @@ export default function App() {
                 : t.sampleDurationSeconds || 1.6,
               sampleTrimStart: renderedSimpler ? 0 : t.sampleTrimStart ?? 0,
               sampleTrimEnd: renderedSimpler ? 1 : t.sampleTrimEnd ?? 1,
+              sampleReverse: renderedSimpler ? false : t.sampleReverse,
               samplePitchSemitones: renderedSimpler ? 0 : t.samplePitchSemitones ?? 0,
             };
           }),
@@ -2585,22 +2598,31 @@ export default function App() {
           const fallbackPeaks =
             t.samplePeaks || t.audioClip?.peaks || t.audioClips?.[0]?.peaks;
 
+          const droppedPreset = inst as typeof inst & {
+            keyInstrumentId?: KeyInstrumentId;
+            instrumentSettings?: KeyInstrumentSettings;
+            gmBank?: number;
+            gmProgram?: number;
+          };
+
           return {
             ...t,
             instrumentType: nextInstType,
             keyInstrumentId:
-              droppedAny.keyInstrumentId !== undefined
-                ? droppedAny.keyInstrumentId
+              droppedPreset.keyInstrumentId !== undefined
+                ? droppedPreset.keyInstrumentId
                 : nextInstType === 'drums' || nextInstType === 'sampler'
                 ? undefined
                 : t.keyInstrumentId,
             instrumentSettings:
-              droppedAny.instrumentSettings !== undefined
-                ? droppedAny.instrumentSettings
+              droppedPreset.instrumentSettings !== undefined
+                ? droppedPreset.instrumentSettings
                 : nextInstType === 'drums' || nextInstType === 'sampler'
                 ? undefined
                 : t.instrumentSettings,
             soundfontInstrumentId: inst.soundfontInstrumentId ?? t.soundfontInstrumentId,
+            gmBank: droppedPreset.gmBank !== undefined ? droppedPreset.gmBank : t.gmBank,
+            gmProgram: droppedPreset.gmProgram !== undefined ? droppedPreset.gmProgram : t.gmProgram,
             waveform: inst.waveform || t.waveform,
             attack: inst.attack ?? t.attack,
             release: inst.release ?? t.release,
@@ -2779,7 +2801,7 @@ export default function App() {
   const activeTrack = project.tracks.find((t) => t.id === project.selectedTrackId) || project.tracks[0];
   const activeTrackRef = useRef(activeTrack);
   const isRecordingRef = useRef(isRecording);
-  const resolvedSpectrumSourceId: 'master' | string =
+  const resolvedSpectrumSourceId: 'master' | 'all' | string =
     spectrumTargetSource === 'auto' ? activeTrack?.id || 'master' : spectrumTargetSource;
 
   useEffect(() => {
@@ -2836,7 +2858,24 @@ export default function App() {
     midiManager.handleNoteOff = (pitch) => {
       const trk = activeTrackRef.current;
       if (trk) {
-        audioEngine.noteOff(pitch, trk.id);
+        audioEngine.noteOff(pitch, trk.id, 0, Math.max(0.18, trk.release || 0.32));
+      }
+    };
+
+    // Hardware Sustain Pedal (CC 64) routed directly into AudioEngine voice pool & UI 60fps sync
+    midiManager.handleSustainPedal = (held) => {
+      audioEngine.initContext();
+      const trk = activeTrackRef.current;
+      if (trk) {
+        audioEngine.setSustainPedal(trk.id, held, Math.max(0.22, trk.release || 0.38));
+      }
+    };
+
+    // Smooth Pitch Bend routed directly to AudioEngine / SF3 / Rust ASIO host
+    midiManager.handlePitchBend = (normalized) => {
+      const trk = activeTrackRef.current;
+      if (trk) {
+        audioEngine.setPitchBend(trk.id, normalized);
       }
     };
 
@@ -3067,6 +3106,7 @@ export default function App() {
         onOpenSpectrumAnalyzer={handleOpenSpectrumAnalyzer}
         onOpenTutorial={() => {
           setIsWelcomeOpen(false);
+          setTutorialInitialMode('flashcards');
           setIsTutorialOpen(true);
         }}
         onOpenWelcome={() => {
@@ -3145,6 +3185,7 @@ export default function App() {
           onAddAudioTrack={handleAddAudioTrack}
           onOpenTutorial={() => {
             setIsWelcomeOpen(false);
+            setTutorialInitialMode('flashcards');
             setIsTutorialOpen(true);
           }}
           onScrubTimeline={(beat) => {
@@ -3374,14 +3415,21 @@ export default function App() {
         onStartCreating={() => setIsWelcomeOpen(false)}
         onOpenTutorial={() => {
           setIsWelcomeOpen(false);
+          setTutorialInitialMode('flashcards');
+          setIsTutorialOpen(true);
+        }}
+        onOpenFirstSongGuide={() => {
+          setIsWelcomeOpen(false);
+          setTutorialInitialMode('first-song');
           setIsTutorialOpen(true);
         }}
         onAddMidiTrack={handleAddMidiTrack}
       />
 
-      {/* 36-Card Interactive Studio Flashcard Tutorial */}
+      {/* Interactive Studio Flashcards & 1st Song Guide */}
       <DawTutorialFlashcardsModal
         isOpen={isTutorialOpen}
+        initialGuideMode={tutorialInitialMode}
         onClose={() => setIsTutorialOpen(false)}
         onStartCreating={() => setIsWelcomeOpen(false)}
       />

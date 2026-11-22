@@ -1,0 +1,5 @@
+{
+  "coreSoundFontUrl": null,
+  "recommendedPath": "/soundfonts/core_instruments.sf3",
+  "notes": "When core_instruments.sf3 is bundled or loaded by the user, set coreSoundFontUrl to '/soundfonts/core_instruments.sf3' to auto-activate off-thread AudioWorklet SF3 playback."
+}

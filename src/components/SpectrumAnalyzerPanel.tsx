@@ -57,15 +57,15 @@ import {
 } from '../utils/spectrumDsp';
 import { hexToRgba } from '../utils/trackAppearance';
 
-export type SpectrumTargetSource = 'master' | string;
+export type SpectrumTargetSource = 'master' | 'all' | string;
 export type SpectrumPlacementMode = 'dock' | 'bottom-right' | 'top-ceiling' | 'floating';
 
 interface SpectrumAnalyzerPanelProps {
   tracks: Track[];
   targetSourceId: SpectrumTargetSource;
-  sourceSetting?: 'auto' | 'master' | string;
+  sourceSetting?: 'auto' | 'master' | 'all' | string;
   activeTrackId?: string;
-  onChangeTargetSource: (sourceId: 'auto' | 'master' | string) => void;
+  onChangeTargetSource: (sourceId: 'auto' | 'master' | 'all' | string) => void;
   isPlaying: boolean;
   placementMode?: SpectrumPlacementMode;
   onChangePlacementMode?: (mode: SpectrumPlacementMode) => void;
@@ -110,7 +110,40 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
     height: 280,
   });
   const isCompactWidth = panelDims.width < 680;
-  const isShortHeight = panelDims.height < 185;
+  const isCeilingMode = placementMode === 'top-ceiling';
+  const isUltraShort = isCeilingMode && panelDims.height < 120;
+  const isShortHeight = panelDims.height < 185 || isCeilingMode;
+  const isAllTracksMode = targetSourceId === 'all';
+  const prevSingleSourceRef = useRef<string>('master');
+
+  useEffect(() => {
+    const curSetting = sourceSetting ?? targetSourceId;
+    if (curSetting && curSetting !== 'all') {
+      prevSingleSourceRef.current = curSetting;
+    }
+  }, [sourceSetting, targetSourceId]);
+
+  const tracksMetaRef = useRef<Array<{ id: string; name: string; color: string; mute: boolean }>>([]);
+  useEffect(() => {
+    tracksMetaRef.current = tracks.map((t) => ({
+      id: t.id,
+      name: t.name,
+      color: t.color || '#57d99f',
+      mute: Boolean(t.mute),
+    }));
+  }, [tracks]);
+
+  const allTracksPoolRef = useRef<
+    Map<
+      string,
+      {
+        bins: Float32Array;
+        target: Float32Array;
+        smoothed: Float32Array;
+        peakHold: Float32Array;
+      }
+    >
+  >(new Map());
 
   const [underlaySourceId, setUnderlaySourceId] = useState<string>('none');
   const [modePreset, setModePreset] = useState<SpectrumModePreset>('high-res');
@@ -247,7 +280,10 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
   });
 
   const selectedTrackObj = useMemo(
-    () => (targetSourceId === 'master' ? null : tracks.find((t) => t.id === targetSourceId) || null),
+    () =>
+      targetSourceId === 'master' || targetSourceId === 'all'
+        ? null
+        : tracks.find((t) => t.id === targetSourceId) || null,
     [tracks, targetSourceId]
   );
 
@@ -337,19 +373,34 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
   // Register inspected tracks so synth voices route through per-track WebAudio nodes & taps
   useEffect(() => {
     const inspected: string[] = [];
-    if (targetSourceId !== 'master') inspected.push(targetSourceId);
-    if (underlaySourceId !== 'none' && underlaySourceId !== 'master') {
+    if (targetSourceId === 'all') {
+      for (const trk of tracks) {
+        if (!trk.mute) inspected.push(trk.id);
+      }
+    } else if (targetSourceId !== 'master') {
+      inspected.push(targetSourceId);
+    }
+    if (
+      underlaySourceId !== 'none' &&
+      underlaySourceId !== 'master' &&
+      underlaySourceId !== 'all' &&
+      !inspected.includes(underlaySourceId)
+    ) {
       inspected.push(underlaySourceId);
     }
     audioEngine.setSpectrumInspectedTracks(inspected);
     return () => {
       audioEngine.setSpectrumInspectedTracks([]);
     };
-  }, [audioEngine, targetSourceId, underlaySourceId]);
+  }, [audioEngine, targetSourceId, underlaySourceId, tracks]);
 
   // Ensure valid source if targeted track was deleted
   useEffect(() => {
-    if (targetSourceId !== 'master' && !tracks.some((t) => t.id === targetSourceId)) {
+    if (
+      targetSourceId !== 'master' &&
+      targetSourceId !== 'all' &&
+      !tracks.some((t) => t.id === targetSourceId)
+    ) {
       onChangeTargetSource('master');
     }
     if (
@@ -630,8 +681,9 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
       const ws = workspaceRef.current;
 
       // 1. Read non-blocking audio ring buffers into preallocated scratch arrays
+      const primaryAudioSourceId = cfg.targetSourceId === 'all' ? 'master' : cfg.targetSourceId;
       const { sampleRate } = audioEngine.readStereoSpectrumTimeDomain(
-        cfg.targetSourceId,
+        primaryAudioSourceId,
         ws.leftRing,
         ws.rightRing
       );
@@ -934,8 +986,10 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             ctx.rect(0, 0, width, curveHeight);
             ctx.clip();
 
+            const isMiniHeight = curveHeight < 86;
+
             // Frequency Zones subtle bands & top labels
-            if (cfg.showZones) {
+            if (cfg.showZones && !isMiniHeight) {
               ctx.save();
               ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
               ctx.textBaseline = 'top';
@@ -980,8 +1034,9 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             ctx.font = '500 9px ui-monospace, SFMono-Regular, Menlo, monospace';
             ctx.textBaseline = 'middle';
             for (const db of cfg.dbGridLines) {
+              if (isMiniHeight && db !== 0 && db !== -24 && db !== -48 && db !== -72) continue;
               const y = Math.round(dbToCanvasY(db, curveHeight, cfg.minDb, cfg.maxDb)) + 0.5;
-              if (y < 8 || y > curveHeight - 6) continue;
+              if (y < 6 || y > curveHeight - 5) continue;
               ctx.strokeStyle =
                 db === 0
                   ? 'rgba(244, 63, 94, 0.32)'
@@ -1002,6 +1057,9 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             ctx.textBaseline = 'bottom';
             for (const hz of ALL_FREQ_TICKS) {
               if (hz < cfg.minHz || hz > cfg.maxHz) continue;
+              if (isMiniHeight && hz !== 50 && hz !== 100 && hz !== 200 && hz !== 500 && hz !== 1000 && hz !== 2000 && hz !== 5000 && hz !== 10000) {
+                continue;
+              }
               const x = Math.round(freqToCanvasX(hz, width, cfg.minHz, cfg.maxHz)) + 0.5;
               ctx.strokeStyle =
                 hz === 100 || hz === 1000 || hz === 10000
@@ -1015,7 +1073,7 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
 
               if (x > 20 && x < width - 16) {
                 ctx.fillStyle = 'rgba(142, 158, 149, 0.78)';
-                ctx.fillText(formatFreqTick(hz), x + 3, curveHeight - 4);
+                ctx.fillText(formatFreqTick(hz), x + 3, curveHeight - 3);
               }
             }
             ctx.restore();
@@ -1044,9 +1102,95 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
               );
             }
 
-            // Primary spectrum rendering by active Color Mode
+            // Primary spectrum rendering: "All Spectrums" multi-track overlay (only when enabled) OR active single Source
             const { accent, accent2 } = themeAccentsRef.current;
-            if (cfg.colorMode === 'heat') {
+            const activeTracks = tracksMetaRef.current.filter((t) => !t.mute);
+            if (cfg.targetSourceId === 'all' && activeTracks.length > 0) {
+              // Subtle dim Master reference outline behind per-track curves
+              drawCurve(
+                ctx,
+                ws.freqs,
+                ws.smoothedPrimary,
+                width,
+                curveHeight,
+                cfg.minHz,
+                cfg.maxHz,
+                cfg.minDb,
+                cfg.maxDb,
+                'rgba(255, 255, 255, 0.22)',
+                'rgba(255, 255, 255, 0.04)',
+                1.0
+              );
+
+              const pool = allTracksPoolRef.current;
+              for (const trk of activeTracks) {
+                let entry = pool.get(trk.id);
+                if (!entry) {
+                  entry = {
+                    bins: new Float32Array(MAX_RING / 2 + 1),
+                    target: new Float32Array(LOG_POINTS),
+                    smoothed: new Float32Array(LOG_POINTS).fill(-105),
+                    peakHold: new Float32Array(LOG_POINTS).fill(-105),
+                  };
+                  pool.set(trk.id, entry);
+                }
+                const tRes = audioEngine.readStereoSpectrumTimeDomain(
+                  trk.id,
+                  ws.underlayLeftRing,
+                  ws.underlayRightRing
+                );
+                const tL = ws.underlayLeftRing.subarray(tailOffset, MAX_RING);
+                const tR = ws.underlayRightRing.subarray(tailOffset, MAX_RING);
+                for (let i = 0; i < fftSize; i++) {
+                  ws.underlayMix[i] = 0.5 * (tL[i] + tR[i]);
+                }
+                computeMagnitudeSpectrumDb(
+                  ws.underlayMix.subarray(0, fftSize),
+                  fftSize,
+                  ws.reScratch,
+                  ws.imScratch,
+                  entry.bins
+                );
+                sampleLogSpectrumPoints({
+                  binsDb: entry.bins,
+                  sampleRate: tRes.sampleRate,
+                  fftSize,
+                  pointCount: LOG_POINTS,
+                  slopeDbPerOct: cfg.slopeDbPerOct,
+                  outDb: entry.target,
+                  minHz: cfg.minHz,
+                  maxHz: cfg.maxHz,
+                });
+                applySpectralBallistics({
+                  targetDb: entry.target,
+                  smoothedDb: entry.smoothed,
+                  peakHoldDb: entry.peakHold,
+                  smoothing: zoomChanged ? 0 : cfg.smoothing,
+                  dtSec,
+                  resetPeak: resetFlag,
+                });
+
+                const tGrad = ctx.createLinearGradient(0, 0, 0, curveHeight);
+                tGrad.addColorStop(0, hexToRgba(trk.color, 0.28));
+                tGrad.addColorStop(1, hexToRgba(trk.color, 0.02));
+                drawCurve(
+                  ctx,
+                  ws.freqs,
+                  entry.smoothed,
+                  width,
+                  curveHeight,
+                  cfg.minHz,
+                  cfg.maxHz,
+                  cfg.minDb,
+                  cfg.maxDb,
+                  trk.color,
+                  tGrad,
+                  1.75,
+                  undefined,
+                  { color: hexToRgba(trk.color, 0.45), blur: 6 }
+                );
+              }
+            } else if (cfg.colorMode === 'heat') {
               const heatFillGrad = ctx.createLinearGradient(0, 0, 0, curveHeight);
               const heatStrokeGrad = ctx.createLinearGradient(0, 0, 0, curveHeight);
               // Map true dB thresholds onto active [minDb..maxDb] range so Mastering Zoom (-36..0) stays physically accurate
@@ -1716,27 +1860,36 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
       data-placement-mode={placementMode}
       className="flex-1 flex flex-col min-h-0 bg-transparent text-[#dbe4df] select-none overflow-hidden"
     >
-      {/* Top Precision Control Ribbon */}
+      {/* Top Precision Control Ribbon (Ultra-slim when Top-Ceiling is compact; full controls when taller) */}
       <div
-        className={`flex items-center justify-between gap-1.5 bg-white/[0.03] border-b border-white/[0.08] text-[10.5px] font-mono shrink-0 ${
-          isCompactWidth ? 'flex-nowrap overflow-x-auto px-2 py-1' : 'flex-wrap px-3 py-1.5'
+        className={`flex items-center justify-between gap-1.5 bg-white/[0.03] border-b border-white/[0.08] font-mono shrink-0 ${
+          isUltraShort
+            ? 'flex-nowrap overflow-x-auto px-2 py-0.5 text-[9.5px]'
+            : isCompactWidth
+            ? 'flex-nowrap overflow-x-auto px-2 py-1 text-[10.5px]'
+            : 'flex-wrap px-3 py-1.5 text-[10.5px]'
         }`}
       >
-        {/* Left Group: Source, Underlay, View Mode, Color Mode, Channel Mode, Zoom/dB, Reference */}
-        <div className={`flex items-center gap-1.5 min-w-0 ${isCompactWidth ? 'flex-nowrap shrink-0' : 'flex-wrap'}`}>
+        {/* Left Group: Source, All Spectrums Option, Underlay, View Mode, Color Mode, etc. */}
+        <div
+          className={`flex items-center gap-1.5 min-w-0 ${
+            isUltraShort || isCompactWidth ? 'flex-nowrap shrink-0' : 'flex-wrap'
+          }`}
+        >
           {/* Source Selector */}
           <label className="flex items-center gap-1 text-[#8e9e95] shrink-0">
-            <Activity className="w-3.5 h-3.5 text-[#57d99f] shrink-0" />
-            {!isCompactWidth && <span className="hidden sm:inline">Source</span>}
+            <Activity className="w-3 h-3 text-[#57d99f] shrink-0" />
+            {!isCompactWidth && !isUltraShort && <span className="hidden sm:inline">Source</span>}
             <select
               data-testid="spectrum-source-select"
               value={effectiveSourceSelectValue}
               onChange={(e) => onChangeTargetSource(e.target.value)}
-              className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#e6ece9] focus:outline-none focus:border-[#57d99f] cursor-pointer max-w-[140px]"
+              className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10px] text-[#e6ece9] focus:outline-none focus:border-[#57d99f] cursor-pointer max-w-[168px]"
             >
               <option value="auto">
                 Active Track{activeTrackObj ? ` (${activeTrackObj.name})` : ' (Live)'}
               </option>
+              <option value="all">All Spectrums</option>
               <option value="master">Master Bus (Out 1/2)</option>
               {tracks.map((trk) => (
                 <option key={trk.id} value={trk.id}>
@@ -1746,26 +1899,46 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             </select>
           </label>
 
-          {/* Underlay Comparison Track */}
-          <label className="flex items-center gap-1 text-[#8e9e95]">
-            <span>vs</span>
-            <select
-              data-testid="spectrum-underlay-select"
-              value={underlaySourceId}
-              onChange={(e) => setUnderlaySourceId(e.target.value)}
-              className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#e6ece9] focus:outline-none focus:border-[#818cf8] cursor-pointer"
-            >
-              <option value="none">Underlay: Off</option>
-              {targetSourceId !== 'master' && <option value="master">Master Bus</option>}
-              {tracks
-                .filter((trk) => trk.id !== targetSourceId)
-                .map((trk) => (
-                  <option key={trk.id} value={trk.id}>
-                    {trk.name}
-                  </option>
-                ))}
-            </select>
-          </label>
+          {/* Direct Toggle for All Spectrums (only displays multi-track curves when ON) */}
+          <button
+            type="button"
+            data-testid="spectrum-all-tracks-btn"
+            aria-pressed={isAllTracksMode}
+            onClick={() =>
+              onChangeTargetSource(isAllTracksMode ? prevSingleSourceRef.current || 'master' : 'all')
+            }
+            className={`px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              isAllTracksMode
+                ? 'bg-[#57d99f] border-[#57d99f] text-stone-950 font-bold'
+                : 'bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white'
+            }`}
+            title="Show overlaid frequency curves for all active tracks (active only when ON)"
+          >
+            All Specs
+          </button>
+
+          {/* Underlay Comparison Track (hidden in ultra-short mode) */}
+          {!isUltraShort && (
+            <label className="flex items-center gap-1 text-[#8e9e95]">
+              <span>vs</span>
+              <select
+                data-testid="spectrum-underlay-select"
+                value={underlaySourceId}
+                onChange={(e) => setUnderlaySourceId(e.target.value)}
+                className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#e6ece9] focus:outline-none focus:border-[#818cf8] cursor-pointer"
+              >
+                <option value="none">Underlay: Off</option>
+                {targetSourceId !== 'master' && <option value="master">Master Bus</option>}
+                {tracks
+                  .filter((trk) => trk.id !== targetSourceId)
+                  .map((trk) => (
+                    <option key={trk.id} value={trk.id}>
+                      {trk.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
 
           {/* View Mode Switcher: Curve / Waterfall / Hybrid */}
           <div
@@ -1827,149 +2000,162 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             ))}
           </div>
 
-          {/* Stereo / M-S / L-R Segmented Toggle */}
-          <div
-            data-testid="spectrum-channel-mode"
-            className="flex items-center bg-[#181f1b] p-0.5 rounded border border-white/[0.08]"
-          >
-            {(
-              [
-                { id: 'stereo', label: 'Stereo' },
-                { id: 'mid-side', label: 'M/S' },
-                { id: 'left-right', label: 'L/R' },
-              ] as Array<{ id: SpectrumChannelMode; label: string }>
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                data-testid={`spectrum-channel-${opt.id}`}
-                onClick={() => setChannelMode(opt.id)}
-                className={`px-1.5 py-0.5 rounded-[3px] transition-colors cursor-pointer whitespace-nowrap ${
-                  channelMode === opt.id
-                    ? 'bg-[#57d99f] text-stone-950 font-bold'
-                    : 'text-[#8e9e95] hover:text-white'
-                }`}
+          {/* Stereo / M-S / L-R, Zoom, dB Range, Reference, Resolution, Slope (hidden when Top-Ceiling is ultra-short; expand automatically on resize) */}
+          {!isUltraShort && (
+            <>
+              {/* Stereo / M-S / L-R Segmented Toggle */}
+              <div
+                data-testid="spectrum-channel-mode"
+                className="flex items-center bg-[#181f1b] p-0.5 rounded border border-white/[0.08]"
               >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+                {(
+                  [
+                    { id: 'stereo', label: 'Stereo' },
+                    { id: 'mid-side', label: 'M/S' },
+                    { id: 'left-right', label: 'L/R' },
+                  ] as Array<{ id: SpectrumChannelMode; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`spectrum-channel-${opt.id}`}
+                    onClick={() => setChannelMode(opt.id)}
+                    className={`px-1.5 py-0.5 rounded-[3px] transition-colors cursor-pointer whitespace-nowrap ${
+                      channelMode === opt.id
+                        ? 'bg-[#57d99f] text-stone-950 font-bold'
+                        : 'text-[#8e9e95] hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
 
-          {/* Frequency Axis Zoom Preset */}
-          <select
-            data-testid="spectrum-freq-range"
-            value={freqRangeId}
-            onChange={(e) => {
-              const val = e.target.value;
-              if (val !== 'custom') handleSelectFreqRange(val as SpectrumFreqRangeId);
-            }}
-            className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#57d99f] cursor-pointer"
-            title="Zoom frequency axis (or scroll mouse wheel on graph, double-click to reset)"
-          >
-            {Object.values(SPECTRUM_FREQ_RANGES).map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.label}
-              </option>
-            ))}
-            {freqRangeId === 'custom' && (
-              <option value="custom">
-                Zoom {freqWindow.minHz}–{formatFreqTick(freqWindow.maxHz)}
-              </option>
-            )}
-          </select>
+              {/* Frequency Axis Zoom Preset */}
+              <select
+                data-testid="spectrum-freq-range"
+                value={freqRangeId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val !== 'custom') handleSelectFreqRange(val as SpectrumFreqRangeId);
+                }}
+                className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#57d99f] cursor-pointer"
+                title="Zoom frequency axis (or scroll mouse wheel on graph, double-click to reset)"
+              >
+                {Object.values(SPECTRUM_FREQ_RANGES).map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label}
+                  </option>
+                ))}
+                {freqRangeId === 'custom' && (
+                  <option value="custom">
+                    Zoom {freqWindow.minHz}–{formatFreqTick(freqWindow.maxHz)}
+                  </option>
+                )}
+              </select>
 
-          {/* dB Dynamic Range Preset (Mixing -90..0 vs Mastering -36..0) */}
-          <select
-            data-testid="spectrum-db-range"
-            value={dbRangeId}
-            onChange={(e) => setDbRangeId(e.target.value as SpectrumDbRangeId)}
-            className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#57d99f] cursor-pointer"
-            title="Switch between Mixing (-90..0 dB) and Mastering Zoom (-36..0 dB)"
-          >
-            {Object.values(SPECTRUM_DB_RANGES).map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.label}
-              </option>
-            ))}
-          </select>
+              {/* dB Dynamic Range Preset (Mixing -90..0 vs Mastering -36..0) */}
+              <select
+                data-testid="spectrum-db-range"
+                value={dbRangeId}
+                onChange={(e) => setDbRangeId(e.target.value as SpectrumDbRangeId)}
+                className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#57d99f] cursor-pointer"
+                title="Switch between Mixing (-90..0 dB) and Mastering Zoom (-36..0 dB)"
+              >
+                {Object.values(SPECTRUM_DB_RANGES).map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
 
-          {/* Reference Balance Curve Guide */}
-          <select
-            data-testid="spectrum-ref-select"
-            value={refCurveId}
-            onChange={(e) => setRefCurveId(e.target.value as SpectrumReferenceCurveId)}
-            className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#38bdf8] cursor-pointer"
-            title={SPECTRUM_REFERENCE_PRESETS[refCurveId].description}
-          >
-            {Object.values(SPECTRUM_REFERENCE_PRESETS).map((ref) => (
-              <option key={ref.id} value={ref.id}>
-                {ref.label}
-              </option>
-            ))}
-          </select>
+              {/* Reference Balance Curve Guide */}
+              <select
+                data-testid="spectrum-ref-select"
+                value={refCurveId}
+                onChange={(e) => setRefCurveId(e.target.value as SpectrumReferenceCurveId)}
+                className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#38bdf8] cursor-pointer"
+                title={SPECTRUM_REFERENCE_PRESETS[refCurveId].description}
+              >
+                {Object.values(SPECTRUM_REFERENCE_PRESETS).map((ref) => (
+                  <option key={ref.id} value={ref.id}>
+                    {ref.label}
+                  </option>
+                ))}
+              </select>
 
-          {/* Resolution & Slope */}
-          <select
-            data-testid="spectrum-mode-select"
-            value={modePreset}
-            onChange={(e) => handleSelectMode(e.target.value as SpectrumModePreset)}
-            className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#57d99f] cursor-pointer"
-            title={SPECTRUM_MODES[modePreset].description}
-          >
-            {Object.values(SPECTRUM_MODES).map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.shortLabel}
-              </option>
-            ))}
-          </select>
+              {/* Resolution & Slope */}
+              <select
+                data-testid="spectrum-mode-select"
+                value={modePreset}
+                onChange={(e) => handleSelectMode(e.target.value as SpectrumModePreset)}
+                className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#57d99f] cursor-pointer"
+                title={SPECTRUM_MODES[modePreset].description}
+              >
+                {Object.values(SPECTRUM_MODES).map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.shortLabel}
+                  </option>
+                ))}
+              </select>
 
-          <select
-            data-testid="spectrum-slope-select"
-            value={String(slopeDbPerOct)}
-            onChange={(e) => setSlopeDbPerOct(Number(e.target.value))}
-            className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#57d99f] cursor-pointer"
-            title="Frequency tilt slope around 1 kHz (4.5 dB/oct SPAN default)"
-          >
-            {SLOPE_OPTIONS.map((opt) => (
-              <option key={opt.label} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+              <select
+                data-testid="spectrum-slope-select"
+                value={String(slopeDbPerOct)}
+                onChange={(e) => setSlopeDbPerOct(Number(e.target.value))}
+                className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#57d99f] cursor-pointer"
+                title="Frequency tilt slope around 1 kHz (4.5 dB/oct SPAN default)"
+              >
+                {SLOPE_OPTIONS.map((opt) => (
+                  <option key={opt.label} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
         </div>
 
-        {/* Right Group: Smoothing, Peak, Hold, Snap, Export, Sweep, Zones, Hints, Meters, Reset & Placement */}
-        <div className={`flex items-center gap-1 ${isCompactWidth ? 'flex-nowrap shrink-0' : 'flex-wrap'}`}>
-          <label className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#181f1b] border border-white/[0.08] text-[#8e9e95]">
-            <span>Smooth</span>
-            <input
-              data-testid="spectrum-smoothing-slider"
-              type="range"
-              min={0}
-              max={92}
-              value={Math.round(smoothing * 100)}
-              onChange={(e) => setSmoothing(Number(e.target.value) / 100)}
-              className="w-12 h-1 bg-[#252c28] rounded appearance-none cursor-pointer accent-[#57d99f]"
-            />
-            <span className="w-6 text-right tabular-nums text-[#cfdad4]">
-              {Math.round(smoothing * 100)}%
-            </span>
-          </label>
+        {/* Right Group: Essential Hold & Reset always visible; secondary tools shown when not ultra-short */}
+        <div
+          className={`flex items-center gap-1 ${
+            isUltraShort || isCompactWidth ? 'flex-nowrap shrink-0' : 'flex-wrap'
+          }`}
+        >
+          {!isUltraShort && (
+            <>
+              <label className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#181f1b] border border-white/[0.08] text-[#8e9e95]">
+                <span>Smooth</span>
+                <input
+                  data-testid="spectrum-smoothing-slider"
+                  type="range"
+                  min={0}
+                  max={92}
+                  value={Math.round(smoothing * 100)}
+                  onChange={(e) => setSmoothing(Number(e.target.value) / 100)}
+                  className="w-12 h-1 bg-[#252c28] rounded appearance-none cursor-pointer accent-[#57d99f]"
+                />
+                <span className="w-6 text-right tabular-nums text-[#cfdad4]">
+                  {Math.round(smoothing * 100)}%
+                </span>
+              </label>
 
-          <button
-            type="button"
-            data-testid="spectrum-peak-toggle"
-            aria-pressed={showPeakHold}
-            onClick={() => setShowPeakHold((v) => !v)}
-            className={`px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
-              showPeakHold
-                ? 'bg-white/[0.12] border-white/25 text-white font-semibold'
-                : 'bg-[#181f1b] border-white/[0.08] text-[#7b8c83] hover:text-white'
-            }`}
-            title="Toggle Peak-Hold Envelope Line"
-          >
-            Peak
-          </button>
+              <button
+                type="button"
+                data-testid="spectrum-peak-toggle"
+                aria-pressed={showPeakHold}
+                onClick={() => setShowPeakHold((v) => !v)}
+                className={`px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                  showPeakHold
+                    ? 'bg-white/[0.12] border-white/25 text-white font-semibold'
+                    : 'bg-[#181f1b] border-white/[0.08] text-[#7b8c83] hover:text-white'
+                }`}
+                title="Toggle Peak-Hold Envelope Line"
+              >
+                Peak
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -1987,103 +2173,107 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             <span>{isFrozen ? 'Frozen' : 'Hold'}</span>
           </button>
 
-          {/* One-Click Before/After Snapshot Capture & Toggle */}
-          <div className="flex items-center">
-            <button
-              type="button"
-              data-testid="spectrum-snapshot-btn"
-              onClick={handleCaptureSnapshot}
-              className={`flex items-center gap-1 px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
-                hasSnapshot && showSnapshot
-                  ? 'bg-[#f59e0b]/20 border-[#f59e0b]/55 text-[#fcd34d] font-semibold'
-                  : 'bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white'
-              }`}
-              title="Capture current frequency curve as Before snapshot for before/after comparison"
-            >
-              <Camera className="w-2.5 h-2.5" />
-              <span>Snap</span>
-            </button>
-            {hasSnapshot && (
+          {!isUltraShort && (
+            <>
+              {/* One-Click Before/After Snapshot Capture & Toggle */}
+              <div className="flex items-center">
+                <button
+                  type="button"
+                  data-testid="spectrum-snapshot-btn"
+                  onClick={handleCaptureSnapshot}
+                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                    hasSnapshot && showSnapshot
+                      ? 'bg-[#f59e0b]/20 border-[#f59e0b]/55 text-[#fcd34d] font-semibold'
+                      : 'bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white'
+                  }`}
+                  title="Capture current frequency curve as Before snapshot for before/after comparison"
+                >
+                  <Camera className="w-2.5 h-2.5" />
+                  <span>Snap</span>
+                </button>
+                {hasSnapshot && (
+                  <button
+                    type="button"
+                    data-testid="spectrum-snapshot-clear"
+                    onClick={handleClearSnapshot}
+                    className="ml-0.5 px-1 py-0.5 rounded border bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-rose-300 cursor-pointer"
+                    title="Clear captured Before/After snapshot"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </div>
+
               <button
                 type="button"
-                data-testid="spectrum-snapshot-clear"
-                onClick={handleClearSnapshot}
-                className="ml-0.5 px-1 py-0.5 rounded border bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-rose-300 cursor-pointer"
-                title="Clear captured Before/After snapshot"
+                data-testid="spectrum-export-btn"
+                onClick={handleExportSnapshotPng}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded border bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                title="Export Spectrum Graph PNG Snapshot"
               >
-                <X className="w-2.5 h-2.5" />
+                <span>PNG</span>
               </button>
-            )}
-          </div>
 
-          <button
-            type="button"
-            data-testid="spectrum-export-btn"
-            onClick={handleExportSnapshotPng}
-            className="flex items-center gap-1 px-1.5 py-0.5 rounded border bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-            title="Export Spectrum Graph PNG Snapshot"
-          >
-            <span>PNG</span>
-          </button>
+              <button
+                type="button"
+                data-testid="spectrum-solo-sweep-toggle"
+                aria-pressed={soloSweepArmed}
+                onClick={() => setSoloSweepArmed((v) => !v)}
+                className={`flex items-center gap-1 px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                  soloSweepArmed
+                    ? 'bg-[#57d99f] border-[#57d99f] text-stone-950 font-bold'
+                    : 'bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white'
+                }`}
+                title="Arm Narrow-Band Solo Sweep (or hold Ctrl + Click & drag directly on the graph)"
+              >
+                <Crosshair className="w-2.5 h-2.5" />
+                <span>Sweep</span>
+              </button>
 
-          <button
-            type="button"
-            data-testid="spectrum-solo-sweep-toggle"
-            aria-pressed={soloSweepArmed}
-            onClick={() => setSoloSweepArmed((v) => !v)}
-            className={`flex items-center gap-1 px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
-              soloSweepArmed
-                ? 'bg-[#57d99f] border-[#57d99f] text-stone-950 font-bold'
-                : 'bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white'
-            }`}
-            title="Arm Narrow-Band Solo Sweep (or hold Ctrl + Click & drag directly on the graph)"
-          >
-            <Crosshair className="w-2.5 h-2.5" />
-            <span>Sweep</span>
-          </button>
+              <button
+                type="button"
+                data-testid="spectrum-zones-toggle"
+                aria-pressed={showZones}
+                onClick={() => setShowZones((v) => !v)}
+                className={`px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                  showZones
+                    ? 'bg-white/[0.1] border-white/20 text-[#dbe4df]'
+                    : 'bg-[#181f1b] border-white/[0.08] text-[#7b8c83] hover:text-white'
+                }`}
+                title="Toggle Sub / Bass / Low-Mids / Mids / Presence frequency zone labels"
+              >
+                Zones
+              </button>
 
-          <button
-            type="button"
-            data-testid="spectrum-zones-toggle"
-            aria-pressed={showZones}
-            onClick={() => setShowZones((v) => !v)}
-            className={`px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
-              showZones
-                ? 'bg-white/[0.1] border-white/20 text-[#dbe4df]'
-                : 'bg-[#181f1b] border-white/[0.08] text-[#7b8c83] hover:text-white'
-            }`}
-            title="Toggle Sub / Bass / Low-Mids / Mids / Presence frequency zone labels"
-          >
-            Zones
-          </button>
+              <button
+                type="button"
+                data-testid="spectrum-hints-toggle"
+                aria-pressed={showHints}
+                onClick={() => setShowHints((v) => !v)}
+                className={`flex items-center gap-1 px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                  showHints
+                    ? 'bg-white/[0.1] border-white/20 text-[#dbe4df]'
+                    : 'bg-[#181f1b] border-white/[0.08] text-[#7b8c83] hover:text-white'
+                }`}
+                title="Toggle beginner-friendly non-intrusive mix balance hints"
+              >
+                <HelpCircle className="w-2.5 h-2.5" />
+                <span>Hints</span>
+              </button>
 
-          <button
-            type="button"
-            data-testid="spectrum-hints-toggle"
-            aria-pressed={showHints}
-            onClick={() => setShowHints((v) => !v)}
-            className={`flex items-center gap-1 px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
-              showHints
-                ? 'bg-white/[0.1] border-white/20 text-[#dbe4df]'
-                : 'bg-[#181f1b] border-white/[0.08] text-[#7b8c83] hover:text-white'
-            }`}
-            title="Toggle beginner-friendly non-intrusive mix balance hints"
-          >
-            <HelpCircle className="w-2.5 h-2.5" />
-            <span>Hints</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="spectrum-meters-toggle"
-            aria-pressed={showMeters}
-            onClick={() => setShowMeters((v) => !v)}
-            className="flex items-center gap-1 px-1.5 py-0.5 rounded border bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-            title={showMeters ? 'Hide bottom metering strip for wide view' : 'Show loudness & phase scope'}
-          >
-            {showMeters ? <Eye className="w-2.5 h-2.5" /> : <EyeOff className="w-2.5 h-2.5" />}
-            <span>Meters</span>
-          </button>
+              <button
+                type="button"
+                data-testid="spectrum-meters-toggle"
+                aria-pressed={showMeters}
+                onClick={() => setShowMeters((v) => !v)}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded border bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                title={showMeters ? 'Hide bottom metering strip for wide view' : 'Show loudness & phase scope'}
+              >
+                {showMeters ? <Eye className="w-2.5 h-2.5" /> : <EyeOff className="w-2.5 h-2.5" />}
+                <span>Meters</span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -2150,30 +2340,51 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
         />
 
         {/* Legend & Active Comparison Readout (top-right subtle monospace text, zero pill clutter) */}
-        <div className="absolute top-1.5 right-2.5 flex items-center gap-3 text-[9.5px] font-mono pointer-events-none">
-          <span className="flex items-center gap-1 text-[#cfdad4]">
-            <span
-              className="w-2.5 h-0.5 inline-block"
-              style={{
-                background:
-                  colorMode === 'heat'
-                    ? 'linear-gradient(90deg, #3b82f6, #57d99f, #f59e0b, #ff3b5c)'
-                    : colorMode === 'zones'
-                    ? 'linear-gradient(90deg, #818cf8, #38bdf8, #57d99f, #fbbf24)'
-                    : 'linear-gradient(90deg, #2563eb, #57d99f, #9be28f)',
-              }}
-            />
-            <span>{selectedTrackObj ? selectedTrackObj.name : 'Master'}</span>
-            {channelMode === 'mid-side' && <span className="text-[#8e9e95]">(Mid)</span>}
-            {channelMode === 'left-right' && <span className="text-[#8e9e95]">(L)</span>}
-          </span>
-          {channelMode === 'mid-side' && (
+        <div className="absolute top-1 right-2.5 flex items-center gap-2.5 text-[9.5px] font-mono pointer-events-none">
+          {isAllTracksMode ? (
+            <div data-testid="spectrum-all-tracks-legend" className="flex items-center gap-2">
+              {tracks.filter((t) => !t.mute).length > 0 ? (
+                tracks
+                  .filter((t) => !t.mute)
+                  .slice(0, 6)
+                  .map((trk) => (
+                    <span key={trk.id} className="flex items-center gap-1 text-[#cfdad4]">
+                      <span
+                        className="w-2 h-0.5 inline-block rounded-full"
+                        style={{ backgroundColor: trk.color || '#57d99f' }}
+                      />
+                      <span className="truncate max-w-[78px]">{trk.name}</span>
+                    </span>
+                  ))
+              ) : (
+                <span className="text-[#8e9e95]">All Spectrums · Add tracks to overlay</span>
+              )}
+            </div>
+          ) : (
+            <span className="flex items-center gap-1 text-[#cfdad4]">
+              <span
+                className="w-2.5 h-0.5 inline-block"
+                style={{
+                  background:
+                    colorMode === 'heat'
+                      ? 'linear-gradient(90deg, #3b82f6, #57d99f, #f59e0b, #ff3b5c)'
+                      : colorMode === 'zones'
+                      ? 'linear-gradient(90deg, #818cf8, #38bdf8, #57d99f, #fbbf24)'
+                      : 'linear-gradient(90deg, #2563eb, #57d99f, #9be28f)',
+                }}
+              />
+              <span>{selectedTrackObj ? selectedTrackObj.name : 'Master'}</span>
+              {channelMode === 'mid-side' && <span className="text-[#8e9e95]">(Mid)</span>}
+              {channelMode === 'left-right' && <span className="text-[#8e9e95]">(L)</span>}
+            </span>
+          )}
+          {!isAllTracksMode && channelMode === 'mid-side' && (
             <span className="flex items-center gap-1 text-[#c4b5fd]">
               <span className="w-2 h-0.5 inline-block bg-[#a78bfa]" />
               <span>Side</span>
             </span>
           )}
-          {channelMode === 'left-right' && (
+          {!isAllTracksMode && channelMode === 'left-right' && (
             <span className="flex items-center gap-1 text-[#7dd3fc]">
               <span className="w-2 h-0.5 inline-block bg-[#38bdf8]" />
               <span>Right</span>
@@ -2203,9 +2414,11 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             className="items-center gap-1 text-[#fca5a5]"
             style={{ display: 'none' }}
           />
-          <span className="text-[#6c7d74] hidden xl:inline">
-            Wheel: Zoom · Ctrl+Click: Sweep
-          </span>
+          {!isUltraShort && (
+            <span className="text-[#6c7d74] hidden xl:inline">
+              Wheel: Zoom · Ctrl+Click: Sweep
+            </span>
+          )}
         </div>
 
         {/* Live Precision Crosshair HUD */}

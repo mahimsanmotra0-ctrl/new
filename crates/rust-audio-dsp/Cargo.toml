@@ -11,12 +11,19 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
-native = []
+native = ["dep:cpal", "dep:fundsp", "dep:rtrb", "dep:rustysynth", "dep:symphonia", "dep:rubato"]
+
+[[bin]]
+name = "ablemini_asio_host"
+required-features = ["native"]
 
 [dependencies]
-fundsp = { version = "0.23", default-features = false, features = ["std"] }
-cpal = "0.15"
-lazy_static = "1.5"
+fundsp = { version = "0.23", default-features = false, features = ["std"], optional = true }
+cpal = { version = "0.15", optional = true }
+rtrb = { version = "0.3", optional = true }
+rustysynth = { version = "1.3", optional = true }
+symphonia = { version = "0.5", features = ["mp3", "flac", "wav", "pcm"], optional = true }
+rubato = { version = "0.15", optional = true }
 
 [profile.release]
 opt-level = 3

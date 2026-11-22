@@ -62,6 +62,10 @@ import { AdSenseBanner } from './AdSenseBanner';
 import { AudioEngine } from '../audio/AudioEngine';
 import { InstrumentSymbolIcon } from './InstrumentSymbolIcon';
 import { deriveTrackVisualTokens, resolveTrackSymbolId } from '../utils/trackAppearance';
+import {
+  PIANO_KEYS_SET_1,
+  buildTrackPresetForPianoSkin,
+} from '../utils/pianoKeysStage';
 
 interface SideDashboardProps {
   selectedTrack?: Track;
@@ -77,6 +81,8 @@ interface SideDashboardProps {
     keyInstrumentId?: KeyInstrumentId;
     instrumentSettings?: KeyInstrumentSettings;
     soundfontInstrumentId?: string;
+    gmBank?: number;
+    gmProgram?: number;
     waveform?: 'sawtooth' | 'square' | 'triangle' | 'sine';
     attack?: number;
     release?: number;
@@ -592,6 +598,72 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     </div>
                     <Plus className="w-3 h-3 shrink-0" />
                   </button>
+                </div>
+              </div>
+
+              {/* Subsection: Keys (Instrument Set 1 — 7 Pianos & Keys) */}
+              <div
+                data-testid="instruments-subsection-keys"
+                className="p-2.5 rounded-[6px] liquid-glass-card space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-white/[0.06]">
+                  <div className="flex items-center gap-1.5">
+                    <Music className="w-3 h-3 text-[#d4a359]" />
+                    <span className="text-[9.5px] font-bold text-[#e6ece9] uppercase tracking-wide">
+                      Keys
+                    </span>
+                  </div>
+                  <span className="text-[8px] font-mono text-[#7c9085] px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07]">
+                    {PIANO_KEYS_SET_1.length} Instruments
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-1 text-[8.5px]">
+                  {PIANO_KEYS_SET_1.map((item) => {
+                    const presetPayload = buildTrackPresetForPianoSkin(item.skinId);
+                    return (
+                      <button
+                        key={item.skinId}
+                        type="button"
+                        data-testid={`browser-key-instrument-${item.skinId}`}
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData(
+                            'application/json',
+                            JSON.stringify({
+                              dragKind: 'instrument',
+                              ...presetPayload,
+                            })
+                          );
+                          e.dataTransfer.setData('text/plain', item.name);
+                        }}
+                        onClick={() => onAddInstrumentTrack?.(presetPayload)}
+                        className="group p-1.5 rounded-[5px] liquid-glass-item text-left flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing"
+                        title={`${item.name} (${item.subtitle}) — Click to add track or drag onto any timeline lane`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2.5 h-6 rounded-[2px] shrink-0 border border-white/20"
+                            style={{ backgroundColor: item.swatchColor }}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-[9px] font-semibold text-[#e6efe9] group-hover:text-white truncate">
+                              {item.name}
+                            </div>
+                            <div className="text-[7.5px] font-mono text-[#7d9186] truncate">
+                              {item.subtitle}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-[7.5px] font-mono px-1 py-0.5 rounded bg-white/[0.04] border border-white/[0.07] text-[#98b0a3]">
+                            {item.gmLabel}
+                          </span>
+                          <Plus className="w-3 h-3 text-[#7fa491] group-hover:text-[#57d99f]" />
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>

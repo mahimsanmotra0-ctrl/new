@@ -44,9 +44,62 @@ export interface KeyInstrumentCatalogItem {
   attack: number;
   release: number;
   filterCutoff: number;
+  gmBank?: number;
+  gmProgram?: number;
   color: string;
   badgeColor: string;
 }
+
+export const EXTRA_SET1_KEY_INSTRUMENTS: KeyInstrumentCatalogItem[] = [
+  {
+    id: 'bright_pop_piano',
+    group: 'Group A: Keys & Pianos',
+    name: 'Bright Pop Piano',
+    subtitle: 'GM 0:1 · Bright Concert Attack',
+    instrumentType: 'piano',
+    soundfontInstrumentId: 'gm_1_bright_piano',
+    gmBank: 0,
+    gmProgram: 1,
+    waveform: 'triangle',
+    attack: 0.004,
+    release: 0.4,
+    filterCutoff: 17200,
+    color: '#9fb8c7',
+    badgeColor: '#cbd5e1',
+  },
+  {
+    id: 'wurlitzer_ep',
+    group: 'Group A: Keys & Pianos',
+    name: 'Wurlitzer EP',
+    subtitle: 'GM 0:5 · Reed Bark & Vibrato',
+    instrumentType: 'rhodes',
+    soundfontInstrumentId: 'gm_5_wurlitzer_ep',
+    gmBank: 0,
+    gmProgram: 5,
+    waveform: 'triangle',
+    attack: 0.005,
+    release: 0.48,
+    filterCutoff: 7400,
+    color: '#c9a67d',
+    badgeColor: '#d9b991',
+  },
+  {
+    id: 'fm_digital_ep',
+    group: 'Group A: Keys & Pianos',
+    name: 'FM Digital EP (DX7)',
+    subtitle: 'GM 8:5 · 6-Op Bell Tines',
+    instrumentType: 'rhodes',
+    soundfontInstrumentId: 'gm_5_fm_piano',
+    gmBank: 8,
+    gmProgram: 5,
+    waveform: 'sine',
+    attack: 0.004,
+    release: 0.6,
+    filterCutoff: 13200,
+    color: '#57d99f',
+    badgeColor: '#34d399',
+  },
+];
 
 export const GROUP_A_KEY_INSTRUMENTS: KeyInstrumentCatalogItem[] = [
   {
@@ -159,6 +212,12 @@ export function createDefaultKeyInstrumentSettings(id: KeyInstrumentId): KeyInst
         hammerHardness: 58,
         lidPosition: 'Full',
       };
+    case 'bright_pop_piano':
+      return {
+        velocityCurve: 'Soft',
+        hammerHardness: 76,
+        lidPosition: 'Full',
+      };
     case 'upright_felt':
       return {
         feltSoftness: 62,
@@ -173,6 +232,24 @@ export function createDefaultKeyInstrumentSettings(id: KeyInstrumentId): KeyInst
         barkDrive: 24,
         tremoloRateDivision: '1/8',
         tremoloDepth: 62,
+      };
+    case 'wurlitzer_ep':
+      return {
+        epVoicing: 'Reed',
+        tremoloEnabled: true,
+        tineBellBoost: 36,
+        barkDrive: 52,
+        tremoloRateDivision: '1/8',
+        tremoloDepth: 54,
+      };
+    case 'fm_digital_ep':
+      return {
+        epVoicing: 'Tine',
+        tremoloEnabled: false,
+        tineBellBoost: 84,
+        barkDrive: 12,
+        tremoloRateDivision: '1/16',
+        tremoloDepth: 32,
       };
     case 'harpsichord_clav':
       return {
@@ -195,6 +272,7 @@ export function getKeyInstrumentCatalogItem(id?: KeyInstrumentId): KeyInstrument
   if (isAetherWaveInstrumentId(id)) return AETHER_WAVE_CATALOG_ITEM;
   return (
     GROUP_A_KEY_INSTRUMENTS.find((item) => item.id === id) ||
+    EXTRA_SET1_KEY_INSTRUMENTS.find((item) => item.id === id) ||
     GROUP_C_SYNTH_INSTRUMENTS.find((item) => item.id === id) ||
     GROUP_D_ORCHESTRA_INSTRUMENTS.find((item) => item.id === id) ||
     GROUP_E_DRUM_VOCAL_INSTRUMENTS.find((item) => item.id === id)

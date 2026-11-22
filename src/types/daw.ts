@@ -59,6 +59,7 @@ export interface DrumPad {
   pitchSemitones: number; // -24 to +24
   pan: number; // -1 to 1
   isLoop: boolean;
+  reverse?: boolean;
   color?: string;
 }
 
@@ -137,8 +138,11 @@ export interface MidiClipData {
 
 export type KeyInstrumentId =
   | 'grand_piano'
+  | 'bright_pop_piano'
   | 'upright_felt'
   | 'electric_piano'
+  | 'wurlitzer_ep'
+  | 'fm_digital_ep'
   | 'harpsichord_clav'
   | 'pipe_organ'
   | 'supersaw_lead'
@@ -584,6 +588,8 @@ export interface Track {
   release: number;
   customPresetName?: string;
   soundfontInstrumentId?: string;
+  gmBank?: number;
+  gmProgram?: number;
   sampleBufferId?: string; // for chromatic playable sample instruments
   sampleFileName?: string;
   samplePeaks?: number[];
@@ -592,6 +598,7 @@ export interface Track {
   sampleDurationSeconds?: number;
   samplePitchSemitones?: number; // -24 to +24
   samplePlaybackMode?: 'classic' | 'oneshot';
+  sampleReverse?: boolean;
   // Drum Rack pads & Kit
   drumPads?: DrumPad[];
   drumKitName?: '808' | '909' | 'acoustic' | 'lofi' | 'empty' | string;

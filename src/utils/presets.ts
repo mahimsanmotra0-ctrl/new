@@ -24,6 +24,7 @@ export interface CustomSamplerPreset {
   sampleTrimEnd: number;
   samplePitchSemitones?: number;
   samplePlaybackMode?: 'classic' | 'oneshot';
+  sampleReverse?: boolean;
   attack: number;
   release: number;
   waveform?: 'sawtooth' | 'square' | 'triangle' | 'sine';

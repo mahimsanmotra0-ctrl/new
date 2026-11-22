@@ -49,6 +49,7 @@ import {
   computeTimelineRulerTicks,
   computeZoomViewport,
 } from '../utils/waveformGeometry';
+import { mirrorTrimRange, reversePeaksArray } from '../utils/sampleReverse';
 
 function formatPadZoom(z: number): string {
   if (z >= 1000) return `${(z / 1000).toFixed(1)}kx`;
@@ -258,6 +259,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
             durationSeconds: Math.round(res.buffer.duration * 100) / 100,
             trimStart: 0,
             trimEnd: 1,
+            reverse: false,
             isEmpty: false,
             symbolId: inferredSymbol,
             color: wasEmpty && symMeta ? symMeta.defaultColor : p.color,
@@ -294,6 +296,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
           durationSeconds: padB.durationSeconds,
           trimStart: padB.trimStart,
           trimEnd: padB.trimEnd,
+          reverse: padB.reverse,
           volume: padB.volume,
           pitchSemitones: padB.pitchSemitones,
           pan: padB.pan,
@@ -314,6 +317,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
           durationSeconds: padA.durationSeconds,
           trimStart: padA.trimStart,
           trimEnd: padA.trimEnd,
+          reverse: padA.reverse,
           volume: padA.volume,
           pitchSemitones: padA.pitchSemitones,
           pan: padA.pan,
@@ -343,17 +347,23 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
     }
   };
 
-  // Reverse pad sample
+  // Non-destructive lossless Reverse toggle (works for both uploaded bufferId samples and built-in synthesized pads)
   const handleReverseCurrentPad = () => {
-    if (!currentPad.bufferId) return;
+    if (currentPad.isEmpty && !currentPad.bufferId) return;
     audioEngine.initContext();
-    const res = audioEngine.reverseAudioBuffer(currentPad.bufferId);
-    if (res) {
-      updateCurrentPad({
-        bufferId: res.bufferId,
-        peaks: res.peaks,
-      });
-    }
+    const nextReverse = !currentPad.reverse;
+    const mirrored = mirrorTrimRange(currentPad.trimStart, currentPad.trimEnd);
+    const nextPeaks =
+      currentPad.peaks && currentPad.peaks.length > 0
+        ? reversePeaksArray(currentPad.peaks)
+        : currentPad.peaks;
+
+    updateCurrentPad({
+      reverse: nextReverse,
+      trimStart: mirrored.trimStart,
+      trimEnd: mirrored.trimEnd,
+      peaks: nextPeaks,
+    });
   };
 
   // Update selected pad parameter
@@ -412,7 +422,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
   };
 
   const padDurSec = Math.max(0.05, currentPad.durationSeconds || 0.35);
-  const padPcm = audioEngine.getWaveformChannels(currentPad.bufferId, currentPad);
+  const padPcm = audioEngine.getWaveformChannels(currentPad.bufferId, currentPad, Boolean(currentPad.reverse));
   const padTotalSamples = padPcm?.channels[0]?.length || Math.round(padDurSec * 44100);
   // Allow zooming all the way down to ~8 PCM samples across the pad view (flattest possible curve)
   const maxPadZoom = Math.max(2048, Math.ceil(padTotalSamples / 8));
@@ -1180,7 +1190,19 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                       >
                         {pad.keyTrigger}
                       </span>
-                      <span className="opacity-40">#{pad.id + 1}</span>
+                      <span className="flex items-center gap-1">
+                        {pad.reverse && !isEmptyPad && (
+                          <span
+                            data-testid={`drum-pad-rev-badge-${pad.id}`}
+                            className={`px-1 py-0.2 rounded text-[6.5px] font-bold ${
+                              isTriggered ? 'bg-black/20 text-stone-950' : 'bg-[#57d99f]/20 text-[#57d99f]'
+                            }`}
+                          >
+                            REV
+                          </span>
+                        )}
+                        <span className="opacity-40">#{pad.id + 1}</span>
+                      </span>
                     </div>
 
                     {/* Centered Logo + Pad Name Below (No Waveform) */}
@@ -1306,25 +1328,33 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
             {/* Pad Action Buttons: Crop, Reverse, Swap Pad, Load File */}
             <div className="flex items-center gap-1.5">
               {currentPad.bufferId && (
-                <>
-                  <button
-                    onClick={handleCropCurrentPad}
-                    className="flex items-center gap-1 text-[10px] text-[#e6ece9] hover:text-white px-2 py-0.5 rounded bg-[#1e2722] hover:bg-[#28352e] border border-[#2e3e34] transition-colors"
-                    title="Crop / Cut Pad Sample"
-                  >
-                    <Scissors className="w-3 h-3 text-[#57d99f]" />
-                    <span>Crop / Cut</span>
-                  </button>
+                <button
+                  onClick={handleCropCurrentPad}
+                  className="flex items-center gap-1 text-[10px] text-[#e6ece9] hover:text-white px-2 py-0.5 rounded bg-[#1e2722] hover:bg-[#28352e] border border-[#2e3e34] transition-colors cursor-pointer"
+                  title="Crop / Cut Pad Sample"
+                >
+                  <Scissors className="w-3 h-3 text-[#57d99f]" />
+                  <span>Crop / Cut</span>
+                </button>
+              )}
 
-                  <button
-                    onClick={handleReverseCurrentPad}
-                    className="flex items-center gap-1 text-[10px] text-[#e6ece9] hover:text-white px-2 py-0.5 rounded bg-[#1e2722] hover:bg-[#28352e] border border-[#2e3e34] transition-colors"
-                    title="Reverse Pad Sample"
-                  >
-                    <RotateCcw className="w-3 h-3 text-[#9be28f]" />
-                    <span>Reverse</span>
-                  </button>
-                </>
+              {(!currentPad.isEmpty || Boolean(currentPad.bufferId)) && (
+                <button
+                  type="button"
+                  data-testid="drum-reverse-btn"
+                  aria-pressed={Boolean(currentPad.reverse)}
+                  data-reversed={currentPad.reverse ? 'true' : 'false'}
+                  onClick={handleReverseCurrentPad}
+                  className={`flex items-center gap-1 text-[10px] px-2 py-0.5 rounded border transition-colors cursor-pointer font-semibold ${
+                    currentPad.reverse
+                      ? 'bg-[#57d99f] text-stone-950 border-[#57d99f]'
+                      : 'text-[#e6ece9] hover:text-white bg-[#1e2722] hover:bg-[#28352e] border-[#2e3e34]'
+                  }`}
+                  title="Reverse Pad Sample (non-destructive lossless toggle)"
+                >
+                  <RotateCcw className={`w-3 h-3 ${currentPad.reverse ? 'text-stone-950' : 'text-[#9be28f]'}`} />
+                  <span>{currentPad.reverse ? 'Reversed' : 'Reverse'}</span>
+                </button>
               )}
 
               {/* Swap with another pad dropdown */}
@@ -1494,6 +1524,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                   <CanvasWaveform
                     bufferId={currentPad.bufferId}
                     drumPad={currentPad}
+                    reverse={Boolean(currentPad.reverse)}
                     peaks={currentPad.peaks}
                     color={currentPad.color || '#57d99f'}
                     trimStart={currentPad.trimStart}
@@ -1766,9 +1797,17 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
 
               {/* Reset Trim Button */}
               <button
-                onClick={() => updateCurrentPad({ trimStart: 0, trimEnd: 1, pitchSemitones: 0, volume: 1.0 })}
+                onClick={() =>
+                  updateCurrentPad({
+                    trimStart: 0,
+                    trimEnd: 1,
+                    pitchSemitones: 0,
+                    volume: 1.0,
+                    reverse: false,
+                  })
+                }
                 className="p-1 rounded text-[#6c7d74] hover:text-[#57d99f] hover:bg-[#202723] transition-colors"
-                title="Reset Trim, Pitch, and Volume"
+                title="Reset Trim, Pitch, Reverse, and Volume"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>

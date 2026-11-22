@@ -29,10 +29,10 @@ export interface BottomRightSpectrumDims {
 interface SpectrumHostOverlayProps {
   mode: Exclude<SpectrumPlacementMode, 'dock'>;
   tracks: Track[];
-  targetSourceId: 'master' | string;
-  sourceSetting: 'auto' | 'master' | string;
+  targetSourceId: 'master' | 'all' | string;
+  sourceSetting: 'auto' | 'master' | 'all' | string;
   activeTrackId?: string;
-  onChangeTargetSource: (sourceId: 'auto' | 'master' | string) => void;
+  onChangeTargetSource: (sourceId: 'auto' | 'master' | 'all' | string) => void;
   isPlaying: boolean;
   onChangePlacementMode: (mode: SpectrumPlacementMode) => void;
   onClose: () => void;
@@ -126,7 +126,7 @@ export const SpectrumHostOverlay: React.FC<SpectrumHostOverlayProps> = ({
         return;
       }
       if (s.kind === 'ceiling-bottom') {
-        const nextH = Math.max(108, Math.min(Math.max(240, vh - 220), s.startHeight + dy));
+        const nextH = Math.max(72, Math.min(Math.max(260, vh - 180), s.startHeight + dy));
         onChangeCeilingHeight(Math.round(nextH));
         return;
       }
@@ -221,8 +221,15 @@ export const SpectrumHostOverlay: React.FC<SpectrumHostOverlayProps> = ({
   };
 
   const targetTrack =
-    targetSourceId === 'master' ? null : tracks.find((t) => t.id === targetSourceId) || null;
-  const sourceLabel = targetTrack ? targetTrack.name : 'Master Bus 1/2';
+    targetSourceId === 'master' || targetSourceId === 'all'
+      ? null
+      : tracks.find((t) => t.id === targetSourceId) || null;
+  const sourceLabel =
+    targetSourceId === 'all'
+      ? `All Spectrums (${tracks.filter((t) => !t.mute).length})`
+      : targetTrack
+      ? targetTrack.name
+      : 'Master Bus 1/2';
 
   const hostClassName =
     mode === 'bottom-right'
@@ -328,7 +335,9 @@ export const SpectrumHostOverlay: React.FC<SpectrumHostOverlayProps> = ({
               }
             : undefined
         }
-        className={`h-7 px-2.5 bg-white/[0.04] border-b border-white/[0.08] flex items-center justify-between gap-2 text-[10.5px] shrink-0 ${
+        className={`${
+          mode === 'top-ceiling' ? 'h-6 px-2 text-[10px]' : 'h-7 px-2.5 text-[10.5px]'
+        } bg-white/[0.04] border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0 ${
           mode === 'floating' ? 'cursor-grab active:cursor-grabbing' : ''
         }`}
       >
@@ -336,10 +345,10 @@ export const SpectrumHostOverlay: React.FC<SpectrumHostOverlayProps> = ({
           {mode === 'floating' && (
             <GripHorizontal className="w-3.5 h-3.5 text-[#7e8f86] shrink-0" />
           )}
-          <Activity className="w-3.5 h-3.5 text-[var(--daw-accent)] shrink-0" />
+          <Activity className="w-3 h-3 text-[var(--daw-accent)] shrink-0" />
           <span className="font-bold text-[#e6ece9] whitespace-nowrap">Spectrum</span>
           <span className="text-[#6c7d74]">·</span>
-          <span className="font-mono text-[10px] text-[#9eb0a7] truncate">
+          <span className="font-mono text-[9.5px] text-[#9eb0a7] truncate">
             {sourceLabel}
             {sourceSetting === 'auto' ? ' (Auto)' : ''}
           </span>
@@ -401,7 +410,7 @@ export const SpectrumHostOverlay: React.FC<SpectrumHostOverlayProps> = ({
         <div
           data-testid="spectrum-ceiling-resize-bottom"
           onMouseDown={(e) => startDrag('ceiling-bottom', 'row-resize', e)}
-          className="h-2 w-full bg-white/[0.03] hover:bg-[var(--daw-accent)] border-t border-white/[0.08] cursor-row-resize flex items-center justify-center transition-colors group shrink-0"
+          className="h-1.5 w-full bg-white/[0.03] hover:bg-[var(--daw-accent)] border-t border-white/[0.08] cursor-row-resize flex items-center justify-center transition-colors group shrink-0"
           title="Drag up or down to resize Top Ceiling Spectrum height"
         >
           <div className="w-14 h-0.5 bg-white/25 group-hover:bg-stone-950 rounded-full transition-colors" />

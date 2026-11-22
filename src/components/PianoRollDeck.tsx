@@ -22,6 +22,7 @@ import {
   Play,
   Pause,
   Square,
+  Keyboard,
 } from 'lucide-react';
 import { DrumPad, MasterFxChainNode, MidiNote, Track } from '../types/daw';
 import { StereoLevels } from '../utils/trackMetering';
@@ -36,8 +37,10 @@ import { OrchestraInstrumentFaceplate } from './OrchestraInstrumentFaceplate';
 import { DrumVocalInstrumentFaceplate } from './DrumVocalInstrumentFaceplate';
 import { AetherWaveFaceplate } from './AetherWaveFaceplate';
 import { MasterFxDeviceStrip } from './MasterFxDeviceStrip';
+import { LetsPlayPianoStage } from './LetsPlayPianoStage';
 import { useLiveTrackSignalLevel } from './LiveEngineMeters';
 import { getKeyInstrumentCatalogItem } from '../utils/keyInstruments';
+import { isPianoKeysSet1Track } from '../utils/pianoKeysStage';
 import { isSynthInstrumentId } from '../utils/synthInstruments';
 import { isOrchestraInstrumentId } from '../utils/orchestraInstruments';
 import { isDrumVocalInstrumentId } from '../utils/drumVocalInstruments';
@@ -112,14 +115,14 @@ interface PianoRollDeckProps {
   onStop?: () => void;
   trackLevels?: Record<string, StereoLevels>;
   bpm?: number;
-  openSignal?: { trackId: string; openTab?: 'piano' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'spectrum'; fxInstanceId?: string; seq: number };
+  openSignal?: { trackId: string; openTab?: 'piano' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'spectrum'; fxInstanceId?: string; seq: number };
   onOverlayHeightChange?: (heightPx: number) => void;
   isSpectrumOpen?: boolean;
-  spectrumTargetSource?: 'master' | string;
-  spectrumSourceSetting?: 'auto' | 'master' | string;
+  spectrumTargetSource?: 'master' | 'all' | string;
+  spectrumSourceSetting?: 'auto' | 'master' | 'all' | string;
   spectrumPlacement?: SpectrumPlacementMode;
   sideSpectrumWidthPx?: number;
-  onChangeSpectrumTarget?: (target: 'auto' | 'master' | string) => void;
+  onChangeSpectrumTarget?: (target: 'auto' | 'master' | 'all' | string) => void;
   onChangeSpectrumPlacement?: (mode: SpectrumPlacementMode) => void;
   onToggleSideSpectrum?: () => void;
   onCloseSpectrum?: () => void;
@@ -161,7 +164,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 }) => {
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'piano' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'spectrum'>('piano');
+  const [activeTab, setActiveTab] = useState<'piano' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'spectrum'>('piano');
   const fxLiveSignalLevel = useLiveTrackSignalLevel(
     selectedTrack,
     Boolean(isPlaying && selectedTrack && activeTab === 'fx')
@@ -606,12 +609,29 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       setActiveTab('simpler');
     } else if (isDrumTrack) {
       setActiveTab('drumlanes');
+    } else if (isPianoKeysSet1Track(selectedTrack)) {
+      setActiveTab('letsplay');
     } else if (isKeyInstrumentTrack) {
       setActiveTab('instrument');
     } else {
       setActiveTab('piano');
     }
-  }, [selectedTrack?.id, selectedTrack?.instrumentType, selectedTrack?.keyInstrumentId, isSimplerTrack, isDrumTrack, isKeyInstrumentTrack]);
+  }, [selectedTrack?.id, selectedTrack?.instrumentType, selectedTrack?.keyInstrumentId, selectedTrack?.soundfontInstrumentId, isSimplerTrack, isDrumTrack, isKeyInstrumentTrack, isSpectrumOpen, spectrumPlacement]);
+
+  // Exclusivity guard: when Spectrum is open outside dock (e.g., top-ceiling), never keep dock stuck on 'spectrum'
+  useEffect(() => {
+    if (isSpectrumOpen && spectrumPlacement !== 'dock' && activeTab === 'spectrum') {
+      if (selectedTrack) {
+        if (isSimplerTrack) setActiveTab('simpler');
+        else if (isDrumTrack) setActiveTab('drumlanes');
+        else if (isPianoKeysSet1Track(selectedTrack)) setActiveTab('letsplay');
+        else if (isKeyInstrumentTrack) setActiveTab('instrument');
+        else setActiveTab('piano');
+      } else {
+        setActiveTab('piano');
+      }
+    }
+  }, [isSpectrumOpen, spectrumPlacement, activeTab, selectedTrack, isSimplerTrack, isDrumTrack, isKeyInstrumentTrack]);
 
   // Explicit double-click on any track/clip or click on Applied FX / Spectrum opens target tab & focuses card
   useEffect(() => {
@@ -2100,6 +2120,22 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <span>Piano Roll Keys</span>
               </button>
               <button
+                data-testid="tab-lets-play"
+                onClick={() => {
+                  setActiveTab('letsplay');
+                  if (spectrumPlacement === 'dock') onCloseSpectrum?.();
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors ${
+                  activeTab === 'letsplay'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#9bd4b8] hover:text-white'
+                }`}
+                title="Open Interactive Top-Down Let's Play Instrument View"
+              >
+                <Keyboard className="w-3 h-3 shrink-0" />
+                <span>Let's Play</span>
+              </button>
+              <button
                 data-testid="tab-fx-rack"
                 onClick={() => {
                   setActiveTab('fx');
@@ -2115,26 +2151,28 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <SlidersHorizontal className="w-3 h-3" />
                 <span>FX Rack{selectedTrack.masterFxChain?.length ? ` (${selectedTrack.masterFxChain.length})` : ''}</span>
               </button>
-              <button
-                data-testid="tab-spectrum-analyzer"
-                onClick={() => {
-                  setActiveTab('spectrum');
-                  onChangeSpectrumPlacement?.('dock');
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors ${
-                  activeTab === 'spectrum'
-                    ? 'bg-[#57d99f] text-stone-950 font-bold'
-                    : 'text-[#8e9e95] hover:text-white'
-                }`}
-                title="High-Precision Spectrum Analyzer (Dock Tab)"
-              >
-                <Activity className="w-3 h-3" />
-                <span>Spectrum</span>
-              </button>
+              {!(isSpectrumOpen && spectrumPlacement === 'top-ceiling') && (
+                <button
+                  data-testid="tab-spectrum-analyzer"
+                  onClick={() => {
+                    setActiveTab('spectrum');
+                    onChangeSpectrumPlacement?.('dock');
+                  }}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors ${
+                    activeTab === 'spectrum'
+                      ? 'bg-[#57d99f] text-stone-950 font-bold'
+                      : 'text-[#8e9e95] hover:text-white'
+                  }`}
+                  title="High-Precision Spectrum Analyzer (Dock Tab)"
+                >
+                  <Activity className="w-3 h-3" />
+                  <span>Spectrum</span>
+                </button>
+              )}
             </div>
           )}
 
-          {/* 2. DRUM TRACK: Drum Lanes, Piano Keys, Pad, FX Rack, Spectrum */}
+          {/* 2. DRUM TRACK: Drum Lanes, Piano Keys, Let's Play, Pad, FX Rack, Spectrum */}
           {selectedTrack && isDrumTrack && (
             <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shrink-0 shadow-inner">
               <button
@@ -2168,6 +2206,22 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <span>Piano Keys</span>
               </button>
               <button
+                data-testid="tab-lets-play"
+                onClick={() => {
+                  setActiveTab('letsplay');
+                  if (spectrumPlacement === 'dock') onCloseSpectrum?.();
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded whitespace-nowrap transition-colors ${
+                  activeTab === 'letsplay'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#9bd4b8] hover:text-white'
+                }`}
+                title="Open Interactive Top-Down Let's Play Instrument View"
+              >
+                <Keyboard className="w-3 h-3 shrink-0" />
+                <span>Let's Play</span>
+              </button>
+              <button
                 onClick={() => {
                   setActiveTab('drumrack');
                   if (spectrumPlacement === 'dock') onCloseSpectrum?.();
@@ -2198,43 +2252,45 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <SlidersHorizontal className="w-3 h-3 shrink-0" />
                 <span>FX Rack{selectedTrack.masterFxChain?.length ? ` (${selectedTrack.masterFxChain.length})` : ''}</span>
               </button>
-              <button
-                data-testid="tab-spectrum-analyzer"
-                onClick={() => {
-                  setActiveTab('spectrum');
-                  onChangeSpectrumPlacement?.('dock');
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded whitespace-nowrap transition-colors ${
-                  activeTab === 'spectrum'
-                    ? 'bg-[#57d99f] text-stone-950 font-bold'
-                    : 'text-[#8e9e95] hover:text-white'
-                }`}
-                title="High-Precision Spectrum Analyzer (Dock Tab)"
-              >
-                <Activity className="w-3 h-3 shrink-0" />
-                <span>Spectrum</span>
-              </button>
+              {!(isSpectrumOpen && spectrumPlacement === 'top-ceiling') && (
+                <button
+                  data-testid="tab-spectrum-analyzer"
+                  onClick={() => {
+                    setActiveTab('spectrum');
+                    onChangeSpectrumPlacement?.('dock');
+                  }}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded whitespace-nowrap transition-colors ${
+                    activeTab === 'spectrum'
+                      ? 'bg-[#57d99f] text-stone-950 font-bold'
+                      : 'text-[#8e9e95] hover:text-white'
+                  }`}
+                  title="High-Precision Spectrum Analyzer (Dock Tab)"
+                >
+                  <Activity className="w-3 h-3 shrink-0" />
+                  <span>Spectrum</span>
+                </button>
+              )}
             </div>
           )}
 
-          {/* 3. KEY INSTRUMENT TRACK: Instrument Faceplate, Piano Roll Keys, FX Rack, Spectrum */}
+          {/* 3. KEY INSTRUMENT TRACK: Let's Play, Instrument Faceplate, Piano Roll Keys, FX Rack, Spectrum */}
           {selectedTrack && isKeyInstrumentTrack && (
             <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shrink-0 shadow-inner">
               <button
-                data-testid="tab-key-instrument"
+                data-testid="tab-lets-play"
                 onClick={() => {
-                  setActiveTab('instrument');
+                  setActiveTab('letsplay');
                   if (spectrumPlacement === 'dock') onCloseSpectrum?.();
                 }}
                 className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
-                  activeTab === 'instrument'
+                  activeTab === 'letsplay'
                     ? 'bg-[#57d99f] text-stone-950 font-bold'
-                    : 'text-[#8e9e95] hover:text-white'
+                    : 'text-[#9bd4b8] hover:text-white'
                 }`}
-                title="Open hardware instrument controls"
+                title="Open Interactive Top-Down Let's Play Instrument View"
               >
-                <SlidersHorizontal className="w-3 h-3 shrink-0" />
-                <span>{keyInstrumentInfo?.name || 'Instrument'}</span>
+                <Keyboard className="w-3 h-3 shrink-0" />
+                <span>Let's Play</span>
               </button>
               <button
                 data-testid="tab-piano-roll-keys"
@@ -2253,6 +2309,22 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <span>Piano Roll Keys</span>
               </button>
               <button
+                data-testid="tab-key-instrument"
+                onClick={() => {
+                  setActiveTab('instrument');
+                  if (spectrumPlacement === 'dock') onCloseSpectrum?.();
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
+                  activeTab === 'instrument'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#8e9e95] hover:text-white'
+                }`}
+                title="Open hardware instrument controls"
+              >
+                <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                <span>{keyInstrumentInfo?.name || 'Instrument'}</span>
+              </button>
+              <button
                 data-testid="tab-fx-rack"
                 onClick={() => {
                   setActiveTab('fx');
@@ -2268,29 +2340,32 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <SlidersHorizontal className="w-3 h-3 shrink-0" />
                 <span>FX Rack{selectedTrack.masterFxChain?.length ? ` (${selectedTrack.masterFxChain.length})` : ''}</span>
               </button>
-              <button
-                data-testid="tab-spectrum-analyzer"
-                onClick={() => {
-                  setActiveTab('spectrum');
-                  onChangeSpectrumPlacement?.('dock');
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
-                  activeTab === 'spectrum'
-                    ? 'bg-[#57d99f] text-stone-950 font-bold'
-                    : 'text-[#8e9e95] hover:text-white'
-                }`}
-                title="High-Precision Spectrum Analyzer (Dock Tab)"
-              >
-                <Activity className="w-3 h-3 shrink-0" />
-                <span>Spectrum</span>
-              </button>
+              {!(isSpectrumOpen && spectrumPlacement === 'top-ceiling') && (
+                <button
+                  data-testid="tab-spectrum-analyzer"
+                  onClick={() => {
+                    setActiveTab('spectrum');
+                    onChangeSpectrumPlacement?.('dock');
+                  }}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
+                    activeTab === 'spectrum'
+                      ? 'bg-[#57d99f] text-stone-950 font-bold'
+                      : 'text-[#8e9e95] hover:text-white'
+                  }`}
+                  title="High-Precision Spectrum Analyzer (Dock Tab)"
+                >
+                  <Activity className="w-3 h-3 shrink-0" />
+                  <span>Spectrum</span>
+                </button>
+              )}
             </div>
           )}
 
-          {/* 4. STANDARD SYNTH / EMPTY / AUDIO TRACK: Piano Roll, FX Rack, Spectrum */}
+          {/* 4. STANDARD SYNTH / EMPTY / AUDIO TRACK: Piano Roll, Let's Play, FX Rack, Spectrum */}
           {selectedTrack && !isSimplerTrack && !isDrumTrack && !isKeyInstrumentTrack && (
             <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shrink-0 shadow-inner">
               <button
+                data-testid="tab-piano-roll-keys"
                 onClick={() => {
                   setActiveTab('piano');
                   if (spectrumPlacement === 'dock') onCloseSpectrum?.();
@@ -2305,6 +2380,22 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <span>Piano Roll Keys</span>
               </button>
               <button
+                data-testid="tab-lets-play"
+                onClick={() => {
+                  setActiveTab('letsplay');
+                  if (spectrumPlacement === 'dock') onCloseSpectrum?.();
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
+                  activeTab === 'letsplay'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#9bd4b8] hover:text-white'
+                }`}
+                title="Open Interactive Top-Down Let's Play Instrument View"
+              >
+                <Keyboard className="w-3 h-3 shrink-0" />
+                <span>Let's Play</span>
+              </button>
+              <button
                 data-testid="tab-fx-rack"
                 onClick={() => {
                   setActiveTab('fx');
@@ -2320,22 +2411,24 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <SlidersHorizontal className="w-3 h-3 shrink-0" />
                 <span>FX Rack{selectedTrack.masterFxChain?.length ? ` (${selectedTrack.masterFxChain.length})` : ''}</span>
               </button>
-              <button
-                data-testid="tab-spectrum-analyzer"
-                onClick={() => {
-                  setActiveTab('spectrum');
-                  onChangeSpectrumPlacement?.('dock');
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
-                  activeTab === 'spectrum'
-                    ? 'bg-[#57d99f] text-stone-950 font-bold'
-                    : 'text-[#8e9e95] hover:text-white'
-                }`}
-                title="High-Precision Spectrum Analyzer (Dock Tab)"
-              >
-                <Activity className="w-3 h-3 shrink-0" />
-                <span>Spectrum</span>
-              </button>
+              {!(isSpectrumOpen && spectrumPlacement === 'top-ceiling') && (
+                <button
+                  data-testid="tab-spectrum-analyzer"
+                  onClick={() => {
+                    setActiveTab('spectrum');
+                    onChangeSpectrumPlacement?.('dock');
+                  }}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
+                    activeTab === 'spectrum'
+                      ? 'bg-[#57d99f] text-stone-950 font-bold'
+                      : 'text-[#8e9e95] hover:text-white'
+                  }`}
+                  title="High-Precision Spectrum Analyzer (Dock Tab)"
+                >
+                  <Activity className="w-3 h-3 shrink-0" />
+                  <span>Spectrum</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -2982,7 +3075,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       {/* Main Content Area */}
       {!isMinimized && (
         <div className="flex-1 flex overflow-hidden min-h-0">
-          {activeTab === 'spectrum' ? (
+          {activeTab === 'spectrum' && (!isSpectrumOpen || spectrumPlacement === 'dock') ? (
             <SpectrumAnalyzerPanel
               tracks={allTracks}
               targetSourceId={spectrumTargetSource}
@@ -2996,7 +3089,16 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               onChangePlacementMode={onChangeSpectrumPlacement}
               showPlacementInRibbon={true}
             />
-          ) : !selectedTrack ? null : activeTab === 'instrument' && isKeyInstrumentTrack ? (
+          ) : !selectedTrack ? null : activeTab === 'letsplay' ? (
+            <LetsPlayPianoStage
+              track={selectedTrack}
+              isPlaying={isPlaying}
+              isRecording={isRecording}
+              onUpdateTrack={(trackId, updates) => onUpdateTrack?.(trackId, updates)}
+              onLiveRecordNote={onLiveRecordNote}
+              onOpenPianoRoll={() => setActiveTab('piano')}
+            />
+          ) : activeTab === 'instrument' && isKeyInstrumentTrack ? (
             isAetherWaveInstrumentId(selectedTrack.keyInstrumentId) ? (
               <AetherWaveFaceplate
                 track={selectedTrack}

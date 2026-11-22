@@ -82,7 +82,11 @@ export type TutorialVisualKind =
   | 'spectrum-piano-phase'
   | 'spectrum-grab-placement'
   | 'audio-settings'
-  | 'wav-export';
+  | 'wav-export'
+  | 'first-song-blueprint'
+  | 'first-song-drums'
+  | 'first-song-chords'
+  | 'first-song-melody-arrange';
 
 export interface TutorialCalloutArrow {
   id: string;
@@ -103,6 +107,8 @@ export interface DawTutorialSlide {
   title: string;
   whatItDoes: string;
   howToUse: string;
+  stepByStep: string[];
+  tryItCheck: string;
   proTip: string;
   shortcut?: string;
   visualKind: TutorialVisualKind;
@@ -130,7 +136,13 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     whatItDoes:
       'AbleMini keeps everything visible in one calm workspace: Top Transport controls time, Left Browser feeds sounds and quick knobs, Center Timeline arranges your song, and the Bottom Dock opens editors.',
     howToUse:
-      'Pick sounds from the left browser, drop or build clips across horizontal timeline lanes, and double-click any track or clip whenever you want the detailed Piano Roll, Pads, or FX dock.',
+      'Pick sounds from the left browser, build clips across horizontal timeline lanes, and double-click any track or clip whenever you want Piano Roll, Pads, or FX controls.',
+    stepByStep: [
+      'Use Top Transport to set BPM, Play, Loop, Metronome, or Export WAV.',
+      'Open Left Browser tabs (Instruments, Loops, My Library, FX) to add sounds.',
+      'Double-click any timeline track or clip to slide open its Bottom Dock editor.',
+    ],
+    tryItCheck: 'Spot the 4 zones, then collapse and reopen the Left Browser arrow once.',
     proTip:
       'Minimize the left browser or right Track Controls anytime when you want maximum horizontal breathing room for long arrangements.',
     visualKind: 'workspace-overview',
@@ -150,8 +162,14 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
       'New sessions open completely blank so nothing clutters your focus until you decide what belongs in the song.',
     howToUse:
       'Click + Blank MIDI or + Load Audio in the left panel, use the Top Bar Create menu, or drag any instrument or audio sample straight onto the center drop zone.',
+    stepByStep: [
+      'Click + Blank MIDI to add a clean pattern lane, or click an instrument card.',
+      'Drag any WAV/MP3 from your desktop straight into the center drop canvas.',
+      'Delete tracks all the way down to zero whenever you want to restart clean.',
+    ],
+    tryItCheck: 'Create 1 Drum Rack track and 1 Piano Keys track from the Left Browser.',
     proTip:
-      'You can also delete every track down to zero tracks whenever you want to wipe the slate and start fresh.',
+      'Blank MIDI tracks stay silent until you load an instrument—great for testing melodies on Grand Piano first and swapping synths later.',
     visualKind: 'create-tracks',
     callouts: [
       { id: 'c1', targetX: 66, targetY: 62, labelX: 158, labelY: 52, label: 'One-click Track Buttons', align: 'start' },
@@ -166,7 +184,13 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     whatItDoes:
       'Top transport controls start, freeze, rewind, and loop playback while showing exact Bar · Beat · 16th position and studio BPM.',
     howToUse:
-      'Click Play or press Space to run. Use the two-line Pause (||) button to freeze the playhead right where you are listening, or Stop (■) to snap back to bar 1 or loop start.',
+      'Click Play or press Space to run. Use Pause (||) to freeze right where you are listening, or Stop (■) to snap back to bar 1 or loop start.',
+    stepByStep: [
+      'Click or drag vertically on the BPM readout (e.g. 94 or 120) to change song speed.',
+      'Press Space (or Play) to start playback and listen along your timeline.',
+      'Hit Pause (||) to hold position, or Stop (■) to jump cleanly back to Loop Start.',
+    ],
+    tryItCheck: 'Toggle Metronome on (M) and compare Pause (||) vs Stop (■).',
     proTip:
       'Pause (||) is also mirrored inside the Piano Roll, Pads, and Drum Lanes header so you never have to move your mouse away while editing.',
     shortcut: 'Space (Play/Pause) · M (Metronome)',
@@ -185,9 +209,15 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     whatItDoes:
       'Every track move, note edit, clip slice, and deletion records an undo snapshot while Auto-Save quietly backs up your session.',
     howToUse:
-      'Click Undo/Redo in the top bar or press Ctrl+Z / Ctrl+Y. Open the Auto-Save indicator to choose intervals (15s to 5m) or export a standalone .ablemini project file.',
+      'Click Undo/Redo in the top bar or press Ctrl+Z / Ctrl+Y. Open Auto-Save to pick intervals (15s to 5m) or save a portable .ablemini project file.',
+    stepByStep: [
+      'Press Ctrl+Z after any edit to step backward cleanly (Ctrl+Y steps forward).',
+      'Click the Auto-Save badge at top-right to set backup cadence (15s / 30s / 1m).',
+      'Choose Export .ablemini Project inside File/Auto-Save to archive versions on disk.',
+    ],
+    tryItCheck: 'Move a clip or delete a track, then press Ctrl+Z to see instant recovery.',
     proTip:
-      'Export a .ablemini file anytime to archive snapshots of different arrangement versions before big remixes.',
+      'Export a .ablemini snapshot before major arrangement experiments or remixes.',
     shortcut: 'Ctrl+Z (Undo) · Ctrl+Y (Redo) · Ctrl+S (Save)',
     visualKind: 'undo-autosave',
     callouts: [
@@ -201,11 +231,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Workspace & Transport',
     title: 'Themes, Light/Dark Mode & Frosted Glass',
     whatItDoes:
-      'Shapes the entire studio palette, frosted translucent glass blur over Track Controls and Dock, High Contrast depth, font size, and Gridline Intensity.',
+      'Shapes the entire studio palette, frosted translucent glass blur over panels, High Contrast depth, font size, and Gridline Intensity.',
     howToUse:
-      'Click the Palette icon on the top right to pick a studio theme, toggle Dark or Light mode, slide Glass Frost vs Studio Solid, or dial Grid Intensity (defaults to crisp 90%).',
+      'Click the Palette icon on the top right to pick a studio theme, toggle Dark or Light mode, slide Glass Frost vs Studio Solid, or dial Grid Intensity.',
+    stepByStep: [
+      'Open the Palette popover near the top right corner of the Transport bar.',
+      'Select Dark or Light Studio theme and adjust Glass Blend vs Solid opacity.',
+      'Use Grid Intensity (90% crisp default) and UI Density to fit your screen.',
+    ],
+    tryItCheck: 'Try switching High Contrast or Grid Intensity while viewing Piano Roll lines.',
     proTip:
-      'Switching to Light Mode uses warm mineral stone tones engineered to avoid eye glare during daytime sessions.',
+      'Light Mode uses warm mineral stone tones engineered to reduce eye strain in bright rooms.',
     visualKind: 'theme-glass',
     callouts: [
       { id: 'c1', targetX: 446, targetY: 46, labelX: 315, labelY: 42, label: 'Theme & Appearance Menu', align: 'end' },
@@ -223,9 +259,15 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     whatItDoes:
       'Houses curated Grand Piano, Electric Rhodes, Orchestra Strings & Brass, Plucks, Basses, Drum Kits, and the AetherWave Poly Synth.',
     howToUse:
-      'Click any instrument card to insert a ready-to-play track immediately, or drag the card directly onto an existing track or empty lane at a chosen bar.',
+      'Click any instrument card to insert a ready-to-play track immediately, or drag the card directly onto an existing track to swap its sound.',
+    stepByStep: [
+      'Select the Instruments tab in the Left Browser and filter by Keys, Drums, or Synth.',
+      'Single-click an instrument card (e.g., Grand Piano or Drum Kit 808) to add its track.',
+      'Or drag any instrument onto an existing track row to replace its sound keeping its notes.',
+    ],
+    tryItCheck: 'Write a 4-note pattern, then drag a different Keys instrument onto the track.',
     proTip:
-      'Blank MIDI tracks stay silent until you load an instrument or sound—great for sketching MIDI patterns first and auditioning synths later.',
+      'Swapping instruments preserves all your MIDI notes and FX rack, letting you audition vibes quickly.',
     visualKind: 'instrument-library',
     callouts: [
       { id: 'c1', targetX: 105, targetY: 58, labelX: 258, labelY: 58, label: 'Switch Library Categories', align: 'start' },
@@ -240,9 +282,15 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     whatItDoes:
       'Lets you browse categorized drum loops, basslines, kicks, snares, textures, and percussion with instant play preview before committing.',
     howToUse:
-      'Open Loops & Samples, filter by category, click the Play icon beside any sound to audition it, then drag it onto any beat on the timeline.',
+      'Open Loops & Samples, filter by category, click Play beside any sound to audition it, then drag it onto any beat on the timeline.',
+    stepByStep: [
+      'Switch to Loops & Samples in the Left Browser.',
+      'Click the small Play button on any row to audition it immediately.',
+      'Drag the sample to any bar on the timeline—it snaps cleanly to your active grid.',
+    ],
+    tryItCheck: 'Audition two drum loops and drag one directly onto Bar 1.',
     proTip:
-      'Audio drops snap smoothly to your current Magnet grid so loops line up cleanly on Bar 1, Bar 5, or any beat.',
+      'Holding Alt while dropping lets you place audio micro-off-grid for loose human feel.',
     visualKind: 'sample-browser',
     callouts: [
       { id: 'c1', targetX: 178, targetY: 118, labelX: 266, labelY: 96, label: 'Preview before dragging', align: 'start' },
@@ -255,11 +303,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Browser & Quick Sound',
     title: 'My Library: Permanent Personal Samples',
     whatItDoes:
-      'Stores your uploaded WAV, MP3, OGG, and AIFF audio files locally inside your browser so your personal drum stash stays ready across every project.',
+      'Stores your uploaded WAV, MP3, OGG, and AIFF audio files locally inside your browser so your personal drum stash stays ready across sessions.',
     howToUse:
-      'Switch to My Library, click Upload Audio to Library, and drop personal samples onto the timeline or straight onto any Drum Rack pad.',
+      'Switch to My Library, click Upload Audio to Library, and drop personal samples onto the timeline, Simpler, or Drum Rack pads.',
+    stepByStep: [
+      'Open My Library in the Left Browser panel.',
+      'Click Upload Audio to store WAV/MP3/OGG files inside persistent IndexedDB storage.',
+      'Drag any saved personal sample onto Timeline, Simpler, or a specific Drum Pad.',
+    ],
+    tryItCheck: 'Upload one favorite clap or vocal chop so it stays saved permanently.',
     proTip:
-      'Keep your favorite go-to risers, vocal tags, and kicks here for instant drag-and-drop access in new sessions.',
+      'Personal risers and reverse crashes stored here make transitions effortless in every project.',
     visualKind: 'my-library',
     callouts: [
       { id: 'c1', targetX: 120, targetY: 92, labelX: 262, labelY: 84, label: 'Save personal audio permanently', align: 'start' },
@@ -274,9 +328,15 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     whatItDoes:
       'Provides drag-and-drop audio processors including Parametric EQ, Compressor, Sidechain Duck, Reverb, Tape Delay, Chorus, Saturation, and Master Limiter.',
     howToUse:
-      'Open the FX tab in the left browser and either click an effect to add it to the selected track or drag it onto any Track Row or Master Track.',
+      'Open the FX tab in the left browser and click an effect to add it to the selected track, or drag it onto any Track Row or Master Track.',
+    stepByStep: [
+      'Click the FX tab in the Left Browser to inspect the built-in rack modules.',
+      'Select your target track (or Master) and click an FX card—or drag-and-drop it onto the track.',
+      'Open the FX Strip tab in the bottom dock to tweak knobs, EQ nodes, or bypass A/B.',
+    ],
+    tryItCheck: 'Add Reverb to a Piano track and open the FX Rack tab to dial mix depth.',
     proTip:
-      'Each track shows an FX count badge in its Track Controls—click any FX card in the inspector to open its full parameter strip below.',
+      'Keep EQ before Compressor to carve low rumble first, and place Limiter last on the Master Row.',
     visualKind: 'fx-catalog',
     callouts: [
       { id: 'c1', targetX: 125, targetY: 122, labelX: 270, labelY: 102, label: 'Drag FX card onto any Track', align: 'start' },
@@ -289,11 +349,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Browser & Quick Sound',
     title: 'Quick Track Sound Knobs & Inspector',
     whatItDoes:
-      'Gives you 10 immediate rotary knobs for the selected track—Cutoff, Resonance, Drive, Attack, Release, Pitch, Reverb, Delay, Pan, and Volume—without opening menus.',
+      'Gives you 10 immediate rotary knobs for the selected track—Cutoff, Resonance, Drive, Attack, Release, Pitch, Reverb, Delay, Pan, and Volume.',
     howToUse:
-      'Select any track, then drag vertically on any rotary knob to sweep filters, lengthen release tails, or add punch. Double-click any knob label to rename it.',
+      'Select any track, drag vertically on any rotary knob to sweep filters, lengthen release tails, or add punch. Double-click any knob label to rename it.',
+    stepByStep: [
+      'Select a track on the timeline to focus it inside the Left Inspector.',
+      'Drag up or down on Cutoff to warm bright keys, or turn up Release for smoother tails.',
+      'Double-click a knob value or label if you want custom labels or quick reset.',
+    ],
+    tryItCheck: 'Play a chord loop and gently sweep Cutoff down to create a warm lo-fi tone.',
     proTip:
-      'Use Quick Knobs during playback to sculpt balance fast before dialing fine automation or deep FX racks.',
+      'A small touch of built-in Reverb (15–25%) and softer Attack makes stock Piano Keys feel lush immediately.',
     visualKind: 'quick-knobs',
     callouts: [
       { id: 'c1', targetX: 112, targetY: 66, labelX: 258, labelY: 62, label: 'Edit track name & inspect FX', align: 'start' },
@@ -308,11 +374,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Arrangement & Tracks',
     title: 'Overview Mini-Map & +32 Bars Expansion',
     whatItDoes:
-      'Displays a miniature bird’s-eye view of your entire song across all tracks, letting you jump to any section in one click and extend song length endlessly.',
+      'Displays a miniature bird’s-eye view of your entire song across all tracks, letting you jump anywhere and extend song length endlessly.',
     howToUse:
-      'Drag the bright Viewport Lens frame left or right to pan across bars, drag its edges to zoom, or click +32 Bars whenever your arrangement grows longer.',
+      'Drag the bright Viewport Lens frame left or right to pan across bars, drag its edges to zoom, or click +32 Bars whenever your song grows longer.',
+    stepByStep: [
+      'Watch colored mini-bars in the top Overview bar to read your whole song form.',
+      'Drag inside the bright viewport box to pan fast across verses and choruses.',
+      'Click +32 Bars on the right edge whenever you need more timeline length.',
+    ],
+    tryItCheck: 'Drag the Viewport Lens left and right while zoomed in to see instant smooth scroll.',
     proTip:
-      'Look at the mini-clips inside the overview to verify song structure (Intro, Verse, Drop, Outro) at a glance.',
+      'The Overview mini-map helps verify empty gaps or transitions (Intro → Drop → Breakdown → Outro) at a glance.',
     visualKind: 'overview-scrubber',
     callouts: [
       { id: 'c1', targetX: 220, targetY: 72, labelX: 175, labelY: 158, label: 'Drag Lens to glide across song', align: 'middle' },
@@ -325,11 +397,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Arrangement & Tracks',
     title: '2D Ruler Zoom & Sub-Millisecond Detail',
     whatItDoes:
-      'Lets you scrub playback position anywhere on the timeline and smoothly zoom from full-song overview all the way down to individual audio sample curves.',
+      'Lets you scrub playback position anywhere on the timeline and smoothly zoom from full-song overview down to individual audio sample curves.',
     howToUse:
-      'Click the Bar Ruler to move the playhead, or press and drag downward on the ruler to zoom in right under your cursor (upward zooms back out). Ctrl+Wheel zooms too.',
+      'Click the Bar Ruler to move the playhead, or press and drag downward on the ruler to zoom right under your cursor (upward zooms back out).',
+    stepByStep: [
+      'Single-click anywhere along the numbered Bar Ruler to place the playhead.',
+      'Press and drag straight downward on the ruler to zoom in anchored at your cursor.',
+      'Use Ctrl+Scroll wheel anywhere on the timeline for silky cursor-locked zoom.',
+    ],
+    tryItCheck: 'Drag downward on Bar 2 in the ruler until 16th subdivisions expand clearly.',
     proTip:
-      'When zoomed in ultra-tight, waveforms transition smoothly into continuous sub-sample lines for surgical timing.',
+      'At extreme zoom levels, audio waveforms morph smoothly into sub-sample curves for surgical edits.',
     shortcut: 'Ctrl + Scroll (Cursor-Anchored Zoom)',
     visualKind: 'ruler-zoom',
     callouts: [
@@ -345,9 +423,15 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     whatItDoes:
       'Repeats a highlighted bar region continuously while you record, audition mixes, or tweak melodies.',
     howToUse:
-      'Drag the top strip of the ruler (or Shift-drag) to draw a new loop range, drag the green loop bar center to slide it, or pull its left/right brackets to resize.',
+      'Drag the top strip of the ruler (or Shift-drag) to set a loop range, drag the center bar to slide it, or pull its left/right brackets to resize.',
+    stepByStep: [
+      'Click the Loop icon in Top Transport (highlight turns active emerald).',
+      'Drag across the top loop strip above Bars 1–5 to lock a crisp 4-bar cycle.',
+      'Drag either green bracket handle later when expanding to 8 or 16 bars.',
+    ],
+    tryItCheck: 'Set a 4-bar loop from Bar 1 to Bar 5 before building your first beat.',
     proTip:
-      'Toggle Loop on/off anytime from the Top Bar repeat button—the loop guide shading stays subtly visible so you never lose your markers.',
+      'Even when Loop is toggled OFF, the subtle shaded brace remembers your last section markers.',
     visualKind: 'loop-brace',
     callouts: [
       { id: 'c1', targetX: 235, targetY: 64, labelX: 165, labelY: 140, label: 'Drag center bar to slide loop', align: 'end' },
@@ -360,11 +444,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Arrangement & Tracks',
     title: 'Adaptive Grid, Magnet Snap & Crosshair',
     whatItDoes:
-      'Synchronizes your mouse hover crosshair, clip placement, resizing, and loop moves strictly to visible Bar/Beat/Subdivision gridlines at every zoom level.',
+      'Synchronizes your mouse hover crosshair, clip placement, resizing, and loop moves strictly to visible Bar/Beat/Subdivision gridlines.',
     howToUse:
-      'Pick Auto (adapts smoothly to zoom) or fixed 1B–1/32 divisions in the top-left grid control. Toggle the Magnet button off—or hold Alt—whenever you want free off-grid placement.',
+      'Pick Auto (adapts smoothly to zoom) or fixed 1B–1/32 divisions in the top-left grid selector. Hold Alt or turn Magnet off for free micro-timing.',
+    stepByStep: [
+      'Keep Magnet ON for locked bar/beat alignment when arranging song sections.',
+      'Choose Auto grid (or 1/4, 1/8, 1/16) from the Timeline top-left dropdown.',
+      'Hold Alt temporarily while dragging a clip whenever you want unquantized pocket.',
+    ],
+    tryItCheck: 'Hover over the timeline and watch the vertical crosshair hug each visible gridline.',
     proTip:
-      'Notice the vertical Magnet crosshair follows only visible lines, so even when zoomed all the way out you snap cleanly to bars.',
+      'Visual grid density follows your active Theme Grid Intensity slider—set at 90% for crisp tracking.',
     shortcut: 'Hold Alt (Temporary Free Off-Grid)',
     visualKind: 'grid-magnet',
     callouts: [
@@ -378,11 +468,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Arrangement & Tracks',
     title: 'Frosted Track Controls, Solo/Mute, Volume & Pan',
     whatItDoes:
-      'Each track lane carries a frosted glass mixer card on the right with live stereo L/R meters, clickable/draggable volume bar, Solo (S), Mute (M), and stereo Pan knob.',
+      'Each track lane carries a frosted mixer strip on the right with live stereo L/R meters, draggable volume bar, Solo (S), Mute (M), and Pan knob.',
     howToUse:
-      'Drag horizontally on the volume meter bar to set track gain, turn the Pan knob left or right (watching the L/C/R routing badge update), and click S or M to isolate or silence tracks.',
+      'Drag horizontally on the meter/fader bar to set gain, turn Pan left/right (L/C/R), and click S or M to isolate or silence tracks.',
+    stepByStep: [
+      'Click and drag horizontally across a track volume meter to balance its loudness.',
+      'Click S (Solo) to hear one instrument clearly, or M (Mute) to silence a layer.',
+      'Turn the Pan dial slightly L or R when layering two melodic parts for stereo space.',
+    ],
+    tryItCheck: 'Click the slim collapse arrow above Track Controls to toggle compact mixer mode.',
     proTip:
-      'Click the tiny collapse arrow at the top right of Track Controls to switch to ultra-slim icon & meter strips for wide timeline visibility.',
+      'Keeping Kick, Snare, and Bass centered (C) while panning hats or second keys slightly L/R creates instant width.',
     visualKind: 'track-controls-mix',
     callouts: [
       { id: 'c1', targetX: 348, targetY: 138, labelX: 195, labelY: 96, label: 'Solo & Mute buttons', align: 'end' },
@@ -396,11 +492,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Arrangement & Tracks',
     title: 'Move Up/Down, Color/Icon, Duplicate & Delete',
     whatItDoes:
-      'Organize your arrangement order cleanly, customize each track’s color & instrument badge, duplicate full tracks with their FX, or delete tracks down to empty.',
+      'Organize arrangement order cleanly, customize track color & instrument icon, duplicate whole tracks with FX, or delete any track down to empty.',
     howToUse:
-      'Use the Up/Down arrow buttons in Track Controls to move tracks up or down. Double-click a track name to rename, click its icon badge to pick color/symbol, or click Duplicate / Trash.',
+      'Use Up/Down arrows in Track Controls to reorder. Double-click a track name to rename, click its icon badge for colors/symbols, or click Duplicate / Trash.',
+    stepByStep: [
+      'Double-click any track title (like "Grand Piano") to give it a clear role name.',
+      'Click the track icon badge to open the Color & Symbol picker.',
+      'Use the Up/Down arrow buttons—or Ctrl+D—to keep Drums on top and Keys below.',
+    ],
+    tryItCheck: 'Rename a track and assign it a fresh color so clips read cleanly at a glance.',
     proTip:
-      'Press Ctrl+D with a track selected (and no clip selected) to duplicate the entire track—instrument, notes, clips, and FX chain intact.',
+      'Pressing Ctrl+D with only a track selected duplicates the entire track—instrument, MIDI notes, clips, and FX.',
     shortcut: 'Ctrl+D (Duplicate) · Double-Click Name (Rename)',
     visualKind: 'track-reorder-delete',
     callouts: [
@@ -417,9 +519,15 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     whatItDoes:
       'Sits pinned below your tracks to display combined stereo output levels, adjust final Master gain, and open the Master Spectrum Analyzer in one click.',
     howToUse:
-      'Drag the Master volume meter fader to control overall loudness, or click the Master SPAN button to inspect total mix frequencies and phase.',
+      'Drag the Master volume meter fader to set output loudness, drop Master EQ/Limiter cards onto it, or click SPAN to open Spectrum.',
+    stepByStep: [
+      'Keep an eye on the Master L/R bars at the bottom of the arrangement during drops.',
+      'Drag Master EQ or Master Limiter from the FX browser onto the Master Row.',
+      'Click the Master SPAN button anytime to inspect overall mix clarity and LUFS.',
+    ],
+    tryItCheck: 'Click the Master Row to view Master Bus loudness inside Spectrum.',
     proTip:
-      'You can also drag FX cards like Master EQ, Limiter, or Sidechain straight onto the Master Track row.',
+      'Always keep Master peaks comfortably below 0.0 dBFS before exporting your finished WAV.',
     visualKind: 'master-row',
     callouts: [
       { id: 'c1', targetX: 446, targetY: 175, labelX: 255, labelY: 112, label: 'Inspect Master Frequency Balance', align: 'end' },
@@ -434,11 +542,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Clip Editing Power Moves',
     title: 'Moving, Trimming & Auto-Merging Clips',
     whatItDoes:
-      'Arrange audio and MIDI blocks freely across time and tracks without messy overlaps—touching clips trim cleanly, and extending one clip into its neighbor merges them seamlessly.',
+      'Arrange audio and MIDI blocks freely across time and tracks without messy overlaps—adjacent extended clips merge smoothly into one clean phrase.',
     howToUse:
-      'Drag a clip header to move it across beats or onto another track (or drop into the bottom zone to spawn a new track). Drag left/right clip edges to trim or extend.',
+      'Drag a clip header bar to move it across beats or tracks. Drag left/right clip edges to trim shorter or extend longer.',
+    stepByStep: [
+      'Grab the top colored title strip of any clip to drag it to a new bar or track.',
+      'Hover over either vertical side edge until the resize cursor appears, then trim.',
+      'Drag one clip edge right through a neighbor on the same track to auto-merge them.',
+    ],
+    tryItCheck: 'Drag a 4-bar MIDI clip from Bar 1 to Bar 5, then trim its right edge cleanly.',
     proTip:
-      'Holding Alt while dragging or resizing a clip temporarily unlocks smooth micro-timing off the grid.',
+      'Dropping a clip into the empty zone below the last track automatically spawns a matching new track.',
     visualKind: 'clip-edit-merge',
     callouts: [
       { id: 'c1', targetX: 196, targetY: 112, labelX: 115, labelY: 54, label: 'Drag header to move across tracks', align: 'start' },
@@ -451,11 +565,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Clip Editing Power Moves',
     title: 'Marquee Selection, Copy, Paste & New MIDI Clip',
     whatItDoes:
-      'Lets you highlight a specific time slice inside a clip or across multiple empty tracks to copy, extract, paste at the playhead, or create a blank MIDI clip.',
+      'Highlights any time slice inside a clip or across multiple empty tracks to copy, extract, paste at the playhead, or spawn a fresh MIDI clip.',
     howToUse:
-      'Click-drag anywhere across empty lanes or clip bodies to paint a selection. The top Selection Bar lights up with Copy, Paste, Duplicate, and + New MIDI Clip actions.',
+      'Click-drag across empty lanes or clip bodies to paint a shaded range. Use the Selection Bar or keyboard shortcuts (Ctrl+C, Ctrl+V, Ctrl+D).',
+    stepByStep: [
+      'Drag across Bars 1–5 on an empty lane to highlight a 4-bar span.',
+      'Click + New MIDI Clip in the Selection Bar to insert an empty editable container.',
+      'Use Ctrl+C and Ctrl+V (or Ctrl+D) to copy selected clips into Chorus or Drop sections.',
+    ],
+    tryItCheck: 'Highlight 4 empty bars on a lane and click + New MIDI Clip.',
     proTip:
-      'Hold Shift while marquee-dragging to add extra clips to your multi-selection.',
+      'Hold Shift while dragging or clicking clips to add non-adjacent clips into one selection.',
     shortcut: 'Ctrl+C (Copy) · Ctrl+V (Paste) · Shift+Click (Multi-Select)',
     visualKind: 'marquee-copy-paste',
     callouts: [
@@ -469,11 +589,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Clip Editing Power Moves',
     title: 'Split in Place & Multi-Clip Keyboard Nudging',
     whatItDoes:
-      'Cuts any clip cleanly along your highlighted beat boundaries into independent pieces you can delete, reverse, duplicate, or nudge.',
+      'Cuts any clip cleanly along highlighted beat boundaries into independent pieces you can mute, rearrange, duplicate, or nudge.',
     howToUse:
-      'Drag a portion on a clip and press Ctrl+E (or click Split) to slice it in place. Select multiple clips and use Left/Right/Up/Down arrows to shift them together.',
+      'Drag-select a beat portion inside a clip and press Ctrl+E (or click Split). Select clips and press Left/Right/Up/Down arrows to shift them.',
+    stepByStep: [
+      'Drag across the last beat (e.g. Beat 4) of a drum clip.',
+      'Press Ctrl+E (Split) to isolate that 1-beat turnaround into its own clip.',
+      'Delete that tiny clip for a dramatic drum break right before the chorus enters!',
+    ],
+    tryItCheck: 'Split the final beat of a 4-bar drum clip to create an instant turnaround pause.',
     proTip:
-      'Slicing drum loops into 1-beat or 2-beat chunks lets you quickly rearrange fills and build turnaround drops.',
+      'Deleting the last beat of a beat right before a drop gives listeners instant anticipation.',
     shortcut: 'Ctrl+E (Split) · Ctrl+D (Duplicate) · Arrows (Move) · Del (Remove)',
     visualKind: 'split-render-inplace',
     callouts: [
@@ -489,9 +615,15 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     whatItDoes:
       'Renders any MIDI pattern or processed clip (including its synth and FX chain) directly into a crisp stereo PCM audio clip on the timeline.',
     howToUse:
-      'Select a clip or beat range and click Render in Place in the selection toolbar. Undo (Ctrl+Z) restores the original MIDI anytime.',
+      'Select a clip or beat range and click Render in Place in the selection toolbar. Undo (Ctrl+Z) restores original MIDI anytime.',
+    stepByStep: [
+      'Select a MIDI clip containing a chord progression or synth phrase.',
+      'Click Render in Place in the timeline Selection Action Bar.',
+      'Inspect the rendered waveform—or open it in Simpler to reverse and chop it!',
+    ],
+    tryItCheck: 'Render a 2-bar Piano chord to audio, then drag it onto a Simpler track and Reverse it.',
     proTip:
-      'Bouncing synth phrases to audio unlocks visual waveform slicing, chopping, and resampling in Simpler!',
+      'Bouncing a single chord to WAV and toggling Reverse builds pro swell transitions in seconds.',
     visualKind: 'bounce-freeze',
     callouts: [
       { id: 'c1', targetX: 215, targetY: 46, labelX: 118, labelY: 98, label: 'Click Render in Place', align: 'end' },
@@ -508,9 +640,15 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     whatItDoes:
       'Provides a 6-octave chromatic grid (C1–C7) where you compose melodies, chords, and basslines with per-note velocity control.',
     howToUse:
-      'Click any cell to add a note, click an existing note to remove or drag it in pitch/time, drag either edge to resize length, and drag bottom velocity bars for human feel.',
+      'Click any cell to draw a note, click an existing note to remove or drag it in pitch/time, drag edges to resize length, and sculpt bottom velocity bars.',
+    stepByStep: [
+      'Double-click your Piano Keys track to open Piano Roll Keys in the bottom dock.',
+      'Click keys along the left piano strip to audition pitches (C4 = Middle C).',
+      'Click grid cells to place notes; drag a note edge right to stretch chords across a full bar.',
+    ],
+    tryItCheck: 'Draw 3 stacked white-key notes (A3, C4, E4) stretching 4 beats to form A minor.',
     proTip:
-      'Scroll with Ctrl+Wheel to zoom horizontally or Alt+Wheel to zoom key row height—your cursor position stays pinned.',
+      'Slightly lowering velocity on top melody notes vs accenting beat 1 makes Piano parts sound played by real hands.',
     visualKind: 'piano-roll-notes',
     callouts: [
       { id: 'c1', targetX: 62, targetY: 145, labelX: 138, labelY: 88, label: 'Click keys to audition pitch', align: 'start' },
@@ -524,11 +662,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Piano Roll & MIDI',
     title: 'Freehand Pencil Sketch Tool',
     whatItDoes:
-      'Lets you sweep your pointer smoothly across keys and beats to paint fast arpeggios, hi-hat rolls, or expressive melodic phrases in one motion.',
+      'Lets you sweep your pointer smoothly across keys and beats to paint fast arpeggios, hi-hat rolls, or expressive melodic runs in one motion.',
     howToUse:
-      'Toggle Draw / Freehand mode in the Piano Roll toolbar, then hold left-click and sweep across the grid while watching the live note preview.',
+      'Toggle Draw / Freehand Sketch mode in the Piano Roll toolbar, pick Scale or Chromatic mode, and hold left-click while sweeping across the grid.',
+    stepByStep: [
+      'Click the Freehand Sketch toggle (L) inside the Piano Roll toolbar.',
+      'Choose Legato (connected notes) or Chopped (staccato hits) and optional Scale Lock.',
+      'Swipe left-to-right across the grid to draw instant runs or hi-hat rolls.',
+    ],
+    tryItCheck: 'Press L, pick Scale Lock (C Major / A Minor), and paint a 1-bar climbing arpeggio.',
     proTip:
-      'Combine Freehand Sketch with Magnet OFF to draw fluid expressive glissandos and micro-timed percussive rolls.',
+      'Right-click drag while sketching acts as a fast swipe eraser for instant cleanup.',
     visualKind: 'freehand-sketch',
     callouts: [
       { id: 'c1', targetX: 188, targetY: 46, labelX: 120, labelY: 98, label: 'Activate Freehand Sketch mode', align: 'end' },
@@ -541,11 +685,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Piano Roll & MIDI',
     title: 'Quantize, Magnet Toggle & Editor Transport',
     whatItDoes:
-      'Tightens timing on live-recorded notes with one-click Quantize, adapts grid resolution (`1/4` to `1/32`), and gives you Play, Pause (`||`), and Stop (`■`) right inside the dock.',
+      'Tightens timing on live-recorded notes with one-click Quantize, adapts grid resolution (1/4 to 1/32), and gives Play, Pause (||), and Stop (■) inside the dock.',
     howToUse:
-      'Pick a note grid duration (1/16, 1/8, etc.), toggle Magnet for snapped vs free note edits, click Quantize to tighten off-grid notes, and use the dock Play/Pause/Stop buttons while editing.',
+      'Pick a note grid duration (1/16, 1/8, 1/4), toggle Magnet for snapped vs free placement, and click Quantize after live recording.',
+    stepByStep: [
+      'Choose 1/4 for whole-beat chords, 1/8 for melodies, or 1/16 for crisp hi-hat rolls.',
+      'Click Quantize whenever live-recorded notes sit slightly early or late.',
+      'Use Play / Pause (||) / Stop (■) right inside the dock header while editing.',
+    ],
+    tryItCheck: 'Switch grid between 1/4 and 1/16 to see fine step lines appear.',
     proTip:
-      'Press the Pause (||) button right beside the track title when inspecting a tricky chord so playback freezes directly on that note.',
+      'Keep Magnet ON for Drum Beats and Bass, then turn Magnet OFF slightly on a top melody for human swing.',
     visualKind: 'quantize-deck-transport',
     callouts: [
       { id: 'c1', targetX: 162, targetY: 46, labelX: 98, labelY: 112, label: 'Deck Play · Pause (||) · Stop (■)', align: 'start' },
@@ -558,11 +708,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Piano Roll & MIDI',
     title: 'Live Computer Keyboard & Record Overdubbing',
     whatItDoes:
-      'Captures real-time performances directly onto your selected MIDI or Drum track as you play notes during playback.',
+      'Captures real-time performances directly onto your selected MIDI or Drum track as you tap notes or pads during playback.',
     howToUse:
-      'Arm the red Record (●) button in the Top Bar, press Play, and play notes via your Piano Roll keys, Drum Pads, computer keys, or connected MIDI controller.',
+      'Arm the red Record (●) button in the Top Bar, turn on Metronome if helpful, press Play, and perform with your keyboard, mouse, or MIDI controller.',
+    stepByStep: [
+      'Select your Drum Rack or Piano track and enable the Loop over Bars 1–5.',
+      'Click the red Record (●) arm button and toggle Metronome ON.',
+      'Press Space (Play) and tap pads or keys—hit Quantize afterward if you want tight lock.',
+    ],
+    tryItCheck: 'Overdub a quick clap or hi-hat rhythm live on top of an existing kick loop.',
     proTip:
-      'Turn on the Metronome circle button beside BPM so you hear a crisp pulse while laying down beats.',
+      'Overdubbing lets you record Kick on Pass 1, then keep looping to add Snare and Hats on Pass 2!',
     visualKind: 'live-recording',
     callouts: [
       { id: 'c1', targetX: 274, targetY: 48, labelX: 180, labelY: 108, label: 'Arm Record (●) + Metronome', align: 'end' },
@@ -575,11 +731,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Piano Roll & MIDI',
     title: 'External Hardware MIDI & 1-Click MIDI Learn',
     whatItDoes:
-      'Connects USB/WebMIDI keyboards and pad controllers (Launchkey, MPK, KeyLab, etc.) and maps physical knobs and faders to DAW controls.',
+      'Connects USB/WebMIDI keyboards and pad controllers (Launchkey, MPK, KeyLab, etc.) and maps physical knobs to DAW parameters.',
     howToUse:
-      'Click the MIDI In status or Sliders icon on the Top Bar to view devices and presets, or click the purple MIDI Learn button and move any physical knob to assign it.',
+      'Click the MIDI In pill or Sliders icon on the Top Bar to pick controller presets, or click MIDI Learn and twist any physical knob.',
+    stepByStep: [
+      'Plug in a USB MIDI keyboard or pad controller (Chromium browsers detect WebMIDI instantly).',
+      'Open MIDI Settings in the Top Bar to verify active device and ms latency.',
+      'Click MIDI Learn, choose a parameter like Cutoff, and turn a hardware knob to bind it.',
+    ],
+    tryItCheck: 'Open MIDI Settings even without hardware to explore built-in Launchkey & MPK presets.',
     proTip:
-      'Notice the real-time latency readout in milliseconds on the MIDI status button whenever hardware notes arrive.',
+      'Most USB pad controllers map directly to the 4x4 Drum Rack pads right out of the box.',
     visualKind: 'midi-hardware',
     callouts: [
       { id: 'c1', targetX: 378, targetY: 48, labelX: 255, labelY: 108, label: 'Hardware Device & Latency Status', align: 'end' },
@@ -592,18 +754,24 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     id: 'drum-rack-pads',
     chapterNumber: 6,
     chapterTitle: 'Drums, Simpler & Synths',
-    title: '16-Pad Drum Rack & Custom Sound Kits',
+    title: '16-Pad Drum Rack, Kits & Sample Reverse',
     whatItDoes:
-      'Turns any drum track into an expressive 4x4 beat pad machine with instant keyboard shortcuts, per-pad icons, kit presets (808, 909, Acoustic, Lo-Fi, Empty), and custom sample loading.',
+      'Turns any drum track into an expressive 4x4 beat pad machine with kits (808, 909, Acoustic, Lo-Fi, Empty), custom audio drops, trim handles, and lossless Sample Reverse.',
     howToUse:
-      'Switch to the Drum Rack tab to play pads by clicking or pressing keys 1–4, Q–R, A–F, Z–V. Drop audio files from your library or desktop onto any pad to customize your kit.',
+      'Open the Pad tab on a drum track, click pads or press keys 1–4 / Q–R / A–F / Z–V, drag Start/End trim flags, and click Reverse to flip any drum hit backwards.',
+    stepByStep: [
+      'Switch to the Pad tab on your Drum track and pick 808, 909, Acoustic, Lo-Fi, or Empty Kit.',
+      'Click any pad to audition its waveform; drop your own WAV/MP3 onto any slot if desired.',
+      'Click Reverse (next to Swap Pad / Load File) to flip the waveform & audio cleanly—click again anytime to restore forward.',
+    ],
+    tryItCheck: 'Select a Crash or Snare pad, toggle Reverse ON (watch the REV badge), and trigger it!',
     proTip:
-      'Select Empty Kit when you want a blank 16-pad slate ready for your own personal one-shots.',
+      'A reversed cymbal or snare hit placed right before Beat 1 creates an effortless transition swell.',
     shortcut: 'Keys 1–4 · Q–R · A–F · Z–V (Trigger Pads)',
     visualKind: 'drum-rack-pads',
     callouts: [
       { id: 'c1', targetX: 115, targetY: 50, labelX: 222, labelY: 54, label: 'Switch 808 / 909 / Acoustic / Empty', align: 'start' },
-      { id: 'c2', targetX: 196, targetY: 175, labelX: 356, labelY: 162, label: 'Tap or drop samples onto any pad', align: 'start' },
+      { id: 'c2', targetX: 196, targetY: 175, labelX: 356, labelY: 162, label: 'Reverse, Trim, Pitch & Custom Drops', align: 'start' },
     ],
   },
   {
@@ -612,11 +780,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Drums, Simpler & Synths',
     title: 'Drum Lanes Step Sequencer',
     whatItDoes:
-      'Displays all 16 Drum Rack sounds as labeled horizontal step lanes so you can program intricate kick, snare, and hi-hat grooves visually.',
+      'Displays all 16 Drum Rack sounds as labeled horizontal step lanes so you can paint kick, snare, clap, and hi-hat grooves visually.',
     howToUse:
-      'Click the Drum Lanes tab on any drum track, tap cells on the grid to place or remove hits, drag note widths, or switch Magnet off for swinging human pocket beats.',
+      'Click the Drum Lanes tab on any drum track, click cells along Kick/Snare/Hi-Hat rows to program beats, or turn Magnet off for human swing.',
+    stepByStep: [
+      'Open Drum Lanes—each row aligns directly to a named pad on your 16-Pad Drum Rack.',
+      'Click the pad label column on the left anytime to audition before placing a hit.',
+      'Paint Kick on beats 1 & 3, Snare on beats 2 & 4, and 8th/16th Hi-Hats across the top.',
+    ],
+    tryItCheck: 'Build a clean 4-beat groove across Kick, Snare, and Closed Hat rows.',
     proTip:
-      'Click any drum pad name on the sticky left column to audition that sound while sketching patterns.',
+      'Any pad you toggle Reverse on in the Pad tab automatically plays reversed whenever triggered from Drum Lanes!',
     visualKind: 'drum-lanes',
     callouts: [
       { id: 'c1', targetX: 72, targetY: 145, labelX: 145, labelY: 85, label: 'Labeled Kit Rows (click to audition)', align: 'start' },
@@ -627,17 +801,23 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     id: 'simpler-trim',
     chapterNumber: 6,
     chapterTitle: 'Drums, Simpler & Synths',
-    title: 'Simpler Sample Slicer & Precision Trim',
+    title: 'Simpler Sample Slicer, Zoom & Lossless Reverse',
     whatItDoes:
-      'Turns any audio file into a playable instrument with interactive waveform start/end trim handles, pitch transpose, loop toggles, and ADSR envelope shaping.',
+      'Turns any audio file into a chromatic playable instrument with zoomable waveform slicing, Start/End trim handles, instant Audition, and non-destructive Reverse.',
     howToUse:
-      'Drag any sample into a Simpler track (or switch to the Simpler tab), drag the green Start and End trim flags down to millisecond accuracy, and play the sound across the keyboard.',
+      'Drop audio onto a Simpler track, drag Start/End flags down to milliseconds, click Reverse to flip sample & trim markers cleanly, then open Piano Roll Keys.',
+    stepByStep: [
+      'Open a Simpler track (or drop a sample/preset into the Simpler deck).',
+      'Drag START / END flags (or sweep a region) to isolate a vocal chop, chord stab, or riser.',
+      'Click Reverse to flip waveform & playback losslessly—trimmed Start/End stays mirrored to the exact slice!',
+    ],
+    tryItCheck: 'Click Reverse inside Simpler, click anywhere on the ruler to audition backwards, then click Reversed again to restore.',
     proTip:
-      'Zoom deep into transients inside Simpler to isolate a clean single vocal syllable or crisp snare transient.',
+      'Click Save Preset in Simpler to keep your trimmed & reversed custom instrument ready for future tracks.',
     visualKind: 'simpler-trim',
     callouts: [
-      { id: 'c1', targetX: 155, targetY: 142, labelX: 105, labelY: 66, label: 'Drag precision Start & End trim handles', align: 'start' },
-      { id: 'c2', targetX: 392, targetY: 235, labelX: 345, labelY: 74, label: 'Tune Pitch, Loop & Envelope', align: 'start' },
+      { id: 'c1', targetX: 155, targetY: 142, labelX: 105, labelY: 66, label: 'Drag precision Start & End handles', align: 'start' },
+      { id: 'c2', targetX: 392, targetY: 235, labelX: 345, labelY: 74, label: 'Reverse, Audition & Save Preset', align: 'start' },
     ],
   },
   {
@@ -646,11 +826,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Drums, Simpler & Synths',
     title: 'Interactive Instrument & Synth Faceplates',
     whatItDoes:
-      'Unlocks tailored sound design panels for AetherWave Wavetable Synth, Poly Keys, Acoustic Orchestra, and Vocal/Drum engines.',
+      'Unlocks tailored sound design panels for Grand Piano, Electric Rhodes, AetherWave Synth, Orchestra Strings/Brass, and Vocal/Drum engines.',
     howToUse:
-      'Open the Instrument tab on a synth or key track to sculpt oscillators, wavetable morph, filter envelopes, unison width, and expressive tone controls.',
+      'Open the Instrument tab on a key or synth track to tweak hammer brightness, wavetable morph, filter cutoff, ADSR envelopes, or unison width live.',
+    stepByStep: [
+      'Add any Keys or Synth track and click its first dock tab (e.g., Grand Piano or AetherWave).',
+      'Adjust Tone / Brightness or Attack / Release knobs while your MIDI loop plays.',
+      'Switch back to Piano Roll Keys anytime to edit notes—or view both alongside Side Spectrum!',
+    ],
+    tryItCheck: 'Add Grand Piano or Felt Piano and soften Tone/Attack slightly for a warm ballad feel.',
     proTip:
-      'Changes update the live WebAudio synth engine smoothly without interrupting playback.',
+      'Every faceplate maps straight into the real-time WebAudio engine with zero audio glitches.',
     visualKind: 'synth-faceplate',
     callouts: [
       { id: 'c1', targetX: 155, targetY: 135, labelX: 120, labelY: 64, label: 'Oscillator & Filter Shaping', align: 'start' },
@@ -667,9 +853,15 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     whatItDoes:
       'Displays all effects loaded onto a track side-by-side with power bypass toggles, A/B snapshot comparison, parametric EQ band handles, and rack grouping.',
     howToUse:
-      'Open the FX Strip tab in the bottom dock, dial knobs on each effect card, toggle A/B states to compare settings, or reorder/bypass devices during mixing.',
+      'Open the FX Rack tab in the bottom dock, drag EQ handles or turn knobs on each effect card, and toggle Power or A/B to verify improvements.',
+    stepByStep: [
+      'Drag an effect (like Studio EQ or Studio Reverb) onto your track or click it in FX Browser.',
+      'Open the FX Rack tab in the bottom dock to view effects chained left-to-right.',
+      'Roll off unnecessary sub bass (<90 Hz) on Piano tracks so your Kick Drum hits cleanest!',
+    ],
+    tryItCheck: 'Toggle the Power switch on an FX card on and off while playing to train your ear.',
     proTip:
-      'Keep an EQ before your Compressor to clean low rumble first, or place Sidechain after pads to create rhythmic pumping.',
+      'Subtle cuts (2–4 dB) on muddy mid-lows often sound way better than big treble boosts.',
     visualKind: 'fx-device-strip',
     callouts: [
       { id: 'c1', targetX: 140, targetY: 102, labelX: 112, labelY: 56, label: 'Bypass Power & A/B Compare', align: 'start' },
@@ -680,16 +872,22 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     id: 'spectrum-modes',
     chapterNumber: 7,
     chapterTitle: 'FX Rack & Spectrum',
-    title: 'Spectrum Analyzer: Curve, Waterfall & Hybrid',
+    title: 'Spectrum Analyzer: Curve, Waterfall & All Spectrums',
     whatItDoes:
-      'Visualizes real-time frequency energy from 20 Hz to 20 kHz for any individual track or the Master bus, with three distinct visual views.',
+      'Visualizes real-time frequency energy (20 Hz–20 kHz) for Master, a single track, or All Spectrums overlaid together—across Curve, Waterfall, or Hybrid views.',
     howToUse:
-      'Click SPAN in the Top Bar (or drag it onto a track), then switch between Curve (live FFT), Waterfall (scrolling heat spectrogram over time), or Split Hybrid view.',
+      'Click SPAN in the Top Bar, switch Curve / Waterfall / Hybrid, and turn on All Specs whenever you want to compare every active track color-coded at once.',
+    stepByStep: [
+      'Click SPAN in Top Transport or Master Row to launch the analyzer.',
+      'Use Source dropdown or click All Specs (only draws multi-track curves when ON).',
+      'Watch Theme, Heat, or Frequency Zones color modes to spot bass buildup or treble sparkle.',
+    ],
+    tryItCheck: 'Turn on All Specs while playing Drums + Piano together to see Kick sub vs Piano mids.',
     proTip:
-      'Toggle between Mixing Range (-90 to 0 dB) for deep noise-floor checks and Mastering Zoom (-36 to 0 dB) for gentle final tonal polish.',
+      'Switch back to single Track or Master anytime by clicking All Specs off again.',
     visualKind: 'spectrum-modes',
     callouts: [
-      { id: 'c1', targetX: 175, targetY: 54, labelX: 110, labelY: 112, label: 'Switch Track/Master & View Mode', align: 'start' },
+      { id: 'c1', targetX: 175, targetY: 54, labelX: 110, labelY: 112, label: 'Source, All Specs & View Mode', align: 'start' },
       { id: 'c2', targetX: 342, targetY: 155, labelX: 375, labelY: 96, label: 'Live FFT Curve + Waterfall History', align: 'start' },
     ],
   },
@@ -697,35 +895,47 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     id: 'spectrum-piano-phase',
     chapterNumber: 7,
     chapterTitle: 'FX Rack & Spectrum',
-    title: 'Musical Piano Strip, Balance Guides & Phase Scope',
+    title: 'Loudness Meters, Target Balance & Phase Scope',
     whatItDoes:
-      'Aligns a C1–C8 piano keyboard beneath frequencies, overlays target tonal balance guides or captured snapshots, and plots stereo width via a phase goniometer.',
+      'Monitors Sample Peak, True Peak (dBTP), RMS, Integrated LUFS, stereo Phase Scope (Goniometer), and tonal balance reference targets.',
     howToUse:
-      'Hover over peaks to read both Hz and exact musical pitch, click Snapshot to compare before/after curves, and watch the Phase Scope to verify mono compatibility.',
+      'Expand Spectrum in Dock, Side R, Float, or resize Ceiling taller to inspect Correlation (-1 to +1), Capture Snapshots for Before/After comparison, and hover peaks for Hz + Note.',
+    stepByStep: [
+      'Hover across the spectrum curve to read exact Hz, dB, and musical pitch (e.g. A4 · 440 Hz).',
+      'Click Snap before tweaking an EQ so you can compare live curves against your Before trace.',
+      'Check True Peak (< -1.0 dBTP) and Correlation (> +0.2) before rendering your mix.',
+    ],
+    tryItCheck: 'Hover over your Kick’s tallest bass spike to see its exact fundamental pitch.',
     proTip:
-      'Focus the frequency zoom on 20–300 Hz when tuning how your Kick fundamental and Sub Bass share the low end.',
+      'Focusing frequency zoom to Sub/Bass (20–300 Hz) makes tuning low-end clarity effortless.',
     visualKind: 'spectrum-piano-phase',
     callouts: [
       { id: 'c1', targetX: 205, targetY: 115, labelX: 145, labelY: 58, label: 'Snapshot & Target Balance Guide', align: 'start' },
       { id: 'c2', targetX: 465, targetY: 158, labelX: 375, labelY: 64, label: 'Goniometer Phase Scope', align: 'end' },
-      { id: 'c3', targetX: 230, targetY: 256, labelX: 155, labelY: 206, label: 'C1–C8 Musical Note Alignment', align: 'end' },
+      { id: 'c3', targetX: 230, targetY: 256, labelX: 155, labelY: 206, label: 'Musical Note & Hz Alignment', align: 'end' },
     ],
   },
   {
     id: 'spectrum-grab-placement',
     chapterNumber: 7,
     chapterTitle: 'FX Rack & Spectrum',
-    title: 'Spectrum Grab & Flexible Live Placement',
+    title: 'Exclusive Top Ceiling, Side-by-Side & Float Placement',
     whatItDoes:
-      'Lets you grab harsh resonant peaks right inside the spectrum graph and drag downward to carve an automatic EQ cut—and dock Spectrum anywhere.',
+      'Lets you pin Spectrum exclusively at Top Ceiling (ultra-compact strip you can resize taller anytime), Bottom-Right alongside Piano Roll, Dock tab, or Free Float.',
     howToUse:
-      'Pull any sharp spike downward on a Track Spectrum to notch it in one gesture. Use placement buttons to dock Bottom-Right (side-by-side live while writing notes), Top Ceiling, or Float freely.',
+      'Click Ceiling for a compact always-on top visualizer (without duplicating anywhere else on screen), and drag its bottom handle down whenever you want full detailed meters.',
+    stepByStep: [
+      'Click Ceiling in the Spectrum placement buttons—it moves cleanly to the top bar only.',
+      'Drag the slim resize handle under the Top Ceiling strip down or up to customize height.',
+      'Switch back to Dock, Side R, or Float anytime right from the Top Spectrum bar.',
+    ],
+    tryItCheck: 'Switch Spectrum to Ceiling so your entire Piano Roll stays open below while watching frequencies above.',
     proTip:
-      'Side-by-side Bottom-Right mode keeps your Piano Roll or Synth controls wide open on the left while the Spectrum reacts live on the right!',
+      'Compact Top Ceiling height keeps arrangement & Piano Roll workspace huge while still keeping frequency balance visible.',
     visualKind: 'spectrum-grab-placement',
     callouts: [
-      { id: 'c1', targetX: 230, targetY: 145, labelX: 120, labelY: 88, label: 'Grab & pull peaks down to auto-EQ', align: 'start' },
-      { id: 'c2', targetX: 432, targetY: 56, labelX: 325, labelY: 115, label: 'Dock Side · Top Ceiling · Float', align: 'end' },
+      { id: 'c1', targetX: 230, targetY: 145, labelX: 120, labelY: 88, label: 'Minimal Top View (Resizable Downward)', align: 'start' },
+      { id: 'c2', targetX: 432, targetY: 56, labelX: 325, labelY: 115, label: 'Dock · Side R · Ceiling · Float', align: 'end' },
     ],
   },
 
@@ -736,11 +946,17 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Audio Engine & Export',
     title: 'Low-Latency Audio Driver & Sample Rate Setup',
     whatItDoes:
-      'Configures your audio engine sample rate (44.1 / 48 / 96 kHz), buffer size, and input/output driver profile for glitch-free monitoring.',
+      'Configures audio engine sample rate (44.1 / 48 / 96 kHz), buffer size, and driver profile for glitch-free low-latency monitoring.',
     howToUse:
-      'Click the Gear icon at the far right of the Top Bar, select your preferred buffer size (smaller for live keyboard recording, larger for heavy mixes) and sample rate, then apply.',
+      'Click the Gear icon on the far right of the Top Bar, select your preferred buffer size and sample rate, and apply.',
+    stepByStep: [
+      'Click the Audio Settings gear icon in Top Transport.',
+      'Keep 48 kHz and 128–256 samples for crisp live pad/keyboard latency without crackling.',
+      'Raise buffer size (512+) only if running heavy multi-track FX chains on older hardware.',
+    ],
+    tryItCheck: 'Open Audio Settings to verify your active sample rate and buffer target.',
     proTip:
-      'Keep 48 kHz and 128–256 samples as a balanced everyday studio sweet spot.',
+      '48 kHz at 128 samples is the everyday sweet spot for tight timing and clean rendering.',
     visualKind: 'audio-settings',
     callouts: [
       { id: 'c1', targetX: 468, targetY: 48, labelX: 350, labelY: 96, label: 'Open Audio Driver Settings', align: 'end' },
@@ -753,15 +969,218 @@ export const DAW_TUTORIAL_SLIDES: DawTutorialSlide[] = [
     chapterTitle: 'Audio Engine & Export',
     title: 'Render Audio & Export Studio WAV',
     whatItDoes:
-      'Mixes down all active tracks, automation, drum kits, synths, and Master FX offline into a clean stereo WAV file you can play or share anywhere.',
+      'Mixes down all active tracks, drum kits (including reversed hits), synths, Simpler slices, and Master FX offline into a clean stereo WAV file.',
     howToUse:
-      'Click Render Audio (WAV) in the Top Bar (or inside File), review your arrangement range and master settings, and click Export WAV.',
+      'Click Render Audio (WAV) in the Top Bar, verify your arrangement length and settings, and download your finished studio WAV master.',
+    stepByStep: [
+      'Play through your loudest song section once to check levels aren’t clipping red.',
+      'Click Render WAV at the top right of the Transport bar.',
+      'Confirm start/end bars and hit Export WAV to save your shareable song file!',
+    ],
+    tryItCheck: 'Export even a quick 4-bar or 16-bar sketch to celebrate hearing your song outside the DAW!',
     proTip:
-      'Always play through your loudest chorus once while watching the Master meter and Spectrum Limiter before bouncing your final WAV.',
+      'Listening to your bounced WAV on phone speakers or headphones reveals mix balance clues fast.',
     visualKind: 'wav-export',
     callouts: [
       { id: 'c1', targetX: 432, targetY: 46, labelX: 300, labelY: 98, label: 'Launch WAV Mixdown Window', align: 'end' },
       { id: 'c2', targetX: 280, targetY: 215, labelX: 165, labelY: 165, label: 'Offline Studio Stereo Render', align: 'end' },
+    ],
+  },
+];
+
+// =============================================================================
+// Dedicated Beginner Track-Building Blueprint: 1st Song Using ONLY Drum Rack + Piano Keys
+// =============================================================================
+
+export const FIRST_SONG_GUIDE_CHAPTERS: Array<{ number: number; title: string }> = [
+  { number: 1, title: 'Setup & Drum Groove' },
+  { number: 2, title: 'Piano Chords & Melody' },
+  { number: 3, title: 'Arrange, Polish & Export' },
+];
+
+export const FIRST_SONG_GUIDE_SLIDES: DawTutorialSlide[] = [
+  {
+    id: 'first-song-step-1-tempo-loop',
+    chapterNumber: 1,
+    chapterTitle: 'Setup & Drum Groove',
+    title: '1. Pick Tempo (94 BPM) & Lock a 4-Bar Loop',
+    whatItDoes:
+      'Great first songs don’t need 20 tracks—just a steady tempo and a tight 4-bar playground. 94 BPM feels relaxed, modern, and effortless for pop, lo-fi, or hip-hop.',
+    howToUse:
+      'Start from a clean canvas, dial BPM to 94, switch Metronome ON, and set your Arrangement Loop Brace from Bar 1 to Bar 5 (4 full bars).',
+    stepByStep: [
+      'Click or drag the BPM display in the Top Bar down to 94 BPM.',
+      'Click the circular Metronome icon (or press M) and turn the green Loop button ON.',
+      'Make sure the green Loop Brace above the timeline spans Bars 1–5.',
+    ],
+    tryItCheck: 'Press Space to hear 4 steady clicks per bar repeat seamlessly at Bar 5.',
+    proTip:
+      'Writing inside a 4-bar loop lets you focus 100% on groove before worrying about a whole 3-minute arrangement.',
+    shortcut: 'M (Metronome) · Space (Play / Pause)',
+    visualKind: 'first-song-blueprint',
+    callouts: [
+      { id: 'fs1a', targetX: 274, targetY: 45, labelX: 312, labelY: 44, label: 'Set 94 BPM + Metro ON', align: 'start' },
+      { id: 'fs1b', targetX: 396, targetY: 80, labelX: 416, labelY: 80, label: '4-Bar Loop (1–5)', align: 'start' },
+    ],
+  },
+  {
+    id: 'first-song-step-2-drum-track',
+    chapterNumber: 1,
+    chapterTitle: 'Setup & Drum Groove',
+    title: '2. Track 1: Add Your Drum Rack (808 or Lo-Fi Kit)',
+    whatItDoes:
+      'Creates your rhythm foundation on Track 1. Stick to just ONE Drum Rack track using Kick, Snare/Clap, Closed Hi-Hat, and one accent pad.',
+    howToUse:
+      'Open Instruments in the Left Browser, choose Drums & Kits, add Drum Kit (808) or Lo-Fi Kit, then open Drum Lanes in the bottom dock.',
+    stepByStep: [
+      'In Left Browser → Instruments → Drums, click Drum Kit (808) to create Track 1.',
+      'Double-click the timeline area on Bar 1 to create/open your clip inside Drum Lanes.',
+      'Click Kick, Snare, and Hat names on the left column to hear their punch.',
+    ],
+    tryItCheck: 'Confirm Drum Lanes is open with Kick (C1), Snare (D1), and Closed Hat visible.',
+    proTip:
+      'Lo-Fi Kit gives warm, dusty character out of the box; 808 gives crisp modern punch. Either works wonderfully here!',
+    visualKind: 'first-song-drums',
+    callouts: [
+      { id: 'fs2a', targetX: 76, targetY: 70, labelX: 158, labelY: 28, label: 'Labeled Kit Rows', align: 'start' },
+      { id: 'fs2b', targetX: 132, targetY: 108, labelX: 350, labelY: 28, label: 'Tap Grid to Build Beats', align: 'start' },
+    ],
+  },
+  {
+    id: 'first-song-step-3-groove-and-reverse',
+    chapterNumber: 1,
+    chapterTitle: 'Setup & Drum Groove',
+    title: '3. Program Kick, Snare, Hats + a Reversed Fill',
+    whatItDoes:
+      'Builds an instant head-nodding groove with just 3 core drums—plus a subtle reversed accent right before Bar 5 loops back around.',
+    howToUse:
+      'In Drum Lanes (1/16 or 1/8 grid): put Snare firmly on Beats 2 & 4 of every bar, Kick on Beat 1 & Beat 3 (plus a soft bounce before Beat 4), and steady 8th-note Hats.',
+    stepByStep: [
+      'Place Snare/Clap on Beat 2 and Beat 4 of each bar (the timeless backbeat anchor).',
+      'Place Kick on Beat 1, Beat 3, and an extra syncopated hit at Beat 3.5 (the "and" of 3).',
+      'Add Closed Hi-Hat on every half-beat, then open Pad tab → pick Crash or Open Hat → click Reverse → place 1 hit at Beat 4.5 of Bar 4!',
+    ],
+    tryItCheck: 'Hit Play—your 4-bar beat should feel complete and pull smoothly back into Bar 1.',
+    proTip:
+      'Lower Hi-Hat velocity slightly (dragging bottom bars down) so it shimmers gently instead of overpowering the Snare.',
+    visualKind: 'first-song-drums',
+    callouts: [
+      { id: 'fs3a', targetX: 256, targetY: 112, labelX: 215, labelY: 28, label: 'Backbeat Snare on 2 & 4', align: 'middle' },
+      { id: 'fs3b', targetX: 85, targetY: 248, labelX: 255, labelY: 212, label: 'Reverse 1 Pad for Swoosh Fill!', align: 'start' },
+    ],
+  },
+  {
+    id: 'first-song-step-4-piano-track',
+    chapterNumber: 2,
+    chapterTitle: 'Piano Chords & Melody',
+    title: '4. Track 2: Add Piano Keys (Grand or Rhodes)',
+    whatItDoes:
+      'Adds harmony and emotion with zero music-theory guesswork by staying strictly on white keys (the C Major / A Minor key).',
+    howToUse:
+      'Open Instruments → Keys in the Left Browser, add Grand Piano (or Warm Rhodes), insert a 4-bar MIDI clip on Track 2, and open Piano Roll Keys.',
+    stepByStep: [
+      'Click Grand Piano (or Rhodes) in the Left Browser to add Track 2 below your Drums.',
+      'Drag across Bars 1–5 on Track 2 and click + New MIDI Clip (or double-click its clip).',
+      'Switch the bottom dock to the Piano Roll Keys tab and scroll around C3–C5.',
+    ],
+    tryItCheck: 'Turn Track 2 Volume down slightly (~78%) so Drums stay crisp underneath Piano.',
+    proTip:
+      'Sticky rule for beginners: use ONLY WHITE KEYS on your Piano Roll—every note will automatically belong in tune together!',
+    visualKind: 'first-song-blueprint',
+    callouts: [
+      { id: 'fs4a', targetX: 89, targetY: 205, labelX: 165, labelY: 170, label: 'Track 2: Piano Keys', align: 'start' },
+      { id: 'fs4b', targetX: 276, targetY: 205, labelX: 412, labelY: 196, label: '4-Bar Piano Clip (Bars 1–5)', align: 'start' },
+    ],
+  },
+  {
+    id: 'first-song-step-5-chords',
+    chapterNumber: 2,
+    chapterTitle: 'Piano Chords & Melody',
+    title: '5. Draw the 4 Hit White-Key Chords (Am – F – C – G)',
+    whatItDoes:
+      'Places the most reliable emotional chord progression in modern music—using 100% white keys and simple 1-bar chord shapes plus warm bass roots.',
+    howToUse:
+      'Set Piano Roll grid to 1/1 (or drag note edges to 4 beats long). Stack 3 white notes per bar, plus 1 lower bass root note:',
+    stepByStep: [
+      'Bar 1 (Am): Draw A3 + C4 + E4 (held 4 beats), plus low bass root A2 underneath.',
+      'Bar 2 (F): Draw F3 + A3 + C4 (held 4 beats), plus low bass root F2.',
+      'Bar 3 (C): Draw C4 + E4 + G4 (plus C3); Bar 4 (G): Draw G3 + B3 + D4 (plus G2).',
+    ],
+    tryItCheck: 'Press Space—instantly warm, musical, bittersweet chords locking onto your Drum beat!',
+    proTip:
+      'Want extra bounce? Slice each chord on Beat 3 or nudge its velocity down to ~85 so it sounds gentle rather than robotic.',
+    visualKind: 'first-song-chords',
+    callouts: [
+      { id: 'fs5a', targetX: 150, targetY: 96, labelX: 160, labelY: 28, label: '3 Stacked White Notes per Bar', align: 'start' },
+      { id: 'fs5b', targetX: 150, targetY: 228, labelX: 280, labelY: 222, label: 'Low Root Note Adds Full Warmth', align: 'start' },
+    ],
+  },
+  {
+    id: 'first-song-step-6-melody',
+    chapterNumber: 2,
+    chapterTitle: 'Piano Chords & Melody',
+    title: '6. Add a Simple, Catchy 3-to-5 Note Top Melody',
+    whatItDoes:
+      'Turns chords into a memorable song hook by singing or tapping a tiny rhythmic phrase in the upper octave (C5–G5) using ONLY white keys.',
+    howToUse:
+      'On the same Piano track (or a 2nd Piano Keys track panned slightly right), draw short 0.5–1 beat notes above C5—and leave clear empty space after each phrase.',
+    stepByStep: [
+      'Move up to octave 5 (C5–A5) and set Piano Roll grid to 1/8.',
+      'In Bar 1, paint a simple 3-note hook: E5 (beat 1.5) → G5 (beat 2.0) → E5 (beat 3.0), then leave Beat 4 empty!',
+      'Repeat a slight answer in Bar 2 (C5 → D5 → C5), Bar 3 (G5 → E5 → D5), Bar 4 (rest & let chords breathe).',
+    ],
+    tryItCheck: 'Hum along—if you can hum it easily after one listen, your melody is sticky!',
+    proTip:
+      'Silence between phrases is the secret weapon of catchy melodies. Don’t fill every beat!',
+    visualKind: 'first-song-melody-arrange',
+    callouts: [
+      { id: 'fs6a', targetX: 263, targetY: 183, labelX: 135, labelY: 215, label: 'Simple Top Melody Over Chords', align: 'start' },
+    ],
+  },
+  {
+    id: 'first-song-step-7-arrange',
+    chapterNumber: 3,
+    chapterTitle: 'Arrange, Polish & Export',
+    title: '7. Turn Your 4-Bar Loop into a Full 16-Bar Song',
+    whatItDoes:
+      'Takes the 4-bar loop you already love and copies it out across 16 bars with simple subtraction so the song tells a story (Intro → Drop → Outro).',
+    howToUse:
+      'Turn Loop OFF (or extend it to Bars 1–17), select both your Drum & Piano clips, and press Ctrl+D three times to fill Bars 1–17.',
+    stepByStep: [
+      'Bars 1–4 (Intro): Keep Piano Chords alone (mute or delete Drums in Bars 1–4; maybe keep your reversed fill on Bar 4!).',
+      'Bars 5–12 (Main Song): Keep FULL Drums + Piano Chords + Top Melody running together.',
+      'Bars 13–16 (Outro): Remove Kick/Snare so the song winds down softly back on Piano Chords.',
+    ],
+    tryItCheck: 'Check the Overview Mini-Map at top—you should see clear Intro, Drop, and Outro blocks.',
+    proTip:
+      'Great arrangements are often subtraction, not addition: build one strong loop, duplicate it, then mute layers in the Intro and Outro.',
+    shortcut: 'Ctrl+D (Duplicate Clips) · Ctrl+E (Split Beat)',
+    visualKind: 'first-song-melody-arrange',
+    callouts: [
+      { id: 'fs7a', targetX: 158, targetY: 140, labelX: 98, labelY: 32, label: 'Bars 1–4: Chords Intro', align: 'start' },
+      { id: 'fs7b', targetX: 263, targetY: 100, labelX: 280, labelY: 32, label: 'Bars 5–12: Full Drums + Keys', align: 'start' },
+    ],
+  },
+  {
+    id: 'first-song-step-8-polish-export',
+    chapterNumber: 3,
+    chapterTitle: 'Arrange, Polish & Export',
+    title: '8. Quick Mix Polish & Export Your Finished WAV',
+    whatItDoes:
+      'Balances Drums and Piano cleanly in 60 seconds, adds gentle stereo depth, verifies headroom, and exports your finished song as a real WAV audio file.',
+    howToUse:
+      'Drop Studio Reverb + Studio EQ onto your Piano track, check Master levels, then click Render WAV in the Top Bar.',
+    stepByStep: [
+      'On Track 2 (Piano), nudge Left Inspector Reverb to ~20% and trim low muddy bass (<90 Hz) in EQ if needed.',
+      'Balance Track Controls: Drum Rack around 88% volume, Piano Keys around 75–80% so Drums punch cleanly.',
+      'Click Render WAV in the Top Bar, set range Bars 1–17, and click Export Studio WAV!',
+    ],
+    tryItCheck: 'Play your exported WAV file—you just made a complete, musical song with only Drum Rack + Piano Keys!',
+    proTip:
+      'Save your `.ablemini` project too so you can come back anytime and add bass, vocals, or synths later.',
+    visualKind: 'first-song-melody-arrange',
+    callouts: [
+      { id: 'fs8a', targetX: 461, targetY: 251, labelX: 332, labelY: 212, label: 'Render Complete 16-Bar WAV!', align: 'end' },
     ],
   },
 ];

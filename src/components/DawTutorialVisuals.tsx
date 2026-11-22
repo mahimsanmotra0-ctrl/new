@@ -632,6 +632,171 @@ function renderScene(kind: TutorialVisualKind): React.ReactNode {
           ))}
         </g>
       );
+
+    case 'first-song-blueprint':
+      return (
+        <g>
+          {renderBaseDawFrame('First Song Setup · 94 BPM · 4-Bar Loop')}
+          {/* Top transport highlight */}
+          <rect x="148" y="34" width="66" height="22" rx="4" fill="#1f3128" stroke="#57d99f" />
+          <text x="181" y="48" textAnchor="middle" fill="#57d99f" fontSize="9.5" fontWeight="700">94 BPM</text>
+          <rect x="220" y="34" width="54" height="22" rx="4" fill="#1b2622" stroke="#9be28f" />
+          <text x="247" y="48" textAnchor="middle" fill="#9be28f" fontSize="8.5" fontWeight="700">Metro ON</text>
+          {/* Loop brace over Bars 1-4 */}
+          <rect x="76" y="72" width="320" height="16" rx="3" fill="#57d99f" fillOpacity="0.24" stroke="#57d99f" />
+          <text x="236" y="83" textAnchor="middle" fill="#d9ffad" fontSize="8.5" fontWeight="700">LOOP BRACE · BARS 1 – 4 (16 Beats)</text>
+          {/* Two clean starter tracks */}
+          <rect x="24" y="108" width="512" height="58" rx="5" fill="#151d1a" stroke="#2c3d34" />
+          <rect x="34" y="118" width="110" height="38" rx="4" fill="#202e28" stroke="#57d99f" strokeOpacity="0.6" />
+          <text x="89" y="135" textAnchor="middle" fill="#e6ece9" fontSize="9.5" fontWeight="700">1. Drum Rack</text>
+          <text x="89" y="148" textAnchor="middle" fill="#8ea398" fontSize="8">808 / Lo-Fi Kit</text>
+          <rect x="156" y="118" width="240" height="38" rx="4" fill="#234133" stroke="#57d99f" />
+          <text x="276" y="140" textAnchor="middle" fill="#d6f7e7" fontSize="9">Kick · Snare · Hi-Hat + Rev Fill</text>
+
+          <rect x="24" y="176" width="512" height="58" rx="5" fill="#151d1a" stroke="#2c3d34" />
+          <rect x="34" y="186" width="110" height="38" rx="4" fill="#1e2938" stroke="#60a5fa" strokeOpacity="0.6" />
+          <text x="89" y="203" textAnchor="middle" fill="#e6ece9" fontSize="9.5" fontWeight="700">2. Piano Keys</text>
+          <text x="89" y="216" textAnchor="middle" fill="#93c5fd" fontSize="8">Grand / Rhodes</text>
+          <rect x="156" y="186" width="240" height="38" rx="4" fill="#1f354d" stroke="#60a5fa" />
+          <text x="276" y="208" textAnchor="middle" fill="#dbeafe" fontSize="9">Am – F – C – G Chords + Top Melody</text>
+
+          <rect x="24" y="246" width="512" height="28" rx="4" fill="#111715" stroke="#29362f" />
+          <text x="280" y="264" textAnchor="middle" fill="#a6bbb0" fontSize="9">Only 2 instruments needed for a full, musical first track</text>
+        </g>
+      );
+
+    case 'first-song-drums':
+      return (
+        <g>
+          {renderBaseDawFrame('Track 1 · Drum Rack Beat Pattern (4 Beats)')}
+          {/* Drum grid */}
+          <rect x="20" y="42" width="520" height="170" rx="5" fill="#111715" stroke="#2c3b33" />
+          {['Kick (C1)', 'Snare (D1)', 'Closed Hat', 'Rev Accent'].map((rowLabel, rIdx) => {
+            const ry = 56 + rIdx * 36;
+            return (
+              <g key={rowLabel}>
+                <rect x="28" y={ry} width="96" height="28" rx="3" fill="#1b2420" stroke="#2e3f36" />
+                <text x="76" y={ry + 17} textAnchor="middle" fill={rIdx === 3 ? '#fcd34d' : '#dbe6e0'} fontSize="8.5" fontWeight="700">{rowLabel}</text>
+                {Array.from({ length: 16 }).map((_, step) => {
+                  const active =
+                    (rIdx === 0 && (step === 0 || step === 8 || step === 10)) ||
+                    (rIdx === 1 && (step === 4 || step === 12)) ||
+                    (rIdx === 2 && step % 2 === 0) ||
+                    (rIdx === 3 && step === 14);
+                  return (
+                    <rect
+                      key={step}
+                      x={132 + step * 25}
+                      y={ry + 3}
+                      width="21"
+                      height="22"
+                      rx="3"
+                      fill={
+                        active
+                          ? rIdx === 3
+                            ? '#fbbf24'
+                            : rIdx === 0
+                            ? '#57d99f'
+                            : rIdx === 1
+                            ? '#38bdf8'
+                            : '#9be28f'
+                          : step % 4 === 0
+                          ? '#1d2622'
+                          : '#151b18'
+                      }
+                      stroke={active ? '#ffffff' : '#26332c'}
+                      strokeOpacity={active ? 0.35 : 0.7}
+                    />
+                  );
+                })}
+              </g>
+            );
+          })}
+          {/* Reversed Pad preview bar */}
+          <rect x="20" y="220" width="520" height="58" rx="5" fill="#141c19" stroke="#314138" />
+          <rect x="30" y="232" width="110" height="34" rx="4" fill="#57d99f" fillOpacity="0.18" stroke="#57d99f" />
+          <text x="85" y="253" textAnchor="middle" fill="#57d99f" fontSize="9.5" fontWeight="700">⟲ Reverse ON</text>
+          <path d="M 162 258 L 280 256 L 340 245 L 385 228 L 392 258 Z" fill="#fbbf24" fillOpacity="0.32" stroke="#fbbf24" strokeWidth="1.5" />
+          <text x="456" y="253" textAnchor="middle" fill="#fde68a" fontSize="8.5">Swoosh rises into Bar 1!</text>
+        </g>
+      );
+
+    case 'first-song-chords':
+      return (
+        <g>
+          {renderBaseDawFrame('Track 2 · Piano Keys White-Key Chords (Am – F – C – G)')}
+          {/* Keyboard left */}
+          <rect x="20" y="42" width="66" height="232" rx="4" fill="#161d1a" stroke="#2d3b34" />
+          {['E4', 'D4', 'C4', 'B3', 'A3', 'G3', 'F3', 'E3', 'C3', 'A2', 'F2'].map((noteName, i) => (
+            <g key={noteName}>
+              <rect x="24" y={48 + i * 20} width="58" height="17" rx="2" fill="#dce6e1" />
+              <text x="76" y={60 + i * 20} textAnchor="end" fill="#18211d" fontSize="7.5" fontWeight="700">{noteName}</text>
+            </g>
+          ))}
+          {/* 4 Bar chord grid */}
+          <rect x="92" y="42" width="448" height="232" rx="4" fill="#101513" stroke="#2a3830" />
+          {[
+            { name: 'Bar 1: Am', x: 96, notesY: [48, 88, 128, 228] },
+            { name: 'Bar 2: F', x: 206, notesY: [88, 128, 168, 248] },
+            { name: 'Bar 3: C', x: 316, notesY: [68, 88, 148, 208] },
+            { name: 'Bar 4: G', x: 426, notesY: [68, 108, 148, 188] },
+          ].map((col) => (
+            <g key={col.name}>
+              <line x1={col.x} y1="42" x2={col.x} y2="274" stroke="#2b3a32" />
+              <text x={col.x + 54} y="266" textAnchor="middle" fill="#9be28f" fontSize="9.5" fontWeight="700">{col.name}</text>
+              {col.notesY.map((ny, idx) => (
+                <rect
+                  key={ny}
+                  x={col.x + 6}
+                  y={ny}
+                  width="98"
+                  height="15"
+                  rx="3"
+                  fill={idx === 3 ? '#38bdf8' : '#57d99f'}
+                  fillOpacity={idx === 3 ? 0.85 : 0.9}
+                />
+              ))}
+            </g>
+          ))}
+        </g>
+      );
+
+    case 'first-song-melody-arrange':
+      return (
+        <g>
+          {renderBaseDawFrame('Top Melody + 16-Bar Song Structure + Export WAV')}
+          {/* Timeline Arrangement Blocks */}
+          <rect x="20" y="42" width="520" height="174" rx="5" fill="#111715" stroke="#2c3b33" />
+          {[
+            { label: 'Bars 1–4\nIntro', x: 110, w: 96, drums: false, melody: false },
+            { label: 'Bars 5–8\nMain Drop A', x: 212, w: 102, drums: true, melody: true },
+            { label: 'Bars 9–12\nMain Drop B', x: 320, w: 102, drums: true, melody: true },
+            { label: 'Bars 13–16\nOutro', x: 428, w: 98, drums: false, melody: true },
+          ].map((sec) => (
+            <g key={sec.label}>
+              <rect x={sec.x} y="50" width={sec.w} height="22" rx="3" fill="#1c2621" />
+              <text x={sec.x + sec.w / 2} y="64" textAnchor="middle" fill="#cbe0d5" fontSize="8" fontWeight="700">
+                {sec.label.replace('\n', ' · ')}
+              </text>
+              {sec.drums && (
+                <rect x={sec.x} y="82" width={sec.w} height="34" rx="4" fill="#234837" stroke="#57d99f" />
+              )}
+              <rect x={sec.x} y="124" width={sec.w} height="34" rx="4" fill="#1e3650" stroke="#60a5fa" />
+              {sec.melody && (
+                <rect x={sec.x} y="166" width={sec.w} height="34" rx="4" fill="#312b54" stroke="#a78bfa" />
+              )}
+            </g>
+          ))}
+          <text x="32" y="102" fill="#57d99f" fontSize="9" fontWeight="700">Drums</text>
+          <text x="32" y="144" fill="#60a5fa" fontSize="9" fontWeight="700">Piano Chords</text>
+          <text x="32" y="186" fill="#c4b5fd" fontSize="9" fontWeight="700">Top Melody</text>
+          {/* Export WAV pill */}
+          <rect x="20" y="226" width="520" height="50" rx="5" fill="#15201b" stroke="#57d99f" strokeOpacity="0.55" />
+          <text x="170" y="255" fill="#dbe6e0" fontSize="9.5">Ctrl+D copies your 4-bar loop across sections cleanly</text>
+          <rect x="398" y="236" width="126" height="30" rx="4" fill="#57d99f" />
+          <text x="461" y="255" textAnchor="middle" fill="#0d1512" fontSize="9.5" fontWeight="700">Export Studio WAV</text>
+        </g>
+      );
   }
 }
 

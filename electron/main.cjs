@@ -221,9 +221,32 @@ ipcMain.handle('audio:launch-asio4all-panel', async () => {
   return ipcMain.emit('asio:open-panel');
 });
 
-ipcMain.on('asio:note-on', (event, { pitch, velocity = 100, wt_pos = 38, cutoff = 3500, detune = 18 }) => {
+ipcMain.on('asio:note-on', (event, {
+  pitch,
+  velocity = 100,
+  bank = 0,
+  program = 0,
+  skinId = 'concert_grand',
+  cutoff = 16000,
+  reverb = 0.28,
+  volume = 0.85,
+  wt_pos = 38,
+  detune = 0,
+}) => {
   if (asioProcess) {
-    const cmd = JSON.stringify({ cmd: 'note_on', pitch, velocity, wt_pos, cutoff, detune }) + '\n';
+    const cmd = JSON.stringify({
+      cmd: 'note_on',
+      pitch,
+      velocity,
+      bank,
+      program,
+      skinId,
+      cutoff,
+      reverb,
+      volume,
+      wt_pos,
+      detune,
+    }) + '\n';
     asioProcess.stdin.write(cmd);
   }
 });
@@ -232,6 +255,36 @@ ipcMain.on('asio:note-off', (event, { pitch }) => {
   if (asioProcess) {
     const cmd = JSON.stringify({ cmd: 'note_off', pitch }) + '\n';
     asioProcess.stdin.write(cmd);
+  }
+});
+
+ipcMain.on('asio:cc', (event, { cc = 64, value = 0 }) => {
+  if (asioProcess) {
+    asioProcess.stdin.write(JSON.stringify({ cmd: 'cc', cc, value }) + '\n');
+  }
+});
+
+ipcMain.on('asio:program-change', (event, { bank = 0, program = 0, skinId = 'concert_grand' }) => {
+  if (asioProcess) {
+    asioProcess.stdin.write(JSON.stringify({ cmd: 'program_change', bank, program, skinId }) + '\n');
+  }
+});
+
+ipcMain.on('asio:pitch-bend', (event, { semitones = 0 }) => {
+  if (asioProcess) {
+    asioProcess.stdin.write(JSON.stringify({ cmd: 'pitch_bend', semitones }) + '\n');
+  }
+});
+
+ipcMain.on('asio:set-macros', (event, { cutoff = 16000, reverb = 0.28, volume = 0.85, skinId = 'concert_grand' }) => {
+  if (asioProcess) {
+    asioProcess.stdin.write(JSON.stringify({ cmd: 'set_macros', cutoff, reverb, volume, skinId }) + '\n');
+  }
+});
+
+ipcMain.on('asio:load-soundfont', (event, { path: sfPath }) => {
+  if (asioProcess && typeof sfPath === 'string' && sfPath.trim()) {
+    asioProcess.stdin.write(JSON.stringify({ cmd: 'load_soundfont', path: sfPath }) + '\n');
   }
 });
 

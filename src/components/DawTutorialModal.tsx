@@ -3,16 +3,20 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  CheckCircle2,
   LayoutGrid,
   Music,
   Plus,
   RefreshCw,
+  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
 import {
   DAW_TUTORIAL_CHAPTERS,
   DAW_TUTORIAL_SLIDES,
+  FIRST_SONG_GUIDE_CHAPTERS,
+  FIRST_SONG_GUIDE_SLIDES,
   STUDIO_INSPIRATION_QUOTES,
 } from '../data/dawTutorialSlides';
 import { DawTutorialVisuals } from './DawTutorialVisuals';
@@ -23,6 +27,7 @@ interface DawWelcomeOverlayProps {
   onShuffleQuote: () => void;
   onStartCreating: () => void;
   onOpenTutorial: () => void;
+  onOpenFirstSongGuide?: () => void;
   onAddMidiTrack?: () => void;
   onTriggerLoadAudio?: () => void;
 }
@@ -33,6 +38,7 @@ export const DawWelcomeOverlay: React.FC<DawWelcomeOverlayProps> = ({
   onShuffleQuote,
   onStartCreating,
   onOpenTutorial,
+  onOpenFirstSongGuide,
   onAddMidiTrack,
   onTriggerLoadAudio,
 }) => {
@@ -104,25 +110,37 @@ export const DawWelcomeOverlay: React.FC<DawWelcomeOverlayProps> = ({
         </div>
 
         {/* Primary & Secondary Call to Action */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-wrap">
           <button
             type="button"
             data-testid="welcome-start-creating-btn"
             onClick={onStartCreating}
-            className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-semibold text-sm hover:brightness-110 transition-all cursor-pointer whitespace-nowrap shrink-0"
+            className="flex-1 min-w-[155px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-semibold text-sm hover:brightness-110 transition-all cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>Start Creating</span>
           </button>
 
+          {onOpenFirstSongGuide && (
+            <button
+              type="button"
+              data-testid="welcome-open-first-song-btn"
+              onClick={onOpenFirstSongGuide}
+              className="flex-1 min-w-[195px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg border border-emerald-400/50 bg-emerald-500/12 hover:bg-emerald-500/20 text-[var(--daw-text)] font-medium text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="w-4 h-4 text-emerald-300" />
+              <span>1st Song Guide (Drums + Keys)</span>
+            </button>
+          )}
+
           <button
             type="button"
             data-testid="welcome-open-tutorial-btn"
             onClick={onOpenTutorial}
-            className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg border border-[var(--daw-border-strong)] bg-[var(--daw-control-bg)] hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-text)] font-medium text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="flex-1 min-w-[190px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg border border-[var(--daw-border-strong)] bg-[var(--daw-control-bg)] hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-text)] font-medium text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <BookOpen className="w-4 h-4 text-[var(--daw-accent)]" />
-            <span>Studio Flashcard Guide ({DAW_TUTORIAL_SLIDES.length} Cards)</span>
+            <span>Studio Flashcards ({DAW_TUTORIAL_SLIDES.length} Cards)</span>
           </button>
         </div>
 
@@ -169,20 +187,42 @@ export const DawWelcomeOverlay: React.FC<DawWelcomeOverlayProps> = ({
 
 interface DawTutorialFlashcardsModalProps {
   isOpen: boolean;
+  initialGuideMode?: 'flashcards' | 'first-song';
   onClose: () => void;
   onStartCreating?: () => void;
 }
 
 export const DawTutorialFlashcardsModal: React.FC<DawTutorialFlashcardsModalProps> = ({
   isOpen,
+  initialGuideMode = 'flashcards',
   onClose,
   onStartCreating,
 }) => {
+  const [guideMode, setGuideMode] = useState<'flashcards' | 'first-song'>(initialGuideMode);
   const [slideIndex, setSlideIndex] = useState<number>(0);
   const [showAllIndex, setShowAllIndex] = useState<boolean>(false);
+  const [prevOpen, setPrevOpen] = useState<boolean>(isOpen);
+  const [prevInitialMode, setPrevInitialMode] = useState<'flashcards' | 'first-song'>(
+    initialGuideMode
+  );
 
-  const totalSlides = DAW_TUTORIAL_SLIDES.length;
-  const currentSlide = DAW_TUTORIAL_SLIDES[Math.max(0, Math.min(totalSlides - 1, slideIndex))];
+  if (isOpen !== prevOpen || (isOpen && initialGuideMode !== prevInitialMode)) {
+    setPrevOpen(isOpen);
+    setPrevInitialMode(initialGuideMode);
+    if (isOpen) {
+      setGuideMode(initialGuideMode);
+      setSlideIndex(0);
+      setShowAllIndex(false);
+    }
+  }
+
+  const activeSlides =
+    guideMode === 'first-song' ? FIRST_SONG_GUIDE_SLIDES : DAW_TUTORIAL_SLIDES;
+  const activeChapters =
+    guideMode === 'first-song' ? FIRST_SONG_GUIDE_CHAPTERS : DAW_TUTORIAL_CHAPTERS;
+
+  const totalSlides = activeSlides.length;
+  const currentSlide = activeSlides[Math.max(0, Math.min(totalSlides - 1, slideIndex))];
 
   useEffect(() => {
     if (!isOpen) return;
@@ -219,14 +259,22 @@ export const DawTutorialFlashcardsModal: React.FC<DawTutorialFlashcardsModalProp
     >
       <div className="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-xl border border-[var(--daw-border-strong)] bg-[var(--daw-surface-elevated)] text-[var(--daw-text)] shadow-2xl overflow-hidden">
         {/* Top Modal Header */}
-        <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-[var(--daw-border)] bg-[var(--daw-surface)] shrink-0">
+        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-[var(--daw-border)] bg-[var(--daw-surface)] shrink-0 flex-wrap">
           <div className="flex items-center gap-3 min-w-0">
-            <BookOpen className="w-4 h-4 text-[var(--daw-accent)] shrink-0" />
+            {guideMode === 'first-song' ? (
+              <Sparkles className="w-4 h-4 text-emerald-300 shrink-0" />
+            ) : (
+              <BookOpen className="w-4 h-4 text-[var(--daw-accent)] shrink-0" />
+            )}
             <div className="flex items-center gap-2 text-xs text-[var(--daw-text-muted)] truncate">
-              <span className="font-semibold text-[var(--daw-text)]">AbleMini Studio Flashcards</span>
+              <span className="font-semibold text-[var(--daw-text)]">
+                {guideMode === 'first-song'
+                  ? '1st Song Blueprint (Drums + Keys)'
+                  : 'AbleMini Studio Flashcards'}
+              </span>
               <span aria-hidden="true">·</span>
               <span>
-                Chapter {currentSlide.chapterNumber}: {currentSlide.chapterTitle}
+                Ch. {currentSlide.chapterNumber}: {currentSlide.chapterTitle}
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums text-[var(--daw-accent)] font-semibold">
@@ -235,7 +283,44 @@ export const DawTutorialFlashcardsModal: React.FC<DawTutorialFlashcardsModalProp
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {/* Dual Guide Mode Toggle */}
+            <div className="flex items-center p-0.5 rounded-md border border-[var(--daw-border)] bg-[var(--daw-control-bg)]">
+              <button
+                type="button"
+                data-testid="tutorial-mode-flashcards"
+                onClick={() => {
+                  setGuideMode('flashcards');
+                  setSlideIndex(0);
+                  setShowAllIndex(false);
+                }}
+                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  guideMode === 'flashcards'
+                    ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-semibold'
+                    : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                }`}
+              >
+                Feature Flashcards ({DAW_TUTORIAL_SLIDES.length})
+              </button>
+              <button
+                type="button"
+                data-testid="tutorial-mode-first-song"
+                onClick={() => {
+                  setGuideMode('first-song');
+                  setSlideIndex(0);
+                  setShowAllIndex(false);
+                }}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  guideMode === 'first-song'
+                    ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-semibold'
+                    : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>1st Song Guide ({FIRST_SONG_GUIDE_SLIDES.length} Steps)</span>
+              </button>
+            </div>
+
             <button
               type="button"
               data-testid="tutorial-toggle-index-btn"
@@ -273,8 +358,8 @@ export const DawTutorialFlashcardsModal: React.FC<DawTutorialFlashcardsModalProp
 
         {/* Chapter Quick Jump Bar */}
         <div className="flex items-center gap-1.5 px-5 py-2.5 border-b border-[var(--daw-border)] bg-[var(--daw-surface)] overflow-x-auto shrink-0">
-          {DAW_TUTORIAL_CHAPTERS.map((chap) => {
-            const firstIdx = DAW_TUTORIAL_SLIDES.findIndex((s) => s.chapterNumber === chap.number);
+          {activeChapters.map((chap) => {
+            const firstIdx = activeSlides.findIndex((s) => s.chapterNumber === chap.number);
             const isActive = currentSlide.chapterNumber === chap.number && !showAllIndex;
             return (
               <button
@@ -302,15 +387,17 @@ export const DawTutorialFlashcardsModal: React.FC<DawTutorialFlashcardsModalProp
             <div className="space-y-5">
               <div className="flex items-center justify-between gap-4">
                 <h2 className="text-lg font-bold text-[var(--daw-text)]">
-                  Complete Studio Feature Directory ({totalSlides} Flashcards)
+                  {guideMode === 'first-song'
+                    ? `1st Song Guide · Drums + Piano Keys (${totalSlides} Steps)`
+                    : `Complete Studio Feature Directory (${totalSlides} Flashcards)`}
                 </h2>
                 <span className="text-xs text-[var(--daw-text-subtle)]">
-                  Click any card to inspect its screenshot and guide
+                  Click any card to inspect its screenshot and step-by-step workflow
                 </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {DAW_TUTORIAL_SLIDES.map((s, idx) => {
+                {activeSlides.map((s, idx) => {
                   const selected = idx === slideIndex;
                   return (
                     <button
@@ -356,18 +443,21 @@ export const DawTutorialFlashcardsModal: React.FC<DawTutorialFlashcardsModalProp
                 />
               </div>
 
-              {/* Right 5 Cols: Gentle, Scannable Feature Guide */}
-              <div className="lg:col-span-5 flex flex-col justify-between gap-5">
-                <div className="space-y-4">
-                  <div className="space-y-1.5">
+              {/* Right 5 Cols: Detailed Step-by-Step Guide */}
+              <div className="lg:col-span-5 flex flex-col justify-between gap-4">
+                <div className="space-y-3.5">
+                  <div className="space-y-1">
                     <div className="flex items-center gap-2 text-xs text-[var(--daw-text-subtle)]">
-                      <span>Card {slideIndex + 1} of {totalSlides}</span>
+                      <span>
+                        {guideMode === 'first-song' ? 'Step' : 'Card'} {slideIndex + 1} of{' '}
+                        {totalSlides}
+                      </span>
                       <span aria-hidden="true">·</span>
                       <span>{currentSlide.chapterTitle}</span>
                     </div>
                     <h2
                       id="daw-tutorial-slide-title"
-                      className="text-xl font-bold tracking-tight text-[var(--daw-text)] leading-tight"
+                      className="text-lg sm:text-xl font-bold tracking-tight text-[var(--daw-text)] leading-tight"
                       style={{ textWrap: 'balance' }}
                     >
                       {currentSlide.title}
@@ -376,30 +466,58 @@ export const DawTutorialFlashcardsModal: React.FC<DawTutorialFlashcardsModalProp
 
                   <div className="space-y-3 text-sm leading-relaxed">
                     <div>
-                      <h3 className="text-xs font-semibold text-[var(--daw-accent)] mb-1">
-                        What it does
+                      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--daw-accent)] mb-1">
+                        Why &amp; What It Does
                       </h3>
-                      <p className="text-[var(--daw-text)] text-[13.5px] leading-relaxed">
+                      <p className="text-[var(--daw-text)] text-[13px] leading-relaxed">
                         {currentSlide.whatItDoes}
                       </p>
                     </div>
 
-                    <div className="pt-3 border-t border-[var(--daw-border)]">
-                      <h3 className="text-xs font-semibold text-[var(--daw-text-muted)] mb-1">
-                        How to use it
+                    <div className="pt-2.5 border-t border-[var(--daw-border)]">
+                      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--daw-text-muted)] mb-1.5">
+                        Step-by-Step Action Plan
                       </h3>
-                      <p className="text-[var(--daw-text-muted)] text-[13px] leading-relaxed">
+                      <p className="text-[var(--daw-text-muted)] text-[12.5px] leading-relaxed mb-2">
                         {currentSlide.howToUse}
                       </p>
+                      <ol
+                        data-testid="tutorial-step-list"
+                        className="space-y-1.5 text-[12.5px] text-[var(--daw-text)]"
+                      >
+                        {currentSlide.stepByStep.map((step, sIdx) => (
+                          <li key={sIdx} className="flex items-start gap-2 leading-snug">
+                            <span className="mt-0.5 w-4 h-4 rounded-full bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[10px] font-mono font-bold text-[var(--daw-accent)] flex items-center justify-center shrink-0">
+                              {sIdx + 1}
+                            </span>
+                            <span>{step}</span>
+                          </li>
+                        ))}
+                      </ol>
                     </div>
 
-                    <div className="rounded-lg border border-[var(--daw-border)] bg-[var(--daw-surface)] p-3.5 space-y-1">
-                      <h3 className="text-xs font-semibold text-amber-300">Studio Tip</h3>
-                      <p className="text-xs text-[var(--daw-text-muted)] leading-relaxed">
+                    <div
+                      data-testid="tutorial-try-it-box"
+                      className="rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-2.5 flex items-start gap-2"
+                    >
+                      <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        <span className="text-[10.5px] font-bold uppercase tracking-wider text-emerald-300 block">
+                          Try It &amp; Listen For
+                        </span>
+                        <p className="text-[12px] text-[var(--daw-text)] leading-snug">
+                          {currentSlide.tryItCheck}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-[var(--daw-border)] bg-[var(--daw-surface)] p-3 space-y-1">
+                      <h3 className="text-[11px] font-semibold text-amber-300">Studio Tip</h3>
+                      <p className="text-[12px] text-[var(--daw-text-muted)] leading-relaxed">
                         {currentSlide.proTip}
                       </p>
                       {currentSlide.shortcut && (
-                        <p className="pt-1.5 text-xs font-mono text-[var(--daw-accent)]">
+                        <p className="pt-1 text-[11.5px] font-mono text-[var(--daw-accent)]">
                           Shortcut: {currentSlide.shortcut}
                         </p>
                       )}

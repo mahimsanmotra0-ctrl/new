@@ -31,6 +31,7 @@ interface CanvasWaveformProps {
   beats?: number; // Beat grid lines inside clip
   gridLines?: number; // Explicit vertical grid line count (e.g. inside Simpler / Drum Rack)
   showChannelLabels?: boolean;
+  reverse?: boolean;
 }
 
 const EMPTY_PEAKS: number[] = [];
@@ -50,6 +51,7 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
   beats = 4,
   gridLines = 0,
   showChannelLabels = false,
+  reverse = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastDrawSigRef = useRef<string>('');
@@ -84,10 +86,11 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
       const safeViewEnd = Math.max(safeViewStart + 0.000001, Math.min(1, sliceView ? safeTrimEnd : viewEnd));
 
       const engine = AudioEngine.getInstance();
-      const pcm = engine.getWaveformChannels(bufferId, drumPad);
+      const isReversed = Boolean(reverse ?? drumPad?.reverse);
+      const pcm = engine.getWaveformChannels(bufferId, drumPad, isReversed);
       const pcmLen = pcm?.channels[0]?.length ?? 0;
 
-      const drawSig = `${rawNextW}|${nextH}|${bufferId ?? ''}|${drumPad?.id ?? ''}|${drumPad?.bufferId ?? ''}|${pcmLen}|${peaks.length}|${color}|${safeTrimStart.toFixed(6)}|${safeTrimEnd.toFixed(6)}|${safeViewStart.toFixed(7)}|${safeViewEnd.toFixed(7)}|${sliceView ? 1 : 0}|${beats}|${gridLines}`;
+      const drawSig = `${rawNextW}|${nextH}|${bufferId ?? ''}|${drumPad?.id ?? ''}|${drumPad?.bufferId ?? ''}|${isReversed ? 1 : 0}|${pcmLen}|${peaks.length}|${color}|${safeTrimStart.toFixed(6)}|${safeTrimEnd.toFixed(6)}|${safeViewStart.toFixed(7)}|${safeViewEnd.toFixed(7)}|${sliceView ? 1 : 0}|${beats}|${gridLines}`;
       if (!forceRedraw && lastDrawSigRef.current === drawSig && canvas.width === rawNextW && canvas.height === nextH) {
         return;
       }
@@ -355,6 +358,7 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
     beats,
     gridLines,
     showChannelLabels,
+    reverse,
   ]);
 
   return (

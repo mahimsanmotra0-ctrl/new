@@ -138,6 +138,8 @@ export class MidiManager {
   // External Action Handlers provided by App
   public handleNoteOn?: (pitch: number, velocity: number) => void;
   public handleNoteOff?: (pitch: number) => void;
+  public handleSustainPedal?: (held: boolean) => void;
+  public handlePitchBend?: (normalized: number) => void;
   public handleAction?: (action: MidiTargetAction, value: number, trackIndex?: number, padIndex?: number) => void;
 
   private lastActiveTimestamp: number = 0;
@@ -278,8 +280,9 @@ export class MidiManager {
         latencyMs: latency,
       });
 
-      // If sustain pedal is currently pressed down, hold the note
-      if (this.isSustainActive) {
+      // When App/AudioEngine owns CC 64 sustain deferral, pass NoteOff directly through;
+      // otherwise use local MidiManager sustain tracking fallback.
+      if (!this.handleSustainPedal && this.isSustainActive) {
         this.sustainedNotes.add(pitch);
         return;
       }
@@ -307,11 +310,12 @@ export class MidiManager {
 
       // Sustain Pedal (CC 64)
       if (cc === 64) {
-        if (val >= 64) {
-          this.isSustainActive = true;
-        } else {
-          this.isSustainActive = false;
-          // Release all notes that were sustained
+        const held = val >= 64;
+        this.isSustainActive = held;
+        if (this.handleSustainPedal) {
+          this.sustainedNotes.clear();
+          this.handleSustainPedal(held);
+        } else if (!held) {
           if (this.handleNoteOff) {
             this.sustainedNotes.forEach((p) => this.handleNoteOff?.(p));
           }
@@ -357,7 +361,9 @@ export class MidiManager {
         latencyMs: latency,
       });
 
-      if (this.handleAction) {
+      if (this.handlePitchBend) {
+        this.handlePitchBend(normalized);
+      } else if (this.handleAction) {
         this.handleAction('activeTrackPitch', normalized);
       }
     }
