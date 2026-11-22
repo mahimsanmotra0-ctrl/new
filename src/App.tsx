@@ -29,7 +29,6 @@ import { getRandomDarkTrackColor } from './utils/trackAppearance';
 import { createMasterFxCard } from './utils/masterFxRack';
 import { TopBar } from './components/TopBar';
 import { SideDashboard } from './components/SideDashboard';
-import { SpecularCursorGlow } from './components/SpecularCursorGlow';
 import {
   ArrangementTimeline,
   DroppedAssetPayload,
@@ -75,7 +74,6 @@ import {
   sliceAudioClipRange,
   sliceMidiClipAndNotes,
 } from './utils/timelineClips';
-import { StereoLevels, stepMeterBallistics } from './utils/trackMetering';
 import {
   TimelineClipboardItem,
   copyFromTimelineSelection,
@@ -157,21 +155,32 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [isMetronomeOn, setIsMetronomeOn] = useState<boolean>(false);
-  const [currentBeat, setCurrentBeat] = useState<number>(0);
-  const [barNumber, setBarNumber] = useState<number>(1);
-  const [quarterBeat, setQuarterBeat] = useState<number>(1);
-  const [sixteenth, setSixteenth] = useState<number>(1);
-  const [masterLevels, setMasterLevels] = useState<StereoLevels>({ left: 0, right: 0 });
-  const [trackLevels, setTrackLevels] = useState<Record<string, StereoLevels>>({});
-  const masterLevelsRef = useRef<StereoLevels>({ left: 0, right: 0 });
-  const trackLevelsRef = useRef<Record<string, StereoLevels>>({});
   const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
   const [openPianoRollSignal, setOpenPianoRollSignal] = useState<{
     trackId: string;
-    openTab?: 'piano' | 'simpler' | 'fx';
+    openTab?: 'piano' | 'simpler' | 'fx' | 'spectrum';
     fxInstanceId?: string;
     seq: number;
   }>({ trackId: '', openTab: 'piano', seq: 0 });
+  const [spectrumTargetSource, setSpectrumTargetSource] = useState<'master' | string>('master');
+  const [isSpectrumDeckOpen, setIsSpectrumDeckOpen] = useState<boolean>(false);
+
+  const handleOpenSpectrumAnalyzer = (target: 'master' | string = 'master') => {
+    const resolvedTarget =
+      target !== 'master' && projectRef.current.tracks.some((t) => t.id === target)
+        ? target
+        : 'master';
+    setSpectrumTargetSource(resolvedTarget);
+    setIsSpectrumDeckOpen(true);
+    if (resolvedTarget !== 'master') {
+      setProject((p) => ({ ...p, selectedTrackId: resolvedTarget }));
+    }
+    setOpenPianoRollSignal((prev) => ({
+      trackId: resolvedTarget === 'master' ? projectRef.current.selectedTrackId || '__master__' : resolvedTarget,
+      openTab: 'spectrum',
+      seq: prev.seq + 1,
+    }));
+  };
 
   // MIDI Controller States (Novation Launchkey MK4, MPK, KeyLab, etc.)
   const [midiDevices, setMidiDevices] = useState<WebMidiDevice[]>([]);
@@ -354,54 +363,11 @@ export default function App() {
     audioEngine.setLoop(project.loopStartBeat, project.loopEndBeat, project.isLooping);
   }, [project.bpm, project.loopStartBeat, project.loopEndBeat, project.isLooping, audioEngine]);
 
-  // Audio Clock & Keyboard Shortcuts
+  // Audio Playback Lifecycle & Global Keyboard Shortcuts
   useEffect(() => {
-    audioEngine.onBeatTick = (beat, bar, q, s) => {
-      setCurrentBeat(beat);
-      setBarNumber(bar);
-      setQuarterBeat(q);
-      setSixteenth(s);
-    };
-
     audioEngine.onPlaybackStateChange = (playing) => {
       setIsPlaying(playing);
     };
-
-    const vuInterval = setInterval(() => {
-      const hasCtx = Boolean(audioEngine.getContext());
-      const tracks = projectRef.current.tracks;
-
-      const rawMaster = hasCtx ? audioEngine.getMasterPeakLevels() : { left: 0, right: 0 };
-      const nextMaster = stepMeterBallistics(masterLevelsRef.current, rawMaster, 0.55);
-      if (
-        nextMaster.left !== masterLevelsRef.current.left ||
-        nextMaster.right !== masterLevelsRef.current.right
-      ) {
-        masterLevelsRef.current = nextMaster;
-        setMasterLevels(nextMaster);
-      }
-
-      const rawTracks = hasCtx ? audioEngine.getTrackPeakLevels(tracks) : {};
-      const nextTracks: Record<string, StereoLevels> = {};
-      let trackLevelsChanged = false;
-
-      for (const t of tracks) {
-        const prev = trackLevelsRef.current[t.id] || { left: 0, right: 0 };
-        const target = rawTracks[t.id] || { left: 0, right: 0 };
-        const stepped = stepMeterBallistics(prev, target, 0.55);
-        nextTracks[t.id] = stepped;
-        if (stepped.left !== prev.left || stepped.right !== prev.right) {
-          trackLevelsChanged = true;
-        }
-      }
-      if (
-        trackLevelsChanged ||
-        Object.keys(trackLevelsRef.current).length !== tracks.length
-      ) {
-        trackLevelsRef.current = nextTracks;
-        setTrackLevels(nextTracks);
-      }
-    }, 50);
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -443,7 +409,6 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      clearInterval(vuInterval);
     };
   }, []);
 
@@ -466,10 +431,6 @@ export default function App() {
     setIsPlaying(false);
     const start = project.isLooping ? project.loopStartBeat : 0;
     audioEngine.setPlayheadBeat(start);
-    setCurrentBeat(start);
-    setBarNumber(Math.floor(start / 4) + 1);
-    setQuarterBeat((Math.floor(start) % 4) + 1);
-    setSixteenth(1);
   };
 
   const handleToggleMetronome = () => {
@@ -1305,7 +1266,7 @@ export default function App() {
   // Live recording of drum pad hits or piano keys while timeline is playing or recording
   const handleLiveRecordNote = (pitch: number, durationBeats: number = 0.25) => {
     if (!isRecording) return;
-    const rawBeat = isPlaying ? currentBeat : 0;
+    const rawBeat = isPlaying ? audioEngine.getExactContinuousBeat() : 0;
     const startBeat = Math.max(0, Math.round(rawBeat * 4) / 4);
 
     const newNote: MidiNote = {
@@ -2040,7 +2001,7 @@ export default function App() {
 
   const handlePasteAtPlayhead = (preferredTrackId?: string) => {
     if (!timelineClipboard) return;
-    const pasteBeat = Math.max(0, currentBeat);
+    const pasteBeat = Math.max(0, audioEngine.getPlayheadBeat());
     const result = pasteClipboardOntoTracks(
       projectRef.current.tracks,
       timelineClipboard,
@@ -2056,10 +2017,6 @@ export default function App() {
       selectedTrackId: result.pastedTrackId,
     }));
     audioEngine.setPlayheadBeat(result.nextPlayheadBeat);
-    setCurrentBeat(result.nextPlayheadBeat);
-    setBarNumber(Math.floor(result.nextPlayheadBeat / 4) + 1);
-    setQuarterBeat((Math.floor(result.nextPlayheadBeat) % 4) + 1);
-    setSixteenth((Math.floor(result.nextPlayheadBeat * 4) % 4) + 1);
   };
 
   const handleDeleteClips = (targets: SelectedClipRef[]) => {
@@ -2835,9 +2792,6 @@ export default function App() {
         onToggleLoop={() => setProject((p) => ({ ...p, isLooping: !p.isLooping }))}
         isMetronomeOn={isMetronomeOn}
         onToggleMetronome={handleToggleMetronome}
-        barNumber={barNumber}
-        quarterBeat={quarterBeat}
-        sixteenth={sixteenth}
         onRenderWav={() => setIsExportOpen(true)}
         onAddTrack={(type) => (type === 'midi' ? handleAddMidiTrack() : handleAddAudioTrack())}
         midiDevices={midiDevices}
@@ -2887,6 +2841,8 @@ export default function App() {
         onChangeHighContrastLevel={setHighContrastLevel}
         displaySettings={displaySettings}
         onChangeDisplaySettings={setDisplaySettings}
+        isSpectrumOpen={isSpectrumDeckOpen}
+        onOpenSpectrumAnalyzer={handleOpenSpectrumAnalyzer}
       />
 
       {/* Main Workspace (Side Dashboard + Arrangement Timeline with Floating Frosted Bottom Dock) */}
@@ -2903,14 +2859,13 @@ export default function App() {
           onInspectTrackFx={handleInspectTrackFx}
           onDeleteSelectedTrack={handleDeleteTrack}
           onUpdateTrack={handleUpdateTrack}
-          bottomClearancePx={activeTrack ? dockOverlayPx : 0}
+          bottomClearancePx={activeTrack || isSpectrumDeckOpen ? dockOverlayPx : 0}
         />
 
         {/* Center Arrangement Timeline: Track controls next to each lane, real waveforms, no clutter */}
         <ArrangementTimeline
           tracks={project.tracks}
           selectedTrackId={project.selectedTrackId}
-          currentBeat={currentBeat}
           isPlaying={isPlaying}
           isLooping={project.isLooping}
           loopStartBeat={project.loopStartBeat}
@@ -2925,17 +2880,9 @@ export default function App() {
             } else {
               audioEngine.setPlayheadBeat(clamped);
             }
-            setCurrentBeat(clamped);
-            setBarNumber(Math.floor(clamped / 4) + 1);
-            setQuarterBeat((Math.floor(clamped) % 4) + 1);
-            setSixteenth((Math.floor(clamped * 4) % 4) + 1);
           }}
           onPlayFromBeat={async (beat) => {
             await audioEngine.playFromBeat(beat, () => projectRef.current.tracks);
-            setCurrentBeat(beat);
-            setBarNumber(Math.floor(beat / 4) + 1);
-            setQuarterBeat((Math.floor(beat) % 4) + 1);
-            setSixteenth((Math.floor(beat * 4) % 4) + 1);
             setIsPlaying(true);
           }}
           onSetLoopRange={(start, end) => {
@@ -2956,8 +2903,6 @@ export default function App() {
           }}
           masterVolume={project.masterVolume}
           onMasterVolumeChange={(vol) => setProject((p) => ({ ...p, masterVolume: vol }))}
-          masterLevels={masterLevels}
-          trackLevels={trackLevels}
           onDropVstEffect={handleDropVstEffect}
           onDropAssetOnTrack={handleDropAssetOnTrack}
           onMoveClip={handleMoveClip}
@@ -2977,11 +2922,12 @@ export default function App() {
           onCopyWholeClip={handleCopyWholeClip}
           onPasteAtPlayhead={handlePasteAtPlayhead}
           onRenameClip={handleRenameClip}
-          bottomClearancePx={activeTrack ? dockOverlayPx : 0}
+          bottomClearancePx={activeTrack || isSpectrumDeckOpen ? dockOverlayPx : 0}
           bpm={project.bpm}
+          onOpenSpectrumAnalyzer={handleOpenSpectrumAnalyzer}
         />
 
-        {/* Floating Frosted Bottom Dock: Piano Roll, Instruments, Drum Rack, FX Strip */}
+        {/* Floating Frosted Bottom Dock: Piano Roll, Instruments, Drum Rack, FX Strip, Spectrum Analyzer */}
         <PianoRollDeck
           selectedTrack={activeTrack}
           allTracks={project.tracks}
@@ -2997,12 +2943,14 @@ export default function App() {
           isRecording={isRecording}
           onLiveRecordNote={handleLiveRecordNote}
           onSwitchKit={handleSwitchDrumKit}
-          currentBeat={currentBeat}
           isPlaying={isPlaying}
-          trackLevels={trackLevels}
           bpm={project.bpm}
           openSignal={openPianoRollSignal}
           onOverlayHeightChange={setDockOverlayPx}
+          isSpectrumOpen={isSpectrumDeckOpen}
+          spectrumTargetSource={spectrumTargetSource}
+          onChangeSpectrumTarget={setSpectrumTargetSource}
+          onCloseSpectrum={() => setIsSpectrumDeckOpen(false)}
         />
       </div>
 
@@ -3078,8 +3026,6 @@ export default function App() {
           }
         }}
       />
-
-      <SpecularCursorGlow />
     </div>
   );
 }

@@ -462,7 +462,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                       onPointerLeave={() => setIsDamperHeld(false)}
                       className={`px-2.5 py-1.5 rounded-[6px] border font-mono text-[10px] font-bold flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap ${
                         isDamperHeld
-                          ? 'bg-[#d9aa63] border-[#f6d99f] text-[#17120c] shadow-[0_0_12px_rgba(217,170,99,0.55)]'
+                          ? 'bg-[#d9aa63] border-[#f6d99f] text-[#17120c]'
                           : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:border-[var(--daw-border-strong)] hover:text-[var(--daw-text)]'
                       }`}
                       title="Lights up when Spacebar / Sustain Pedal is held (or hold here)"
@@ -640,7 +640,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                   <div className="absolute left-1/2 top-0 bottom-0 w-px bg-[#7a6440]" />
                   {/* Wobble Indicator Needle */}
                   <div
-                    className="w-1.5 h-5 rounded-xs bg-[#e5b963] shadow-[0_0_8px_rgba(229,185,99,0.7)] will-change-transform"
+                    className="w-1.5 h-5 rounded-xs bg-[#e5b963] will-change-transform"
                     style={{
                       position: 'absolute',
                       left: '50%',
@@ -854,7 +854,7 @@ export const KeyInstrumentFaceplate: React.FC<KeyInstrumentFaceplateProps> = ({
                   <span>L</span>
                   <div className="flex-1 h-1.5 rounded-full bg-[#1a222b] relative">
                     <div
-                      className="w-2.5 h-2.5 rounded-full bg-[#57d99f] -top-0.5 absolute shadow-[0_0_6px_#57d99f]"
+                      className="w-2.5 h-2.5 rounded-full bg-[#57d99f] -top-0.5 absolute"
                       style={{ left: `calc(${((livePan + 1) / 2) * 100}% - 5px)` }}
                     />
                   </div>

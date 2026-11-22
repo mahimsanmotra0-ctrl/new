@@ -33,6 +33,18 @@ export class AudioEngine {
   private masterSplitter: ChannelSplitterNode | null = null;
   private masterAnalyserL: AnalyserNode | null = null;
   private masterAnalyserR: AnalyserNode | null = null;
+  private masterSpecSplitter: ChannelSplitterNode | null = null;
+  private masterSpecAnalyserL: AnalyserNode | null = null;
+  private masterSpecAnalyserR: AnalyserNode | null = null;
+  private masterDryGain: GainNode | null = null;
+  private masterSweepFilter: BiquadFilterNode | null = null;
+  private masterSweepMakeUp: GainNode | null = null;
+  private masterSweepWetGain: GainNode | null = null;
+  private trackSpecTaps: Map<
+    string,
+    { splitter: ChannelSplitterNode; analyserL: AnalyserNode; analyserR: AnalyserNode }
+  > = new Map();
+  private inspectedSpectrumTrackIds: Set<string> = new Set();
   private masterSampleBuf: Float32Array<ArrayBuffer> = new Float32Array(256);
   private trackSampleBuf: Float32Array<ArrayBuffer> = new Float32Array(256);
   private wasmTrackPeaks: Float32Array = new Float32Array(32);
@@ -77,6 +89,10 @@ export class AudioEngine {
     string,
     { sampleRate: number; duration: number; channels: Float32Array[] }
   > = new Map();
+
+  // Cached rendered waveform previews per MIDI/Instrument clip: `${trackId}:${clipId}` -> { signature, bufferId }
+  private clipPreviewBufferMap: Map<string, { signature: string; bufferId: string }> = new Map();
+  private clipPreviewPendingMap: Map<string, Promise<{ signature: string; bufferId: string } | null>> = new Map();
 
   // Active audition source for Simpler click-anywhere playback
   private activeAuditionNode: AudioBufferSourceNode | null = null;
@@ -144,9 +160,34 @@ export class AudioEngine {
   private workletNoteSeq: number = 0;
   private activeWorkletNoteSeq: Map<string, number> = new Map();
   private bufferLoadedListeners: Set<(bufferId: string) => void> = new Set();
+  private beatTickListeners: Set<
+    (beat: number, barNumber: number, quarterBeat: number, sixteenth: number) => void
+  > = new Set();
   private hydratingBufferIds: Set<string> = new Set();
   private decodeWorker: Worker | null = null;
   private lastMasterVolume: number = 0.85;
+
+  public subscribeBeatTick(
+    cb: (beat: number, barNumber: number, quarterBeat: number, sixteenth: number) => void
+  ): () => void {
+    this.beatTickListeners.add(cb);
+    return () => {
+      this.beatTickListeners.delete(cb);
+    };
+  }
+
+  private emitBeatTick(beat: number, barNumber: number, quarterBeat: number, sixteenth: number) {
+    if (this.onBeatTick) {
+      this.onBeatTick(beat, barNumber, quarterBeat, sixteenth);
+    }
+    this.beatTickListeners.forEach((cb) => {
+      try {
+        cb(beat, barNumber, quarterBeat, sixteenth);
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
 
   public getEngineStatus(): { isWasmActive: boolean; engineType: string } {
     return {
@@ -285,8 +326,29 @@ export class AudioEngine {
       this.masterAnalyserR.fftSize = 256;
       this.masterAnalyserR.smoothingTimeConstant = 0.55;
 
+      this.masterDryGain = this.ctx.createGain();
+      this.masterDryGain.gain.setValueAtTime(1, this.ctx.currentTime);
+
+      this.masterSweepFilter = this.ctx.createBiquadFilter();
+      this.masterSweepFilter.type = 'bandpass';
+      this.masterSweepFilter.frequency.setValueAtTime(1000, this.ctx.currentTime);
+      this.masterSweepFilter.Q.setValueAtTime(6.5, this.ctx.currentTime);
+
+      this.masterSweepMakeUp = this.ctx.createGain();
+      this.masterSweepMakeUp.gain.setValueAtTime(2.4, this.ctx.currentTime);
+
+      this.masterSweepWetGain = this.ctx.createGain();
+      this.masterSweepWetGain.gain.setValueAtTime(0, this.ctx.currentTime);
+
       this.masterGain.connect(this.masterLimiter);
-      this.masterLimiter.connect(this.ctx.destination);
+      this.masterLimiter.connect(this.masterDryGain);
+      this.masterDryGain.connect(this.ctx.destination);
+
+      this.masterLimiter.connect(this.masterSweepFilter);
+      this.masterSweepFilter.connect(this.masterSweepMakeUp);
+      this.masterSweepMakeUp.connect(this.masterSweepWetGain);
+      this.masterSweepWetGain.connect(this.ctx.destination);
+
       this.masterLimiter.connect(this.masterSplitter);
       this.masterSplitter.connect(this.masterAnalyserL, 0);
       this.masterSplitter.connect(this.masterAnalyserR, 1);
@@ -340,6 +402,14 @@ export class AudioEngine {
       this.workletInitStarted = false;
       this.isWasmActive = false;
       this.trackNodes.clear();
+      this.trackSpecTaps.clear();
+      this.masterSpecSplitter = null;
+      this.masterSpecAnalyserL = null;
+      this.masterSpecAnalyserR = null;
+      this.masterDryGain = null;
+      this.masterSweepFilter = null;
+      this.masterSweepMakeUp = null;
+      this.masterSweepWetGain = null;
       this.activeVoices.clear();
       this.activeSampleVoices.clear();
       this.activeSoundfontVoices.clear();
@@ -783,6 +853,124 @@ export class AudioEngine {
     return out;
   }
 
+  public setSpectrumInspectedTracks(trackIds: string[]) {
+    this.inspectedSpectrumTrackIds.clear();
+    for (const id of trackIds) {
+      if (id && id !== 'master') {
+        this.inspectedSpectrumTrackIds.add(id);
+      }
+    }
+  }
+
+  private ensureMasterSpectrumTap(): { analyserL: AnalyserNode; analyserR: AnalyserNode } | null {
+    if (!this.ctx || !this.masterLimiter) return null;
+    if (!this.masterSpecAnalyserL || !this.masterSpecAnalyserR) {
+      const splitter = this.ctx.createChannelSplitter(2);
+      const analyserL = this.ctx.createAnalyser();
+      analyserL.fftSize = 8192;
+      analyserL.smoothingTimeConstant = 0;
+      const analyserR = this.ctx.createAnalyser();
+      analyserR.fftSize = 8192;
+      analyserR.smoothingTimeConstant = 0;
+
+      this.masterLimiter.connect(splitter);
+      splitter.connect(analyserL, 0);
+      splitter.connect(analyserR, 1);
+
+      this.masterSpecSplitter = splitter;
+      this.masterSpecAnalyserL = analyserL;
+      this.masterSpecAnalyserR = analyserR;
+    }
+    return {
+      analyserL: this.masterSpecAnalyserL,
+      analyserR: this.masterSpecAnalyserR,
+    };
+  }
+
+  private ensureTrackSpectrumTap(
+    trackId: string
+  ): { analyserL: AnalyserNode; analyserR: AnalyserNode } | null {
+    if (!this.ctx) return null;
+    const existing = this.trackSpecTaps.get(trackId);
+    if (existing) return existing;
+    const nodes = this.trackNodes.get(trackId);
+    if (!nodes) return null;
+
+    const splitter = this.ctx.createChannelSplitter(2);
+    const analyserL = this.ctx.createAnalyser();
+    analyserL.fftSize = 8192;
+    analyserL.smoothingTimeConstant = 0;
+    const analyserR = this.ctx.createAnalyser();
+    analyserR.fftSize = 8192;
+    analyserR.smoothingTimeConstant = 0;
+
+    nodes.panner.connect(splitter);
+    splitter.connect(analyserL, 0);
+    splitter.connect(analyserR, 1);
+
+    const tap = { splitter, analyserL, analyserR };
+    this.trackSpecTaps.set(trackId, tap);
+    return tap;
+  }
+
+  /**
+   * Non-blocking stereo ring-buffer capture into caller-owned pre-allocated Float32Arrays.
+   * Zero allocations on the audio callback or animation loop.
+   */
+  public readStereoSpectrumTimeDomain(
+    sourceId: 'master' | string,
+    outLeft: Float32Array<ArrayBuffer>,
+    outRight: Float32Array<ArrayBuffer>
+  ): { sampleRate: number; active: boolean } {
+    if (!this.ctx) {
+      outLeft.fill(0);
+      outRight.fill(0);
+      return { sampleRate: 48000, active: false };
+    }
+
+    const tap =
+      sourceId === 'master'
+        ? this.ensureMasterSpectrumTap()
+        : this.ensureTrackSpectrumTap(sourceId);
+
+    if (!tap) {
+      outLeft.fill(0);
+      outRight.fill(0);
+      return { sampleRate: this.ctx.sampleRate || 48000, active: false };
+    }
+
+    if (typeof tap.analyserL.getFloatTimeDomainData === 'function') {
+      tap.analyserL.getFloatTimeDomainData(outLeft);
+      tap.analyserR.getFloatTimeDomainData(outRight);
+    } else {
+      outLeft.fill(0);
+      outRight.fill(0);
+    }
+
+    return {
+      sampleRate: this.ctx.sampleRate || 48000,
+      active: this.ctx.state === 'running',
+    };
+  }
+
+  /**
+   * Ctrl + Click narrow-band solo sweep filter on the master monitoring stage.
+   * Spectrum visual tap sits upstream of this filter so the full spectrum stays visible while sweeping.
+   */
+  public setSpectrumSoloSweep(active: boolean, freqHz: number, q: number = 6.5) {
+    if (!this.ctx || !this.masterDryGain || !this.masterSweepWetGain || !this.masterSweepFilter) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const clampedFreq = Math.max(20, Math.min(20000, freqHz));
+    const clampedQ = Math.max(1.5, Math.min(18, q));
+
+    this.masterSweepFilter.frequency.setTargetAtTime(clampedFreq, now, 0.01);
+    this.masterSweepFilter.Q.setTargetAtTime(clampedQ, now, 0.015);
+    this.masterDryGain.gain.setTargetAtTime(active ? 0 : 1, now, 0.008);
+    this.masterSweepWetGain.gain.setTargetAtTime(active ? 1 : 0, now, 0.008);
+  }
+
   public registerTrack(track: Track) {
     this.pendingTracks.set(track.id, track);
     if (!this.ctx || !this.masterGain) return;
@@ -1028,6 +1216,15 @@ export class AudioEngine {
 
   public unregisterTrack(trackId: string) {
     this.pendingTracks.delete(trackId);
+    const tap = this.trackSpecTaps.get(trackId);
+    if (tap) {
+      try {
+        tap.splitter.disconnect();
+      } catch {
+        // ignore
+      }
+      this.trackSpecTaps.delete(trackId);
+    }
     const nodes = this.trackNodes.get(trackId);
     if (nodes) {
       try {
@@ -1218,8 +1415,8 @@ export class AudioEngine {
 
     const instType = track.instrumentType || 'piano';
 
-    // 1.5 Real-Time Two-Thread AudioWorklet Engine Path for standard synth/key voices (integer semitones; micro-tonal routes to WebAudio continuous pitch)
-    if (!isMicrotonal && this.isWasmActive && this.workletNode && !track.activeVstInstrument && !isAetherWaveInstrumentId(track.keyInstrumentId as unknown as import('../types/daw').KeyInstrumentId)) {
+    // 1.5 Real-Time Two-Thread AudioWorklet Engine Path for standard synth/key voices (routes to WebAudio per-track FX & analyser when inspected or micro-tonal)
+    if (!isMicrotonal && !this.inspectedSpectrumTrackIds.has(track.id) && this.isWasmActive && this.workletNode && !track.activeVstInstrument && !isAetherWaveInstrumentId(track.keyInstrumentId as unknown as import('../types/daw').KeyInstrumentId)) {
       const busIndex = this.getOrAssignTrackBusIndex(track.id);
       const effectivePitch = pitch + (track.fx.pitchSemitones ?? 0) + ((track.fx.fineTuneCents ?? 0) / 100);
       const waveform =
@@ -2369,6 +2566,10 @@ export class AudioEngine {
     if (this.ctx) {
       this.playbackStartTime = this.ctx.currentTime;
     }
+    const barNumber = Math.floor(this.currentBeat / 4) + 1;
+    const quarterBeat = (Math.floor(this.currentBeat) % 4) + 1;
+    const sixteenth = (Math.floor(this.currentBeat * 4) % 4) + 1;
+    this.emitBeatTick(this.currentBeat, barNumber, quarterBeat, sixteenth);
     if (this.workletNode) {
       this.workletNode.port.postMessage({
         type: 'set-transport',
@@ -2600,8 +2801,8 @@ export class AudioEngine {
     const schedule = () => {
       if (!this.isPlaying || !this.ctx || this.playbackSessionId !== mySessionId) return;
 
-      // Responsive 70ms lookahead window picks up live Piano Roll edits immediately without audio glitches
-      while (nextStepTime < this.ctx.currentTime + 0.075) {
+      // Generous 125ms WebAudio lookahead window keeps DSP scheduling solid even if UI frames dip on low-end GPUs
+      while (nextStepTime < this.ctx.currentTime + 0.125) {
         if (!this.isPlaying || this.playbackSessionId !== mySessionId) return;
 
         const beatPosition = current16th / 4;
@@ -2620,9 +2821,9 @@ export class AudioEngine {
         const beatTid = window.setTimeout(() => {
           const idx = this.scheduledBeatTimers.indexOf(beatTid);
           if (idx !== -1) this.scheduledBeatTimers.splice(idx, 1);
-          if (this.isPlaying && this.playbackSessionId === mySessionId && this.onBeatTick) {
+          if (this.isPlaying && this.playbackSessionId === mySessionId) {
             this.currentBeat = beatVal;
-            this.onBeatTick(beatVal, barNumber, quarter, sixteenth);
+            this.emitBeatTick(beatVal, barNumber, quarter, sixteenth);
           }
         }, Math.max(0, (schedTime - this.ctx.currentTime) * 1000));
         this.scheduledBeatTimers.push(beatTid);
@@ -2712,7 +2913,7 @@ export class AudioEngine {
         }
       }
 
-      this.timerWorkerId = window.setTimeout(schedule, 12);
+      this.timerWorkerId = window.setTimeout(schedule, 18);
     };
 
     schedule();
@@ -3462,6 +3663,330 @@ export class AudioEngine {
       peaks,
       durationSeconds: renderedBuffer.duration,
     };
+  }
+
+  private resolveOfflineAudioBuffer(
+    targetCtx: BaseAudioContext,
+    bufferId?: string,
+    drumPad?: DrumPad
+  ): AudioBuffer | undefined {
+    const createFromChannels = (info: { sampleRate: number; channels: Float32Array[] } | null) => {
+      if (!info || info.channels.length === 0 || info.channels[0].length === 0) return undefined;
+      const rate = info.sampleRate || targetCtx.sampleRate || 44100;
+      const buf = targetCtx.createBuffer(info.channels.length, info.channels[0].length, rate);
+      for (let c = 0; c < info.channels.length; c++) {
+        buf.getChannelData(c).set(info.channels[c]);
+      }
+      return buf;
+    };
+
+    if (bufferId) {
+      const existing = this.audioBuffers.get(bufferId);
+      if (existing) {
+        const buf = targetCtx.createBuffer(
+          existing.numberOfChannels,
+          existing.length,
+          existing.sampleRate
+        );
+        for (let c = 0; c < existing.numberOfChannels; c++) {
+          buf.getChannelData(c).set(existing.getChannelData(c));
+        }
+        return buf;
+      }
+      const cached = this.previewChannelsCache.get(bufferId);
+      if (cached) return createFromChannels(cached);
+      if (bufferId === 'default_sampler') {
+        return createFromChannels(this.getOrCreateDefaultSamplerChannels());
+      }
+    }
+    if (drumPad) {
+      return createFromChannels(this.getOrCreateDrumPadChannels(drumPad));
+    }
+    return undefined;
+  }
+
+  public getClipPreviewSignature(
+    track: Track,
+    clip: { id: string; startBeat: number; durationBeats: number },
+    bpm: number
+  ): string {
+    const clipStart = Math.max(0, clip.startBeat);
+    const clipEnd = clipStart + Math.max(0.05, clip.durationBeats);
+    const notesInClip = (track.notes || [])
+      .filter((n) => n.startBeat + n.durationBeats > clipStart + 1e-4 && n.startBeat < clipEnd - 1e-4)
+      .map((n) => `${n.pitch}:${n.startBeat.toFixed(4)}:${n.durationBeats.toFixed(4)}:${n.velocity ?? 100}`)
+      .join('|');
+    if (!notesInClip) return '';
+
+    const padSig =
+      track.instrumentType === 'drums'
+        ? (track.drumPads || [])
+            .slice(0, 36)
+            .map(
+              (p) =>
+                `${p.soundType}:${p.bufferId || ''}:${p.trimStart}:${p.trimEnd}:${p.pitchSemitones || 0}:${p.volume}`
+            )
+            .join(';')
+        : '';
+
+    return [
+      bpm.toFixed(2),
+      clipStart.toFixed(4),
+      clip.durationBeats.toFixed(4),
+      track.instrumentType,
+      track.waveform,
+      track.attack ?? 0.01,
+      track.release ?? 0.2,
+      track.sustain ?? 0.72,
+      track.sampleBufferId || '',
+      track.sampleTrimStart ?? 0,
+      track.sampleTrimEnd ?? 1,
+      track.samplePitchSemitones ?? 0,
+      track.fx?.filterCutoff ?? 16000,
+      track.fx?.resonance ?? 1,
+      track.fx?.reverbMix ?? 0,
+      track.fx?.delayMix ?? 0,
+      track.fx?.pitchSemitones ?? 0,
+      padSig,
+      notesInClip,
+    ].join('~');
+  }
+
+  public getCachedClipPreviewBufferId(
+    trackId: string,
+    clipId: string,
+    signature: string
+  ): string | null {
+    if (!signature) return null;
+    const entry = this.clipPreviewBufferMap.get(`${trackId}:${clipId}`);
+    if (entry && entry.signature === signature && this.previewChannelsCache.has(entry.bufferId)) {
+      return entry.bufferId;
+    }
+    return null;
+  }
+
+  /**
+   * Renders a pure-PCM preview waveform for any MIDI / Simpler / Drum Rack / Synth clip
+   * completely offline (without requiring an active AudioContext or mutating project state).
+   */
+  public async renderClipWaveformPreview(
+    track: Track,
+    clip: { id: string; startBeat: number; durationBeats: number },
+    bpm: number
+  ): Promise<{ signature: string; bufferId: string } | null> {
+    const signature = this.getClipPreviewSignature(track, clip, bpm);
+    if (!signature) return null;
+
+    const mapKey = `${track.id}:${clip.id}`;
+    const existing = this.clipPreviewBufferMap.get(mapKey);
+    if (existing && existing.signature === signature && this.previewChannelsCache.has(existing.bufferId)) {
+      return existing;
+    }
+
+    const pendingKey = `${mapKey}:${signature}`;
+    const inFlight = this.clipPreviewPendingMap.get(pendingKey);
+    if (inFlight) return inFlight;
+
+    const job = (async () => {
+      try {
+        const OfflineCtxClass =
+          window.OfflineAudioContext ||
+          (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext })
+            .webkitOfflineAudioContext;
+        if (!OfflineCtxClass) return null;
+
+        const safeBpm = Math.max(20, bpm || 120);
+        const secPerBeat = 60 / safeBpm;
+        const clipStartBeat = Math.max(0, clip.startBeat);
+        const clipEndBeat = clipStartBeat + Math.max(0.05, clip.durationBeats);
+        const totalDurationSec = Math.max(0.05, (clipEndBeat - clipStartBeat) * secPerBeat);
+        const sampleRate = this.ctx?.sampleRate || 44100;
+        const totalSamples = Math.max(256, Math.ceil(totalDurationSec * sampleRate));
+
+        const offlineCtx = new OfflineCtxClass(2, totalSamples, sampleRate);
+        const filter = offlineCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(track.fx?.filterCutoff || 16000, 0);
+        filter.Q.setValueAtTime(track.fx?.resonance ?? 1, 0);
+
+        const outBus = offlineCtx.createGain();
+        outBus.gain.setValueAtTime(1.0, 0);
+        filter.connect(outBus);
+
+        const reverbMix = track.fx?.reverbMix ?? 0;
+        if (reverbMix > 0.01) {
+          const convolver = offlineCtx.createConvolver();
+          convolver.buffer = this.createReverbImpulseBuffer(offlineCtx);
+          const rGain = offlineCtx.createGain();
+          rGain.gain.setValueAtTime(reverbMix * 0.55, 0);
+          filter.connect(convolver);
+          convolver.connect(rGain);
+          rGain.connect(outBus);
+        }
+
+        outBus.connect(offlineCtx.destination);
+
+        const clipNotes = (track.notes || []).filter(
+          (n) => n.startBeat + n.durationBeats > clipStartBeat + 1e-4 && n.startBeat < clipEndBeat - 1e-4
+        );
+
+        if (track.instrumentType === 'drums') {
+          const pads = track.drumPads || [];
+          const resolvedPadBufs = new Map<number, AudioBuffer>();
+          clipNotes.forEach((note) => {
+            const padIdx = Math.max(0, Math.min(35, note.pitch - 36));
+            const pad = pads[padIdx];
+            const relStart = Math.max(0, note.startBeat - clipStartBeat) * secPerBeat;
+            if (relStart >= totalDurationSec) return;
+            const velMul = Math.max(1, Math.min(127, note.velocity ?? 100)) / 127;
+
+            let pBuf = resolvedPadBufs.get(padIdx);
+            if (!pBuf && pad) {
+              pBuf = this.resolveOfflineAudioBuffer(offlineCtx, pad.bufferId, pad);
+              if (pBuf) resolvedPadBufs.set(padIdx, pBuf);
+            }
+            if (pBuf && pad) {
+              const src = offlineCtx.createBufferSource();
+              src.buffer = pBuf;
+              src.playbackRate.setValueAtTime(Math.pow(2, (pad.pitchSemitones || 0) / 12), relStart);
+              const g = offlineCtx.createGain();
+              g.gain.setValueAtTime((pad.volume ?? 1) * velMul, relStart);
+              const pan = offlineCtx.createStereoPanner();
+              pan.pan.setValueAtTime(pad.pan || 0, relStart);
+              src.connect(g);
+              g.connect(pan);
+              pan.connect(filter);
+              const sOff = (pad.trimStart || 0) * pBuf.duration;
+              const eOff = (pad.trimEnd || 1) * pBuf.duration;
+              src.start(relStart, sOff, Math.max(0.01, eOff - sOff));
+            }
+          });
+        } else if (track.instrumentType === 'sampler') {
+          const bufId = track.sampleBufferId || 'default_sampler';
+          const sBuf = this.resolveOfflineAudioBuffer(offlineCtx, bufId);
+          if (sBuf) {
+            const tStart = Math.max(0, Math.min(0.99, track.sampleTrimStart ?? 0));
+            const tEnd = Math.max(tStart + 0.005, Math.min(1, track.sampleTrimEnd ?? 1));
+            const offSec = tStart * sBuf.duration;
+            const sliceSec = Math.max(0.015, (tEnd - tStart) * sBuf.duration);
+
+            clipNotes.forEach((note) => {
+              const clippedStart = Math.max(clipStartBeat, note.startBeat);
+              const clippedEnd = Math.min(clipEndBeat, note.startBeat + note.durationBeats);
+              const relStart = (clippedStart - clipStartBeat) * secPerBeat;
+              const noteDur = Math.max(0.03, (clippedEnd - clippedStart) * secPerBeat);
+              const pitchRatio = Math.pow(
+                2,
+                (note.pitch - 60 + (track.samplePitchSemitones ?? 0) + (track.fx?.pitchSemitones ?? 0)) / 12
+              );
+              const maxPlaySec = sliceSec / Math.max(0.05, pitchRatio);
+              const playSec = Math.min(noteDur + 0.08, maxPlaySec);
+
+              const src = offlineCtx.createBufferSource();
+              src.buffer = sBuf;
+              src.playbackRate.setValueAtTime(pitchRatio, relStart);
+
+              const g = offlineCtx.createGain();
+              const peak = ((note.velocity ?? 100) / 127) * 0.85;
+              const atk = Math.max(0.003, Math.min(0.08, track.attack ?? 0.01));
+              g.gain.setValueAtTime(0.0001, relStart);
+              g.gain.linearRampToValueAtTime(peak, relStart + atk);
+              const fadeAt = Math.max(relStart + atk, relStart + playSec - 0.02);
+              g.gain.setValueAtTime(peak, fadeAt);
+              g.gain.linearRampToValueAtTime(0.0001, relStart + playSec);
+
+              src.connect(g);
+              g.connect(filter);
+              src.start(relStart, offSec, sliceSec);
+              src.stop(Math.min(totalDurationSec, relStart + playSec + 0.01));
+            });
+          }
+        } else {
+          clipNotes.forEach((note) => {
+            const clippedStart = Math.max(clipStartBeat, note.startBeat);
+            const clippedEnd = Math.min(clipEndBeat, note.startBeat + note.durationBeats);
+            const relStart = (clippedStart - clipStartBeat) * secPerBeat;
+            const noteDur = Math.max(0.04, (clippedEnd - clippedStart) * secPerBeat);
+            const effPitch = note.pitch + (track.fx?.pitchSemitones ?? 0);
+            const freq = 440 * Math.pow(2, (effPitch - 69) / 12);
+
+            const osc = offlineCtx.createOscillator();
+            const osc2 = offlineCtx.createOscillator();
+            const osc2Gain = offlineCtx.createGain();
+            const g = offlineCtx.createGain();
+
+            if (track.instrumentType === 'piano') {
+              osc.type = 'triangle';
+              osc2.type = 'sine';
+              osc2.frequency.setValueAtTime(freq * 2, relStart);
+              osc2Gain.gain.setValueAtTime(0.22, relStart);
+            } else if (track.instrumentType === 'rhodes') {
+              osc.type = 'sine';
+              osc2.type = 'sine';
+              osc2.frequency.setValueAtTime(freq * 3, relStart);
+              osc2Gain.gain.setValueAtTime(0.16, relStart);
+            } else {
+              osc.type = track.waveform || 'sawtooth';
+              osc2.type = track.waveform || 'sawtooth';
+              osc2.frequency.setValueAtTime(freq * 1.004, relStart);
+              osc2Gain.gain.setValueAtTime(0.28, relStart);
+            }
+
+            osc.frequency.setValueAtTime(freq, relStart);
+
+            const peak = ((note.velocity ?? 100) / 127) * 0.45;
+            const atk = Math.max(0.004, Math.min(0.25, track.attack ?? 0.015));
+            const rel = Math.max(0.03, Math.min(0.4, track.release ?? 0.2));
+            const sustainEnd = Math.max(relStart + atk, relStart + noteDur);
+            const stopAt = Math.min(totalDurationSec, sustainEnd + rel);
+
+            g.gain.setValueAtTime(0.0001, relStart);
+            g.gain.linearRampToValueAtTime(peak, relStart + atk);
+            g.gain.setValueAtTime(peak * (track.sustain ?? 0.72), sustainEnd);
+            g.gain.exponentialRampToValueAtTime(0.0001, stopAt);
+
+            osc.connect(g);
+            osc2.connect(osc2Gain);
+            osc2Gain.connect(g);
+            g.connect(filter);
+
+            osc.start(relStart);
+            osc2.start(relStart);
+            osc.stop(stopAt + 0.01);
+            osc2.stop(stopAt + 0.01);
+          });
+        }
+
+        const rendered = await offlineCtx.startRendering();
+        const prev = this.clipPreviewBufferMap.get(mapKey);
+        if (prev && prev.bufferId !== '') {
+          this.previewChannelsCache.delete(prev.bufferId);
+          this.audioBuffers.delete(prev.bufferId);
+        }
+
+        const previewBufferId = `clip_preview_${mapKey}_${Date.now().toString(36)}`;
+        const channels: Float32Array[] = [];
+        for (let c = 0; c < rendered.numberOfChannels; c++) {
+          channels.push(new Float32Array(rendered.getChannelData(c)));
+        }
+        this.previewChannelsCache.set(previewBufferId, {
+          sampleRate: rendered.sampleRate,
+          duration: rendered.duration,
+          channels,
+        });
+
+        const result = { signature, bufferId: previewBufferId };
+        this.clipPreviewBufferMap.set(mapKey, result);
+        return result;
+      } catch {
+        return null;
+      } finally {
+        this.clipPreviewPendingMap.delete(pendingKey);
+      }
+    })();
+
+    this.clipPreviewPendingMap.set(pendingKey, job);
+    return job;
   }
 
   private encodeWav(audioBuffer: AudioBuffer): Blob {

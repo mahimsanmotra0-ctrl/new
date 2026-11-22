@@ -9,7 +9,7 @@
   --daw-surface-elevated: #202523;
   --daw-border: #252c28;
   --daw-border-strong: #303b35;
-  --daw-lane-divider: rgba(65, 80, 72, 0.58);
+  --daw-lane-divider: rgba(70, 86, 78, 0.64);
   --daw-accent: #57d99f;
   --daw-accent-2: #9be28f;
   --daw-accent-ink: #0c1612;
@@ -20,18 +20,24 @@
   --daw-text-subtle: #7c8e84;
   --daw-grid-beat: rgba(30, 50, 40, 0.45);
   --daw-grid-bar: rgba(45, 89, 68, 0.72);
-  --daw-grid-major-bar: rgba(80, 141, 113, 0.35);
-  --daw-grid-bar-line: rgba(75, 88, 81, 0.286);
+  --daw-grid-major-bar: rgba(80, 141, 113, 0.364);
+  --daw-grid-bar-line: rgba(75, 88, 81, 0.299);
   --daw-grid-beat-line: rgba(75, 88, 81, 0.163);
   --daw-grid-sub-line: rgba(75, 88, 81, 0.081);
-  --daw-clip-grid-major: rgba(80, 141, 113, 0.35);
-  --daw-clip-grid-bar: rgba(75, 88, 81, 0.286);
-  --daw-clip-grid-beat: rgba(75, 88, 81, 0.163);
-  --daw-clip-grid-sub: rgba(75, 88, 81, 0.081);
-  --daw-drum-grid-bar: rgba(80, 141, 113, 0.416);
-  --daw-drum-grid-beat: rgba(75, 88, 81, 0.286);
-  --daw-drum-grid-sub: rgba(75, 88, 81, 0.15);
-  --daw-drum-grid-alt: rgba(75, 88, 81, 0.04);
+  --daw-clip-grid-major: rgba(80, 141, 113, 0.299);
+  --daw-clip-grid-bar: rgba(75, 88, 81, 0.234);
+  --daw-clip-grid-beat: rgba(75, 88, 81, 0.13);
+  --daw-clip-grid-sub: rgba(75, 88, 81, 0.065);
+  --daw-piano-grid-bar: rgba(80, 141, 113, 0.442);
+  --daw-piano-grid-beat: rgba(75, 88, 81, 0.299);
+  --daw-piano-grid-sub: rgba(75, 88, 81, 0.163);
+  --daw-piano-row-black: rgba(0, 0, 0, 0.24);
+  --daw-piano-row-c: rgba(255, 255, 255, 0.068);
+  --daw-piano-row-white: rgba(255, 255, 255, 0.024);
+  --daw-drum-grid-bar: rgba(80, 141, 113, 0.455);
+  --daw-drum-grid-beat: rgba(75, 88, 81, 0.312);
+  --daw-drum-grid-sub: rgba(75, 88, 81, 0.169);
+  --daw-drum-grid-alt: rgba(75, 88, 81, 0.048);
   --daw-mesh-a: rgba(35, 89, 67, 0.22);
   --daw-mesh-b: rgba(40, 63, 82, 0.18);
   --daw-apple-amount: 0.65;
@@ -50,7 +56,7 @@
   --daw-control-hover-bg: rgba(255, 255, 255, 0.1);
   --daw-control-border: rgba(255, 255, 255, 0.09);
   --daw-well-bg: rgba(0, 0, 0, 0.28);
-  --daw-hover-glow: rgba(87, 217, 159, 0.055);
+  --daw-hover-glow: transparent;
 
   --glass-dock-bg: linear-gradient(180deg, rgba(22, 24, 27, 0.56) 0%, rgba(15, 17, 20, 0.66) 100%);
   --glass-piano-roll-bg: linear-gradient(180deg, rgba(22, 24, 27, 0.84) 0%, rgba(15, 17, 20, 0.90) 100%);
@@ -259,9 +265,9 @@
     box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Real Apple iOS Liquid Glass integrated into Sticky Track Controls Header & Track Control Bars */
+/* Apple Liquid Glass header/master chrome; disable expensive per-row blur inside scrolling track rows */
 .liquid-glass-track-controls {
-  background-color: transparent !important;
+  background-color: var(--daw-surface-alt) !important;
   background-image: var(--glass-refraction), var(--glass-track-controls-bg);
   backdrop-filter: blur(var(--glass-blur-surface)) saturate(var(--glass-saturate));
   -webkit-backdrop-filter: blur(var(--glass-blur-surface)) saturate(var(--glass-saturate));
@@ -275,6 +281,19 @@
     box-shadow 190ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+[data-track-row-id] {
+  contain: layout style paint;
+}
+
+[data-track-row-id] .liquid-glass-track-controls {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: color-mix(in srgb, var(--daw-surface-alt) 94%, var(--daw-bg) 6%) !important;
+  box-shadow:
+    inset 1px 0 0 var(--glass-inner-rim),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
 .liquid-glass-track-controls:hover {
   box-shadow:
     inset 1px 0 0 var(--glass-specular-hover),
@@ -282,7 +301,7 @@
     -6px 0 22px var(--daw-hover-glow);
 }
 
-/* Heavy frosted milk-glass dock for Piano Roll so timeline elements behind never distract */
+/* Heavy frosted dock surface for Piano Roll (single compositor layer on outer shell only; zero inner blur) */
 [data-testid="piano-roll-deck"] {
   background-color: transparent !important;
   background-image: var(--glass-refraction), var(--glass-piano-roll-bg);
@@ -292,6 +311,11 @@
     inset 0 1px 0 var(--glass-specular),
     inset 0 0 0 0.5px var(--glass-inner-rim),
     0 -10px 32px rgba(0, 0, 0, 0.34);
+}
+
+[data-testid="piano-roll-scroll"] [data-piano-pitch],
+[data-testid="piano-roll-drum-rows"] > div {
+  contain: layout style paint;
 }
 
 /* Prevent nested glass surfaces inside the dock from double-stacking opacity or breaking backdrop blur */
@@ -306,6 +330,51 @@
 [data-testid="piano-roll-deck"] .liquid-glass-card {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  box-shadow: inset 0 1px 0 var(--glass-inner-rim) !important;
+}
+
+/* Zero glow shadows anywhere inside Piano Roll; keep crisp tactile borders & natural spring motion */
+[data-testid="piano-roll-deck"] .liquid-glass-card:hover,
+[data-testid="piano-roll-deck"] .liquid-glass-item:hover,
+[data-testid="piano-roll-deck"] .liquid-glass-interactive:hover {
+  box-shadow: none !important;
+}
+
+/* Natural tactile spring-settle for Piano Roll notes & drum hits (zero glow) */
+@keyframes piano-note-settle {
+  0% {
+    opacity: 0.72;
+    transform: scaleX(0.93) scaleY(0.88);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1) scaleY(1);
+  }
+}
+
+.piano-note-chip {
+  transform-origin: left center;
+  animation: piano-note-settle 155ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  transition:
+    background-color 130ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 130ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 130ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 130ms ease;
+}
+
+.piano-note-chip:hover {
+  filter: brightness(1.06);
+}
+
+.piano-note-chip:active {
+  transform: scale(0.985);
+}
+
+.piano-vel-stem {
+  transition:
+    height 115ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 130ms ease,
+    border-color 130ms ease;
 }
 
 .liquid-glass-card {
@@ -757,39 +826,12 @@
   .liquid-pop-in,
   .liquid-tab-enter,
   .daw-dotted-trace,
-  .specular-cursor-orb {
+  .piano-note-chip,
+  .piano-vel-stem {
     transition: none !important;
     animation: none !important;
     transform: none !important;
   }
 }
 
-/* Minimal Apple-like cursor specular shine over DAW chrome (quiet on main timeline lanes) */
-.specular-cursor-orb {
-  width: 260px;
-  height: 260px;
-  border-radius: 9999px;
-  opacity: 0;
-  will-change: transform, opacity;
-  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
-  background: radial-gradient(
-    circle,
-    rgba(255, 255, 255, 0.085) 0%,
-    color-mix(in srgb, var(--daw-accent) 11%, transparent) 28%,
-    rgba(255, 255, 255, 0.02) 52%,
-    transparent 74%
-  );
-  mix-blend-mode: screen;
-}
-
-[data-color-mode="light"] .specular-cursor-orb {
-  background: radial-gradient(
-    circle,
-    rgba(255, 255, 255, 0.36) 0%,
-    color-mix(in srgb, var(--daw-accent) 9%, transparent) 32%,
-    rgba(255, 255, 255, 0.08) 56%,
-    transparent 76%
-  );
-  mix-blend-mode: soft-light;
-}
 

@@ -20,6 +20,7 @@ import {
   Clock,
   Settings,
   Palette,
+  Activity,
 } from 'lucide-react';
 import { WebMidiDevice, MidiActivityEvent } from '../utils/midiManager';
 import {
@@ -35,6 +36,7 @@ import {
   getDawThemeById,
 } from '../utils/dawTheme';
 import { DawThemePopover } from './DawThemePopover';
+import { LiveTransportCounter } from './LiveEngineMeters';
 
 interface TopBarProps {
   bpm: number;
@@ -48,9 +50,9 @@ interface TopBarProps {
   onToggleLoop: () => void;
   isMetronomeOn: boolean;
   onToggleMetronome: () => void;
-  barNumber: number;
-  quarterBeat: number;
-  sixteenth: number;
+  barNumber?: number;
+  quarterBeat?: number;
+  sixteenth?: number;
   onRenderWav: () => void;
   onAddTrack: (type: 'midi' | 'audio') => void;
   // External Hardware MIDI & MIDI Learn
@@ -86,6 +88,9 @@ interface TopBarProps {
   onChangeHighContrastLevel?: (level: number) => void;
   displaySettings?: DawDisplaySettings;
   onChangeDisplaySettings?: (next: DawDisplaySettings) => void;
+  // Built-in Spectrum Analyzer
+  isSpectrumOpen?: boolean;
+  onOpenSpectrumAnalyzer?: (target?: 'master' | string) => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -100,9 +105,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleLoop,
   isMetronomeOn,
   onToggleMetronome,
-  barNumber,
-  quarterBeat,
-  sixteenth,
+  barNumber: _barNumber = 1,
+  quarterBeat: _quarterBeat = 1,
+  sixteenth: _sixteenth = 1,
   onRenderWav,
   onAddTrack,
   midiDevices,
@@ -135,6 +140,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onChangeHighContrastLevel,
   displaySettings = DEFAULT_DISPLAY_SETTINGS,
   onChangeDisplaySettings,
+  isSpectrumOpen = false,
+  onOpenSpectrumAnalyzer,
 }) => {
   const [isAutoSaveOpen, setIsAutoSaveOpen] = useState<boolean>(false);
   const [isThemeMenuOpen, setIsThemeMenuOpen] = useState<boolean>(false);
@@ -480,13 +487,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
 
           {/* Time Position Counter: 1. 1. 1. */}
-          <div className="flex items-center px-2 py-1 bg-black/30 rounded-[5px] border border-white/[0.08] font-mono text-xs font-bold text-[var(--daw-text)] min-w-[66px] justify-center">
-            <span className="text-[var(--daw-accent)]">{barNumber}</span>
-            <span className="opacity-45">.</span>
-            <span>{quarterBeat}</span>
-            <span className="opacity-45">.</span>
-            <span className="text-[var(--daw-text-muted)]">{sixteenth}</span>
-          </div>
+          <LiveTransportCounter />
 
           <div className="h-4 w-px bg-white/[0.1] mx-0.5" />
 
@@ -508,8 +509,30 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
 
-        {/* Right Section: Whole-DAW Theme Button, Hardware MIDI & Audio */}
+        {/* Right Section: Spectrum Analyzer, Whole-DAW Theme Button, Hardware MIDI & Audio */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Built-in Spectrum Analyzer (Click for Master, or Drag & Drop onto any Track / Master) */}
+          <button
+            type="button"
+            data-testid="top-bar-spectrum-btn"
+            draggable={true}
+            onDragStart={(e) => {
+              e.dataTransfer.setData('application/json', JSON.stringify({ dragKind: 'spectrumAnalyzer' }));
+              e.dataTransfer.setData('spectrum-analyzer', '1');
+              e.dataTransfer.effectAllowed = 'copyMove';
+            }}
+            onClick={() => onOpenSpectrumAnalyzer?.('master')}
+            className={`flex items-center gap-1.5 px-2 h-7 rounded-[5px] border text-[11px] font-semibold tracking-tight transition-colors cursor-grab active:cursor-grabbing liquid-glass-interactive ${
+              isSpectrumOpen
+                ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
+                : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
+            }`}
+            title="Spectrum Analyzer — Click to open Master, or drag & drop onto any Track / Master"
+          >
+            <Activity className="w-3.5 h-3.5 text-[var(--daw-accent)]" />
+            <span>SPAN</span>
+          </button>
+
           {/* Single-Logo Whole-DAW Theme Button (Glass/Frost slider lives inside Theme Popover) */}
           <button
             ref={themeButtonRef}

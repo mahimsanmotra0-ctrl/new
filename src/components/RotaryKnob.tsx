@@ -231,7 +231,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
         <div
           className={`absolute rounded-full border transition-all duration-75 ${
             isDragging
-              ? 'border-[var(--daw-accent)] shadow-[0_0_8px_var(--daw-accent-ring)]'
+              ? 'border-[var(--daw-accent)]'
               : 'border-[var(--daw-border-strong)] bg-[var(--daw-surface)] group-hover:border-white/25'
           }`}
           style={{

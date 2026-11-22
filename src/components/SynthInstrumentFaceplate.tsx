@@ -1149,8 +1149,8 @@ export const SynthInstrumentFaceplate: React.FC<SynthInstrumentFaceplateProps> =
                       className={`w-2.5 h-1.5 ${
                         on
                           ? isPlayhead
-                            ? 'bg-[#facc15] shadow-[0_0_6px_#facc15]'
-                            : 'bg-[#4ade80] shadow-[0_0_5px_#4ade80]'
+                            ? 'bg-[#facc15]'
+                            : 'bg-[#4ade80]'
                           : isPlayhead
                           ? 'bg-[#854d0e]'
                           : 'bg-[#172b1a]'

@@ -19,17 +19,18 @@ export function getGridStepBeats(division: GridDivision, pixelsPerBar: number = 
       return 0.125;
     case 'adaptive':
     default:
-      if (pixelsPerBar < 52) return 4;
-      if (pixelsPerBar < 84) return 1;
-      if (pixelsPerBar < 150) return 0.5;
-      if (pixelsPerBar < 340) return 0.25;
-      if (pixelsPerBar < 760) return 0.125;
-      if (pixelsPerBar < 1800) return 0.0625;
-      if (pixelsPerBar < 4000) return 0.03125;
-      if (pixelsPerBar < 12000) return 0.015625;
-      if (pixelsPerBar < 40000) return 0.0078125;
-      if (pixelsPerBar < 140000) return 0.00390625;
-      if (pixelsPerBar < 500000) return 0.0009765625;
+      if (pixelsPerBar < 56) return 4;
+      if (pixelsPerBar < 72) return 2;
+      if (pixelsPerBar < 128) return 1;
+      if (pixelsPerBar < 256) return 0.5;
+      if (pixelsPerBar < 512) return 0.25;
+      if (pixelsPerBar < 1024) return 0.125;
+      if (pixelsPerBar < 2048) return 0.0625;
+      if (pixelsPerBar < 4096) return 0.03125;
+      if (pixelsPerBar < 8192) return 0.015625;
+      if (pixelsPerBar < 16384) return 0.0078125;
+      if (pixelsPerBar < 65536) return 0.00390625;
+      if (pixelsPerBar < 262144) return 0.0009765625;
       return 0.000244140625;
   }
 }
@@ -144,7 +145,7 @@ export function buildTimelineGridBackground(
   const pxPerMajorBar = safeBarPx * 4;
 
   let effectiveStep = Math.max(0.000244140625, gridStepBeats || 0.25);
-  while (effectiveStep < 16 && effectiveStep * pxPerBeat < 4) {
+  while (effectiveStep < 16 && effectiveStep * pxPerBeat < 8) {
     effectiveStep *= 2;
   }
   const pxPerSub = effectiveStep * pxPerBeat;
@@ -152,9 +153,9 @@ export function buildTimelineGridBackground(
   const layers: string[] = [];
   const sizes: string[] = [];
 
-  // 1. Major 4-bar boundary (2px crisp line)
+  // 1. Major 4-bar boundary (crisp 1px hairline)
   layers.push(
-    `repeating-linear-gradient(to right, ${majorBarColor} 0, ${majorBarColor} 2px, transparent 2px, transparent ${pxPerMajorBar}px)`
+    `repeating-linear-gradient(to right, ${majorBarColor} 0, ${majorBarColor} 1px, transparent 1px, transparent ${pxPerMajorBar}px)`
   );
   sizes.push(`${pxPerMajorBar}px 100%`);
 
@@ -164,16 +165,16 @@ export function buildTimelineGridBackground(
   );
   sizes.push(`${safeBarPx}px 100%`);
 
-  // 3. Beat boundary (1px when spaced >= 6px)
-  if (pxPerBeat >= 6) {
+  // 3. Beat boundary (1px when spaced >= 10px)
+  if (pxPerBeat >= 10) {
     layers.push(
       `repeating-linear-gradient(to right, ${beatColor} 0, ${beatColor} 1px, transparent 1px, transparent ${pxPerBeat}px)`
     );
     sizes.push(`${pxPerBeat}px 100%`);
   }
 
-  // 4. Subdivision line (1px when distinct from beat and bar and spaced >= 4px)
-  if (pxPerSub >= 4 && Math.abs(pxPerSub - pxPerBeat) > 0.5 && Math.abs(pxPerSub - safeBarPx) > 0.5) {
+  // 4. Subdivision line (1px when distinct from beat and bar and spaced >= 8px)
+  if (pxPerSub >= 8 && Math.abs(pxPerSub - pxPerBeat) > 0.5 && Math.abs(pxPerSub - safeBarPx) > 0.5) {
     layers.push(
       `repeating-linear-gradient(to right, ${subColor} 0, ${subColor} 1px, transparent 1px, transparent ${pxPerSub}px)`
     );
@@ -217,7 +218,7 @@ export function buildTimelineRulerTicksBackground(
   const pxPerMajorBar = safeBarPx * 4;
 
   let effectiveStep = Math.max(0.000244140625, gridStepBeats || 0.25);
-  while (effectiveStep < 16 && effectiveStep * pxPerBeat < 4) {
+  while (effectiveStep < 16 && effectiveStep * pxPerBeat < 8) {
     effectiveStep *= 2;
   }
   const pxPerSub = effectiveStep * pxPerBeat;
@@ -227,9 +228,9 @@ export function buildTimelineRulerTicksBackground(
   const repeats: string[] = [];
   const posYs: string[] = [];
 
-  // Major 4-bar line (full tick-area height)
+  // Major 4-bar line (crisp 1px full tick-area height)
   layers.push(
-    `linear-gradient(to right, ${majorBarColor} 0, ${majorBarColor} 2px, transparent 2px)`
+    `linear-gradient(to right, ${majorBarColor} 0, ${majorBarColor} 1px, transparent 1px)`
   );
   sizes.push(`${pxPerMajorBar}px 100%`);
   repeats.push('repeat-x');
@@ -243,8 +244,8 @@ export function buildTimelineRulerTicksBackground(
   repeats.push('repeat-x');
   posYs.push('bottom');
 
-  // Beat tick (bottom 55% of tick area)
-  if (pxPerBeat >= 6) {
+  // Beat tick (bottom 55% of tick area when spaced >= 10px)
+  if (pxPerBeat >= 10) {
     layers.push(
       `linear-gradient(to right, ${beatColor} 0, ${beatColor} 1px, transparent 1px)`
     );
@@ -253,8 +254,8 @@ export function buildTimelineRulerTicksBackground(
     posYs.push('bottom');
   }
 
-  // Subdivision tick (bottom 32% of tick area)
-  if (pxPerSub >= 4 && Math.abs(pxPerSub - pxPerBeat) > 0.5 && Math.abs(pxPerSub - safeBarPx) > 0.5) {
+  // Subdivision tick (bottom 32% of tick area when spaced >= 8px)
+  if (pxPerSub >= 8 && Math.abs(pxPerSub - pxPerBeat) > 0.5 && Math.abs(pxPerSub - safeBarPx) > 0.5) {
     layers.push(
       `linear-gradient(to right, ${subColor} 0, ${subColor} 1px, transparent 1px)`
     );
@@ -1247,7 +1248,7 @@ export function getVisibleColumnSnapStep(
 ): number {
   const pxPerBeat = Math.max(2, Math.max(8, pixelsPerBar) / 4);
   let visibleColStep = Math.max(0.000244140625, getGridStepBeats(division, pixelsPerBar));
-  while (visibleColStep < 16 && visibleColStep * pxPerBeat < 4) {
+  while (visibleColStep < 16 && visibleColStep * pxPerBeat < 8) {
     visibleColStep *= 2;
   }
   if (altFreeMode) {

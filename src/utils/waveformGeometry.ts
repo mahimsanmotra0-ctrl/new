@@ -217,6 +217,18 @@ function queryMinMaxRange(
   return [minVal, maxVal];
 }
 
+const channelGeometryCache = new WeakMap<object, Map<string, EnvelopeResult>>();
+
+function getCachedGeometryMap(samples: ArrayLike<number>): Map<string, EnvelopeResult> | null {
+  if (!samples || typeof samples !== 'object') return null;
+  let map = channelGeometryCache.get(samples as object);
+  if (!map) {
+    map = new Map();
+    channelGeometryCache.set(samples as object, map);
+  }
+  return map;
+}
+
 /**
  * Extract signed PCM waveform representation for a fractional channel window [sampleFrom .. sampleTo).
  * Transitions seamlessly between:
@@ -239,6 +251,21 @@ export function computeChannelWaveformGeometry(
   const clampedTo = Math.max(clampedFrom + 1e-4, Math.min(len, sampleTo));
   const span = clampedTo - clampedFrom;
   const samplesPerPixel = span / Math.max(1, widthPx);
+  const pixelCols = Math.max(1, Math.floor(widthPx));
+
+  const cacheMap = getCachedGeometryMap(samples);
+  const cacheKey = `${Math.round(clampedFrom * 100)}|${Math.round(clampedTo * 100)}|${pixelCols}|${len}`;
+  if (cacheMap) {
+    const hit = cacheMap.get(cacheKey);
+    if (hit) {
+      // Refresh LRU insertion order
+      cacheMap.delete(cacheKey);
+      cacheMap.set(cacheKey, hit);
+      return hit;
+    }
+  }
+
+  let result: EnvelopeResult;
 
   if (samplesPerPixel <= 3.5) {
     const iStart = Math.max(0, Math.floor(clampedFrom) - 2);
@@ -249,27 +276,36 @@ export function computeChannelWaveformGeometry(
       const val = Math.max(-1, Math.min(1, Number(samples[i]) || 0));
       points.push({ xNorm, value: val });
     }
-    return { mode: 'samples', samplesPerPixel, points };
+    result = { mode: 'samples', samplesPerPixel, points };
+  } else {
+    const fromInt = Math.max(0, Math.min(len - 1, Math.floor(clampedFrom)));
+    const toInt = Math.max(fromInt + 1, Math.min(len, Math.ceil(clampedTo)));
+    const intSpan = toInt - fromInt;
+
+    const mins = new Array<number>(pixelCols);
+    const maxs = new Array<number>(pixelCols);
+    const pyramid = getOrBuildPyramid(samples);
+
+    for (let x = 0; x < pixelCols; x++) {
+      const s0 = Math.floor(fromInt + (x / pixelCols) * intSpan);
+      const s1 = Math.min(toInt, Math.max(s0 + 1, Math.floor(fromInt + ((x + 1) / pixelCols) * intSpan)));
+      const [minVal, maxVal] = queryMinMaxRange(samples, pyramid, s0, s1);
+      mins[x] = Math.max(-1, Math.min(1, minVal));
+      maxs[x] = Math.max(-1, Math.min(1, maxVal));
+    }
+
+    result = { mode: 'envelope', samplesPerPixel, mins, maxs };
   }
 
-  const fromInt = Math.max(0, Math.min(len - 1, Math.floor(clampedFrom)));
-  const toInt = Math.max(fromInt + 1, Math.min(len, Math.ceil(clampedTo)));
-  const intSpan = toInt - fromInt;
-
-  const pixelCols = Math.max(1, Math.floor(widthPx));
-  const mins = new Array<number>(pixelCols);
-  const maxs = new Array<number>(pixelCols);
-  const pyramid = getOrBuildPyramid(samples);
-
-  for (let x = 0; x < pixelCols; x++) {
-    const s0 = Math.floor(fromInt + (x / pixelCols) * intSpan);
-    const s1 = Math.min(toInt, Math.max(s0 + 1, Math.floor(fromInt + ((x + 1) / pixelCols) * intSpan)));
-    const [minVal, maxVal] = queryMinMaxRange(samples, pyramid, s0, s1);
-    mins[x] = Math.max(-1, Math.min(1, minVal));
-    maxs[x] = Math.max(-1, Math.min(1, maxVal));
+  if (cacheMap) {
+    if (cacheMap.size >= 48) {
+      const oldestKey = cacheMap.keys().next().value;
+      if (oldestKey !== undefined) cacheMap.delete(oldestKey);
+    }
+    cacheMap.set(cacheKey, result);
   }
 
-  return { mode: 'envelope', samplesPerPixel, mins, maxs };
+  return result;
 }
 
 /**
@@ -582,7 +618,7 @@ export function buildPianoRollGridBackground(params: {
   sizes.push(`${pxPerBeat}px 100%`);
 
   // 3. Active subdivision line (only when spaced enough to remain clean)
-  if (pxPerSub >= 6 && Math.abs(pxPerSub - pxPerBeat) > 0.5) {
+  if (pxPerSub >= 7 && Math.abs(pxPerSub - pxPerBeat) > 0.5) {
     layers.push(
       `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerSub - 1)}px, ${subColor} ${Math.max(1, pxPerSub - 1)}px, ${subColor} ${pxPerSub}px)`
     );
@@ -602,10 +638,10 @@ export function buildPianoRollGridBackground(params: {
     (variant === 'drum'
       ? 'rgba(255, 255, 255, 0.02)'
       : isBlackKey
-      ? 'rgba(0, 0, 0, 0.16)'
+      ? 'rgba(0, 0, 0, 0.22)'
       : isCKey
-      ? 'rgba(255, 255, 255, 0.055)'
-      : 'rgba(255, 255, 255, 0.018)');
+      ? 'rgba(255, 255, 255, 0.062)'
+      : 'rgba(255, 255, 255, 0.022)');
 
   return {
     backgroundImage: layers.join(', '),

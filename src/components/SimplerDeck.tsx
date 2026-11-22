@@ -995,7 +995,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
               title="Drag to set Slice Start freely • Double-click to reset Start to 0ms"
             >
               <div className="w-2.5 h-full flex justify-center">
-                <div className="w-0.5 h-full bg-[#57d99f] shadow-[0_0_8px_rgba(87,217,159,0.85)]" />
+                <div className="w-[1.5px] h-full bg-[#57d99f]" />
               </div>
               <div
                 className={`absolute top-0 bg-[#57d99f] text-stone-950 font-bold font-mono text-[8px] px-1.5 py-0.5 rounded-b shadow-md whitespace-nowrap ${
@@ -1028,7 +1028,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
               title="Drag to set Slice End freely • Double-click to reset End to full length"
             >
               <div className="w-2.5 h-full flex justify-center">
-                <div className="w-0.5 h-full bg-[#57d99f] shadow-[0_0_8px_rgba(87,217,159,0.85)]" />
+                <div className="w-[1.5px] h-full bg-[#57d99f]" />
               </div>
               <div
                 className={`absolute bottom-0 bg-[#57d99f] text-stone-950 font-bold font-mono text-[8px] px-1.5 py-0.5 rounded-t shadow-md whitespace-nowrap ${
@@ -1048,7 +1048,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
           {playheadPct !== null && playheadPct >= 0 && playheadPct <= 100 && (
             <div
               data-testid="simpler-playhead"
-              className="absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_8px_#fff] z-30 pointer-events-none"
+              className="absolute top-0 bottom-0 w-[1.5px] bg-white z-30 pointer-events-none"
               style={{ left: `${playheadPct}%` }}
             />
           )}

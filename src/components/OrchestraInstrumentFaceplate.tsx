@@ -362,8 +362,8 @@ export const OrchestraInstrumentFaceplate: React.FC<OrchestraInstrumentFaceplate
                 <div
                   className={`w-4 h-4 rounded-full border-2 border-[#78350f] shadow-md transition-all ${
                     isPulsing
-                      ? 'bg-red-400 shadow-[0_0_14px_#ef4444]'
-                      : 'bg-red-600 shadow-[0_0_8px_#dc2626]'
+                      ? 'bg-red-400'
+                      : 'bg-red-600'
                   }`}
                   title="Tube Pilot Jewel Light"
                 />

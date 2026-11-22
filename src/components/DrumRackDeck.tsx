@@ -1129,7 +1129,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                     }}
                     className={`rounded-sm border p-1 flex flex-col justify-between cursor-pointer transition-all duration-75 relative overflow-hidden select-none ${
                       isTriggered
-                        ? 'scale-95 bg-[#57d99f] border-[#7fffd4] text-stone-950 shadow-md shadow-[#57d99f]/60'
+                        ? 'scale-[0.96] bg-[#57d99f] border-[#9ff5cf] text-stone-950'
                         : isSelected
                         ? 'bg-[#222c26] border-[#57d99f] text-[#e6ece9]'
                         : 'bg-[#1a1e1c] border-[#26312a] text-[#8e9e95] hover:bg-[#202723] hover:border-[#35433a]'
@@ -1524,7 +1524,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                   e.stopPropagation();
                   triggerPad(currentPad);
                 }}
-                className="absolute right-3 bottom-3 p-2 rounded-full bg-[#57d99f] hover:bg-[#6ef3b2] text-stone-950 shadow-lg shadow-[#57d99f]/30 z-30 transition-transform active:scale-90"
+                className="absolute right-3 bottom-3 p-2 rounded-full bg-[#57d99f] hover:bg-[#6ef3b2] text-stone-950 shadow-sm z-30 transition-transform active:scale-90"
                 title="Play Pad"
               >
                 <Play className="w-4 h-4 fill-current" />

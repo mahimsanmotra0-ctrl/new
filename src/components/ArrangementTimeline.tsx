@@ -10,11 +10,10 @@
  * - Double-click any track lane, header, or clip to open Piano Roll directly
  */
 
-import React, { useRef, useState, useEffect, useLayoutEffect, useCallback } from 'react';
+import React, { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { AudioClipData, GridDivision, InstrumentSymbolId, MasterFxId, MidiClipData, Track } from '../types/daw';
 import {
   Trash2,
-  Volume2,
   MoveHorizontal,
   GripHorizontal,
   Sparkles,
@@ -25,6 +24,7 @@ import {
   FileAudio,
   Copy,
   ClipboardPaste,
+  Volume2,
 } from 'lucide-react';
 import { RotaryKnob } from './RotaryKnob';
 import { AudioEngine } from '../audio/AudioEngine';
@@ -32,6 +32,7 @@ import { CanvasWaveform } from './CanvasWaveform';
 import { InstrumentSymbolIcon } from './InstrumentSymbolIcon';
 import { TrackAppearancePopover } from './TrackAppearancePopover';
 import { AnimatedSelectionTrace } from './AnimatedSelectionTrace';
+import { LiveMasterStereoMeter, LiveTrackStereoMeter } from './LiveEngineMeters';
 import { deriveTrackVisualTokens, resolveTrackSymbolId } from '../utils/trackAppearance';
 import {
   LoopDragMode,
@@ -60,6 +61,12 @@ import {
   computeTimelineRulerTicks,
   getClipCanvasBucketWindow,
 } from '../utils/waveformGeometry';
+import {
+  computeVisibleBeatRange,
+  computeVisibleTrackRange,
+  isBeatSpanVisible,
+  resolveTrackIndexAtOffsetY,
+} from '../utils/viewportCulling';
 import { StereoLevels, describePanAudioRouting } from '../utils/trackMetering';
 
 export const MIN_PX_PER_BAR = 40;
@@ -95,7 +102,7 @@ export interface DroppedAssetPayload {
 interface ArrangementTimelineProps {
   tracks: Track[];
   selectedTrackId: string;
-  currentBeat: number;
+  currentBeat?: number;
   isPlaying?: boolean;
   isLooping: boolean;
   loopStartBeat: number;
@@ -109,7 +116,7 @@ interface ArrangementTimelineProps {
   onOpenPianoRoll: (trackId: string, forcePianoRoll?: boolean) => void;
   masterVolume: number;
   onMasterVolumeChange: (vol: number) => void;
-  masterLevels: { left: number; right: number };
+  masterLevels?: { left: number; right: number };
   trackLevels?: Record<string, StereoLevels>;
   onDropVstEffect?: (trackId: string, vstPluginId: string) => void;
   onDropAssetOnTrack?: (
@@ -186,6 +193,7 @@ interface ArrangementTimelineProps {
   ) => void;
   bottomClearancePx?: number;
   bpm?: number;
+  onOpenSpectrumAnalyzer?: (target: 'master' | string) => void;
 }
 
 const GRID_DIVISIONS: Array<{ id: GridDivision; label: string }> = [
@@ -198,10 +206,10 @@ const GRID_DIVISIONS: Array<{ id: GridDivision; label: string }> = [
   { id: '1/32', label: '1/32' },
 ];
 
-export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
+const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   tracks,
   selectedTrackId,
-  currentBeat,
+  currentBeat: _currentBeatProp = 0,
   isPlaying = false,
   isLooping,
   loopStartBeat,
@@ -215,8 +223,8 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   onOpenPianoRoll,
   masterVolume,
   onMasterVolumeChange,
-  masterLevels,
-  trackLevels = {},
+  masterLevels: _masterLevels,
+  trackLevels: _trackLevels,
   onDropVstEffect,
   onDropAssetOnTrack,
   onMoveClip,
@@ -238,10 +246,12 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   onRenameClip,
   bottomClearancePx = 0,
   bpm = 120,
+  onOpenSpectrumAnalyzer,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const timelineCanvasRef = useRef<HTMLDivElement | null>(null);
   const overviewRef = useRef<HTMLDivElement | null>(null);
+  const overviewPlayheadRef = useRef<HTMLDivElement | null>(null);
   const rulerPlayheadRef = useRef<HTMLDivElement | null>(null);
   const timelinePlayheadRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollLeftRef = useRef<number | null>(null);
@@ -258,12 +268,16 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   } | null>(null);
   const lastSyncRef = useRef<{
     scrollLeft: number;
+    scrollTop: number;
     visibleWidth: number;
+    visibleHeight: number;
     leftNorm: number;
     widthNorm: number;
   }>({
     scrollLeft: -1,
+    scrollTop: -1,
     visibleWidth: -1,
+    visibleHeight: -1,
     leftNorm: -1,
     widthNorm: -1,
   });
@@ -276,7 +290,9 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   const [rulerMode, setRulerMode] = useState<'both' | 'seconds' | 'bars'>('both');
   const [isTrackControlsMinimized, setIsTrackControlsMinimized] = useState<boolean>(false);
   const [scrollLeftPx, setScrollLeftPx] = useState<number>(0);
+  const [scrollTopPx, setScrollTopPx] = useState<number>(0);
   const [viewportWidthPx, setViewportWidthPx] = useState<number>(1100);
+  const [viewportHeightPx, setViewportHeightPx] = useState<number>(600);
   const [appearancePopover, setAppearancePopover] = useState<{
     trackId: string;
     rect: DOMRect;
@@ -318,14 +334,28 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     );
   }, []);
 
-  const furthestBeat = Math.max(
-    64 * 4,
-    ...tracks.flatMap((t) => [
-      ...(t.notes || []).map((n) => n.startBeat + n.durationBeats),
-      ...getTrackAudioClips(t).map((c) => c.startBeat + c.durationBeats),
-      ...getTrackMidiClips(t).map((c) => c.startBeat + c.durationBeats),
-    ])
-  );
+  const [globalTrackHeight, setGlobalTrackHeight] = useState<number>(96);
+
+  const furthestBeat = useMemo(() => {
+    let maxBeat = 64 * 4;
+    for (const t of tracks) {
+      const notes = t.notes || [];
+      for (const n of notes) {
+        const end = n.startBeat + n.durationBeats;
+        if (end > maxBeat) maxBeat = end;
+      }
+      for (const c of getTrackAudioClips(t)) {
+        const end = c.startBeat + c.durationBeats;
+        if (end > maxBeat) maxBeat = end;
+      }
+      for (const c of getTrackMidiClips(t)) {
+        const end = c.startBeat + c.durationBeats;
+        if (end > maxBeat) maxBeat = end;
+      }
+    }
+    return maxBeat;
+  }, [tracks]);
+
   const totalBars = Math.max(64, Math.ceil((furthestBeat + 32) / 4)) + extraTimelineBars;
   const pixelsPerBeat = pixelsPerBar / 4;
   const worldTimelineWidth = totalBars * pixelsPerBar;
@@ -333,7 +363,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
   const gridStepBeats = getGridStepBeats(gridDivision, pixelsPerBar);
   const subdivsPerBar = getGridSubdivisionsPerBar(gridDivision, pixelsPerBar);
 
-  // Visible bar window in world coordinates (supports 4.19M px/bar without Chromium layout overflow)
+  // Visible bar & beat window in world coordinates (supports 4.19M px/bar without Chromium layout overflow)
   const worldScrollLeftPx = windowOriginPx + scrollLeftPx;
   const visBarStart = Math.max(0, Math.floor(worldScrollLeftPx / Math.max(1, pixelsPerBar)) - 1);
   const visBarEnd = Math.min(
@@ -341,12 +371,90 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     Math.ceil((worldScrollLeftPx + viewportWidthPx) / Math.max(1, pixelsPerBar)) + 1
   );
 
-  const playheadX = currentBeat * pixelsPerBeat - windowOriginPx;
+  const visibleBeatRange = useMemo(
+    () =>
+      computeVisibleBeatRange({
+        scrollLeftPx: worldScrollLeftPx,
+        viewportWidthPx,
+        pxPerBeat: pixelsPerBeat,
+        totalBeats: totalBars * 4,
+        overscanPx: 420,
+      }),
+    [worldScrollLeftPx, viewportWidthPx, pixelsPerBeat, totalBars]
+  );
+
+  const trackHeights = useMemo(
+    () => tracks.map((t) => t.trackHeight || globalTrackHeight),
+    [tracks, globalTrackHeight]
+  );
+
+  const visibleTrackRange = useMemo(
+    () =>
+      computeVisibleTrackRange({
+        trackHeights,
+        defaultTrackHeight: globalTrackHeight,
+        scrollTopPx,
+        viewportHeightPx,
+        overscanPx: 220,
+      }),
+    [trackHeights, globalTrackHeight, scrollTopPx, viewportHeightPx]
+  );
+
+  const visibleTrackIndices = useMemo(() => {
+    const out: number[] = [];
+    for (let i = visibleTrackRange.startIndex; i <= visibleTrackRange.endIndex; i++) {
+      out.push(i);
+    }
+    return out;
+  }, [visibleTrackRange.startIndex, visibleTrackRange.endIndex]);
+
+  const timelineGridStyle = useMemo(
+    () =>
+      buildTimelineGridBackground({
+        pixelsPerBar,
+        gridStepBeats,
+        majorBarColor: 'var(--daw-grid-major-bar)',
+        barColor: 'var(--daw-grid-bar-line)',
+        beatColor: 'var(--daw-grid-beat-line)',
+        subColor: 'var(--daw-grid-sub-line)',
+        phaseOffsetPx: windowOriginPx,
+      }),
+    [pixelsPerBar, gridStepBeats, windowOriginPx]
+  );
+
+  const rulerTicksStyle = useMemo(
+    () =>
+      buildTimelineRulerTicksBackground({
+        pixelsPerBar,
+        gridStepBeats,
+        majorBarColor: 'var(--daw-grid-major-bar)',
+        barColor: 'var(--daw-grid-bar-line)',
+        beatColor: 'var(--daw-grid-beat-line)',
+        subColor: 'var(--daw-grid-sub-line)',
+        phaseOffsetPx: windowOriginPx,
+      }),
+    [pixelsPerBar, gridStepBeats, windowOriginPx]
+  );
+
+  const sharedClipGridBaseStyle = useMemo(
+    () =>
+      buildTimelineGridBackground({
+        pixelsPerBar,
+        gridStepBeats,
+        majorBarColor: 'var(--daw-clip-grid-major)',
+        barColor: 'var(--daw-clip-grid-bar)',
+        beatColor: 'var(--daw-clip-grid-beat)',
+        subColor: 'var(--daw-clip-grid-sub)',
+        phaseOffsetPx: 0,
+      }),
+    [pixelsPerBar, gridStepBeats]
+  );
+
+  const initialBeatSnapshot = audioEngine.getExactContinuousBeat();
+  const playheadX = initialBeatSnapshot * pixelsPerBeat - windowOriginPx;
   const loopStartX = loopStartBeat * pixelsPerBeat - windowOriginPx;
   const loopEndX = loopEndBeat * pixelsPerBeat - windowOriginPx;
   const loopWidth = Math.max(12, loopEndX - loopStartX);
-
-  const [globalTrackHeight, setGlobalTrackHeight] = useState<number>(96);
   const [resizingTrack, setResizingTrack] = useState<{
     trackId: string;
     startY: number;
@@ -590,11 +698,12 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
       return clampedStart + Math.min((clampedEnd - clampedStart) * 0.35, 1.5);
     }
 
-    if (currentBeat >= visStartBeat && currentBeat <= visEndBeat) {
-      return currentBeat;
+    const liveBeat = audioEngine.getExactContinuousBeat();
+    if (liveBeat >= visStartBeat && liveBeat <= visEndBeat) {
+      return liveBeat;
     }
     return centerBeat;
-  }, [pixelsPerBeat, worldScrollLeftPx, viewportWidthPx, selection, selectedClip, tracks, currentBeat]);
+  }, [pixelsPerBeat, worldScrollLeftPx, viewportWidthPx, selection, selectedClip, tracks, audioEngine]);
 
   useLayoutEffect(() => {
     if (pendingScrollLeftRef.current !== null && scrollContainerRef.current) {
@@ -620,6 +729,25 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     [pixelsPerBeat, windowOriginPx]
   );
 
+  // Pure spatial lookup from clientY across all tracks (works even for virtualized offscreen tracks)
+  const findTrackAtClientY = useCallback(
+    (clientY: number, fallbackIdx: number = 0): { trackIndex: number; isAbove: boolean; isBelow: boolean } => {
+      const scroller = scrollContainerRef.current;
+      if (!scroller || tracks.length === 0) {
+        return { trackIndex: fallbackIdx, isAbove: false, isBelow: true };
+      }
+      const rect = scroller.getBoundingClientRect();
+      const yInTracksPx = clientY - rect.top + scroller.scrollTop - 36; // 36px sticky ruler header (h-9)
+      return resolveTrackIndexAtOffsetY({
+        offsets: visibleTrackRange.offsets,
+        trackHeights,
+        defaultTrackHeight: globalTrackHeight,
+        yInTracksPx,
+      });
+    },
+    [tracks.length, visibleTrackRange.offsets, trackHeights, globalTrackHeight]
+  );
+
   // Helper: Detect which track row (or bottom '__new__' zone) is under cursor
   const getDropTargetAtPoint = useCallback(
     (clientX: number, clientY: number, fallbackTrackId: string): string => {
@@ -630,22 +758,20 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
         const newAttr = (el as HTMLElement).dataset?.newTrackDrop;
         if (newAttr === 'true') return '__new__';
       }
-      // If below the last track row inside the timeline canvas, target new track
-      const trackEls = Array.from(document.querySelectorAll<HTMLElement>('[data-track-row-id]'));
-      if (trackEls.length > 0) {
-        const lastRect = trackEls[trackEls.length - 1].getBoundingClientRect();
-        if (clientY > lastRect.bottom + 4) {
-          return '__new__';
-        }
+      const spatial = findTrackAtClientY(clientY, -1);
+      if (spatial.isBelow) return '__new__';
+      if (spatial.trackIndex >= 0 && tracks[spatial.trackIndex]) {
+        return tracks[spatial.trackIndex].id;
       }
       return fallbackTrackId;
     },
-    []
+    [findTrackAtClientY, tracks]
   );
 
-  // 60 FPS Playhead rAF Loop
+  // 60 FPS Playhead rAF Loop (direct DOM transform — zero React re-renders during playback)
   useEffect(() => {
     let animId: number;
+    const totalTimelineBeats = Math.max(1, totalBars * 4);
     const renderPlayhead = () => {
       const exactBeat = audioEngine.getExactContinuousBeat();
       const x = exactBeat * pixelsPerBeat - windowOriginPx;
@@ -654,12 +780,16 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
       }
       if (timelinePlayheadRef.current) {
         timelinePlayheadRef.current.style.transform = `translate3d(${x}px, 0, 0)`;
+        timelinePlayheadRef.current.dataset.beat = exactBeat.toFixed(3);
+      }
+      if (overviewPlayheadRef.current) {
+        overviewPlayheadRef.current.style.left = `${(exactBeat / totalTimelineBeats) * 100}%`;
       }
       animId = requestAnimationFrame(renderPlayhead);
     };
     animId = requestAnimationFrame(renderPlayhead);
     return () => cancelAnimationFrame(animId);
-  }, [pixelsPerBeat, windowOriginPx, audioEngine]);
+  }, [pixelsPerBeat, windowOriginPx, totalBars, audioEngine]);
 
   // Keyboard shortcuts for clip/portion selection (Copy Ctrl+C, Paste Ctrl+V, Duplicate Ctrl+D, Split Ctrl+E, Arrow move, Delete, Escape)
   useEffect(() => {
@@ -874,21 +1004,8 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
         if (Math.abs(e.clientY - selectingRange.startY) >= 14) {
           const colStep = getVisibleColumnSnapStep(gridDivision, pixelsPerBar, e.altKey);
           const curBeat = snapBeatToGrid(getBeatAtClientX(e.clientX), colStep);
-          const rowEls = Array.from(document.querySelectorAll<HTMLElement>('[data-track-row-id]'));
-          let curRowIdx = selectingRange.startRowIdx;
-          if (rowEls.length > 0) {
-            for (let i = 0; i < rowEls.length; i++) {
-              const r = rowEls[i].getBoundingClientRect();
-              if (e.clientY >= r.top && e.clientY <= r.bottom) {
-                curRowIdx = i;
-                break;
-              }
-            }
-            if (e.clientY < rowEls[0].getBoundingClientRect().top) curRowIdx = 0;
-            if (e.clientY > rowEls[rowEls.length - 1].getBoundingClientRect().bottom) {
-              curRowIdx = rowEls.length - 1;
-            }
-          }
+          const spatial = findTrackAtClientY(e.clientY, selectingRange.startRowIdx);
+          const curRowIdx = Math.max(0, Math.min(tracks.length - 1, spatial.trackIndex));
           setSelection(null);
           setSelectedClip(null);
           setGridHighlight(null);
@@ -934,19 +1051,8 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
       } else if (marqueeDrag) {
         const colStep = getVisibleColumnSnapStep(gridDivision, pixelsPerBar, e.altKey);
         const curBeat = snapBeatToGrid(getBeatAtClientX(e.clientX), colStep);
-        const rowEls = Array.from(document.querySelectorAll<HTMLElement>('[data-track-row-id]'));
-        let curRowIdx = marqueeDrag.currentRowIdx;
-        if (rowEls.length > 0) {
-          for (let i = 0; i < rowEls.length; i++) {
-            const r = rowEls[i].getBoundingClientRect();
-            if (e.clientY >= r.top && e.clientY <= r.bottom) {
-              curRowIdx = i;
-              break;
-            }
-          }
-          if (e.clientY < rowEls[0].getBoundingClientRect().top) curRowIdx = 0;
-          if (e.clientY > rowEls[rowEls.length - 1].getBoundingClientRect().bottom) curRowIdx = rowEls.length - 1;
-        }
+        const spatial = findTrackAtClientY(e.clientY, marqueeDrag.currentRowIdx);
+        const curRowIdx = Math.max(0, Math.min(tracks.length - 1, spatial.trackIndex));
         const movedEnough =
           marqueeDrag.hasMoved ||
           Math.abs(e.clientX - marqueeDrag.startX) >= 4 ||
@@ -1274,6 +1380,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     totalBars,
     resolveActiveClipTargets,
     getBeatAtClientX,
+    findTrackAtClientY,
     getDropTargetAtPoint,
     onMoveClip,
     onMoveSelectedClips,
@@ -1318,12 +1425,14 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     };
   }, [resizingTrack, onUpdateTrack]);
 
-  // Sync Overview Lens & Visible Window with Timeline Scroll (rAF-throttled for 60fps silky smoothness)
+  // Sync Overview Lens & Visible Viewport (Horizontal + Vertical) with rAF throttling for 60fps smoothness
   const syncViewportNow = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
     let scrollLeft = container.scrollLeft;
+    const scrollTop = container.scrollTop;
     const visibleWidth = Math.max(100, container.clientWidth - (isTrackControlsMinimized ? 36 : 256));
+    const visibleHeight = Math.max(200, container.clientHeight - 36);
 
     // Seamlessly recenter virtual window when scrolling near edges during ultra-deep sample zoom
     if (worldTimelineWidth > MAX_DOM_TIMELINE_PX) {
@@ -1352,9 +1461,20 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
       lastSyncRef.current.scrollLeft = scrollLeft;
       setScrollLeftPx(scrollLeft);
     }
-    if (Math.abs(lastSyncRef.current.visibleWidth - visibleWidth) >= 1) {
+    if (
+      Math.abs(lastSyncRef.current.scrollTop - scrollTop) >= 32 ||
+      (scrollTop === 0 && lastSyncRef.current.scrollTop !== 0)
+    ) {
+      lastSyncRef.current.scrollTop = scrollTop;
+      setScrollTopPx(scrollTop);
+    }
+    if (Math.abs(lastSyncRef.current.visibleWidth - visibleWidth) >= 2) {
       lastSyncRef.current.visibleWidth = visibleWidth;
       setViewportWidthPx(visibleWidth);
+    }
+    if (Math.abs(lastSyncRef.current.visibleHeight - visibleHeight) >= 4) {
+      lastSyncRef.current.visibleHeight = visibleHeight;
+      setViewportHeightPx(visibleHeight);
     }
 
     const leftNorm = Math.max(0, Math.min(1, worldScroll / Math.max(1, worldTimelineWidth)));
@@ -1412,10 +1532,12 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
         const controlsW = minimized ? 36 : 256;
         const timelineVisW = Math.max(100, rect.width - controlsW);
         const anchorViewportX = Math.max(0, Math.min(timelineVisW, pending.clientX - rect.left));
+        const activeScrollLeft =
+          pendingScrollLeftRef.current !== null ? pendingScrollLeftRef.current : scroller.scrollLeft;
         const curBeatPx = Math.max(0.25, curZoom / 4);
         const anchorBeat = Math.max(
           0,
-          (curOrigin + scroller.scrollLeft + anchorViewportX) / curBeatPx
+          (curOrigin + activeScrollLeft + anchorViewportX) / curBeatPx
         );
         const prevTarget = wheelGlideRef.current?.targetZoom ?? curZoom;
         const nextTarget = Math.max(
@@ -1458,15 +1580,15 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
         return; // Never zoom when scrolling over Track Controls, knobs, inputs, or popovers
       }
       const isHoveringTimesBar = Boolean(targetEl.closest?.('[data-testid="timeline-ruler"]'));
-      if (e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      const isCtrlZoom = e.ctrlKey || e.metaKey;
+      if (e.shiftKey && !isCtrlZoom && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         e.preventDefault();
         const unitScale = e.deltaMode === 1 ? 24 : 1;
         container.scrollLeft += e.deltaY * unitScale;
         return;
       }
       if (
-        !e.ctrlKey &&
-        !e.metaKey &&
+        !isCtrlZoom &&
         Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.15 &&
         Math.abs(e.deltaX) > 2
       ) {
@@ -1475,9 +1597,8 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
         container.scrollLeft += e.deltaX * unitScale;
         return;
       }
-      // Context-aware zoom: ONLY zoom when mouse is hovering on the Timeline Times Bar (ruler)
-      // When hovering over clips or track lanes, leave wheel free for normal vertical scrolling up/down
-      if (!isHoveringTimesBar) {
+      // Separate Timeline Zoom from Vertical Scroll: ONLY zoom over ruler/times-bar OR explicit Ctrl/Cmd zoom modifier
+      if (!isHoveringTimesBar && !isCtrlZoom) {
         return;
       }
       if (e.deltaY !== 0) {
@@ -1825,11 +1946,21 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
       }
     }
 
+    // 1b. Spectrum Analyzer dragged from Top Bar onto Track / Master
+    if (e.dataTransfer.getData('spectrum-analyzer') === '1') {
+      onOpenSpectrumAnalyzer?.(targetTrackId === '__new__' ? 'master' : targetTrackId);
+      return;
+    }
+
     // 2. Studio Browser JSON payload (Instrument, Sample, or My Library User Sample)
     const jsonStr = e.dataTransfer.getData('application/json');
     if (jsonStr) {
       try {
         const parsed = JSON.parse(jsonStr);
+        if (parsed?.dragKind === 'spectrumAnalyzer') {
+          onOpenSpectrumAnalyzer?.(targetTrackId === '__new__' ? 'master' : targetTrackId);
+          return;
+        }
         if (parsed?.dragKind === 'instrument') {
           await onDropAssetOnTrack?.(
             targetTrackId,
@@ -1948,6 +2079,16 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     const minP = Math.floor(center - span / 2);
     const maxP = Math.ceil(center + span / 2);
 
+    const visibleNotes = clipNotes.filter((n) =>
+      isBeatSpanVisible(
+        n.startBeat,
+        n.durationBeats,
+        visibleBeatRange.startBeat,
+        visibleBeatRange.endBeat
+      )
+    );
+    if (visibleNotes.length === 0) return null;
+
     const noteH = isDrum
       ? Math.max(4, Math.min(8, Math.floor((laneHeightPx - 16) / Math.max(4, span))))
       : Math.max(3, Math.min(7, Math.floor((laneHeightPx - 14) / Math.max(8, maxP - minP))));
@@ -1956,7 +2097,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
 
     return (
       <>
-        {clipNotes.map((n) => {
+        {visibleNotes.map((n) => {
           const clampedStart = Math.max(clip.startBeat, n.startBeat);
           const clampedEnd = Math.min(clip.startBeat + clip.durationBeats, n.startBeat + n.durationBeats);
           if (clampedEnd <= clampedStart) return null;
@@ -2034,8 +2175,9 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             />
           )}
           <div
+            ref={overviewPlayheadRef}
             className="absolute top-0 bottom-0 w-0.5 bg-[var(--daw-accent)] pointer-events-none z-10"
-            style={{ left: `${(currentBeat / (totalBars * 4)) * 100}%` }}
+            style={{ left: `${(initialBeatSnapshot / (totalBars * 4)) * 100}%` }}
           />
           <div
             className={`absolute top-0 bottom-0 rounded-xs transition-colors cursor-grab active:cursor-grabbing border-y border-x border-[var(--daw-accent)] ${
@@ -2169,7 +2311,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             data-testid="overview-paste-btn"
             onClick={() => onPasteAtPlayhead?.(selectedTrackId)}
             className="px-2 py-0.5 rounded bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] text-[8.5px] font-mono font-bold flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
-            title={`Paste "${clipboardLabel || 'Copied Clip'}" at Playhead Beat ${currentBeat.toFixed(2)} (Ctrl+V)`}
+            title={`Paste "${clipboardLabel || 'Copied Clip'}" at Playhead (Ctrl+V)`}
           >
             <ClipboardPaste className="w-2.5 h-2.5" />
             <span>Paste (Ctrl+V)</span>
@@ -2297,7 +2439,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                 data-testid="paste-selection-btn"
                 onClick={() => onPasteAtPlayhead?.(selectedTrackId)}
                 className="px-2 py-0.5 rounded bg-[var(--daw-control-bg)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] text-[var(--daw-text)] border border-[var(--daw-control-border)] font-bold flex items-center gap-1 transition-colors cursor-pointer"
-                title={`Paste "${clipboardLabel || 'Copied Clip'}" at Playhead Beat ${currentBeat.toFixed(2)} (Ctrl+V)`}
+                title={`Paste "${clipboardLabel || 'Copied Clip'}" at Playhead (Ctrl+V)`}
               >
                 <ClipboardPaste className="w-3 h-3" />
                 <span>Paste</span>
@@ -2427,7 +2569,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             });
           }
         }}
-        className={`flex-1 overflow-x-auto overflow-y-auto relative min-h-0 overscroll-contain ${
+        className={`flex-1 overflow-x-auto overflow-y-auto relative min-h-0 overscroll-contain scroll-pt-9 ${
           panDrag ? 'cursor-grabbing' : ''
         }`}
       >
@@ -2526,15 +2668,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
 
               <div
                 className="relative h-full pt-3 overflow-hidden"
-                style={buildTimelineRulerTicksBackground({
-                  pixelsPerBar,
-                  gridStepBeats,
-                  majorBarColor: 'var(--daw-grid-major-bar)',
-                  barColor: 'var(--daw-grid-bar-line)',
-                  beatColor: 'var(--daw-grid-beat-line)',
-                  subColor: 'var(--daw-grid-sub-line)',
-                  phaseOffsetPx: windowOriginPx,
-                })}
+                style={rulerTicksStyle}
               >
                 {Array.from({ length: Math.max(0, visBarEnd - visBarStart + 1) }).map((_, idx) => {
                   const barIdx = visBarStart + idx;
@@ -2662,7 +2796,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
           <div
             ref={timelinePlayheadRef}
             data-testid="timeline-playhead"
-            data-beat={currentBeat}
+            data-beat={initialBeatSnapshot}
             className="absolute top-9 bottom-0 w-[1.5px] bg-[var(--daw-accent)] z-30 pointer-events-none will-change-transform"
             style={{
               left: 0,
@@ -2680,15 +2814,7 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             className="absolute top-9 bottom-0 pointer-events-none z-10 overflow-hidden"
             style={{
               width: `${timelinePixelWidth}px`,
-              ...buildTimelineGridBackground({
-                pixelsPerBar,
-                gridStepBeats,
-                majorBarColor: 'var(--daw-grid-major-bar)',
-                barColor: 'var(--daw-grid-bar-line)',
-                beatColor: 'var(--daw-grid-beat-line)',
-                subColor: 'var(--daw-grid-sub-line)',
-                phaseOffsetPx: windowOriginPx,
-              }),
+              ...timelineGridStyle,
             }}
           />
 
@@ -2745,8 +2871,17 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
             </div>
           )}
 
-          {/* TRACK ROWS */}
-          {tracks.map((track, trackIdx) => {
+          {/* TRACK ROWS (Viewport-virtualized for multi-track smoothness) */}
+          {visibleTrackRange.topSpacerPx > 0 && (
+            <div
+              aria-hidden="true"
+              className="shrink-0 pointer-events-none"
+              style={{ height: `${visibleTrackRange.topSpacerPx}px` }}
+            />
+          )}
+          {visibleTrackIndices.map((trackIdx) => {
+            const track = tracks[trackIdx];
+            if (!track) return null;
             const isSelected = track.id === selectedTrackId;
             const trackH = track.trackHeight || globalTrackHeight;
             const isCompact = trackH < 66;
@@ -2957,9 +3092,23 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                     </div>
                   )}
 
-                  {/* AUDIO CLIPS (Supports multiple sliced/independent clips, bucketed 60fps canvas overscan & 4.19M px/bar flat sample zoom) */}
+                  {/* AUDIO CLIPS (Horizontally culled + bucketed 60fps canvas overscan & 4.19M px/bar flat sample zoom) */}
                   {audioClips.map((clip) => {
                     const clipDur = Math.max(0.05, clip.durationBeats || 4);
+                    const isClipActiveOp =
+                      (resizingClip?.clipId === clip.id && resizingClip.trackId === track.id) ||
+                      (draggingClip?.clipId === clip.id && draggingClip.sourceTrackId === track.id);
+                    if (
+                      !isClipActiveOp &&
+                      !isBeatSpanVisible(
+                        clip.startBeat || 0,
+                        clipDur,
+                        visibleBeatRange.startBeat,
+                        visibleBeatRange.endBeat
+                      )
+                    ) {
+                      return null;
+                    }
                     const clipLeftPx = (clip.startBeat || 0) * pixelsPerBeat;
                     const clipWidth = Math.max(4, clipDur * pixelsPerBeat);
                     // Clamp huge zoomed clip container inside Blink limits while preserving exact sample coordinates
@@ -3055,15 +3204,14 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         <div
                           data-testid={`clip-grid-${clip.id}`}
                           className="absolute inset-0 pointer-events-none z-[8] overflow-hidden"
-                          style={buildTimelineGridBackground({
-                            pixelsPerBar,
-                            gridStepBeats,
-                            majorBarColor: 'var(--daw-clip-grid-major)',
-                            barColor: 'var(--daw-clip-grid-bar)',
-                            beatColor: 'var(--daw-clip-grid-beat)',
-                            subColor: 'var(--daw-clip-grid-sub)',
-                            phaseOffsetPx: (clip.startBeat || 0) * pixelsPerBeat + renderStartInClip + 1,
-                          })}
+                          style={{
+                            ...sharedClipGridBaseStyle,
+                            backgroundPositionX: `${-(
+                              (clip.startBeat || 0) * pixelsPerBeat +
+                              renderStartInClip +
+                              1
+                            )}px`,
+                          }}
                         />
 
                         {/* Clip Header: Drag to move whole clip horizontally or to any lane; click to select */}
@@ -3435,9 +3583,23 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                     );
                   })}
 
-                  {/* MIDI / INSTRUMENT / DRUM CLIPS */}
+                  {/* MIDI / INSTRUMENT / DRUM CLIPS (Horizontally culled) */}
                   {midiClips.map((clip) => {
                     const clipDur = Math.max(0.05, clip.durationBeats ?? 16);
+                    const isClipActiveOp =
+                      (resizingClip?.clipId === clip.id && resizingClip.trackId === track.id) ||
+                      (draggingClip?.clipId === clip.id && draggingClip.sourceTrackId === track.id);
+                    if (
+                      !isClipActiveOp &&
+                      !isBeatSpanVisible(
+                        clip.startBeat,
+                        clipDur,
+                        visibleBeatRange.startBeat,
+                        visibleBeatRange.endBeat
+                      )
+                    ) {
+                      return null;
+                    }
                     const clipWidth = Math.max(4, clipDur * pixelsPerBeat);
                     const clipNotes = getNotesInClip(track.notes || [], clip);
                     const isEmptyTrack = track.instrumentType === 'empty' || track.instrumentType === 'none';
@@ -3519,15 +3681,10 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         <div
                           data-testid={`clip-grid-${clip.id}`}
                           className="absolute inset-0 pointer-events-none z-[8] overflow-hidden"
-                          style={buildTimelineGridBackground({
-                            pixelsPerBar,
-                            gridStepBeats,
-                            majorBarColor: 'var(--daw-clip-grid-major)',
-                            barColor: 'var(--daw-clip-grid-bar)',
-                            beatColor: 'var(--daw-clip-grid-beat)',
-                            subColor: 'var(--daw-clip-grid-sub)',
-                            phaseOffsetPx: clip.startBeat * pixelsPerBeat + midiRenderStart + 1,
-                          })}
+                          style={{
+                            ...sharedClipGridBaseStyle,
+                            backgroundPositionX: `${-(clip.startBeat * pixelsPerBeat + midiRenderStart + 1)}px`,
+                          }}
                         />
 
                         {/* Clip Header */}
@@ -3900,11 +4057,11 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                 {(() => {
                   const hasSoloTrack = tracks.some((t) => t.solo);
                   const isEffectivelyMuted = track.mute || (hasSoloTrack && !track.solo);
-                  const rawLevel = trackLevels[track.id] || { left: 0, right: 0 };
-                  const meterLevel = isEffectivelyMuted ? { left: 0, right: 0 } : rawLevel;
-                  const panRoutingText = describePanAudioRouting(track.pan, meterLevel, isEffectivelyMuted);
-                  const volumeFaderPct = Math.max(0, Math.min(100, (track.volume / 1.2) * 100));
-                  const hasActiveSignal = meterLevel.left > 1 || meterLevel.right > 1;
+                  const panRoutingText = describePanAudioRouting(
+                    track.pan,
+                    { left: 0, right: 0 },
+                    isEffectivelyMuted
+                  );
                   const ctrlTokens = deriveTrackVisualTokens(track.color, isSelected);
                   const symbolId = resolveTrackSymbolId(track);
 
@@ -3942,24 +4099,12 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                         >
                           <InstrumentSymbolIcon symbolId={symbolId} className="w-3 h-3" />
                         </span>
-                        <div
-                          data-testid={`track-meter-mini-${track.id}`}
-                          className="flex items-end gap-0.5 h-5 w-4 px-0.5 bg-[#0f1311] rounded-xs border border-[#232b26] py-0.5"
-                          title={`L: ${meterLevel.left}% R: ${meterLevel.right}% (${panRoutingText})`}
-                        >
-                          <div className="flex-1 h-full flex items-end bg-[#161b18] rounded-[1px] overflow-hidden">
-                            <div
-                              className="w-full bg-gradient-to-t from-[#57d99f] via-[#9be28f] to-red-500 transition-all duration-75"
-                              style={{ height: `${meterLevel.left}%` }}
-                            />
-                          </div>
-                          <div className="flex-1 h-full flex items-end bg-[#161b18] rounded-[1px] overflow-hidden">
-                            <div
-                              className="w-full bg-gradient-to-t from-[#57d99f] via-[#9be28f] to-red-500 transition-all duration-75"
-                              style={{ height: `${meterLevel.right}%` }}
-                            />
-                          </div>
-                        </div>
+                        <LiveTrackStereoMeter
+                          track={track}
+                          panRoutingText={panRoutingText}
+                          onUpdateTrack={onUpdateTrack}
+                          compact
+                        />
                         <div className="flex flex-col items-center gap-0.5">
                           <button
                             onClick={(e) => {
@@ -4074,11 +4219,9 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                             className={`text-[8px] font-mono px-1 py-0.5 rounded-[4px] border whitespace-nowrap transition-colors ${
                               isEffectivelyMuted
                                 ? 'bg-red-950/50 border-red-500/40 text-red-300'
-                                : hasActiveSignal
-                                ? 'bg-[#14231b] border-[#57d99f]/50 text-[#57d99f]'
                                 : 'bg-white/[0.03] border-white/[0.08] text-[#7e8f86]'
                             }`}
-                            title="Real-time stereo audio routing according to applied panning"
+                            title="Stereo audio routing according to applied panning"
                           >
                             {panRoutingText}
                           </span>
@@ -4135,68 +4278,12 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                           M
                         </button>
 
-                        {/* Real-Time Stereo L/R Level Meter + Volume Fader Bar */}
-                        <div className="flex-1 flex items-center gap-1 ml-1" onClick={(e) => e.stopPropagation()}>
-                          <Volume2 className={`w-3 h-3 shrink-0 transition-colors ${hasActiveSignal ? 'text-[#57d99f]' : 'text-[#6c7d74]'}`} />
-                          <div
-                            data-testid={`track-meter-${track.id}`}
-                            data-left-level={meterLevel.left}
-                            data-right-level={meterLevel.right}
-                            className="relative flex-1 h-4 bg-[#101412] rounded-xs border border-[#252e29] overflow-hidden flex flex-col justify-center gap-[1px] px-0.5 py-[2px]"
-                            title={`${track.name} Volume (${Math.round(track.volume * 100)}%) • L: ${meterLevel.left}% R: ${meterLevel.right}% (${panRoutingText})`}
-                          >
-                            {/* Left Channel Meter */}
-                            <div className="relative w-full h-[5px] bg-[var(--daw-well-bg)] rounded-[1px] overflow-hidden flex items-center">
-                              <div
-                                data-testid={`track-meter-left-${track.id}`}
-                                className="h-full bg-gradient-to-r from-[#57d99f] via-[#9be28f] to-red-500 transition-all duration-75"
-                                style={{ width: `${meterLevel.left}%` }}
-                              />
-                              <span className="absolute left-0.5 text-[6.5px] leading-none font-mono text-[var(--daw-text-subtle)] pointer-events-none">
-                                L
-                              </span>
-                            </div>
-                            {/* Right Channel Meter */}
-                            <div className="relative w-full h-[5px] bg-[var(--daw-well-bg)] rounded-[1px] overflow-hidden flex items-center">
-                              <div
-                                data-testid={`track-meter-right-${track.id}`}
-                                className="h-full bg-gradient-to-r from-[#57d99f] via-[#9be28f] to-red-500 transition-all duration-75"
-                                style={{ width: `${meterLevel.right}%` }}
-                              />
-                              <span className="absolute left-0.5 text-[6.5px] leading-none font-mono text-[var(--daw-text-subtle)] pointer-events-none">
-                                R
-                              </span>
-                            </div>
-
-                            {/* Volume Fader Handle Marker */}
-                            <div
-                              className="absolute top-0 bottom-0 w-1.5 bg-[var(--daw-text)] border border-[var(--daw-bg)] shadow-[0_0_4px_rgba(0,0,0,0.45)] pointer-events-none -translate-x-1/2 rounded-[1px]"
-                              style={{ left: `${volumeFaderPct}%` }}
-                            />
-
-                            {/* Accessible Transparent Range Input */}
-                            <input
-                              type="range"
-                              aria-label={`${track.name} Volume`}
-                              min={0}
-                              max={1.2}
-                              step={0.01}
-                              value={track.volume}
-                              onChange={(e) =>
-                                onUpdateTrack(track.id, { volume: parseFloat(e.target.value) })
-                              }
-                              onDoubleClick={(e) => {
-                                e.stopPropagation();
-                                onUpdateTrack(track.id, { volume: 0.85 });
-                              }}
-                              title="Drag to adjust track volume • Double-click to reset to 85%"
-                              className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-10"
-                            />
-                          </div>
-                          <span className="text-[9px] font-mono text-[#8e9e95] w-7 text-right tabular-nums">
-                            {Math.round(track.volume * 100)}%
-                          </span>
-                        </div>
+                        {/* Direct-DOM-updated Stereo L/R Level Meter + Volume Fader Bar */}
+                        <LiveTrackStereoMeter
+                          track={track}
+                          panRoutingText={panRoutingText}
+                          onUpdateTrack={onUpdateTrack}
+                        />
                       </div>
 
                     {!isCompact && (
@@ -4251,15 +4338,58 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
               </div>
             );
           })}
+          {visibleTrackRange.bottomSpacerPx > 0 && (
+            <div
+              aria-hidden="true"
+              className="shrink-0 pointer-events-none"
+              style={{ height: `${visibleTrackRange.bottomSpacerPx}px` }}
+            />
+          )}
 
           {/* PERSISTENT MASTER TRACK ROW (Always present directly below all tracks, matching standard track layout) */}
           <div
             data-testid="master-track-row"
-            title="Master Track • Main Stereo Bus • Out 1/2"
-            className="border-b bg-transparent flex items-stretch relative select-none shrink-0"
+            title="Master Track • Main Stereo Bus • Out 1/2 (Drop Spectrum Analyzer here to inspect Master)"
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'copy';
+              if (dragOverTarget !== 'master') setDragOverTarget('master');
+            }}
+            onDragLeave={(e) => {
+              if (
+                dragOverTarget === 'master' &&
+                !e.currentTarget.contains(e.relatedTarget as Node)
+              ) {
+                setDragOverTarget(null);
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setDragOverTarget(null);
+              const isSpec = e.dataTransfer.getData('spectrum-analyzer') === '1';
+              const jsonStr = e.dataTransfer.getData('application/json');
+              let isSpecJson = false;
+              if (jsonStr) {
+                try {
+                  isSpecJson = JSON.parse(jsonStr)?.dragKind === 'spectrumAnalyzer';
+                } catch {
+                  isSpecJson = false;
+                }
+              }
+              if (isSpec || isSpecJson) {
+                onOpenSpectrumAnalyzer?.('master');
+              }
+            }}
+            className={`border-b flex items-stretch relative select-none shrink-0 transition-colors ${
+              dragOverTarget === 'master'
+                ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] ring-1 ring-inset ring-[var(--daw-accent)]'
+                : 'bg-transparent'
+            }`}
             style={{
               height: '62px',
-              borderBottomColor: 'var(--daw-lane-divider)',
+              borderBottomColor:
+                dragOverTarget === 'master' ? 'var(--daw-accent)' : 'var(--daw-lane-divider)',
             }}
           >
             {/* Master Timeline Lane */}
@@ -4281,23 +4411,11 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                 style={{ borderRight: '3px solid var(--daw-accent)' }}
               >
                 <span className="text-[8px] font-bold text-[var(--daw-accent)] font-mono">M</span>
-                <div
-                  className="flex items-end gap-0.5 h-6 w-4 px-0.5 bg-[#0f1311] rounded-xs border border-[#232b26] py-0.5"
-                  title={`Master L: ${masterLevels.left}% R: ${masterLevels.right}%`}
-                >
-                  <div className="flex-1 h-full flex items-end bg-[#161b18] rounded-[1px] overflow-hidden">
-                    <div
-                      className="w-full bg-gradient-to-t from-[#57d99f] via-[#9be28f] to-red-500 transition-all duration-75"
-                      style={{ height: `${masterLevels.left}%` }}
-                    />
-                  </div>
-                  <div className="flex-1 h-full flex items-end bg-[#161b18] rounded-[1px] overflow-hidden">
-                    <div
-                      className="w-full bg-gradient-to-t from-[#57d99f] via-[#9be28f] to-red-500 transition-all duration-75"
-                      style={{ height: `${masterLevels.right}%` }}
-                    />
-                  </div>
-                </div>
+                <LiveMasterStereoMeter
+                  masterVolume={masterVolume}
+                  onMasterVolumeChange={onMasterVolumeChange}
+                  compact
+                />
               </div>
             ) : (
               <div
@@ -4328,57 +4446,10 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                  <Volume2 className="w-3 h-3 shrink-0 text-[var(--daw-accent)]" />
-                  <div
-                    data-testid="master-meter"
-                    className="relative flex-1 h-4 bg-[#101412] rounded-xs border border-[#252e29] overflow-hidden flex flex-col justify-center gap-[1px] px-0.5 py-[2px]"
-                    title={`Master Output (${Math.round(masterVolume * 100)}%) • L: ${masterLevels.left}% R: ${masterLevels.right}%`}
-                  >
-                    <div className="relative w-full h-[5px] bg-[var(--daw-well-bg)] rounded-[1px] overflow-hidden flex items-center">
-                      <div
-                        className="h-full bg-gradient-to-r from-[#57d99f] via-[#9be28f] to-red-500 transition-all duration-75"
-                        style={{ width: `${masterLevels.left}%` }}
-                      />
-                      <span className="absolute left-0.5 text-[6.5px] leading-none font-mono text-[var(--daw-text-subtle)] pointer-events-none">
-                        L
-                      </span>
-                    </div>
-                    <div className="relative w-full h-[5px] bg-[var(--daw-well-bg)] rounded-[1px] overflow-hidden flex items-center">
-                      <div
-                        className="h-full bg-gradient-to-r from-[#57d99f] via-[#9be28f] to-red-500 transition-all duration-75"
-                        style={{ width: `${masterLevels.right}%` }}
-                      />
-                      <span className="absolute left-0.5 text-[6.5px] leading-none font-mono text-[var(--daw-text-subtle)] pointer-events-none">
-                        R
-                      </span>
-                    </div>
-
-                    <div
-                      className="absolute top-0 bottom-0 w-1.5 bg-[var(--daw-text)] border border-[var(--daw-bg)] shadow-[0_0_4px_rgba(0,0,0,0.45)] pointer-events-none -translate-x-1/2 rounded-[1px]"
-                      style={{ left: `${Math.max(0, Math.min(100, (masterVolume / 1.5) * 100))}%` }}
-                    />
-
-                    <input
-                      type="range"
-                      aria-label="Master Volume"
-                      min={0}
-                      max={1.5}
-                      step={0.01}
-                      value={masterVolume}
-                      onChange={(e) => onMasterVolumeChange(parseFloat(e.target.value))}
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        onMasterVolumeChange(0.85);
-                      }}
-                      title="Drag to adjust Master Volume • Double-click to reset to 85%"
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-10"
-                    />
-                  </div>
-                  <span className="text-[9px] font-mono text-[var(--daw-text-muted)] w-8 text-right tabular-nums">
-                    {Math.round(masterVolume * 100)}%
-                  </span>
-                </div>
+                <LiveMasterStereoMeter
+                  masterVolume={masterVolume}
+                  onMasterVolumeChange={onMasterVolumeChange}
+                />
               </div>
             )}
           </div>
@@ -4451,3 +4522,5 @@ export const ArrangementTimeline: React.FC<ArrangementTimelineProps> = ({
     </div>
   );
 };
+
+export const ArrangementTimeline = React.memo(ArrangementTimelineInner);

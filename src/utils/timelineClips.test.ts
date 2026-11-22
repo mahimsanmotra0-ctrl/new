@@ -409,10 +409,10 @@ test('mergeExtendedAudioClips combines same-buffer and cross-buffer audio clips 
 
 test('adaptive grid adapts smoothly across zoom levels and keeps visible grid lines bounded', () => {
   assert.equal(getGridStepBeats('adaptive', 40), 4);
-  assert.equal(getGridStepBeats('adaptive', 68), 1);
-  assert.equal(getGridStepBeats('adaptive', 84), 0.5);
-  assert.equal(getGridStepBeats('adaptive', 200), 0.25);
-  assert.equal(getGridStepBeats('adaptive', 500), 0.125);
+  assert.equal(getGridStepBeats('adaptive', 68), 2);
+  assert.equal(getGridStepBeats('adaptive', 84), 1);
+  assert.equal(getGridStepBeats('adaptive', 200), 0.5);
+  assert.equal(getGridStepBeats('adaptive', 500), 0.25);
   assert.equal(getGridStepBeats('adaptive', 1200), 0.0625);
   assert.equal(getGridStepBeats('adaptive', 2400), 0.03125);
   assert.equal(getGridStepBeats('adaptive', 8000), 0.015625);
@@ -558,12 +558,18 @@ test('duplicateClipsInTracks, moveSelectedClipsByDelta, deleteClipsInTracks, and
 });
 
 test('getVisibleColumnSnapStep aligns snapping to visible column grid lines and honors Alt free bypass', () => {
-  // Default 84 px/bar adaptive grid has 0.5 beat (1/8) visible columns (10.5 px spacing)
-  assert.equal(getVisibleColumnSnapStep('adaptive', 84, false), 0.5);
+  // Default 84 px/bar adaptive grid cleanly picks 1.0 beat (1/4) columns (21 px spacing)
+  assert.equal(getVisibleColumnSnapStep('adaptive', 84, false), 1);
   // Fixed 1/4 grid has 1.0 beat visible columns at 84 px/bar
   assert.equal(getVisibleColumnSnapStep('1/4', 84, false), 1);
-  // Fixed 1/32 at 40 px/bar (0.125b = 1.25px < 4px) doubles up to visible column >= 4px (0.5b)
-  assert.equal(getVisibleColumnSnapStep('1/32', 40, false), 0.5);
+  // Fixed 1/32 at 40 px/bar (0.125b = 1.25px < 8px) doubles cleanly up to visible column >= 8px (1.0b = 10px)
+  assert.equal(getVisibleColumnSnapStep('1/32', 40, false), 1);
+  // Refined adaptive Auto mode maintains comfortable >= 16px columns across zoom range
+  for (const pxPerBar of [64, 84, 140, 280, 640, 1400]) {
+    const step = getVisibleColumnSnapStep('adaptive', pxPerBar, false);
+    const colWidth = step * (pxPerBar / 4);
+    assert.ok(colWidth >= 16, `Expected adaptive column >= 16px at ${pxPerBar} px/bar, got ${colWidth}px`);
+  }
   // Holding Alt enables micro sub-step bypassing visible column snap
   assert.ok(getVisibleColumnSnapStep('adaptive', 84, true) < 0.5);
 });

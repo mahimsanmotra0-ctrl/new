@@ -180,8 +180,20 @@ test('dawTheme catalog, Light/Dark modes, Display Settings & Apple Liquid Glass'
       !defaultGrid['--daw-grid-bar-line'].startsWith('rgba(255, 255, 255'),
       'Dark mode gridlines must use theme-integrated slate hues rather than pure white'
     );
-    assert.equal(defaultGrid['--daw-clip-grid-bar'], defaultGrid['--daw-grid-bar-line']);
-    assert.equal(defaultGrid['--daw-clip-grid-beat'], defaultGrid['--daw-grid-beat-line']);
+    assert.ok(
+      extractAlpha(defaultGrid['--daw-clip-grid-bar']) < extractAlpha(defaultGrid['--daw-grid-bar-line']),
+      'Inside-clip bar lines should stay softer than outer timeline gridlines'
+    );
+    assert.ok(
+      extractAlpha(defaultGrid['--daw-clip-grid-beat']) < extractAlpha(defaultGrid['--daw-grid-beat-line']),
+      'Inside-clip beat lines should stay softer than outer timeline gridlines'
+    );
+    assert.ok(
+      extractAlpha(defaultGrid['--daw-piano-grid-bar']) > extractAlpha(defaultGrid['--daw-grid-bar-line']) &&
+        extractAlpha(defaultGrid['--daw-piano-grid-beat']) > extractAlpha(defaultGrid['--daw-grid-beat-line']),
+      'Piano Roll gridlines should be better defined than outer arrangement gridlines'
+    );
+    assert.equal(defaultGrid['--daw-hover-glow'], 'transparent');
 
     // Light mode scaling too
     const lightBright = computeAppleLiquidGlassVars(theme, 0.25, true, 0.5, 'light', 1.8);
