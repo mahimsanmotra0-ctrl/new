@@ -527,4 +527,119 @@ export function buildPianoRollGridBackground(params: {
   };
 }
 
+/**
+ * Downmixes stereo or multi-channel PCM sample arrays into a single unified mono array
+ * ((L + R) * 0.5) for single-waveform display without clipping.
+ */
+export function mergePcmChannelsToMono(
+  channels: ReadonlyArray<ArrayLike<number>> | null | undefined
+): Float32Array {
+  if (!channels || channels.length === 0) {
+    return new Float32Array(0);
+  }
+  const chCount = channels.length;
+  let maxLen = 0;
+  for (let c = 0; c < chCount; c++) {
+    const len = channels[c]?.length ?? 0;
+    if (len > maxLen) maxLen = len;
+  }
+  if (maxLen === 0) return new Float32Array(0);
+
+  const out = new Float32Array(maxLen);
+  if (chCount === 1) {
+    const ch0 = channels[0];
+    for (let i = 0; i < maxLen; i++) {
+      const v = Number(ch0[i]) || 0;
+      out[i] = v < -1 ? -1 : v > 1 ? 1 : v;
+    }
+    return out;
+  }
+
+  const invCount = 1 / chCount;
+  for (let i = 0; i < maxLen; i++) {
+    let sum = 0;
+    for (let c = 0; c < chCount; c++) {
+      const ch = channels[c];
+      sum += i < ch.length ? Number(ch[i]) || 0 : 0;
+    }
+    const merged = sum * invCount;
+    out[i] = merged < -1 ? -1 : merged > 1 ? 1 : merged;
+  }
+  return out;
+}
+
+const monoDownmixCache = new WeakMap<
+  Float32Array,
+  { channelCount: number; secondChannel: Float32Array | null; mono: Float32Array }
+>();
+
+/**
+ * Cached mono downmix for Float32Array[] PCM channels so 60fps playhead/meter redraws
+ * never reallocate multi-megabyte Float32Arrays or bust buildChannelMipmapPyramid's WeakMap cache.
+ */
+export function getCachedMergedMono(
+  channels: ReadonlyArray<Float32Array> | null | undefined
+): Float32Array {
+  if (!channels || channels.length === 0) return new Float32Array(0);
+  const ch0 = channels[0];
+  const ch1 = channels.length > 1 ? channels[1] : null;
+  const cached = monoDownmixCache.get(ch0);
+  if (cached && cached.channelCount === channels.length && cached.secondChannel === ch1) {
+    return cached.mono;
+  }
+  const mono = mergePcmChannelsToMono(channels);
+  monoDownmixCache.set(ch0, {
+    channelCount: channels.length,
+    secondChannel: ch1,
+    mono,
+  });
+  return mono;
+}
+
+/**
+ * Clamps free-form sample trim bounds with sub-millisecond / sample-accurate precision
+ * instead of coarse fixed increments.
+ */
+export function clampFreeTrimRange(params: {
+  start: number;
+  end: number;
+  changedEdge: 'start' | 'end' | 'range';
+  totalSamples?: number;
+}): { trimStart: number; trimEnd: number } {
+  const { start, end, changedEdge, totalSamples = 44100 } = params;
+  const minGap = Math.max(0.00001, Math.min(0.001, 1 / Math.max(1000, totalSamples)));
+
+  let s = Number.isFinite(start) ? Math.max(0, Math.min(1, start)) : 0;
+  let e = Number.isFinite(end) ? Math.max(0, Math.min(1, end)) : 1;
+
+  if (changedEdge === 'range' && s > e) {
+    const tmp = s;
+    s = e;
+    e = tmp;
+  }
+
+  if (changedEdge === 'start') {
+    s = Math.max(0, Math.min(e - minGap, s));
+    if (s + minGap > e) e = Math.min(1, s + minGap);
+  } else if (changedEdge === 'end') {
+    e = Math.min(1, Math.max(s + minGap, e));
+    if (e - minGap < s) s = Math.max(0, e - minGap);
+  } else {
+    if (e - s < minGap) {
+      if (s + minGap <= 1) {
+        e = s + minGap;
+      } else {
+        s = Math.max(0, 1 - minGap);
+        e = 1;
+      }
+    }
+  }
+
+  return {
+    trimStart: Math.max(0, Math.min(1 - minGap, s)),
+    trimEnd: Math.max(minGap, Math.min(1, e)),
+  };
+}
+
+
 

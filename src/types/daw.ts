@@ -47,9 +47,14 @@ export interface TrackEffects {
   filterCutoff: number; // Hz (20 to 18000)
   reverbMix: number; // 0 to 1
   pitchSemitones?: number; // -24 to +24
+  fineTuneCents?: number; // -100 to +100 cents
   resonance?: number; // 0.1 to 15 (Q)
+  highpassHz?: number; // 20 to 2500 Hz
+  lowShelfGainDb?: number; // -12 to +12 dB
+  highShelfGainDb?: number; // -12 to +12 dB
   delayMix?: number; // 0 to 1
   delayTime?: number; // 0.05 to 1.0 sec
+  delayFeedback?: number; // 0 to 0.85
   drive?: number; // 0 to 1 (saturation / tube drive)
   compression?: number; // 0 to 1 (punch / limiter)
   attack?: number; // 0.001 to 2.0 sec
@@ -575,6 +580,7 @@ export interface Track {
   trackHeight?: number;
   // Simple FX
   fx: TrackEffects;
+  customKnobLabels?: Record<string, string>;
   // Unified Master FX Rack Device Strip Chain
   masterFxChain?: MasterFxChainNode[];
   // VST Plugins (Inserts & Instrument)

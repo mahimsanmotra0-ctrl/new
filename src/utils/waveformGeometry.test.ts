@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildChannelMipmapPyramid,
   buildPianoRollGridBackground,
+  clampFreeTrimRange,
   computeAnchoredAxisZoom,
   computeAnchoredTimelineWindow,
   computeChannelWaveformGeometry,
@@ -13,6 +14,8 @@ import {
   computeTimelineRulerTicks,
   computeZoomViewport,
   getClipCanvasBucketWindow,
+  getCachedMergedMono,
+  mergePcmChannelsToMono,
 } from './waveformGeometry';
 
 test('computeDragZoomLevel zooms in smoothly on downward drag and out on upward drag', () => {
@@ -229,4 +232,45 @@ test('buildPianoRollGridBackground omits tiny overlapping subdivision lines when
   assert.ok(zoomedIn.backgroundImage.includes('rgba(255,255,255,0.032)'));
   assert.ok(zoomedIn.backgroundImage.includes('rgba(255,255,255,0.015)'));
 });
+
+test('mergePcmChannelsToMono downmixes stereo L+R channels into a single centered waveform without clipping', () => {
+  const left = new Float32Array([0.8, -0.4, 0.2, 1.0]);
+  const right = new Float32Array([0.4, -0.8, -0.2, 0.6]);
+  const mono = mergePcmChannelsToMono([left, right]);
+  assert.equal(mono.length, 4);
+  assert.ok(Math.abs(mono[0] - 0.6) < 1e-6);
+  assert.ok(Math.abs(mono[1] + 0.6) < 1e-6);
+  assert.ok(Math.abs(mono[2] - 0.0) < 1e-6);
+  assert.ok(Math.abs(mono[3] - 0.8) < 1e-6);
+});
+
+test('clampFreeTrimRange allows arbitrary sub-millisecond sample-accurate trimming without coarse 2% locks', () => {
+  const tight = clampFreeTrimRange({
+    start: 0.4123,
+    end: 0.4126,
+    changedEdge: 'range',
+    totalSamples: 44100,
+  });
+  assert.ok(Math.abs(tight.trimStart - 0.4123) < 1e-5);
+  assert.ok(Math.abs(tight.trimEnd - 0.4126) < 1e-5);
+  assert.ok(tight.trimEnd > tight.trimStart);
+});
+
+test('getCachedMergedMono caches downmix across re-renders for mipmap pyramid stability and single mono pass-through', () => {
+  const chL = new Float32Array([0.6, -0.4, 0.2, 0.8]);
+  const chR = new Float32Array([0.2, -0.8, -0.2, 0.4]);
+  const first = getCachedMergedMono([chL, chR]);
+  const second = getCachedMergedMono([chL, chR]);
+  assert.equal(first, second);
+  assert.ok(Math.abs(first[0] - 0.4) < 1e-6);
+  assert.ok(Math.abs(first[1] + 0.6) < 1e-6);
+
+  const monoOnly = new Float32Array([0.5, -0.5]);
+  const monoFirst = getCachedMergedMono([monoOnly]);
+  const monoSecond = getCachedMergedMono([monoOnly]);
+  assert.equal(monoFirst, monoSecond);
+  assert.equal(monoFirst[0], 0.5);
+  assert.equal(monoFirst[1], -0.5);
+});
+
 

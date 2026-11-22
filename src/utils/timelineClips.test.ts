@@ -22,6 +22,13 @@ import {
   getVisibleGridLines,
   buildTimelineGridBackground,
   quantizeMidiNotes,
+  getSelectionBeatStep,
+  getVisibleColumnSnapStep,
+  collectMarqueeSelectedClips,
+  deleteClipsInTracks,
+  duplicateClipsInTracks,
+  moveSelectedClipsByDelta,
+  createEmptyMidiClipOnTrack,
 } from './timelineClips';
 import { AudioClipData, MidiClipData, MidiNote, Track } from '../types/daw';
 
@@ -476,6 +483,88 @@ test('buildTimelineGridBackground generates bounded multi-layer gradients with e
   assert.ok(zoomedOut.effectiveStepBeats >= 0.5);
   assert.equal(zoomedOut.backgroundPositionX, '0px');
 });
+
+test('getSelectionBeatStep never forces 4-beat bar increments even when zoomed far out', () => {
+  assert.ok(getSelectionBeatStep('adaptive', 40, true) <= 0.25);
+  assert.ok(getSelectionBeatStep('adaptive', 84, true) <= 0.25);
+  assert.ok(getSelectionBeatStep('adaptive', 280, true) <= 0.0625);
+});
+
+test('collectMarqueeSelectedClips selects clips across multiple tracks simultaneously', () => {
+  const t0 = makeBaseTrack({
+    id: 't0',
+    type: 'audio',
+    audioClips: [{ id: 'a0', name: 'A0', bufferId: 'b0', startBeat: 2, durationBeats: 4, peaks: [0.5] }],
+  });
+  const t1 = makeBaseTrack({
+    id: 't1',
+    type: 'midi',
+    midiClips: [{ id: 'm1', name: 'M1', startBeat: 3, durationBeats: 4 }],
+  });
+  const t2 = makeBaseTrack({
+    id: 't2',
+    type: 'midi',
+    midiClips: [{ id: 'm2', name: 'M2', startBeat: 12, durationBeats: 4 }],
+  });
+
+  const hits = collectMarqueeSelectedClips([t0, t1, t2], 0, 2, 1.5, 5);
+  assert.equal(hits.length, 2);
+  assert.deepEqual(
+    hits.map((h) => h.clipId),
+    ['a0', 'm1']
+  );
+});
+
+test('duplicateClipsInTracks, moveSelectedClipsByDelta, deleteClipsInTracks, and createEmptyMidiClipOnTrack behave cleanly', () => {
+  const t0 = makeBaseTrack({
+    id: 't0',
+    type: 'midi',
+    midiClips: [{ id: 'm0', name: 'Clip 0', startBeat: 0, durationBeats: 4 }],
+    notes: [{ id: 'n0', pitch: 60, startBeat: 1, durationBeats: 1, velocity: 100 }],
+  });
+  const t1 = makeBaseTrack({
+    id: 't1',
+    type: 'midi',
+    midiClips: [{ id: 'm1', name: 'Clip 1', startBeat: 8, durationBeats: 4 }],
+    notes: [{ id: 'n1', pitch: 64, startBeat: 9, durationBeats: 1, velocity: 100 }],
+  });
+
+  // Duplicate m0 via Ctrl+D equivalent
+  const dup = duplicateClipsInTracks([t0, t1], [{ trackId: 't0', clipId: 'm0', clipKind: 'midi' }], 'test');
+  assert.equal(dup.duplicated.length, 1);
+  assert.equal(getTrackMidiClips(dup.tracks[0]).length, 2);
+  assert.equal(getTrackMidiClips(dup.tracks[0])[1].startBeat, 4);
+  assert.equal(dup.tracks[0].notes.length, 2);
+  assert.equal(dup.tracks[0].notes[1].startBeat, 5);
+
+  // Move original m0 down onto t1 and +2 beats right via Arrow keys
+  const moved = moveSelectedClipsByDelta(dup.tracks, [{ trackId: 't0', clipId: 'm0', clipKind: 'midi' }], 2, 1);
+  assert.equal(moved.moved[0].trackId, 't1');
+  const t1Clips = getTrackMidiClips(moved.tracks[1]);
+  assert.ok(t1Clips.some((c) => c.id === 'm0' && c.startBeat === 2));
+  assert.ok(moved.tracks[1].notes.some((n) => n.id === 'n0' && n.startBeat === 3));
+
+  // Delete m0
+  const afterDel = deleteClipsInTracks(moved.tracks, moved.moved);
+  assert.ok(!getTrackMidiClips(afterDel[1]).some((c) => c.id === 'm0'));
+  assert.ok(!afterDel[1].notes.some((n) => n.id === 'n0'));
+
+  // Create empty MIDI clip on empty grid slot
+  const emptyRes = createEmptyMidiClipOnTrack(afterDel[0], 12, 2, 'mclip_new');
+  assert.ok(getTrackMidiClips(emptyRes.track).some((c) => c.id === 'mclip_new' && c.startBeat === 12 && c.durationBeats === 2));
+});
+
+test('getVisibleColumnSnapStep aligns snapping to visible column grid lines and honors Alt free bypass', () => {
+  // Default 84 px/bar adaptive grid has 0.5 beat (1/8) visible columns (10.5 px spacing)
+  assert.equal(getVisibleColumnSnapStep('adaptive', 84, false), 0.5);
+  // Fixed 1/4 grid has 1.0 beat visible columns at 84 px/bar
+  assert.equal(getVisibleColumnSnapStep('1/4', 84, false), 1);
+  // Fixed 1/32 at 40 px/bar (0.125b = 1.25px < 4px) doubles up to visible column >= 4px (0.5b)
+  assert.equal(getVisibleColumnSnapStep('1/32', 40, false), 0.5);
+  // Holding Alt enables micro sub-step bypassing visible column snap
+  assert.ok(getVisibleColumnSnapStep('adaptive', 84, true) < 0.5);
+});
+
 
 
 

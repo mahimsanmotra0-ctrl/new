@@ -1566,237 +1566,413 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               );
             })()}
 
-            {/* 10+ DIRECT SOUND SHAPING ROTARY KNOBS (NO CLUNKY VST EFFECTS RACK) */}
-            <div className="space-y-1.5 pt-1">
+            {/* 18 DIRECT SOUND SHAPING ROTARY KNOBS (REAL-TIME DSP + INLINE RENAME + WHEEL + DBLCLICK RESET) */}
+            <div className="space-y-1.5 pt-1" data-testid="sound-knobs-section">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] uppercase font-bold text-[#9ec9b5] tracking-wider block">
-                  Sound Knobs
+                  Sound Knobs (18)
                 </span>
                 <span className="text-[8px] font-mono text-[#8fb8a4] flex items-center gap-1 font-semibold">
                   Real-Time FX
                 </span>
               </div>
 
-              {/* 10-12 Precision Rotary Controls Grid */}
-              <div className="grid grid-cols-3 gap-2 p-2 rounded-[6px] liquid-glass-card">
-                {/* 1. CUTOFF */}
-                <RotaryKnob
-                  label="CUTOFF"
-                  value={selectedTrack.fx.filterCutoff}
-                  min={100}
-                  max={18000}
-                  step={100}
-                  defaultValue={16000}
-                  size={28}
-                  color="#57d99f"
-                  formatValue={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${v}Hz`)}
-                  onChange={(v) =>
-                    onUpdateTrack(selectedTrack.id, {
-                      fx: { ...selectedTrack.fx, filterCutoff: v },
-                    })
-                  }
-                />
+              {(() => {
+                const getKnobLabel = (key: string, fallback: string) =>
+                  selectedTrack.customKnobLabels?.[key] || fallback;
+                const handleRenameKnob = (key: string, nextLabel: string) => {
+                  onUpdateTrack(selectedTrack.id, {
+                    customKnobLabels: {
+                      ...(selectedTrack.customKnobLabels || {}),
+                      [key]: nextLabel,
+                    },
+                  });
+                };
 
-                {/* 2. RESONANCE */}
-                <RotaryKnob
-                  label="RESO"
-                  value={selectedTrack.fx.resonance ?? 1}
-                  min={0.1}
-                  max={12}
-                  step={0.1}
-                  defaultValue={1}
-                  size={28}
-                  color="#4ade80"
-                  formatValue={(v) => `Q${v.toFixed(1)}`}
-                  onChange={(v) =>
-                    onUpdateTrack(selectedTrack.id, {
-                      fx: { ...selectedTrack.fx, resonance: v },
-                    })
-                  }
-                />
+                return (
+                  <div className="grid grid-cols-3 gap-x-1.5 gap-y-2.5 p-2 rounded-[6px] liquid-glass-card">
+                    {/* 1. CUTOFF */}
+                    <RotaryKnob
+                      testId="knob-cutoff"
+                      label={getKnobLabel('filterCutoff', 'CUTOFF')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('filterCutoff', next)}
+                      value={selectedTrack.fx.filterCutoff}
+                      min={100}
+                      max={18000}
+                      step={100}
+                      defaultValue={16000}
+                      size={28}
+                      color="#57d99f"
+                      formatValue={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${v}Hz`)}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          fx: { ...selectedTrack.fx, filterCutoff: v },
+                        })
+                      }
+                    />
 
-                {/* 3. REVERB */}
-                <RotaryKnob
-                  label="REVERB"
-                  value={selectedTrack.fx.reverbMix}
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  defaultValue={0.2}
-                  size={28}
-                  color="#9be28f"
-                  formatValue={(v) => `${Math.round(v * 100)}%`}
-                  onChange={(v) =>
-                    onUpdateTrack(selectedTrack.id, {
-                      fx: { ...selectedTrack.fx, reverbMix: v },
-                    })
-                  }
-                />
+                    {/* 2. RESONANCE */}
+                    <RotaryKnob
+                      testId="knob-reso"
+                      label={getKnobLabel('resonance', 'RESO')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('resonance', next)}
+                      value={selectedTrack.fx.resonance ?? 1}
+                      min={0.1}
+                      max={12}
+                      step={0.1}
+                      defaultValue={1}
+                      size={28}
+                      color="#4ade80"
+                      formatValue={(v) => `Q${v.toFixed(1)}`}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          fx: { ...selectedTrack.fx, resonance: v },
+                        })
+                      }
+                    />
 
-                {/* 4. DELAY / ECHO */}
-                <RotaryKnob
-                  label="DELAY"
-                  value={selectedTrack.fx.delayMix ?? 0}
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  defaultValue={0}
-                  size={28}
-                  color="#38bdf8"
-                  formatValue={(v) => `${Math.round(v * 100)}%`}
-                  onChange={(v) =>
-                    onUpdateTrack(selectedTrack.id, {
-                      fx: { ...selectedTrack.fx, delayMix: v },
-                    })
-                  }
-                />
+                    {/* 3. HIGHPASS */}
+                    <RotaryKnob
+                      testId="knob-hpf"
+                      label={getKnobLabel('highpassHz', 'HPF')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('highpassHz', next)}
+                      value={selectedTrack.fx.highpassHz ?? 20}
+                      min={20}
+                      max={2500}
+                      step={10}
+                      defaultValue={20}
+                      size={28}
+                      color="#6ee7b7"
+                      formatValue={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}Hz`)}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          fx: { ...selectedTrack.fx, highpassHz: v },
+                        })
+                      }
+                    />
 
-                {/* 5. DRIVE / SATURATION */}
-                <RotaryKnob
-                  label="DRIVE"
-                  value={selectedTrack.fx.drive ?? 0}
-                  min={0}
-                  max={1}
-                  step={0.02}
-                  defaultValue={0}
-                  size={28}
-                  color="#fb923c"
-                  formatValue={(v) => `${Math.round(v * 100)}%`}
-                  onChange={(v) =>
-                    onUpdateTrack(selectedTrack.id, {
-                      fx: { ...selectedTrack.fx, drive: v },
-                    })
-                  }
-                />
+                    {/* 4. LOW SHELF EQ */}
+                    <RotaryKnob
+                      testId="knob-low-eq"
+                      label={getKnobLabel('lowShelfGainDb', 'LOW EQ')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('lowShelfGainDb', next)}
+                      value={selectedTrack.fx.lowShelfGainDb ?? 0}
+                      min={-12}
+                      max={12}
+                      step={0.5}
+                      defaultValue={0}
+                      size={28}
+                      color="#fbbf24"
+                      formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}dB`}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          fx: { ...selectedTrack.fx, lowShelfGainDb: v },
+                        })
+                      }
+                    />
 
-                {/* 6. PUNCH / COMPRESSION */}
-                <RotaryKnob
-                  label="PUNCH"
-                  value={selectedTrack.fx.compression ?? 0}
-                  min={0}
-                  max={1}
-                  step={0.02}
-                  defaultValue={0}
-                  size={28}
-                  color="#f43f5e"
-                  formatValue={(v) => `${Math.round(v * 100)}%`}
-                  onChange={(v) =>
-                    onUpdateTrack(selectedTrack.id, {
-                      fx: { ...selectedTrack.fx, compression: v },
-                    })
-                  }
-                />
+                    {/* 5. HIGH SHELF EQ */}
+                    <RotaryKnob
+                      testId="knob-high-eq"
+                      label={getKnobLabel('highShelfGainDb', 'HIGH EQ')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('highShelfGainDb', next)}
+                      value={selectedTrack.fx.highShelfGainDb ?? 0}
+                      min={-12}
+                      max={12}
+                      step={0.5}
+                      defaultValue={0}
+                      size={28}
+                      color="#34d399"
+                      formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}dB`}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          fx: { ...selectedTrack.fx, highShelfGainDb: v },
+                        })
+                      }
+                    />
 
-                {/* 7. ATTACK */}
-                <RotaryKnob
-                  label="ATTACK"
-                  value={selectedTrack.attack || 0.01}
-                  min={0.001}
-                  max={1.5}
-                  step={0.005}
-                  defaultValue={0.01}
-                  size={28}
-                  color="#e879f9"
-                  formatValue={(v) => (v < 0.1 ? `${Math.round(v * 1000)}ms` : `${v.toFixed(2)}s`)}
-                  onChange={(v) =>
-                    onUpdateTrack(selectedTrack.id, {
-                      attack: v,
-                      fx: { ...selectedTrack.fx, attack: v },
-                    })
-                  }
-                />
+                    {/* 6. REVERB */}
+                    <RotaryKnob
+                      testId="knob-reverb"
+                      label={getKnobLabel('reverbMix', 'REVERB')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('reverbMix', next)}
+                      value={selectedTrack.fx.reverbMix}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      defaultValue={0.2}
+                      size={28}
+                      color="#9be28f"
+                      formatValue={(v) => `${Math.round(v * 100)}%`}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          fx: { ...selectedTrack.fx, reverbMix: v },
+                        })
+                      }
+                    />
 
-                {/* 8. RELEASE */}
-                <RotaryKnob
-                  label="RELEASE"
-                  value={selectedTrack.release || 0.35}
-                  min={0.02}
-                  max={3.0}
-                  step={0.02}
-                  defaultValue={0.35}
-                  size={28}
-                  color="#c084fc"
-                  formatValue={(v) => `${v.toFixed(2)}s`}
-                  onChange={(v) =>
-                    onUpdateTrack(selectedTrack.id, {
-                      release: v,
-                      fx: { ...selectedTrack.fx, release: v },
-                    })
-                  }
-                />
+                    {/* 7. DELAY MIX */}
+                    <RotaryKnob
+                      testId="knob-delay"
+                      label={getKnobLabel('delayMix', 'DELAY')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('delayMix', next)}
+                      value={selectedTrack.fx.delayMix ?? 0}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      defaultValue={0}
+                      size={28}
+                      color="#38bdf8"
+                      formatValue={(v) => `${Math.round(v * 100)}%`}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          fx: { ...selectedTrack.fx, delayMix: v },
+                        })
+                      }
+                    />
 
-                {/* 9. PITCH */}
-                <RotaryKnob
-                  label="PITCH"
-                  value={selectedTrack.fx.pitchSemitones ?? 0}
-                  min={-24}
-                  max={24}
-                  step={1}
-                  defaultValue={0}
-                  size={28}
-                  color="#c0a9cc"
-                  formatValue={(v) => (v > 0 ? `+${v}st` : `${v}st`)}
-                  onChange={(v) =>
-                    onUpdateTrack(selectedTrack.id, {
-                      fx: { ...selectedTrack.fx, pitchSemitones: v },
-                    })
-                  }
-                />
+                    {/* 8. DELAY TIME */}
+                    <RotaryKnob
+                      testId="knob-delay-time"
+                      label={getKnobLabel('delayTime', 'DLY TIME')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('delayTime', next)}
+                      value={selectedTrack.fx.delayTime ?? 0.32}
+                      min={0.05}
+                      max={1.0}
+                      step={0.01}
+                      defaultValue={0.32}
+                      size={28}
+                      color="#60a5fa"
+                      formatValue={(v) => `${Math.round(v * 1000)}ms`}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          fx: { ...selectedTrack.fx, delayTime: v },
+                        })
+                      }
+                    />
 
-                {/* 10. CHORUS */}
-                <RotaryKnob
-                  label="WIDTH"
-                  value={selectedTrack.fx.chorus ?? 0}
-                  min={0}
-                  max={1}
-                  step={0.02}
-                  defaultValue={0}
-                  size={28}
-                  color="#2dd4bf"
-                  formatValue={(v) => `${Math.round(v * 100)}%`}
-                  onChange={(v) =>
-                    onUpdateTrack(selectedTrack.id, {
-                      fx: { ...selectedTrack.fx, chorus: v },
-                    })
-                  }
-                />
+                    {/* 9. DELAY FEEDBACK */}
+                    <RotaryKnob
+                      testId="knob-delay-feedback"
+                      label={getKnobLabel('delayFeedback', 'ECHO FB')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('delayFeedback', next)}
+                      value={selectedTrack.fx.delayFeedback ?? 0.35}
+                      min={0}
+                      max={0.85}
+                      step={0.01}
+                      defaultValue={0.35}
+                      size={28}
+                      color="#818cf8"
+                      formatValue={(v) => `${Math.round(v * 100)}%`}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          fx: { ...selectedTrack.fx, delayFeedback: v },
+                        })
+                      }
+                    />
 
-                {/* 11. PAN */}
-                <RotaryKnob
-                  label="PAN"
-                  value={selectedTrack.pan}
-                  min={-1}
-                  max={1}
-                  step={0.02}
-                  defaultValue={0}
-                  size={28}
-                  color="#4ea881"
-                  formatValue={(v) => {
-                    if (Math.abs(v) < 0.04) return 'C';
-                    return v < 0 ? `${Math.round(-v * 50)}L` : `${Math.round(v * 50)}R`;
-                  }}
-                  onChange={(v) => onUpdateTrack(selectedTrack.id, { pan: v })}
-                />
+                    {/* 10. DRIVE / SATURATION */}
+                    <RotaryKnob
+                      testId="knob-drive"
+                      label={getKnobLabel('drive', 'DRIVE')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('drive', next)}
+                      value={selectedTrack.fx.drive ?? 0}
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      defaultValue={0}
+                      size={28}
+                      color="#fb923c"
+                      formatValue={(v) => `${Math.round(v * 100)}%`}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          fx: { ...selectedTrack.fx, drive: v },
+                        })
+                      }
+                    />
 
-                {/* 12. GAIN / VOLUME */}
-                <RotaryKnob
-                  label="GAIN"
-                  value={selectedTrack.volume}
-                  min={0}
-                  max={1.2}
-                  step={0.01}
-                  defaultValue={0.85}
-                  size={28}
-                  color="#57d99f"
-                  formatValue={(v) => `${Math.round(v * 100)}%`}
-                  onChange={(v) => onUpdateTrack(selectedTrack.id, { volume: v })}
-                />
-              </div>
+                    {/* 11. PUNCH / COMPRESSION */}
+                    <RotaryKnob
+                      testId="knob-punch"
+                      label={getKnobLabel('compression', 'PUNCH')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('compression', next)}
+                      value={selectedTrack.fx.compression ?? 0}
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      defaultValue={0}
+                      size={28}
+                      color="#f43f5e"
+                      formatValue={(v) => `${Math.round(v * 100)}%`}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          fx: { ...selectedTrack.fx, compression: v },
+                        })
+                      }
+                    />
+
+                    {/* 12. WIDTH */}
+                    <RotaryKnob
+                      testId="knob-width"
+                      label={getKnobLabel('chorus', 'WIDTH')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('chorus', next)}
+                      value={selectedTrack.fx.chorus ?? 0}
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      defaultValue={0}
+                      size={28}
+                      color="#2dd4bf"
+                      formatValue={(v) => `${Math.round(v * 100)}%`}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          fx: { ...selectedTrack.fx, chorus: v },
+                        })
+                      }
+                    />
+
+                    {/* 13. ATTACK */}
+                    <RotaryKnob
+                      testId="knob-attack"
+                      label={getKnobLabel('attack', 'ATTACK')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('attack', next)}
+                      value={selectedTrack.attack || 0.01}
+                      min={0.001}
+                      max={1.5}
+                      step={0.005}
+                      defaultValue={0.01}
+                      size={28}
+                      color="#e879f9"
+                      formatValue={(v) => (v < 0.1 ? `${Math.round(v * 1000)}ms` : `${v.toFixed(2)}s`)}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          attack: v,
+                          fx: { ...selectedTrack.fx, attack: v },
+                        })
+                      }
+                    />
+
+                    {/* 14. RELEASE */}
+                    <RotaryKnob
+                      testId="knob-release"
+                      label={getKnobLabel('release', 'RELEASE')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('release', next)}
+                      value={selectedTrack.release || 0.35}
+                      min={0.02}
+                      max={3.0}
+                      step={0.02}
+                      defaultValue={0.35}
+                      size={28}
+                      color="#c084fc"
+                      formatValue={(v) => `${v.toFixed(2)}s`}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          release: v,
+                          fx: { ...selectedTrack.fx, release: v },
+                        })
+                      }
+                    />
+
+                    {/* 15. PITCH */}
+                    <RotaryKnob
+                      testId="knob-pitch"
+                      label={getKnobLabel('pitchSemitones', 'PITCH')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('pitchSemitones', next)}
+                      value={selectedTrack.fx.pitchSemitones ?? 0}
+                      min={-24}
+                      max={24}
+                      step={1}
+                      defaultValue={0}
+                      size={28}
+                      color="#c0a9cc"
+                      formatValue={(v) => (v > 0 ? `+${v}st` : `${v}st`)}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          fx: { ...selectedTrack.fx, pitchSemitones: v },
+                        })
+                      }
+                    />
+
+                    {/* 16. DETUNE (FINE CENTS) */}
+                    <RotaryKnob
+                      testId="knob-detune"
+                      label={getKnobLabel('fineTuneCents', 'DETUNE')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('fineTuneCents', next)}
+                      value={selectedTrack.fx.fineTuneCents ?? 0}
+                      min={-100}
+                      max={100}
+                      step={1}
+                      defaultValue={0}
+                      size={28}
+                      color="#a78bfa"
+                      formatValue={(v) => `${v > 0 ? '+' : ''}${Math.round(v)}ct`}
+                      onChange={(v) =>
+                        onUpdateTrack(selectedTrack.id, {
+                          fx: { ...selectedTrack.fx, fineTuneCents: v },
+                        })
+                      }
+                    />
+
+                    {/* 17. PAN */}
+                    <RotaryKnob
+                      testId="knob-pan"
+                      label={getKnobLabel('pan', 'PAN')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('pan', next)}
+                      value={selectedTrack.pan}
+                      min={-1}
+                      max={1}
+                      step={0.02}
+                      defaultValue={0}
+                      size={28}
+                      color="#4ea881"
+                      formatValue={(v) => {
+                        if (Math.abs(v) < 0.04) return 'C';
+                        return v < 0 ? `${Math.round(-v * 50)}L` : `${Math.round(v * 50)}R`;
+                      }}
+                      onChange={(v) => onUpdateTrack(selectedTrack.id, { pan: v })}
+                    />
+
+                    {/* 18. GAIN / VOLUME */}
+                    <RotaryKnob
+                      testId="knob-gain"
+                      label={getKnobLabel('volume', 'GAIN')}
+                      labelEditable
+                      onRenameLabel={(next) => handleRenameKnob('volume', next)}
+                      value={selectedTrack.volume}
+                      min={0}
+                      max={1.2}
+                      step={0.01}
+                      defaultValue={0.85}
+                      size={28}
+                      color="#57d99f"
+                      formatValue={(v) => `${Math.round(v * 100)}%`}
+                      onChange={(v) => onUpdateTrack(selectedTrack.id, { volume: v })}
+                    />
+                  </div>
+                );
+              })()}
             </div>
           </div>
         ) : (
           <div className="text-[11px] text-[#6c7d74] py-4 text-center">
-            Click any track to shape its sound with the 12 quick knobs.
+            Click any track to shape its sound with the 18 quick knobs.
           </div>
         )}
 

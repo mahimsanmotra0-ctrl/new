@@ -98,6 +98,25 @@ export function getDefaultDarkTrackColor(
   return DARK_TRACK_PALETTE[safeIdx].hex;
 }
 
+/**
+ * Picks a randomized dark, non-neon swatch for newly created tracks while avoiding
+ * matching the immediately preceding track color when possible.
+ */
+export function getRandomDarkTrackColor(
+  excludeHex?: string,
+  rng: () => number = Math.random
+): string {
+  const normalizedExclude = excludeHex ? normalizeHexColor(excludeHex, '') : '';
+  const candidates = normalizedExclude
+    ? DARK_TRACK_PALETTE.filter((s) => s.hex.toLowerCase() !== normalizedExclude.toLowerCase())
+    : DARK_TRACK_PALETTE;
+  const pool = candidates.length > 0 ? candidates : DARK_TRACK_PALETTE;
+  const raw = Number(rng());
+  const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(0.9999999, raw)) : 0;
+  const idx = Math.floor(clamped * pool.length);
+  return pool[idx].hex;
+}
+
 export function normalizeHexColor(input: string, fallback: string = '#284a40'): string {
   const trimmed = (input || '').trim();
   const six = /^#?([0-9a-fA-F]{6})$/.exec(trimmed);

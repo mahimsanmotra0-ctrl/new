@@ -22,6 +22,7 @@ import {
   Trash2,
   Check,
   X,
+  Pencil,
 } from 'lucide-react';
 import { DrumPad, Track } from '../types/daw';
 import { AudioEngine } from '../audio/AudioEngine';
@@ -33,6 +34,7 @@ import {
   deleteCustomDrumPreset,
 } from '../utils/presets';
 import {
+  clampFreeTrimRange,
   computeDragZoomLevel,
   computePanViewport,
   computeSmoothWheelZoomFactor,
@@ -75,6 +77,14 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
   const [isExpandedWaveform, setIsExpandedWaveform] = useState<boolean>(false);
   const [isDraggingStart, setIsDraggingStart] = useState<boolean>(false);
   const [isDraggingEnd, setIsDraggingEnd] = useState<boolean>(false);
+  const [padWaveformDrag, setPadWaveformDrag] = useState<{
+    startX: number;
+    anchorNorm: number;
+    hasDragged: boolean;
+  } | null>(null);
+  const [editingPadId, setEditingPadId] = useState<number | null>(null);
+  const [editingPadSource, setEditingPadSource] = useState<'grid' | 'header' | null>(null);
+  const [padNameDraft, setPadNameDraft] = useState<string>('');
   const [zoomLevel, setZoomLevel] = useState<number>(1);
   const [viewStart, setViewStart] = useState<number>(0);
   const [rulerZoomDrag, setRulerZoomDrag] = useState<{
@@ -271,6 +281,25 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
     onUpdateDrumPads(updated);
   };
 
+  const beginPadRename = (pad: DrumPad, source: 'grid' | 'header', e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setEditingPadId(pad.id);
+    setEditingPadSource(source);
+    setPadNameDraft(pad.name);
+  };
+
+  const commitPadRename = (padId: number) => {
+    const trimmed = padNameDraft.trim();
+    if (trimmed) {
+      const updated = drumPads.map((p) =>
+        p.id === padId ? { ...p, name: trimmed } : p
+      );
+      onUpdateDrumPads(updated);
+    }
+    setEditingPadId(null);
+    setEditingPadSource(null);
+  };
+
   const padDurSec = Math.max(0.05, currentPad.durationSeconds || 0.35);
   const padPcm = audioEngine.getWaveformChannels(currentPad.bufferId, currentPad);
   const padTotalSamples = padPcm?.channels[0]?.length || Math.round(padDurSec * 44100);
@@ -415,16 +444,11 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
     const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
     const clickNorm = Math.max(0, Math.min(1, clampedPadViewStart + frac * padViewSpan));
 
-    const distToStart = Math.abs(clickNorm - currentPad.trimStart);
-    const distToEnd = Math.abs(clickNorm - currentPad.trimEnd);
-
-    if (distToStart < distToEnd || clickNorm < currentPad.trimStart) {
-      setIsDraggingStart(true);
-      updateCurrentPad({ trimStart: Math.min(clickNorm, currentPad.trimEnd - 0.02) });
-    } else {
-      setIsDraggingEnd(true);
-      updateCurrentPad({ trimEnd: Math.max(clickNorm, currentPad.trimStart + 0.02) });
-    }
+    setPadWaveformDrag({
+      startX: e.clientX,
+      anchorNorm: clickNorm,
+      hasDragged: false,
+    });
   };
 
   useEffect(() => {
@@ -471,6 +495,26 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
         return;
       }
 
+      if (padWaveformDrag && waveformContainerRef.current) {
+        const dx = Math.abs(e.clientX - padWaveformDrag.startX);
+        if (dx >= 4 || padWaveformDrag.hasDragged) {
+          if (!padWaveformDrag.hasDragged) {
+            setPadWaveformDrag((prev) => (prev ? { ...prev, hasDragged: true } : prev));
+          }
+          const rect = waveformContainerRef.current.getBoundingClientRect();
+          const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+          const curNorm = Math.max(0, Math.min(1, clampedPadViewStart + frac * padViewSpan));
+          const clamped = clampFreeTrimRange({
+            start: padWaveformDrag.anchorNorm,
+            end: curNorm,
+            changedEdge: 'range',
+            totalSamples: padTotalSamples,
+          });
+          updateCurrentPad({ trimStart: clamped.trimStart, trimEnd: clamped.trimEnd });
+        }
+        return;
+      }
+
       if (!isDraggingStart && !isDraggingEnd) return;
       if (!waveformContainerRef.current) return;
       const rect = waveformContainerRef.current.getBoundingClientRect();
@@ -478,9 +522,21 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
       const norm = Math.max(0, Math.min(1, clampedPadViewStart + frac * padViewSpan));
 
       if (isDraggingStart) {
-        updateCurrentPad({ trimStart: Math.min(norm, currentPad.trimEnd - 0.02) });
+        const clamped = clampFreeTrimRange({
+          start: norm,
+          end: currentPad.trimEnd,
+          changedEdge: 'start',
+          totalSamples: padTotalSamples,
+        });
+        updateCurrentPad({ trimStart: clamped.trimStart });
       } else if (isDraggingEnd) {
-        updateCurrentPad({ trimEnd: Math.max(norm, currentPad.trimStart + 0.02) });
+        const clamped = clampFreeTrimRange({
+          start: currentPad.trimStart,
+          end: norm,
+          changedEdge: 'end',
+          totalSamples: padTotalSamples,
+        });
+        updateCurrentPad({ trimEnd: clamped.trimEnd });
       }
     };
 
@@ -489,12 +545,18 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
         cancelAnimationFrame(padRulerRafRef.current);
         padRulerRafRef.current = null;
       }
+      if (padWaveformDrag) {
+        if (!padWaveformDrag.hasDragged) {
+          triggerPad(currentPad);
+        }
+        setPadWaveformDrag(null);
+      }
       setIsDraggingStart(false);
       setIsDraggingEnd(false);
       if (rulerZoomDrag) setRulerZoomDrag(null);
     };
 
-    if (isDraggingStart || isDraggingEnd || rulerZoomDrag) {
+    if (isDraggingStart || isDraggingEnd || padWaveformDrag || rulerZoomDrag) {
       window.addEventListener('mousemove', handleMouseMove);
       window.addEventListener('mouseup', handleMouseUp);
     }
@@ -507,7 +569,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [isDraggingStart, isDraggingEnd, rulerZoomDrag, currentPad, clampedPadViewStart, padViewSpan]);
+  }, [isDraggingStart, isDraggingEnd, padWaveformDrag, rulerZoomDrag, currentPad, clampedPadViewStart, padViewSpan, padTotalSamples]);
 
   const padRulerTicks = computeTimelineRulerTicks(
     clampedPadViewStart * padDurSec,
@@ -787,7 +849,8 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                 return (
                   <div
                     key={pad.id}
-                    draggable={true}
+                    data-testid={`drum-pad-${pad.id}`}
+                    draggable={editingPadId !== pad.id}
                     onDragStart={(e) => {
                       e.dataTransfer.setData('text/pad-id', pad.id.toString());
                       e.dataTransfer.setData('text/plain', pad.id.toString());
@@ -795,7 +858,9 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                     }}
                     onClick={() => {
                       setSelectedPadId(pad.id);
-                      triggerPad(pad);
+                      if (editingPadId !== pad.id) {
+                        triggerPad(pad);
+                      }
                     }}
                     onDragOver={(e) => {
                       e.preventDefault();
@@ -850,10 +915,37 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                       />
                     </div>
 
-                    {/* Pad Name */}
-                    <div className="text-[8.5px] font-bold truncate leading-tight">
-                      {pad.name}
-                    </div>
+                    {/* Pad Name (Double-click to rename cleanly) */}
+                    {editingPadId === pad.id && editingPadSource === 'grid' ? (
+                      <input
+                        data-testid={`drum-pad-rename-input-${pad.id}`}
+                        type="text"
+                        autoFocus
+                        value={padNameDraft}
+                        onChange={(e) => setPadNameDraft(e.target.value)}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                        onBlur={() => commitPadRename(pad.id)}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === 'Enter') commitPadRename(pad.id);
+                          if (e.key === 'Escape') {
+                            setEditingPadId(null);
+                            setEditingPadSource(null);
+                          }
+                        }}
+                        className="w-full bg-[#111513] border border-[#57d99f] rounded px-1 py-0 text-[8.5px] font-bold text-white focus:outline-none"
+                      />
+                    ) : (
+                      <div
+                        data-testid={`drum-pad-name-${pad.id}`}
+                        onDoubleClick={(e) => beginPadRename(pad, 'grid', e)}
+                        className="text-[8.5px] font-bold truncate leading-tight"
+                        title={`${pad.name} (double-click to rename pad)`}
+                      >
+                        {pad.name}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -863,16 +955,51 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
 
         {/* Right: Pad Detailed PCM Waveform Editor */}
         <div className="flex-1 flex flex-col bg-transparent overflow-hidden">
-          {/* Header Strip with Pad Info & File Drop Prompt */}
+          {/* Header Strip with Pad Info, Rename Control & File Drop Prompt */}
           <div className="h-7 bg-white/[0.03] border-b border-white/[0.07] px-3 flex items-center justify-between text-xs">
             <div className="flex items-center gap-2">
               <span
                 className="w-2.5 h-2.5 rounded-full"
                 style={{ backgroundColor: currentPad.color || '#57d99f' }}
               />
-              <span className="font-bold text-[#e6ece9]">
-                Pad: {currentPad.name}
-              </span>
+              {editingPadId === currentPad.id && editingPadSource === 'header' ? (
+                <input
+                  data-testid="drum-active-pad-rename-input"
+                  type="text"
+                  autoFocus
+                  value={padNameDraft}
+                  onChange={(e) => setPadNameDraft(e.target.value)}
+                  onBlur={() => commitPadRename(currentPad.id)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') commitPadRename(currentPad.id);
+                    if (e.key === 'Escape') {
+                      setEditingPadId(null);
+                      setEditingPadSource(null);
+                    }
+                  }}
+                  className="bg-[#111513] border border-[#57d99f] rounded px-1.5 py-0.5 text-xs font-bold text-white w-36 focus:outline-none"
+                />
+              ) : (
+                <div className="flex items-center gap-1 group/padname">
+                  <span
+                    data-testid="drum-active-pad-name"
+                    onDoubleClick={(e) => beginPadRename(currentPad, 'header', e)}
+                    className="font-bold text-[#e6ece9] cursor-text"
+                    title="Double-click to rename pad"
+                  >
+                    Pad: {currentPad.name}
+                  </span>
+                  <button
+                    data-testid="drum-pad-rename-btn"
+                    onClick={(e) => beginPadRename(currentPad, 'header', e)}
+                    className="p-0.5 rounded text-[#7e8f86] hover:text-[#57d99f] transition-colors"
+                    title="Rename selected drum pad"
+                  >
+                    <Pencil className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              )}
               <span className="text-[9px] font-mono text-[#6c7d74]">
                 {currentPad.sampleFileName ? `File: ${currentPad.sampleFileName}` : 'Synthesized Pad Audio'}
               </span>
@@ -1069,15 +1196,26 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                 />
               </div>
 
-              {/* Start Trim Marker Flag */}
+              {/* Start Trim Marker Flag (Directly Draggable, Double-click to reset) */}
               {(() => {
                 const startPct = ((currentPad.trimStart - clampedPadViewStart) / padViewSpan) * 100;
                 if (startPct < -2 || startPct > 102) return null;
                 return (
                   <div
-                    className="absolute top-0 bottom-0 w-0.5 bg-[#57d99f] z-20 pointer-events-none"
+                    data-testid="drum-trim-start-handle"
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      setIsDraggingStart(true);
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      updateCurrentPad({ trimStart: 0 });
+                    }}
+                    className="absolute top-0 bottom-0 w-2 -translate-x-1/2 z-20 cursor-ew-resize flex justify-center"
                     style={{ left: `${startPct}%` }}
+                    title="Drag freely to trim Start • Double-click to reset to 0ms"
                   >
+                    <div className="w-0.5 h-full bg-[#57d99f]" />
                     <div
                       className={`absolute top-0 px-1 py-0.2 bg-[#57d99f] text-stone-950 font-bold font-mono text-[8px] rounded-xs shadow ${
                         startPct < 6 ? 'left-0' : startPct > 94 ? 'right-0' : '-left-1.5'
@@ -1089,15 +1227,26 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                 );
               })()}
 
-              {/* End Trim Marker Flag */}
+              {/* End Trim Marker Flag (Directly Draggable, Double-click to reset) */}
               {(() => {
                 const endPct = ((currentPad.trimEnd - clampedPadViewStart) / padViewSpan) * 100;
                 if (endPct < -2 || endPct > 102) return null;
                 return (
                   <div
-                    className="absolute top-0 bottom-0 w-0.5 bg-[#57d99f] z-20 pointer-events-none"
+                    data-testid="drum-trim-end-handle"
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      setIsDraggingEnd(true);
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      updateCurrentPad({ trimEnd: 1 });
+                    }}
+                    className="absolute top-0 bottom-0 w-2 -translate-x-1/2 z-20 cursor-ew-resize flex justify-center"
                     style={{ left: `${endPct}%` }}
+                    title="Drag freely to trim End • Double-click to reset to full length"
                   >
+                    <div className="w-0.5 h-full bg-[#57d99f]" />
                     <div
                       className={`absolute bottom-0 px-1 py-0.2 bg-[#57d99f] text-stone-950 font-bold font-mono text-[8px] rounded-xs shadow ${
                         endPct < 6 ? 'left-0' : endPct > 94 ? 'right-0' : '-left-1.5'
@@ -1147,89 +1296,161 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
               </div>
             )}
 
-            {/* Pad Controls Bar: Trim sliders, Volume, Pitch transpose */}
-            <div className="h-14 mt-1.5 liquid-glass-card rounded p-2 flex items-center justify-between text-xs font-mono gap-4 shrink-0">
-              {/* Start Trim Slider */}
+            {/* Pad Controls Bar: Free-form Trim sliders & ms inputs, Volume, Pitch transpose (Double-click resets) */}
+            <div className="h-14 mt-1.5 liquid-glass-card rounded p-2 flex items-center justify-between text-xs font-mono gap-3 shrink-0">
+              {/* Start Trim Free-Form Slider + Exact ms input */}
               <div className="flex-1 space-y-1">
-                <div className="flex justify-between text-[10px] text-[#8e9e95]">
+                <div className="flex justify-between items-center text-[10px] text-[#8e9e95]">
                   <span>Start Trim</span>
-                  <span className="text-[#57d99f]">
-                    {(currentPad.trimStart * (currentPad.durationSeconds * 1000)).toFixed(0)}ms
-                  </span>
+                  <div className="flex items-center gap-0.5">
+                    <input
+                      data-testid="drum-start-ms-input"
+                      type="number"
+                      min={0}
+                      max={Number((currentPad.trimEnd * padDurSec * 1000).toFixed(1))}
+                      step="any"
+                      value={Math.round(currentPad.trimStart * padDurSec * 1000 * 10) / 10}
+                      onDoubleClick={() => updateCurrentPad({ trimStart: 0 })}
+                      onChange={(e) => {
+                        const ms = Number(e.target.value);
+                        if (!Number.isFinite(ms)) return;
+                        const clamped = clampFreeTrimRange({
+                          start: ms / (padDurSec * 1000),
+                          end: currentPad.trimEnd,
+                          changedEdge: 'start',
+                          totalSamples: padTotalSamples,
+                        });
+                        updateCurrentPad({ trimStart: clamped.trimStart });
+                      }}
+                      className="w-16 bg-[#111513] border border-[#28362e] rounded px-1.5 py-0 text-[9.5px] text-[#57d99f] text-right focus:outline-none focus:border-[#57d99f] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                      title="Enter exact trim Start ms (double-click to reset)"
+                    />
+                    <span className="text-[9px] text-[#6c7d74]">ms</span>
+                  </div>
                 </div>
                 <input
+                  data-testid="drum-start-trim-slider"
                   type="range"
                   min="0"
-                  max="0.95"
-                  step="0.01"
+                  max="0.999"
+                  step="0.0001"
                   value={currentPad.trimStart}
-                  onChange={(e) =>
-                    updateCurrentPad({
-                      trimStart: Math.min(Number(e.target.value), currentPad.trimEnd - 0.02),
-                    })
-                  }
+                  onDoubleClick={() => updateCurrentPad({ trimStart: 0 })}
+                  onChange={(e) => {
+                    const clamped = clampFreeTrimRange({
+                      start: Number(e.target.value),
+                      end: currentPad.trimEnd,
+                      changedEdge: 'start',
+                      totalSamples: padTotalSamples,
+                    });
+                    updateCurrentPad({ trimStart: clamped.trimStart });
+                  }}
                   className="w-full accent-[#57d99f] h-1 bg-[#252c28] rounded cursor-pointer"
+                  title="Drag freely to trim start • Double-click to reset"
                 />
               </div>
 
-              {/* End Trim Slider */}
+              {/* End Trim Free-Form Slider + Exact ms input */}
               <div className="flex-1 space-y-1">
-                <div className="flex justify-between text-[10px] text-[#8e9e95]">
+                <div className="flex justify-between items-center text-[10px] text-[#8e9e95]">
                   <span>End Trim</span>
-                  <span className="text-[#57d99f]">
-                    {(currentPad.trimEnd * (currentPad.durationSeconds * 1000)).toFixed(0)}ms
-                  </span>
+                  <div className="flex items-center gap-0.5">
+                    <input
+                      data-testid="drum-end-ms-input"
+                      type="number"
+                      min={Number((currentPad.trimStart * padDurSec * 1000).toFixed(1))}
+                      max={Number((padDurSec * 1000).toFixed(1))}
+                      step="any"
+                      value={Math.round(currentPad.trimEnd * padDurSec * 1000 * 10) / 10}
+                      onDoubleClick={() => updateCurrentPad({ trimEnd: 1 })}
+                      onChange={(e) => {
+                        const ms = Number(e.target.value);
+                        if (!Number.isFinite(ms)) return;
+                        const clamped = clampFreeTrimRange({
+                          start: currentPad.trimStart,
+                          end: ms / (padDurSec * 1000),
+                          changedEdge: 'end',
+                          totalSamples: padTotalSamples,
+                        });
+                        updateCurrentPad({ trimEnd: clamped.trimEnd });
+                      }}
+                      className="w-16 bg-[#111513] border border-[#28362e] rounded px-1.5 py-0 text-[9.5px] text-[#57d99f] text-right focus:outline-none focus:border-[#57d99f] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                      title="Enter exact trim End ms (double-click to reset)"
+                    />
+                    <span className="text-[9px] text-[#6c7d74]">ms</span>
+                  </div>
                 </div>
                 <input
+                  data-testid="drum-end-trim-slider"
                   type="range"
-                  min="0.05"
+                  min="0.001"
                   max="1"
-                  step="0.01"
+                  step="0.0001"
                   value={currentPad.trimEnd}
-                  onChange={(e) =>
-                    updateCurrentPad({
-                      trimEnd: Math.max(Number(e.target.value), currentPad.trimStart + 0.02),
-                    })
-                  }
+                  onDoubleClick={() => updateCurrentPad({ trimEnd: 1 })}
+                  onChange={(e) => {
+                    const clamped = clampFreeTrimRange({
+                      start: currentPad.trimStart,
+                      end: Number(e.target.value),
+                      changedEdge: 'end',
+                      totalSamples: padTotalSamples,
+                    });
+                    updateCurrentPad({ trimEnd: clamped.trimEnd });
+                  }}
                   className="w-full accent-[#57d99f] h-1 bg-[#252c28] rounded cursor-pointer"
+                  title="Drag freely to trim end • Double-click to reset"
                 />
               </div>
 
-              {/* Pitch Transpose (-24 to +24 semitones) */}
+              {/* Pitch Transpose (-24 to +24 semitones, Double-click to reset to 0) */}
               <div className="w-28 space-y-1">
-                <div className="flex justify-between text-[10px] text-[#8e9e95]">
+                <div
+                  className="flex justify-between text-[10px] text-[#8e9e95] cursor-pointer"
+                  onDoubleClick={() => updateCurrentPad({ pitchSemitones: 0 })}
+                  title="Double-click to reset Pitch to 0 st"
+                >
                   <span>Pitch</span>
                   <span className="text-[#57d99f]">
                     {currentPad.pitchSemitones > 0 ? `+${currentPad.pitchSemitones}` : currentPad.pitchSemitones} st
                   </span>
                 </div>
                 <input
+                  data-testid="drum-pitch-slider"
                   type="range"
                   min="-24"
                   max="24"
                   step="1"
                   value={currentPad.pitchSemitones || 0}
+                  onDoubleClick={() => updateCurrentPad({ pitchSemitones: 0 })}
                   onChange={(e) => updateCurrentPad({ pitchSemitones: Number(e.target.value) })}
                   className="w-full accent-[#57d99f] h-1 bg-[#252c28] rounded cursor-pointer"
+                  title="Double-click to reset Pitch to 0 st"
                 />
               </div>
 
-              {/* Volume Slider */}
+              {/* Volume Slider (Double-click to reset to 100%) */}
               <div className="w-28 space-y-1">
-                <div className="flex justify-between text-[10px] text-[#8e9e95]">
+                <div
+                  className="flex justify-between text-[10px] text-[#8e9e95] cursor-pointer"
+                  onDoubleClick={() => updateCurrentPad({ volume: 1.0 })}
+                  title="Double-click to reset Volume to 100%"
+                >
                   <span>Volume</span>
                   <span className="text-[#57d99f]">
-                    {Math.round((currentPad.volume || 1.0) * 100)}%
+                    {Math.round((currentPad.volume ?? 1.0) * 100)}%
                   </span>
                 </div>
                 <input
+                  data-testid="drum-volume-slider"
                   type="range"
                   min="0"
                   max="1.5"
-                  step="0.02"
-                  value={currentPad.volume || 1.0}
+                  step="0.01"
+                  value={currentPad.volume ?? 1.0}
+                  onDoubleClick={() => updateCurrentPad({ volume: 1.0 })}
                   onChange={(e) => updateCurrentPad({ volume: Number(e.target.value) })}
                   className="w-full accent-[#57d99f] h-1 bg-[#252c28] rounded cursor-pointer"
+                  title="Double-click to reset Volume to 100%"
                 />
               </div>
 
@@ -1237,7 +1458,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
               <button
                 onClick={() => updateCurrentPad({ trimStart: 0, trimEnd: 1, pitchSemitones: 0, volume: 1.0 })}
                 className="p-1 rounded text-[#6c7d74] hover:text-[#57d99f] hover:bg-[#202723] transition-colors"
-                title="Reset Trim and Pitch"
+                title="Reset Trim, Pitch, and Volume"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>

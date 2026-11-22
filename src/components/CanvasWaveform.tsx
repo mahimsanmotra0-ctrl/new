@@ -11,7 +11,10 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { AudioEngine } from '../audio/AudioEngine';
 import { DrumPad } from '../types/daw';
-import { computeChannelWaveformGeometry } from '../utils/waveformGeometry';
+import {
+  computeChannelWaveformGeometry,
+  getCachedMergedMono,
+} from '../utils/waveformGeometry';
 
 interface CanvasWaveformProps {
   peaks?: number[];
@@ -57,6 +60,11 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
       if (!ctx) return;
 
       const rect = canvas.getBoundingClientRect();
+      // Skip hidden/collapsed transition frames so we never bake a tiny blocky 16px buffer
+      if (rect.width < 8 || (height === undefined && rect.height < 8)) {
+        return;
+      }
+
       const rawDpr = Math.min(2.5, window.devicePixelRatio || 1);
       const w = Math.max(16, Math.floor(rect.width));
       const h = Math.max(16, Math.floor(height || rect.height || 48));
@@ -64,13 +72,14 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
       const effDprX = w * rawDpr > maxBackingWidth ? maxBackingWidth / w : rawDpr;
       const effDprY = rawDpr;
 
-      const rawNextW = Math.max(16, Math.floor(w * effDprX));
-      const bucketedW = Math.min(maxBackingWidth, Math.max(128, Math.ceil(rawNextW / 128) * 128));
-      const nextH = Math.max(16, Math.floor(h * effDprY));
-      if (canvas.width < rawNextW || canvas.width > bucketedW + 256) {
-        canvas.width = bucketedW;
+      const rawNextW = Math.max(16, Math.round(w * effDprX));
+      const nextH = Math.max(16, Math.round(h * effDprY));
+      if (canvas.width !== rawNextW) {
+        canvas.width = rawNextW;
       }
-      if (canvas.height !== nextH) canvas.height = nextH;
+      if (canvas.height !== nextH) {
+        canvas.height = nextH;
+      }
 
       ctx.resetTransform?.();
       ctx.scale(canvas.width / w, canvas.height / h);
@@ -96,40 +105,44 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
       const safeViewStart = Math.max(0, Math.min(0.99999, sliceView ? safeTrimStart : viewStart));
       const safeViewEnd = Math.max(safeViewStart + 0.000001, Math.min(1, sliceView ? safeTrimEnd : viewEnd));
 
-      const pcm = AudioEngine.getInstance().getWaveformChannels(bufferId, drumPad);
+      const engine = AudioEngine.getInstance();
+      const pcm = engine.getWaveformChannels(bufferId, drumPad);
+      if (!pcm && bufferId) {
+        void engine.hydrateBufferFromCache(bufferId);
+      }
 
-      if (pcm && pcm.channels.length > 0 && pcm.channels[0].length > 0) {
-        const chCount = h >= 40 && pcm.channels.length >= 2 ? 2 : 1;
-        const laneH = h / chCount;
+      const mergedMono =
+        pcm && pcm.channels.length > 0 ? getCachedMergedMono(pcm.channels) : null;
+
+      if (mergedMono && mergedMono.length > 0) {
+        const chCount = 1;
+        const laneH = h;
         canvas.dataset.channels = String(chCount);
 
-        for (let ch = 0; ch < chCount; ch++) {
-          const channelData = pcm.channels[ch];
-          const laneTop = ch * laneH;
-          const midY = laneTop + laneH / 2;
-          const ampScale = laneH * (chCount === 2 ? 0.44 : 0.45);
+        {
+          const channelData = mergedMono;
+          const laneTop = 0;
+          const midY = laneH / 2;
+          const ampScale = laneH * 0.45;
 
           const sampleFrom = safeViewStart * channelData.length;
           const sampleTo = safeViewEnd * channelData.length;
-          const geom = computeChannelWaveformGeometry(channelData, sampleFrom, sampleTo, w);
+          const geom = computeChannelWaveformGeometry(
+            channelData,
+            sampleFrom,
+            sampleTo,
+            Math.max(w, rawNextW)
+          );
           canvas.dataset.renderMode = geom.mode;
           canvas.dataset.samplesPerPx = geom.samplesPerPixel.toFixed(4);
 
-          // Crisp zero-crossing horizontal centerline per channel
+          // Crisp zero-crossing horizontal centerline
           ctx.strokeStyle = 'rgba(255, 255, 255, 0.20)';
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(0, Math.round(midY) + 0.5);
           ctx.lineTo(w, Math.round(midY) + 0.5);
           ctx.stroke();
-
-          if (chCount === 2 && ch === 0) {
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)';
-            ctx.beginPath();
-            ctx.moveTo(0, Math.round(laneH) + 0.5);
-            ctx.lineTo(w, Math.round(laneH) + 0.5);
-            ctx.stroke();
-          }
 
           if (geom.mode === 'samples' && geom.points && geom.points.length > 0) {
             const pts = geom.points.map((pt) => ({
@@ -223,12 +236,6 @@ export const CanvasWaveform: React.FC<CanvasWaveformProps> = ({
             ctx.lineJoin = 'round';
             ctx.stroke();
             ctx.restore();
-          }
-
-          if (showChannelLabels && chCount === 2) {
-            ctx.fillStyle = 'rgba(255,255,255,0.52)';
-            ctx.font = 'bold 9px monospace';
-            ctx.fillText(ch === 0 ? 'L' : 'R', 7, laneTop + laneH - 5);
           }
         }
       } else if (peaks && peaks.length > 0) {

@@ -25,7 +25,7 @@ import {
   VstPluginInstance,
 } from './types/daw';
 import { createDefaultDrumPads, createDefaultProject } from './utils/defaults';
-import { getDefaultDarkTrackColor } from './utils/trackAppearance';
+import { getRandomDarkTrackColor } from './utils/trackAppearance';
 import { createMasterFxCard } from './utils/masterFxRack';
 import { TopBar } from './components/TopBar';
 import { SideDashboard } from './components/SideDashboard';
@@ -56,14 +56,19 @@ import {
   restoreUserCustomSamplesToAudioEngine,
 } from './utils/customSampleStorage';
 import {
+  SelectedClipRef,
   buildAudioClipUpdates,
   clampClipResizeBounds,
+  createEmptyMidiClipOnTrack,
+  deleteClipsInTracks,
+  duplicateClipsInTracks,
   ensureTrackMidiClipsCoverNotes,
   getTrackAudioClips,
   getTrackMidiClips,
   mergeExtendedAudioClips,
   mergeExtendedMidiClips,
   moveMidiClipWithNotes,
+  moveSelectedClipsByDelta,
   quantizeMidiNotes,
   resolveNonOverlappingAudioClips,
   resolveNonOverlappingMidiClipsAndNotes,
@@ -163,7 +168,7 @@ export default function App() {
   const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
   const [openPianoRollSignal, setOpenPianoRollSignal] = useState<{
     trackId: string;
-    openTab?: 'piano' | 'fx';
+    openTab?: 'piano' | 'simpler' | 'fx';
     fxInstanceId?: string;
     seq: number;
   }>({ trackId: '', openTab: 'piano', seq: 0 });
@@ -222,13 +227,40 @@ export default function App() {
     projectRef.current = project;
   }, [project]);
 
-  // Restore permanent user samples to AudioEngine on startup & once AudioContext initializes
+  const userSamplesRestoredRef = useRef<boolean>(false);
+
+  // Restore permanent user samples & IndexedDB PCM waveform caches on boot
   useEffect(() => {
-    audioEngine.onContextInitialized = () => {
-      void restoreUserCustomSamplesToAudioEngine();
+    const hydrateProjectPcm = () => {
+      const ids = new Set<string>();
+      for (const t of projectRef.current.tracks) {
+        if (t.sampleBufferId) ids.add(t.sampleBufferId);
+        for (const ac of getTrackAudioClips(t)) {
+          if (ac.bufferId) ids.add(ac.bufferId);
+        }
+        for (const pad of t.drumPads || []) {
+          if (pad.bufferId) ids.add(pad.bufferId);
+        }
+      }
+      ids.forEach((id) => {
+        void audioEngine.hydrateBufferFromCache(id);
+      });
     };
-    audioEngine.onBeforePlayback = () => restoreUserCustomSamplesToAudioEngine();
-    void restoreUserCustomSamplesToAudioEngine();
+    hydrateProjectPcm();
+
+    const restoreOnce = async () => {
+      if (userSamplesRestoredRef.current) return;
+      await restoreUserCustomSamplesToAudioEngine();
+      hydrateProjectPcm();
+      if (audioEngine.getContext()) {
+        userSamplesRestoredRef.current = true;
+      }
+    };
+    audioEngine.onContextInitialized = () => {
+      void restoreOnce();
+    };
+    audioEngine.onBeforePlayback = () => restoreOnce();
+    void restoreOnce();
   }, [audioEngine]);
 
   // Periodic Auto-Save
@@ -392,7 +424,7 @@ export default function App() {
       if (e.code === 'Space') {
         e.preventDefault();
         if (e.repeat) return;
-        handleTogglePlay();
+        void handleTogglePlayRef.current();
       } else if (e.key === 'r' || e.key === 'R') {
         setIsRecording((rec) => !rec);
       } else if (e.key === 'm' || e.key === 'M') {
@@ -409,7 +441,7 @@ export default function App() {
 
   const handleTogglePlay = async () => {
     await audioEngine.initContext();
-    if (isPlaying) {
+    if (audioEngine.isRunning()) {
       audioEngine.stopPlayback();
       setIsPlaying(false);
     } else {
@@ -417,6 +449,8 @@ export default function App() {
       setIsPlaying(true);
     }
   };
+  const handleTogglePlayRef = useRef(handleTogglePlay);
+  handleTogglePlayRef.current = handleTogglePlay;
 
   const handleStop = () => {
     audioEngine.initContext();
@@ -521,7 +555,7 @@ export default function App() {
       id: `trk_${Date.now()}`,
       name: `${nextNum} MIDI Track`,
       type: 'midi',
-      color: getDefaultDarkTrackColor(project.tracks.length, 'empty'),
+      color: getRandomDarkTrackColor(project.tracks[project.tracks.length - 1]?.color),
       volume: 0.85,
       pan: 0,
       mute: false,
@@ -555,7 +589,7 @@ export default function App() {
       id: `trk_audio_${Date.now()}`,
       name: `${nextNum} Audio Track`,
       type: 'audio',
-      color: getDefaultDarkTrackColor(project.tracks.length, 'sampler'),
+      color: getRandomDarkTrackColor(project.tracks[project.tracks.length - 1]?.color),
       volume: 0.9,
       pan: 0,
       mute: false,
@@ -606,7 +640,7 @@ export default function App() {
         id: `trk_audio_${Date.now()}`,
         name: `${nextNum} ${file.name.replace(/\.[^/.]+$/, '')}`,
         type: 'audio',
-        color: getDefaultDarkTrackColor(project.tracks.length, 'sampler'),
+        color: getRandomDarkTrackColor(project.tracks[project.tracks.length - 1]?.color),
         volume: 0.9,
         pan: 0,
         mute: false,
@@ -665,7 +699,7 @@ export default function App() {
         id: `trk_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
         name: samplerPreset ? `${nextNum} ${samplerPreset.name}` : `${nextNum} Simpler`,
         type: 'midi',
-        color: getDefaultDarkTrackColor(project.tracks.length, 'sampler'),
+        color: getRandomDarkTrackColor(project.tracks[project.tracks.length - 1]?.color),
         volume: 0.9,
         pan: 0,
         mute: false,
@@ -760,7 +794,7 @@ export default function App() {
       id: `trk_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
       name: `${nextNum} ${preset.name}`,
       type: preset.type,
-      color: getDefaultDarkTrackColor(project.tracks.length, preset.instrumentType),
+      color: getRandomDarkTrackColor(project.tracks[project.tracks.length - 1]?.color),
       volume: 0.85,
       pan: 0,
       mute: false,
@@ -843,7 +877,7 @@ export default function App() {
       id: `trk_audio_${Date.now()}`,
       name: `${nextNum} ${sampleItem.name.replace(/\.[^/.]+$/, '')}`,
       type: 'audio',
-      color: getDefaultDarkTrackColor(project.tracks.length, 'sampler'),
+      color: getRandomDarkTrackColor(project.tracks[project.tracks.length - 1]?.color),
       volume: 0.9,
       pan: 0,
       mute: false,
@@ -911,7 +945,7 @@ export default function App() {
       id: `trk_audio_${Date.now()}`,
       name: `${nextNum} ${smp.name}`,
       type: 'audio',
-      color: getDefaultDarkTrackColor(project.tracks.length, 'sampler'),
+      color: getRandomDarkTrackColor(project.tracks[project.tracks.length - 1]?.color),
       volume: 0.9,
       pan: 0,
       mute: false,
@@ -949,7 +983,7 @@ export default function App() {
       id: `trk_vst_${Date.now()}`,
       name: `${nextNum} ${definition.name}`,
       type: 'midi',
-      color: getDefaultDarkTrackColor(project.tracks.length, 'synth'),
+      color: getRandomDarkTrackColor(project.tracks[project.tracks.length - 1]?.color),
       volume: 0.85,
       pan: 0,
       mute: false,
@@ -993,7 +1027,7 @@ export default function App() {
           id: `trk_fx_${Date.now()}`,
           name: `${nextNum} ${definition.name}`,
           type: 'midi',
-          color: getDefaultDarkTrackColor(p.tracks.length, 'synth'),
+          color: getRandomDarkTrackColor(p.tracks[p.tracks.length - 1]?.color),
           volume: 0.85,
           pan: 0,
           mute: false,
@@ -1069,7 +1103,7 @@ export default function App() {
 
     if (!fallbackTarget || targetTrackId === '__new__') {
       const newTrackId = `trk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-      const color = getDefaultDarkTrackColor(current.tracks.length, 'synth');
+      const color = getRandomDarkTrackColor(current.tracks[current.tracks.length - 1]?.color);
       const newTrack: Track = {
         id: newTrackId,
         name: `${current.tracks.length + 1} Synth`,
@@ -2005,6 +2039,77 @@ export default function App() {
     setSixteenth((Math.floor(result.nextPlayheadBeat * 4) % 4) + 1);
   };
 
+  const handleDeleteClips = (targets: SelectedClipRef[]) => {
+    if (!targets || targets.length === 0) return;
+    pushUndoSnapshot();
+    setProject((p) => ({
+      ...p,
+      tracks: deleteClipsInTracks(p.tracks, targets),
+    }));
+  };
+
+  const handleDuplicateClips = (targets: SelectedClipRef[]): SelectedClipRef[] => {
+    const res = duplicateClipsInTracks(projectRef.current.tracks, targets);
+    if (res.duplicated.length === 0) return [];
+    pushUndoSnapshot();
+    setProject((p) => ({
+      ...p,
+      tracks: res.tracks,
+    }));
+    return res.duplicated;
+  };
+
+  const handleMoveSelectedClips = (
+    targets: SelectedClipRef[],
+    deltaBeats: number,
+    deltaTrackIdx: number
+  ): SelectedClipRef[] => {
+    const res = moveSelectedClipsByDelta(
+      projectRef.current.tracks,
+      targets,
+      deltaBeats,
+      deltaTrackIdx
+    );
+    const trackChanged = res.moved.some((m, idx) => m.trackId !== targets[idx]?.trackId);
+    if (Math.abs(res.appliedDeltaBeats) < 1e-6 && !trackChanged) {
+      return targets;
+    }
+    pushUndoSnapshot();
+    setProject((p) => ({
+      ...p,
+      tracks: res.tracks,
+      selectedTrackId: res.moved[0]?.trackId || p.selectedTrackId,
+    }));
+    return res.moved;
+  };
+
+  const handleCreateEmptyMidiClip = (
+    trackId: string,
+    startBeat: number,
+    durationBeats: number
+  ) => {
+    const target = projectRef.current.tracks.find((t) => t.id === trackId);
+    if (!target) return null;
+    const { track: nextTrack, clip } = createEmptyMidiClipOnTrack(
+      target,
+      startBeat,
+      durationBeats
+    );
+    pushUndoSnapshot();
+    setProject((p) => ({
+      ...p,
+      selectedTrackId: trackId,
+      tracks: p.tracks.map((t) => (t.id === trackId ? nextTrack : t)),
+    }));
+    return {
+      trackId,
+      clipId: clip.id,
+      startBeat: clip.startBeat,
+      durationBeats: clip.durationBeats,
+      name: clip.name || `${target.name} Clip`,
+    };
+  };
+
   const handleRenderClipInPlace = async (target: RenderClipInPlaceTarget) => {
     const curProject = projectRef.current;
     const srcTrack = curProject.tracks.find((t) => t.id === target.trackId);
@@ -2180,17 +2285,99 @@ export default function App() {
   const handleDropAssetOnTrack = async (
     targetTrackId: string | '__new__',
     dropBeat: number,
-    payload: DroppedAssetPayload
+    payload: DroppedAssetPayload,
+    targetClip?: { clipId: string; clipKind: 'audio' | 'midi' }
   ) => {
     await audioEngine.initContext();
     const ctx = audioEngine.getContext();
     const currentBpm = projectRef.current.bpm || 120;
 
-    // 1. Dropped Instrument Preset onto ANY lane (or new track)
+    // 1. Dropped Instrument Preset onto ANY lane or clip (or new track)
     if (payload.kind === 'instrument' && payload.instrumentPreset) {
       const inst = payload.instrumentPreset;
       if (targetTrackId === '__new__') {
         handleAddInstrumentTrack(inst);
+        return;
+      }
+
+      const nextInstType = inst.instrumentType || 'synth';
+      const droppedAny = inst as typeof inst & {
+        keyInstrumentId?: KeyInstrumentId;
+        instrumentSettings?: KeyInstrumentSettings;
+      };
+
+      // Dropping Simpler onto an existing track or clip renders its audio directly into Simpler
+      if (nextInstType === 'sampler' && !droppedAny.keyInstrumentId) {
+        const srcTrack = projectRef.current.tracks.find((t) => t.id === targetTrackId);
+        let renderedSimpler: {
+          bufferId: string;
+          peaks: number[];
+          durationSeconds: number;
+        } | null = null;
+        let renderedSampleName: string | undefined;
+
+        if (srcTrack) {
+          renderedSimpler = await audioEngine.renderTrackToSimplerBuffer(
+            srcTrack,
+            currentBpm,
+            targetClip
+          );
+          if (renderedSimpler) {
+            if (targetClip?.clipKind === 'audio') {
+              const ac = getTrackAudioClips(srcTrack).find((c) => c.id === targetClip.clipId);
+              renderedSampleName = `${ac?.name || srcTrack.name}.wav`;
+            } else if (targetClip?.clipKind === 'midi') {
+              const mc = getTrackMidiClips(srcTrack).find((c) => c.id === targetClip.clipId);
+              renderedSampleName = `${mc?.name || srcTrack.name}.wav`;
+            } else {
+              renderedSampleName = `${srcTrack.name} (Rendered).wav`;
+            }
+          }
+        }
+
+        pushUndoSnapshot();
+        setProject((p) => ({
+          ...p,
+          selectedTrackId: targetTrackId,
+          tracks: p.tracks.map((t) => {
+            if (t.id !== targetTrackId) return t;
+            const fallbackBuffer =
+              t.sampleBufferId || t.audioClip?.bufferId || t.audioClips?.[0]?.bufferId || 'default_sampler';
+            const fallbackPeaks =
+              t.samplePeaks || t.audioClip?.peaks || t.audioClips?.[0]?.peaks;
+
+            return {
+              ...t,
+              instrumentType: 'sampler',
+              keyInstrumentId: undefined,
+              instrumentSettings: undefined,
+              soundfontInstrumentId: inst.soundfontInstrumentId ?? t.soundfontInstrumentId,
+              waveform: inst.waveform || t.waveform,
+              attack: inst.attack ?? t.attack,
+              release: inst.release ?? t.release,
+              fx: {
+                ...t.fx,
+                filterCutoff: inst.filterCutoff ?? t.fx.filterCutoff,
+              },
+              sampleBufferId: renderedSimpler ? renderedSimpler.bufferId : fallbackBuffer,
+              sampleFileName: renderedSimpler
+                ? renderedSampleName || `${t.name} (Rendered).wav`
+                : t.sampleFileName || 'Drop Audio or Load Sample',
+              samplePeaks: renderedSimpler ? renderedSimpler.peaks : fallbackPeaks,
+              sampleDurationSeconds: renderedSimpler
+                ? Math.round(renderedSimpler.durationSeconds * 1000) / 1000
+                : t.sampleDurationSeconds || 1.6,
+              sampleTrimStart: renderedSimpler ? 0 : t.sampleTrimStart ?? 0,
+              sampleTrimEnd: renderedSimpler ? 1 : t.sampleTrimEnd ?? 1,
+              samplePitchSemitones: renderedSimpler ? 0 : t.samplePitchSemitones ?? 0,
+            };
+          }),
+        }));
+        setOpenPianoRollSignal((prev) => ({
+          trackId: targetTrackId,
+          openTab: 'simpler',
+          seq: prev.seq + 1,
+        }));
         return;
       }
 
@@ -2200,16 +2387,10 @@ export default function App() {
         selectedTrackId: targetTrackId,
         tracks: p.tracks.map((t) => {
           if (t.id !== targetTrackId) return t;
-          const nextInstType = inst.instrumentType || 'synth';
           const fallbackBuffer =
             t.sampleBufferId || t.audioClip?.bufferId || t.audioClips?.[0]?.bufferId || 'default_sampler';
           const fallbackPeaks =
             t.samplePeaks || t.audioClip?.peaks || t.audioClips?.[0]?.peaks;
-
-          const droppedAny = inst as typeof inst & {
-            keyInstrumentId?: KeyInstrumentId;
-            instrumentSettings?: KeyInstrumentSettings;
-          };
 
           return {
             ...t,
@@ -2336,7 +2517,7 @@ export default function App() {
           id: `trk_audio_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
           name: `${p.tracks.length + 1} ${newClip!.name.replace(/\.[^/.]+$/, '')}`,
           type: 'audio',
-          color: getDefaultDarkTrackColor(p.tracks.length, 'sampler'),
+          color: getRandomDarkTrackColor(p.tracks[p.tracks.length - 1]?.color),
           volume: 0.9,
           pan: 0,
           mute: false,
@@ -2707,6 +2888,7 @@ export default function App() {
           tracks={project.tracks}
           selectedTrackId={project.selectedTrackId}
           currentBeat={currentBeat}
+          isPlaying={isPlaying}
           isLooping={project.isLooping}
           loopStartBeat={project.loopStartBeat}
           loopEndBeat={project.loopEndBeat}
@@ -2714,8 +2896,16 @@ export default function App() {
           onUpdateTrack={handleUpdateTrack}
           onDeleteTrack={handleDeleteTrack}
           onScrubTimeline={(beat) => {
-            audioEngine.setPlayheadBeat(beat);
-            setCurrentBeat(beat);
+            const clamped = Math.max(0, beat);
+            if (audioEngine.isRunning()) {
+              void audioEngine.playFromBeat(clamped, () => projectRef.current.tracks);
+            } else {
+              audioEngine.setPlayheadBeat(clamped);
+            }
+            setCurrentBeat(clamped);
+            setBarNumber(Math.floor(clamped / 4) + 1);
+            setQuarterBeat((Math.floor(clamped) % 4) + 1);
+            setSixteenth((Math.floor(clamped * 4) % 4) + 1);
           }}
           onPlayFromBeat={async (beat) => {
             await audioEngine.playFromBeat(beat, () => projectRef.current.tracks);
@@ -2753,6 +2943,10 @@ export default function App() {
           onExtractSelection={handleExtractSelection}
           onSplitSelectionInPlace={handleSplitSelectionInPlace}
           onDeleteClipSelection={handleDeleteClipSelection}
+          onDeleteClips={handleDeleteClips}
+          onDuplicateClips={handleDuplicateClips}
+          onMoveSelectedClips={handleMoveSelectedClips}
+          onCreateEmptyMidiClip={handleCreateEmptyMidiClip}
           onRenderClipInPlace={handleRenderClipInPlace}
           hasClipboardItem={Boolean(timelineClipboard)}
           clipboardLabel={timelineClipboard?.name}

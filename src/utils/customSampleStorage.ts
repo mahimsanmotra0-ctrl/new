@@ -52,11 +52,12 @@ export async function saveUserCustomSample(
   const arrayBufferCopy = arrayBuffer.slice(0);
   const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
 
-  // Generate 64-bin peak decimation for crisp Ableton-style waveform
+  // Generate 512-bin peak decimation for crisp Ableton-style waveform fallback
   const channelData = audioBuffer.getChannelData(0);
-  const step = Math.max(1, Math.floor(channelData.length / 64));
+  const peakCount = 512;
+  const step = Math.max(1, Math.floor(channelData.length / peakCount));
   const peaks: number[] = [];
-  for (let i = 0; i < 64; i++) {
+  for (let i = 0; i < peakCount; i++) {
     const start = i * step;
     const end = Math.min(channelData.length, start + step);
     let max = 0;
@@ -64,7 +65,7 @@ export async function saveUserCustomSample(
       const abs = Math.abs(channelData[j]);
       if (abs > max) max = abs;
     }
-    peaks.push(Math.round(max * 100) / 100);
+    peaks.push(Math.round(max * 1000) / 1000);
   }
 
   // Generate bufferId and store in AudioEngine

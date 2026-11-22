@@ -68,7 +68,7 @@ interface PianoRollDeckProps {
   isPlaying?: boolean;
   trackLevels?: Record<string, StereoLevels>;
   bpm?: number;
-  openSignal?: { trackId: string; openTab?: 'piano' | 'fx'; fxInstanceId?: string; seq: number };
+  openSignal?: { trackId: string; openTab?: 'piano' | 'simpler' | 'fx'; fxInstanceId?: string; seq: number };
   onOverlayHeightChange?: (heightPx: number) => void;
 }
 
@@ -108,7 +108,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       onOverlayHeightChange?.(0);
       return;
     }
-    onOverlayHeightChange?.(isFullScreen ? 0 : isMinimized ? 28 : customDeckHeight);
+    onOverlayHeightChange?.(isFullScreen ? 0 : (isMinimized ? 46 : customDeckHeight) + 24);
   }, [selectedTrack, isFullScreen, isMinimized, customDeckHeight, onOverlayHeightChange]);
 
   // Ghost Notes State (FL Studio Alt+V & Ableton Multi-Clip reference overlay)
@@ -994,8 +994,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
         isFullScreen
           ? 'fixed inset-0 z-50 h-screen w-screen'
           : isMinimized
-          ? 'absolute bottom-0 left-0 right-0 z-30 h-7'
-          : 'absolute bottom-0 left-0 right-0 z-30'
+          ? 'absolute bottom-6 left-0 right-0 z-30 h-[46px] overflow-hidden'
+          : 'absolute bottom-6 left-0 right-0 z-30'
       }`}
       style={!isMinimized && !isFullScreen ? { height: `${customDeckHeight}px` } : {}}
     >

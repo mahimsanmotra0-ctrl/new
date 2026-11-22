@@ -33,6 +33,7 @@ import {
   deleteCustomSamplerPreset,
 } from '../utils/presets';
 import {
+  clampFreeTrimRange,
   computeDragZoomLevel,
   computePanViewport,
   computeSmoothWheelZoomFactor,
@@ -106,11 +107,17 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
   const audioEngine = AudioEngine.getInstance();
 
   const bufferId = selectedTrack.sampleBufferId || 'default_sampler';
-  const trimStart = Math.max(0, Math.min(0.99, selectedTrack.sampleTrimStart ?? 0));
-  const trimEnd = Math.max(trimStart + 0.005, Math.min(1, selectedTrack.sampleTrimEnd ?? 1));
   const durationSec = Math.max(0.05, selectedTrack.sampleDurationSeconds ?? 1.6);
   const pcmInfo = audioEngine.getWaveformChannels(bufferId);
   const totalSamples = pcmInfo?.channels[0]?.length || Math.round(durationSec * 44100);
+  const freeTrim = clampFreeTrimRange({
+    start: selectedTrack.sampleTrimStart ?? 0,
+    end: selectedTrack.sampleTrimEnd ?? 1,
+    changedEdge: 'range',
+    totalSamples,
+  });
+  const trimStart = freeTrim.trimStart;
+  const trimEnd = freeTrim.trimEnd;
   // Allow zooming all the way down to ~8 PCM samples across the screen (flattest possible sample curve)
   const maxZoom = Math.max(4096, Math.ceil(totalSamples / 8));
   const peaks = selectedTrack.samplePeaks || [
@@ -123,10 +130,12 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
   const viewEnd = Math.min(1, clampedViewStart + viewSpan);
 
   const sampleName = selectedTrack.sampleFileName || 'Rhodes C4 Sample';
-  const startMs = Math.round(trimStart * durationSec * 1000);
-  const endMs = Math.round(trimEnd * durationSec * 1000);
-  const trimmedDurationMs = Math.max(1, endMs - startMs);
-  const trimmedDurationSec = (trimmedDurationMs / 1000).toFixed(3);
+  const startMsRaw = trimStart * durationSec * 1000;
+  const endMsRaw = trimEnd * durationSec * 1000;
+  const startMs = Math.round(startMsRaw * 10) / 10;
+  const endMs = Math.round(endMsRaw * 10) / 10;
+  const trimmedDurationMs = Math.max(0.1, Math.round((endMsRaw - startMsRaw) * 10) / 10);
+  const trimmedDurationSec = ((endMsRaw - startMsRaw) / 1000).toFixed(3);
 
   const refreshCustomPresets = () => {
     setCustomPresets(getCustomSamplerPresets());
@@ -240,8 +249,8 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
         auditionAnimRef.current = null;
       }
 
-      const safeFrom = Math.max(0, Math.min(0.995, fromNorm));
-      const safeTo = Math.max(safeFrom + 0.005, Math.min(1, toNorm));
+      const safeFrom = Math.max(0, Math.min(0.9995, fromNorm));
+      const safeTo = Math.max(safeFrom + 0.0002, Math.min(1, toNorm));
       setIsPlayingAudition(true);
       setAuditionPlayheadNorm(safeFrom);
 
@@ -364,12 +373,24 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
       if (draggingHandle && waveformRef.current) {
         const norm = clientXToBufferNorm(e.clientX, waveformRef.current);
         if (draggingHandle === 'start') {
+          const clamped = clampFreeTrimRange({
+            start: norm,
+            end: trimEnd,
+            changedEdge: 'start',
+            totalSamples,
+          });
           onUpdateTrack(selectedTrack.id, {
-            sampleTrimStart: Math.max(0, Math.min(norm, trimEnd - 0.005)),
+            sampleTrimStart: clamped.trimStart,
           });
         } else {
+          const clamped = clampFreeTrimRange({
+            start: trimStart,
+            end: norm,
+            changedEdge: 'end',
+            totalSamples,
+          });
           onUpdateTrack(selectedTrack.id, {
-            sampleTrimEnd: Math.min(1, Math.max(norm, trimStart + 0.005)),
+            sampleTrimEnd: clamped.trimEnd,
           });
         }
         return;
@@ -377,16 +398,20 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
 
       if (waveformDrag && waveformRef.current) {
         const dx = Math.abs(e.clientX - waveformDrag.startX);
-        if (dx >= 5 || waveformDrag.hasDragged) {
+        if (dx >= 4 || waveformDrag.hasDragged) {
           if (!waveformDrag.hasDragged) {
             setWaveformDrag((prev) => (prev ? { ...prev, hasDragged: true } : prev));
           }
           const curNorm = clientXToBufferNorm(e.clientX, waveformRef.current);
-          const nextStart = Math.max(0, Math.min(waveformDrag.anchorNorm, curNorm));
-          const nextEnd = Math.min(1, Math.max(nextStart + 0.005, Math.max(waveformDrag.anchorNorm, curNorm)));
+          const clamped = clampFreeTrimRange({
+            start: waveformDrag.anchorNorm,
+            end: curNorm,
+            changedEdge: 'range',
+            totalSamples,
+          });
           onUpdateTrack(selectedTrack.id, {
-            sampleTrimStart: nextStart,
-            sampleTrimEnd: nextEnd,
+            sampleTrimStart: clamped.trimStart,
+            sampleTrimEnd: clamped.trimEnd,
           });
         }
         return;
@@ -953,7 +978,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
             />
           </div>
 
-          {/* Start Trim Flag Handle (Independently Draggable) */}
+          {/* Start Trim Flag Handle (Independently Draggable, Double-Click to Reset) */}
           {trimStartPct >= -2 && trimStartPct <= 102 && (
             <div
               data-testid="simpler-trim-start-handle"
@@ -961,9 +986,13 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
                 e.stopPropagation();
                 setDraggingHandle('start');
               }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                onUpdateTrack(selectedTrack.id, { sampleTrimStart: 0 });
+              }}
               className="absolute top-0 bottom-0 z-20 -translate-x-1/2 cursor-ew-resize group"
               style={{ left: `${trimStartPct}%` }}
-              title="Drag to set Slice Start point"
+              title="Drag to set Slice Start freely • Double-click to reset Start to 0ms"
             >
               <div className="w-2.5 h-full flex justify-center">
                 <div className="w-0.5 h-full bg-[#57d99f] shadow-[0_0_8px_rgba(87,217,159,0.85)]" />
@@ -982,7 +1011,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
             </div>
           )}
 
-          {/* End Trim Flag Handle (Independently Draggable) */}
+          {/* End Trim Flag Handle (Independently Draggable, Double-Click to Reset) */}
           {trimEndPct >= -2 && trimEndPct <= 102 && (
             <div
               data-testid="simpler-trim-end-handle"
@@ -990,9 +1019,13 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
                 e.stopPropagation();
                 setDraggingHandle('end');
               }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                onUpdateTrack(selectedTrack.id, { sampleTrimEnd: 1 });
+              }}
               className="absolute top-0 bottom-0 z-20 -translate-x-1/2 cursor-ew-resize group"
               style={{ left: `${trimEndPct}%` }}
-              title="Drag to set Slice End point"
+              title="Drag to set Slice End freely • Double-click to reset End to full length"
             >
               <div className="w-2.5 h-full flex justify-center">
                 <div className="w-0.5 h-full bg-[#57d99f] shadow-[0_0_8px_rgba(87,217,159,0.85)]" />
@@ -1054,40 +1087,58 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
         {/* BOTTOM PRECISION SLICE BAR (Start ms, End ms, Active Len, Reset — No Tune, No Gain) */}
         <div className="mt-1.5 bg-[#161a18] border border-[#242b27] rounded px-3 py-1.5 flex flex-wrap items-center justify-between text-xs font-mono gap-3 shrink-0">
           <div className="flex flex-wrap items-center gap-4">
-            {/* Start Trim Stepper */}
+            {/* Start Trim Stepper (Free-form precision, double-click to reset) */}
             <div className="flex items-center gap-1.5">
               <span className="text-[10px] text-[#8e9e95] uppercase font-bold">Start:</span>
               <input
                 type="number"
+                data-testid="simpler-start-ms-input"
                 min={0}
-                max={Math.max(0, endMs - 5)}
-                step={10}
+                max={endMs}
+                step="any"
                 value={startMs}
+                onDoubleClick={() => onUpdateTrack(selectedTrack.id, { sampleTrimStart: 0 })}
                 onChange={(e) => {
                   const val = Number(e.target.value);
-                  const norm = Math.max(0, Math.min(trimEnd - 0.005, val / (durationSec * 1000)));
-                  onUpdateTrack(selectedTrack.id, { sampleTrimStart: norm });
+                  if (!Number.isFinite(val)) return;
+                  const clamped = clampFreeTrimRange({
+                    start: val / (durationSec * 1000),
+                    end: trimEnd,
+                    changedEdge: 'start',
+                    totalSamples,
+                  });
+                  onUpdateTrack(selectedTrack.id, { sampleTrimStart: clamped.trimStart });
                 }}
-                className="w-18 bg-[#111413] border border-[#28362e] rounded px-1.5 py-0.5 text-[10px] text-[#57d99f] font-mono focus:outline-none focus:border-[#57d99f]"
+                className="w-20 bg-[#111413] border border-[#28362e] rounded px-1.5 py-0.5 text-[10px] text-[#57d99f] font-mono text-right focus:outline-none focus:border-[#57d99f] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                title="Enter any exact Start position in ms (double-click to reset to 0ms)"
               />
               <span className="text-[9px] text-[#6c7d74]">ms</span>
             </div>
 
-            {/* End Trim Stepper */}
+            {/* End Trim Stepper (Free-form precision, double-click to reset) */}
             <div className="flex items-center gap-1.5">
               <span className="text-[10px] text-[#8e9e95] uppercase font-bold">End:</span>
               <input
                 type="number"
-                min={startMs + 5}
-                max={Math.round(durationSec * 1000)}
-                step={10}
+                data-testid="simpler-end-ms-input"
+                min={startMs}
+                max={Number((durationSec * 1000).toFixed(2))}
+                step="any"
                 value={endMs}
+                onDoubleClick={() => onUpdateTrack(selectedTrack.id, { sampleTrimEnd: 1 })}
                 onChange={(e) => {
                   const val = Number(e.target.value);
-                  const norm = Math.min(1, Math.max(trimStart + 0.005, val / (durationSec * 1000)));
-                  onUpdateTrack(selectedTrack.id, { sampleTrimEnd: norm });
+                  if (!Number.isFinite(val)) return;
+                  const clamped = clampFreeTrimRange({
+                    start: trimStart,
+                    end: val / (durationSec * 1000),
+                    changedEdge: 'end',
+                    totalSamples,
+                  });
+                  onUpdateTrack(selectedTrack.id, { sampleTrimEnd: clamped.trimEnd });
                 }}
-                className="w-18 bg-[#111413] border border-[#28362e] rounded px-1.5 py-0.5 text-[10px] text-[#57d99f] font-mono focus:outline-none focus:border-[#57d99f]"
+                className="w-20 bg-[#111413] border border-[#28362e] rounded px-1.5 py-0.5 text-[10px] text-[#57d99f] font-mono text-right focus:outline-none focus:border-[#57d99f] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                title="Enter any exact End position in ms (double-click to reset to full sample)"
               />
               <span className="text-[9px] text-[#6c7d74]">ms</span>
             </div>

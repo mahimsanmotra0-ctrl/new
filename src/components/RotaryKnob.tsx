@@ -7,7 +7,8 @@
  * - Double-click to reset to default
  */
 
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
+import { Pencil } from 'lucide-react';
 
 interface RotaryKnobProps {
   label: string;
@@ -24,6 +25,8 @@ interface RotaryKnobProps {
   testId?: string;
   compact?: boolean;
   hideUnderText?: boolean;
+  labelEditable?: boolean;
+  onRenameLabel?: (nextLabel: string) => void;
   onChange: (val: number) => void;
 }
 
@@ -42,15 +45,23 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   testId,
   compact = false,
   hideUnderText = false,
+  labelEditable = false,
+  onRenameLabel,
   onChange,
 }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [dragStartY, setDragStartY] = useState<number>(0);
   const [startVal, setStartVal] = useState<number>(value);
   const [isHovered, setIsHovered] = useState<boolean>(false);
+  const [isEditingLabel, setIsEditingLabel] = useState<boolean>(false);
+  const [labelDraft, setLabelDraft] = useState<string>(label);
   const lastClientYRef = useRef<number>(0);
   const liveValueRef = useRef<number>(value);
+  const latestOnChangeRef = useRef(onChange);
+
+  latestOnChangeRef.current = onChange;
 
   useEffect(() => {
     if (!isDragging) {
@@ -58,13 +69,32 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
     }
   }, [value, isDragging]);
 
+  useEffect(() => {
+    if (!isEditingLabel) {
+      setLabelDraft(label);
+    }
+  }, [label, isEditingLabel]);
+
+  const quantizeAndClamp = useCallback(
+    (rawVal: number) => {
+      let nextVal = Math.max(min, Math.min(max, rawVal));
+      if (step && step > 0) {
+        nextVal = Math.round(nextVal / step) * step;
+      }
+      nextVal = Math.max(min, Math.min(max, nextVal));
+      return Number(nextVal.toFixed(4));
+    },
+    [min, max, step]
+  );
+
   // Normalize 0 to 1
-  const norm = Math.max(0, Math.min(1, (value - min) / (max - min)));
+  const norm = Math.max(0, Math.min(1, (value - min) / Math.max(1e-6, max - min)));
 
   // 270 degree rotation: -135deg (min) to +135deg (max)
   const angle = -135 + norm * 270;
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(true);
@@ -75,9 +105,52 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
     e.stopPropagation();
-    onChange(defaultValue);
+    const resetVal = quantizeAndClamp(defaultValue);
+    liveValueRef.current = resetVal;
+    onChange(resetVal);
   };
+
+  // Hover-only non-passive mouse wheel control (never bubbles to timeline zoom / page scroll)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const handleNativeWheel = (e: WheelEvent) => {
+      if (isEditingLabel) return;
+      if (Math.abs(e.deltaY) < 0.01 && Math.abs(e.deltaX) < 0.01) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const dominantDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : -e.deltaX;
+      if (dominantDelta === 0) return;
+      const direction = dominantDelta < 0 ? 1 : -1;
+      const range = Math.max(1e-6, max - min);
+      const unitScale = e.deltaMode === 1 ? 3 : 1;
+      const magnitudeRatio = Math.min(3, Math.max(0.25, Math.abs(dominantDelta) / 100)) * unitScale;
+
+      let deltaVal: number;
+      if (e.shiftKey) {
+        deltaVal = Math.max(step || range * 0.002, range * 0.004 * magnitudeRatio);
+      } else if (step && step >= range * 0.02) {
+        // Discrete stepped knobs (e.g. semitone pitch -24..+24 step 1) step cleanly by whole increments
+        deltaVal = step * Math.max(1, Math.round(magnitudeRatio));
+      } else {
+        deltaVal = Math.max(step || 0.001, range * 0.025 * magnitudeRatio);
+      }
+
+      const rawNext = liveValueRef.current + direction * deltaVal;
+      const nextVal = quantizeAndClamp(rawNext);
+      liveValueRef.current = nextVal;
+      latestOnChangeRef.current(nextVal);
+    };
+
+    el.addEventListener('wheel', handleNativeWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', handleNativeWheel);
+    };
+  }, [min, max, step, isEditingLabel, quantizeAndClamp]);
 
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
@@ -89,14 +162,8 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
       const range = max - min;
       const unquantized = Math.max(min, Math.min(max, liveValueRef.current + stepDeltaY * sensitivity * range));
       liveValueRef.current = unquantized;
-
-      let nextVal = unquantized;
-      // Quantize to step
-      if (step) {
-        nextVal = Math.round(nextVal / step) * step;
-      }
-      nextVal = Math.max(min, Math.min(max, nextVal));
-      onChange(Number(nextVal.toFixed(3)));
+      const nextVal = quantizeAndClamp(unquantized);
+      latestOnChangeRef.current(nextVal);
     };
 
     const handleMouseUp = () => {
@@ -112,7 +179,15 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [isDragging, dragStartY, startVal, min, max, step, onChange]);
+  }, [isDragging, dragStartY, startVal, min, max, step, quantizeAndClamp]);
+
+  const commitLabelRename = () => {
+    const trimmed = labelDraft.trim();
+    if (trimmed && trimmed !== label && onRenameLabel) {
+      onRenameLabel(trimmed.slice(0, 18));
+    }
+    setIsEditingLabel(false);
+  };
 
   const displayString = formatValue
     ? formatValue(value)
@@ -136,10 +211,12 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
 
   return (
     <div
+      ref={containerRef}
+      data-knob-container="true"
       className="flex flex-col items-center select-none group relative cursor-ns-resize"
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      title={`${label}: ${displayString} (Drag up/down, Shift for 0.1x fine-tune, Double-click to reset)`}
+      title={`${label}: ${displayString} (Drag up/down or Scroll wheel to adjust • Shift for 0.1x fine-tune • Double-click to reset${labelEditable ? ' • Double-click label to rename' : ''})`}
     >
       {/* Knob Dial */}
       <div
@@ -218,7 +295,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
         />
 
         {/* Rotating Live Tooltip */}
-        {(isDragging || isHovered) && (
+        {(isDragging || isHovered) && !isEditingLabel && (
           <div className="absolute -top-6 left-1/2 -translate-x-1/2 bg-[var(--daw-bg)] text-[var(--daw-accent)] border border-[var(--daw-border-strong)] font-mono text-[9px] px-1 py-0.2 rounded shadow-lg pointer-events-none z-50 whitespace-nowrap">
             {displayString}
           </div>
@@ -228,17 +305,77 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
       {/* Under Label & Value */}
       {!hideUnderText && (
         <>
+          {isEditingLabel && labelEditable ? (
+            <input
+              type="text"
+              data-testid={testId ? `${testId}-label-input` : undefined}
+              autoFocus
+              value={labelDraft}
+              onChange={(e) => setLabelDraft(e.target.value)}
+              onFocus={(e) => e.currentTarget.select()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitLabelRename();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setIsEditingLabel(false);
+                }
+              }}
+              onBlur={commitLabelRename}
+              className="mt-0.5 w-[56px] px-0.5 py-0 rounded bg-black/70 border border-[var(--daw-accent)] text-[8px] font-mono font-bold uppercase text-white text-center focus:outline-none cursor-text"
+            />
+          ) : (
+            <div className="flex items-center justify-center gap-0.5 max-w-[60px]">
+              <span
+                data-testid={testId ? `${testId}-label` : undefined}
+                onMouseDown={(e) => {
+                  if (labelEditable) e.stopPropagation();
+                }}
+                onDoubleClick={(e) => {
+                  if (!labelEditable) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setLabelDraft(label);
+                  setIsEditingLabel(true);
+                }}
+                className={`${compact ? 'text-[7px] mt-0 leading-[8px]' : 'text-[8px] mt-0.5 leading-none'} font-mono font-bold uppercase whitespace-nowrap ${
+                  size >= 36 ? 'tracking-tight' : 'tracking-tighter truncate max-w-[48px]'
+                } ${labelEditable ? 'cursor-text hover:text-white' : ''} ${labelClassName || 'text-[var(--daw-text-muted)]'}`}
+                title={labelEditable ? 'Double-click to rename knob' : undefined}
+              >
+                {label}
+              </span>
+              {labelEditable && isHovered && (
+                <button
+                  type="button"
+                  data-testid={testId ? `${testId}-rename-btn` : undefined}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLabelDraft(label);
+                    setIsEditingLabel(true);
+                  }}
+                  className="text-[#7c9286] hover:text-[var(--daw-accent)] p-0 leading-none cursor-pointer shrink-0"
+                  title="Rename knob"
+                >
+                  <Pencil className="w-2 h-2" />
+                </button>
+              )}
+            </div>
+          )}
           <span
-            className={`${compact ? 'text-[7px] mt-0 leading-[8px]' : 'text-[8px] mt-0.5 leading-none'} font-mono font-bold uppercase whitespace-nowrap ${
-              size >= 36 ? 'tracking-tight' : 'tracking-tighter truncate max-w-[42px]'
-            } ${labelClassName || 'text-[var(--daw-text-muted)]'}`}
-          >
-            {label}
-          </span>
-          <span
-            className={`${compact ? 'text-[7.5px] mt-0 leading-[8.5px]' : 'text-[8.5px] mt-0.5 leading-none'} font-mono tabular-nums ${
+            data-testid={testId ? `${testId}-value` : undefined}
+            onMouseDown={(e) => e.stopPropagation()}
+            onDoubleClick={handleDoubleClick}
+            className={`${compact ? 'text-[7.5px] mt-0 leading-[8.5px]' : 'text-[8.5px] mt-0.5 leading-none'} font-mono tabular-nums cursor-pointer ${
               valueClassName || 'text-[var(--daw-accent)]'
             }`}
+            title="Double-click to reset to default"
           >
             {displayString}
           </span>

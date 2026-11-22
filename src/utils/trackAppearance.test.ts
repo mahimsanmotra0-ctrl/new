@@ -5,6 +5,7 @@ import {
   MAJOR_INSTRUMENT_SYMBOLS,
   deriveTrackVisualTokens,
   getDefaultDarkTrackColor,
+  getRandomDarkTrackColor,
   getRelativeLuminance,
   hexToHsv,
   hsvToHex,
@@ -98,5 +99,14 @@ describe('trackAppearance dark palette & infinite color math', () => {
       resolveTrackSymbolId({ instrumentType: 'empty', type: 'midi', name: 'Heavy 808 Sub' }),
       'sub808'
     );
+  });
+
+  it('assigns varied randomized dark colors for new tracks and avoids repeating the previous swatch', () => {
+    const first = DARK_TRACK_PALETTE[0].hex;
+    for (let i = 0; i < 20; i++) {
+      const picked = getRandomDarkTrackColor(first, () => (i + 0.5) / 20);
+      assert.notEqual(picked.toLowerCase(), first.toLowerCase());
+      assert.ok(getRelativeLuminance(picked) < 0.12);
+    }
   });
 });
