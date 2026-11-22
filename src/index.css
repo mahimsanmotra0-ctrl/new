@@ -9,6 +9,7 @@
   --daw-surface-elevated: #202523;
   --daw-border: #252c28;
   --daw-border-strong: #303b35;
+  --daw-lane-divider: rgba(65, 80, 72, 0.58);
   --daw-accent: #57d99f;
   --daw-accent-2: #9be28f;
   --daw-accent-ink: #0c1612;
@@ -19,14 +20,22 @@
   --daw-text-subtle: #7c8e84;
   --daw-grid-beat: rgba(30, 50, 40, 0.45);
   --daw-grid-bar: rgba(45, 89, 68, 0.72);
-  --daw-grid-major-bar: rgba(87, 217, 159, 0.32);
-  --daw-grid-bar-line: rgba(255, 255, 255, 0.14);
-  --daw-grid-beat-line: rgba(255, 255, 255, 0.08);
-  --daw-grid-sub-line: rgba(255, 255, 255, 0.04);
+  --daw-grid-major-bar: rgba(80, 141, 113, 0.35);
+  --daw-grid-bar-line: rgba(75, 88, 81, 0.286);
+  --daw-grid-beat-line: rgba(75, 88, 81, 0.163);
+  --daw-grid-sub-line: rgba(75, 88, 81, 0.081);
+  --daw-clip-grid-major: rgba(80, 141, 113, 0.35);
+  --daw-clip-grid-bar: rgba(75, 88, 81, 0.286);
+  --daw-clip-grid-beat: rgba(75, 88, 81, 0.163);
+  --daw-clip-grid-sub: rgba(75, 88, 81, 0.081);
+  --daw-drum-grid-bar: rgba(80, 141, 113, 0.416);
+  --daw-drum-grid-beat: rgba(75, 88, 81, 0.286);
+  --daw-drum-grid-sub: rgba(75, 88, 81, 0.15);
+  --daw-drum-grid-alt: rgba(75, 88, 81, 0.04);
   --daw-mesh-a: rgba(35, 89, 67, 0.22);
   --daw-mesh-b: rgba(40, 63, 82, 0.18);
   --daw-apple-amount: 0.65;
-  --daw-hc-amount: 0;
+  --daw-hc-amount: 0.5;
 
   --daw-ui-scale: 1;
   --daw-font-size-px: 14px;
@@ -44,6 +53,7 @@
   --daw-hover-glow: rgba(87, 217, 159, 0.055);
 
   --glass-dock-bg: linear-gradient(180deg, rgba(22, 24, 27, 0.56) 0%, rgba(15, 17, 20, 0.66) 100%);
+  --glass-piano-roll-bg: linear-gradient(180deg, rgba(22, 24, 27, 0.84) 0%, rgba(15, 17, 20, 0.90) 100%);
   --glass-surface-bg: linear-gradient(180deg, rgba(22, 24, 27, 0.58) 0%, rgba(15, 17, 20, 0.70) 100%);
   --glass-track-controls-bg: linear-gradient(180deg, rgba(30, 32, 36, 0.55) 0%, rgba(22, 24, 27, 0.68) 100%);
   --glass-card-bg: linear-gradient(160deg, rgba(30, 32, 36, 0.42) 0%, rgba(22, 24, 27, 0.54) 100%);
@@ -53,9 +63,11 @@
   --glass-topbar-bg: linear-gradient(180deg, rgba(22, 24, 27, 0.62) 0%, rgba(15, 17, 20, 0.74) 100%);
 
   --glass-blur-surface: 26px;
+  --glass-blur-piano-roll: 32px;
   --glass-blur-card: 18px;
   --glass-blur-popover: 32px;
   --glass-saturate: 160%;
+  --glass-piano-roll-saturate: 140%;
   --glass-specular: rgba(255, 255, 255, 0.14);
   --glass-specular-hover: rgba(255, 255, 255, 0.22);
   --glass-border: rgba(255, 255, 255, 0.12);
@@ -81,27 +93,44 @@
     transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), color 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
+  body,
+  #root,
   button,
   input,
   select,
   textarea {
-    font-family: inherit;
-    font-style: inherit;
+    font-family: var(--daw-font-family, 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif);
+    font-style: var(--daw-font-style, normal);
   }
 
-  code, kbd, samp, pre, .font-mono {
+  code, kbd, samp, pre {
     font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-sans,
+  .font-mono {
+    font-family: var(--daw-font-family, 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif);
     font-variant-numeric: tabular-nums;
   }
 }
 
 /* Text Size scaling & Bold/Italic style application across DAW UI chrome */
 @layer utilities {
-  .text-xs {
-    font-size: calc(0.75rem * var(--daw-text-zoom, 1));
+  .text-base {
+    font-size: calc(1rem * var(--daw-text-zoom, 1));
   }
   .text-sm {
     font-size: calc(0.875rem * var(--daw-text-zoom, 1));
+  }
+  .text-xs {
+    font-size: calc(0.75rem * var(--daw-text-zoom, 1));
+  }
+  .text-\[12px\] {
+    font-size: calc(12px * var(--daw-text-zoom, 1));
+  }
+  .text-\[11\.5px\] {
+    font-size: calc(11.5px * var(--daw-text-zoom, 1));
   }
   .text-\[11px\] {
     font-size: calc(11px * var(--daw-text-zoom, 1));
@@ -118,21 +147,55 @@
   .text-\[9px\] {
     font-size: calc(9px * var(--daw-text-zoom, 1));
   }
+  .text-\[8\.5px\] {
+    font-size: calc(8.5px * var(--daw-text-zoom, 1));
+  }
+  .text-\[8px\] {
+    font-size: calc(8px * var(--daw-text-zoom, 1));
+  }
+  .text-\[7\.5px\] {
+    font-size: calc(7.5px * var(--daw-text-zoom, 1));
+  }
+  .text-\[7px\] {
+    font-size: calc(7px * var(--daw-text-zoom, 1));
+  }
 }
 
+[data-font-bold="true"] body,
+[data-font-bold="true"] #root,
 [data-font-bold="true"] button,
 [data-font-bold="true"] span:not(.font-black),
 [data-font-bold="true"] p,
-[data-font-bold="true"] label {
+[data-font-bold="true"] label,
+[data-font-bold="true"] input,
+[data-font-bold="true"] select,
+[data-font-bold="true"] textarea,
+[data-font-bold="true"] h1,
+[data-font-bold="true"] h2,
+[data-font-bold="true"] h3,
+[data-font-bold="true"] h4,
+[data-font-bold="true"] a,
+[data-font-bold="true"] th,
+[data-font-bold="true"] td {
   font-weight: 600;
 }
 
 [data-font-italic="true"] body,
+[data-font-italic="true"] #root,
 [data-font-italic="true"] button,
 [data-font-italic="true"] span,
 [data-font-italic="true"] p,
 [data-font-italic="true"] label,
-[data-font-italic="true"] select {
+[data-font-italic="true"] input,
+[data-font-italic="true"] select,
+[data-font-italic="true"] textarea,
+[data-font-italic="true"] h1,
+[data-font-italic="true"] h2,
+[data-font-italic="true"] h3,
+[data-font-italic="true"] h4,
+[data-font-italic="true"] a,
+[data-font-italic="true"] th,
+[data-font-italic="true"] td {
   font-style: italic;
 }
 
@@ -219,16 +282,16 @@
     -6px 0 22px var(--daw-hover-glow);
 }
 
-/* Real neutral Apple frosted glass dock floating over Studio Browser & Timeline Grid */
+/* Heavy frosted milk-glass dock for Piano Roll so timeline elements behind never distract */
 [data-testid="piano-roll-deck"] {
   background-color: transparent !important;
-  background-image: var(--glass-refraction), var(--glass-dock-bg);
-  backdrop-filter: blur(var(--glass-blur-surface)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur-surface)) saturate(var(--glass-saturate));
+  background-image: var(--glass-refraction), var(--glass-piano-roll-bg);
+  backdrop-filter: blur(var(--glass-blur-piano-roll)) saturate(var(--glass-piano-roll-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur-piano-roll)) saturate(var(--glass-piano-roll-saturate));
   box-shadow:
     inset 0 1px 0 var(--glass-specular),
     inset 0 0 0 0.5px var(--glass-inner-rim),
-    0 -10px 32px rgba(0, 0, 0, 0.28);
+    0 -10px 32px rgba(0, 0, 0, 0.34);
 }
 
 /* Prevent nested glass surfaces inside the dock from double-stacking opacity or breaking backdrop blur */
@@ -563,10 +626,6 @@
 /* Light-mode legible ink & sculpted glass controls across existing dark-authored utilities */
 [data-color-mode="light"] {
   color-scheme: light;
-  --daw-grid-major-bar: color-mix(in srgb, var(--daw-accent) 40%, transparent);
-  --daw-grid-bar-line: rgba(20, 28, 24, 0.16);
-  --daw-grid-beat-line: rgba(20, 28, 24, 0.085);
-  --daw-grid-sub-line: rgba(20, 28, 24, 0.042);
 }
 
 [data-color-mode="light"] [class~="text-[#e6ece9]"],

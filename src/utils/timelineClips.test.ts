@@ -21,6 +21,7 @@ import {
   getAdaptiveGridLabel,
   getVisibleGridLines,
   buildTimelineGridBackground,
+  buildTimelineRulerTicksBackground,
   quantizeMidiNotes,
   getSelectionBeatStep,
   getVisibleColumnSnapStep,
@@ -29,6 +30,8 @@ import {
   duplicateClipsInTracks,
   moveSelectedClipsByDelta,
   createEmptyMidiClipOnTrack,
+  computeUpdatedLoopRange,
+  resolveUnifiedDragSelection,
 } from './timelineClips';
 import { AudioClipData, MidiClipData, MidiNote, Track } from '../types/daw';
 
@@ -564,6 +567,139 @@ test('getVisibleColumnSnapStep aligns snapping to visible column grid lines and 
   // Holding Alt enables micro sub-step bypassing visible column snap
   assert.ok(getVisibleColumnSnapStep('adaptive', 84, true) < 0.5);
 });
+
+test('computeUpdatedLoopRange moves entire loop range from center without changing duration and resizes from handles', () => {
+  // Drag center right by 3.7 beats snapped to 0.5 => [4.0 .. 12.0], length strictly preserved at 8
+  const moved = computeUpdatedLoopRange({
+    mode: 'move',
+    initialStartBeat: 0,
+    initialEndBeat: 8,
+    deltaBeats: 3.7,
+    snapStepBeats: 0.5,
+  });
+  assert.equal(moved.startBeat, 3.5);
+  assert.equal(moved.endBeat, 11.5);
+  assert.equal(moved.endBeat - moved.startBeat, 8);
+
+  // Drag center left past 0 clamps at 0 while still preserving length 8
+  const movedZero = computeUpdatedLoopRange({
+    mode: 'move',
+    initialStartBeat: 2,
+    initialEndBeat: 10,
+    deltaBeats: -5,
+    snapStepBeats: 1,
+  });
+  assert.equal(movedZero.startBeat, 0);
+  assert.equal(movedZero.endBeat, 8);
+
+  // Resize left edge inwards & clamp at minLengthBeats
+  const resLeft = computeUpdatedLoopRange({
+    mode: 'resize-left',
+    initialStartBeat: 4,
+    initialEndBeat: 12,
+    deltaBeats: 10,
+    snapStepBeats: 0.5,
+    minLengthBeats: 1,
+  });
+  assert.equal(resLeft.startBeat, 11);
+  assert.equal(resLeft.endBeat, 12);
+
+  // Resize right edge outwards
+  const resRight = computeUpdatedLoopRange({
+    mode: 'resize-right',
+    initialStartBeat: 4,
+    initialEndBeat: 12,
+    deltaBeats: 4.1,
+    snapStepBeats: 0.5,
+  });
+  assert.equal(resRight.startBeat, 4);
+  assert.equal(resRight.endBeat, 16);
+});
+
+test('buildTimelineRulerTicksBackground locks horizontally to buildTimelineGridBackground with bottom-aligned ticks', () => {
+  const grid = buildTimelineGridBackground({
+    pixelsPerBar: 120,
+    gridStepBeats: 0.5,
+    majorBarColor: 'rgba(87,217,159,0.4)',
+    barColor: 'rgba(255,255,255,0.2)',
+    beatColor: 'rgba(255,255,255,0.1)',
+    subColor: 'rgba(255,255,255,0.05)',
+    phaseOffsetPx: 60,
+  });
+  const ruler = buildTimelineRulerTicksBackground({
+    pixelsPerBar: 120,
+    gridStepBeats: 0.5,
+    majorBarColor: 'rgba(87,217,159,0.4)',
+    barColor: 'rgba(255,255,255,0.2)',
+    beatColor: 'rgba(255,255,255,0.1)',
+    subColor: 'rgba(255,255,255,0.05)',
+    phaseOffsetPx: 60,
+  });
+  assert.equal(ruler.backgroundPositionX, grid.backgroundPositionX);
+  assert.equal(ruler.effectiveStepBeats, grid.effectiveStepBeats);
+  assert.ok(ruler.backgroundSize.includes('120px 100%'));
+  assert.ok(ruler.backgroundSize.includes('30px 55%'));
+  assert.ok(ruler.backgroundSize.includes('15px 32%'));
+  assert.ok(ruler.backgroundRepeat.includes('repeat-x'));
+});
+
+test('resolveUnifiedDragSelection unifies up/down/left/right marquee selection across tracks without stale dual states', () => {
+  const t0 = makeBaseTrack({
+    id: 't0',
+    type: 'midi',
+    midiClips: [{ id: 'm0', name: 'M0', startBeat: 8, durationBeats: 4 }],
+  });
+  const t1 = makeBaseTrack({
+    id: 't1',
+    type: 'midi',
+    midiClips: [{ id: 'm1', name: 'M1', startBeat: 16, durationBeats: 4 }],
+  });
+
+  // Single point click sets a point column selection on t0 without clips
+  const point = resolveUnifiedDragSelection({
+    tracks: [t0, t1],
+    startRowIdx: 0,
+    currentRowIdx: 0,
+    startBeat: 2.3,
+    currentBeat: 2.3,
+    snapStepBeats: 0.5,
+    hasMoved: false,
+  });
+  assert.equal(point.selectedClips.length, 0);
+  assert.ok(point.gridSelection?.isPointClick);
+  assert.equal(point.gridSelection?.startBeat, 2);
+  assert.equal(point.gridSelection?.endBeat, 2.5);
+
+  // Drag upwards and leftwards from row 1 beat 5 -> row 0 beat 1 across empty grid spans both tracks cleanly
+  const emptyMulti = resolveUnifiedDragSelection({
+    tracks: [t0, t1],
+    startRowIdx: 1,
+    currentRowIdx: 0,
+    startBeat: 5,
+    currentBeat: 1,
+    snapStepBeats: 0.5,
+    hasMoved: true,
+  });
+  assert.equal(emptyMulti.selectedClips.length, 0);
+  assert.deepEqual(emptyMulti.gridSelection?.trackIds, ['t0', 't1']);
+  assert.equal(emptyMulti.gridSelection?.startBeat, 1);
+  assert.equal(emptyMulti.gridSelection?.endBeat, 5);
+  assert.equal(emptyMulti.gridSelection?.isPointClick, false);
+
+  // Drag onto clip m0 selects clip and clears gridSelection so there is no two-color conflict
+  const clipHit = resolveUnifiedDragSelection({
+    tracks: [t0, t1],
+    startRowIdx: 0,
+    currentRowIdx: 1,
+    startBeat: 7,
+    currentBeat: 10,
+    snapStepBeats: 0.5,
+    hasMoved: true,
+  });
+  assert.deepEqual(clipHit.selectedClips.map((c) => c.clipId), ['m0']);
+  assert.equal(clipHit.gridSelection, null);
+});
+
 
 
 

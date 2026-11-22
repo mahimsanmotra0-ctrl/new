@@ -4,6 +4,7 @@ import {
   Bold,
   Check,
   Contrast,
+  Grid3x3,
   Italic,
   Monitor,
   Moon,
@@ -20,12 +21,15 @@ import {
   DAW_THEMES,
   DEFAULT_DISPLAY_SETTINGS,
   DEFAULT_GLASS_BLEND,
+  DEFAULT_HIGH_CONTRAST,
+  DEFAULT_HIGH_CONTRAST_LEVEL,
   DawColorMode,
   DawDisplaySettings,
   DawFontFamilyId,
   DawScreenDensity,
   DawThemeId,
   clampFontSizePx,
+  clampGridVisibility,
   clampUiScale,
   getDensityPresetScale,
 } from '../utils/dawTheme';
@@ -56,8 +60,8 @@ export const DawThemePopover: React.FC<DawThemePopoverProps> = ({
   onChangeColorMode,
   glassBlend = DEFAULT_GLASS_BLEND,
   onChangeGlassBlend,
-  highContrast = false,
-  highContrastLevel = 0.75,
+  highContrast = DEFAULT_HIGH_CONTRAST,
+  highContrastLevel = DEFAULT_HIGH_CONTRAST_LEVEL,
   onToggleHighContrast,
   onChangeHighContrastLevel,
   display = DEFAULT_DISPLAY_SETTINGS,
@@ -364,6 +368,50 @@ export const DawThemePopover: React.FC<DawThemePopoverProps> = ({
                 </span>
               </div>
             )}
+          </div>
+        )}
+
+        {/* 4.5 Gridlines Visibility Slider */}
+        {onChangeDisplay && (
+          <div className="px-2.5 py-2 bg-[var(--daw-control-bg)] space-y-1.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <Grid3x3 className="w-3.5 h-3.5 text-[var(--daw-accent)]" />
+                <span className="text-[10.5px] font-semibold text-[var(--daw-text)]">
+                  Gridlines Visibility
+                </span>
+              </div>
+              <span
+                data-testid="grid-visibility-readout"
+                className="text-[9.5px] font-mono font-bold text-[var(--daw-accent)] tabular-nums"
+              >
+                {Math.round(clampGridVisibility(display.gridVisibility) * 100)}%
+              </span>
+            </div>
+            <div className="flex items-center gap-2 pt-0.5">
+              <span className="text-[9px] font-mono text-[var(--daw-text-subtle)] shrink-0">
+                Subtle
+              </span>
+              <input
+                type="range"
+                data-testid="grid-visibility-slider"
+                min={15}
+                max={200}
+                step={5}
+                value={Math.round(clampGridVisibility(display.gridVisibility) * 100)}
+                onChange={(e) =>
+                  onChangeDisplay({
+                    ...display,
+                    gridVisibility: clampGridVisibility(Number(e.target.value) / 100),
+                  })
+                }
+                className="apple-glass-range flex-1"
+                aria-label="Timeline Gridlines Visibility"
+              />
+              <span className="text-[9px] font-mono text-[var(--daw-text-subtle)] shrink-0">
+                Crisp
+              </span>
+            </div>
           </div>
         )}
 

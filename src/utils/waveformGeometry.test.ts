@@ -10,6 +10,8 @@ import {
   computeDragZoomLevel,
   computePanViewport,
   computePianoRollBeatFromOffset,
+  computePianoRollMovedStartBeat,
+  computePianoRollResizedNote,
   computeSmoothWheelZoomFactor,
   computeTimelineRulerTicks,
   computeZoomViewport,
@@ -272,5 +274,79 @@ test('getCachedMergedMono caches downmix across re-renders for mipmap pyramid st
   assert.equal(monoFirst[0], 0.5);
   assert.equal(monoFirst[1], -0.5);
 });
+
+test('Piano Roll snap toggle supports snapped default and completely free custom writing, dragging & resizing when off', () => {
+  // Click placement: snapped vs unsnapped
+  const snappedBeat = computePianoRollBeatFromOffset({
+    offsetPx: 50,
+    stepPixelWidth: 24,
+    noteDuration: 0.25,
+    snapEnabled: true,
+  });
+  assert.equal(snappedBeat, 0.5);
+
+  const freeBeat = computePianoRollBeatFromOffset({
+    offsetPx: 50,
+    stepPixelWidth: 24,
+    noteDuration: 0.25,
+    snapEnabled: false,
+  });
+  // 50 / 96 = 0.5208...
+  assert.ok(Math.abs(freeBeat - 50 / 96) < 0.001);
+
+  // Move note: snapped vs free
+  assert.equal(
+    computePianoRollMovedStartBeat({
+      initialStartBeat: 1,
+      deltaBeats: 0.14,
+      snapEnabled: true,
+      snapStepBeats: 0.25,
+    }),
+    1.25
+  );
+  assert.ok(
+    Math.abs(
+      computePianoRollMovedStartBeat({
+        initialStartBeat: 1,
+        deltaBeats: 0.14,
+        snapEnabled: false,
+        snapStepBeats: 0.25,
+      }) - 1.14
+    ) < 1e-4
+  );
+
+  // Resize note right/left: snapped vs free (preserving opposite anchor edge)
+  const freeRight = computePianoRollResizedNote({
+    initialStartBeat: 1,
+    initialDurationBeats: 0.5,
+    deltaBeats: -0.41,
+    edge: 'right',
+    snapEnabled: false,
+  });
+  assert.equal(freeRight.startBeat, 1);
+  assert.ok(Math.abs(freeRight.durationBeats - 0.09) < 1e-4);
+
+  const snappedRight = computePianoRollResizedNote({
+    initialStartBeat: 1,
+    initialDurationBeats: 0.5,
+    deltaBeats: 0.19,
+    edge: 'right',
+    snapEnabled: true,
+    snapStepBeats: 0.25,
+  });
+  assert.equal(snappedRight.startBeat, 1);
+  assert.equal(snappedRight.durationBeats, 0.75);
+
+  const freeLeft = computePianoRollResizedNote({
+    initialStartBeat: 1,
+    initialDurationBeats: 1,
+    deltaBeats: 0.37,
+    edge: 'left',
+    snapEnabled: false,
+  });
+  assert.ok(Math.abs(freeLeft.startBeat - 1.37) < 1e-4);
+  assert.ok(Math.abs(freeLeft.durationBeats - 0.63) < 1e-4);
+});
+
 
 

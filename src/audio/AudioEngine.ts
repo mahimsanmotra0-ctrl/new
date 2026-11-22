@@ -1089,7 +1089,8 @@ export class AudioEngine {
     const dest = this.getTrackInput(track.id) || this.masterGain;
     if (!dest) return;
 
-    const key = `${track.id}_${pitch}`;
+    const isMicrotonal = Math.abs(pitch - Math.round(pitch)) > 1e-4;
+    const key = isMicrotonal ? `${track.id}_${pitch.toFixed(4)}` : `${track.id}_${Math.round(pitch)}`;
 
     // Clean up only WebAudio / Soundfont voices on retrigger (WASM voices retrigger in-place cleanly without a racing note-off)
     const prevSampleVoice = this.activeSampleVoices.get(key);
@@ -1217,8 +1218,8 @@ export class AudioEngine {
 
     const instType = track.instrumentType || 'piano';
 
-    // 1.5 Real-Time Two-Thread AudioWorklet Engine Path for standard synth/key voices
-    if (this.isWasmActive && this.workletNode && !track.activeVstInstrument && !isAetherWaveInstrumentId(track.keyInstrumentId as unknown as import('../types/daw').KeyInstrumentId)) {
+    // 1.5 Real-Time Two-Thread AudioWorklet Engine Path for standard synth/key voices (integer semitones; micro-tonal routes to WebAudio continuous pitch)
+    if (!isMicrotonal && this.isWasmActive && this.workletNode && !track.activeVstInstrument && !isAetherWaveInstrumentId(track.keyInstrumentId as unknown as import('../types/daw').KeyInstrumentId)) {
       const busIndex = this.getOrAssignTrackBusIndex(track.id);
       const effectivePitch = pitch + (track.fx.pitchSemitones ?? 0) + ((track.fx.fineTuneCents ?? 0) / 100);
       const waveform =
@@ -1587,9 +1588,10 @@ export class AudioEngine {
   public noteOff(pitch: number, trackId: string, time: number = 0, releaseTime: number = 0.15) {
     if (!this.ctx) return;
     const now = time > 0 ? time : this.ctx.currentTime;
-    const key = `${trackId}_${pitch}`;
+    const isMicrotonal = Math.abs(pitch - Math.round(pitch)) > 1e-4;
+    const key = isMicrotonal ? `${trackId}_${pitch.toFixed(4)}` : `${trackId}_${Math.round(pitch)}`;
 
-    if (this.workletNode) {
+    if (!isMicrotonal && this.workletNode) {
       const trk = this.pendingTracks.get(trackId);
       const busIndex = this.getOrAssignTrackBusIndex(trackId);
       const effectivePitch = pitch + (trk?.fx.pitchSemitones ?? 0);
@@ -2341,7 +2343,7 @@ export class AudioEngine {
 
   public setLoop(startBeat: number, endBeat: number, isLooping: boolean) {
     this.loopStartBeat = Math.max(0, startBeat);
-    this.loopEndBeat = Math.max(this.loopStartBeat + 4, endBeat);
+    this.loopEndBeat = Math.max(this.loopStartBeat + 0.5, endBeat);
     this.isLooping = isLooping;
     const refBeat = this.isPlaying ? this.currentBeat : this.currentBeat;
     this.loopWrapEnabledForCurrentRun =
@@ -2590,18 +2592,20 @@ export class AudioEngine {
       });
     });
 
-    const stepSeconds = (60 / this.bpm) / 4; // 16th note in seconds
+    const secPerBeat = 60 / this.bpm;
+    const stepSeconds = secPerBeat / 4; // 16th note in seconds
     let nextStepTime = baseCtxTime;
     let current16th = computeNext16thStepIndex(this.currentBeat);
 
     const schedule = () => {
       if (!this.isPlaying || !this.ctx || this.playbackSessionId !== mySessionId) return;
 
-      // Smooth lookahead scheduling window
-      while (nextStepTime < this.ctx.currentTime + 0.12) {
+      // Responsive 70ms lookahead window picks up live Piano Roll edits immediately without audio glitches
+      while (nextStepTime < this.ctx.currentTime + 0.075) {
         if (!this.isPlaying || this.playbackSessionId !== mySessionId) return;
 
         const beatPosition = current16th / 4;
+        const stepBeatEnd = (current16th + 1) / 4;
         const barNumber = Math.floor(beatPosition / 4) + 1;
         const quarter = (Math.floor(beatPosition) % 4) + 1;
         const sixteenth = (current16th % 4) + 1;
@@ -2630,14 +2634,15 @@ export class AudioEngine {
           if (track.mute || (hasSolo && !track.solo)) return;
           const trackPitch = (track.fx?.pitchSemitones ?? 0) + ((track.fx?.fineTuneCents ?? 0) / 100);
 
-          // 1. Sequenced Notes across ALL track types
+          // 1. Sequenced Notes across ALL track types (supports continuous sub-step timing, accelerando curves & legato phrasing)
           if (track.notes && track.notes.length > 0) {
             track.notes.forEach((note) => {
-              const note16th = Math.round(note.startBeat * 4);
-              if (note16th === current16th) {
-                this.noteOn(note.pitch, note.velocity, track, nextStepTime);
-                const noteDurSec = Math.max(0.04, (60 / this.bpm) * note.durationBeats);
-                this.noteOff(note.pitch, track.id, nextStepTime + noteDurSec, track.release);
+              if (note.startBeat >= beatPosition - 1e-5 && note.startBeat < stepBeatEnd - 1e-5) {
+                const offsetSec = Math.max(0, (note.startBeat - beatPosition) * secPerBeat);
+                const noteOnTime = nextStepTime + offsetSec;
+                this.noteOn(note.pitch, note.velocity, track, noteOnTime);
+                const noteDurSec = Math.max(0.035, secPerBeat * note.durationBeats);
+                this.noteOff(note.pitch, track.id, noteOnTime + noteDurSec, track.release);
               }
             });
           }

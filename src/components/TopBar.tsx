@@ -20,7 +20,6 @@ import {
   Clock,
   Settings,
   Palette,
-  Sparkles,
 } from 'lucide-react';
 import { WebMidiDevice, MidiActivityEvent } from '../utils/midiManager';
 import {
@@ -31,6 +30,7 @@ import {
   DEFAULT_DAW_THEME_ID,
   DEFAULT_DISPLAY_SETTINGS,
   DEFAULT_GLASS_BLEND,
+  DEFAULT_HIGH_CONTRAST,
   DEFAULT_HIGH_CONTRAST_LEVEL,
   getDawThemeById,
 } from '../utils/dawTheme';
@@ -128,7 +128,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onChangeColorMode,
   glassBlend = DEFAULT_GLASS_BLEND,
   onChangeGlassBlend,
-  highContrast = false,
+  highContrast = DEFAULT_HIGH_CONTRAST,
   highContrastLevel = DEFAULT_HIGH_CONTRAST_LEVEL,
   onToggleHighContrast,
   onSetHighContrast,
@@ -143,8 +143,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   const themeButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const activeTheme = getDawThemeById(dawThemeId);
-  const isAppleTranslucent = glassBlend < 0.5;
-  const sliderValue = Math.round(glassBlend * 100);
 
   const handleToggleThemePopover = () => {
     if (isThemeMenuOpen) {
@@ -510,74 +508,29 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
 
-        {/* Right Section: United Single Glass Slider, Theme Logo Button, Hardware MIDI & Audio */}
+        {/* Right Section: Whole-DAW Theme Button, Hardware MIDI & Audio */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* United Apple Frosted Glass Slider & Whole-DAW Theme Button */}
-          <div className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-[7px] bg-white/[0.04] border border-white/[0.09] shadow-inner">
-            {/* Single United Glass Slider: Left = Frosted Translucent (0) | Right = Solid Studio (100) */}
-            <div
-              data-testid="translucent-glass-slider"
-              className="flex items-center gap-1 px-1"
-              title="Slide Left for Apple Frosted Glass • Slide Right for Solid Studio"
-            >
-              <Sparkles
-                className="w-3 h-3 shrink-0"
-                style={{ color: isAppleTranslucent ? activeTheme.accent : undefined }}
-              />
-              <button
-                type="button"
-                onClick={() => onChangeGlassBlend?.(0)}
-                className={`text-[9px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                  isAppleTranslucent ? 'text-[var(--daw-accent)]' : 'text-[var(--daw-text-subtle)] hover:text-white'
-                }`}
-                title="Frosted Glass (Left)"
-              >
-                Frost
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={1}
-                value={sliderValue}
-                onChange={(e) => onChangeGlassBlend?.(Number(e.target.value) / 100)}
-                className="apple-glass-range w-14"
-                aria-label="Frosted Glass balance: Left for Frosted, Right for Solid"
-              />
-              <button
-                type="button"
-                onClick={() => onChangeGlassBlend?.(1)}
-                className={`text-[9px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                  !isAppleTranslucent ? 'text-[var(--daw-text)]' : 'text-[var(--daw-text-subtle)] hover:text-white'
-                }`}
-                title="Solid Studio Glass (Right)"
-              >
-                Solid
-              </button>
-            </div>
-
-            {/* Single-Logo Whole-DAW Theme Button */}
-            <button
-              ref={themeButtonRef}
-              type="button"
-              data-testid="daw-theme-trigger"
-              data-daw-theme-trigger="true"
-              onClick={handleToggleThemePopover}
-              aria-expanded={isThemeMenuOpen}
-              className={`relative w-7 h-7 rounded-[5px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
-                isThemeMenuOpen
-                  ? 'bg-white/[0.16] border-white/30 text-white'
-                  : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
-              }`}
-              title={`Whole-DAW Color Theme: ${activeTheme.name}`}
-            >
-              <Palette className="w-3.5 h-3.5" style={{ color: activeTheme.accent }} />
-              <span
-                className="absolute bottom-0.5 right-0.5 w-1.5 h-1.5 rounded-full border border-black/60"
-                style={{ backgroundColor: activeTheme.accent }}
-              />
-            </button>
-          </div>
+          {/* Single-Logo Whole-DAW Theme Button (Glass/Frost slider lives inside Theme Popover) */}
+          <button
+            ref={themeButtonRef}
+            type="button"
+            data-testid="daw-theme-trigger"
+            data-daw-theme-trigger="true"
+            onClick={handleToggleThemePopover}
+            aria-expanded={isThemeMenuOpen}
+            className={`relative w-7 h-7 rounded-[5px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
+              isThemeMenuOpen
+                ? 'bg-white/[0.16] border-white/30 text-white'
+                : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
+            }`}
+            title={`Whole-DAW Color Theme: ${activeTheme.name}`}
+          >
+            <Palette className="w-3.5 h-3.5" style={{ color: activeTheme.accent }} />
+            <span
+              className="absolute bottom-0.5 right-0.5 w-1.5 h-1.5 rounded-full border border-black/60"
+              style={{ backgroundColor: activeTheme.accent }}
+            />
+          </button>
 
           <DawThemePopover
             isOpen={isThemeMenuOpen}

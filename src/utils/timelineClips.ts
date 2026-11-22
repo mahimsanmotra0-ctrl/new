@@ -190,6 +190,91 @@ export function buildTimelineGridBackground(
   };
 }
 
+export interface TimelineRulerTicksBackgroundStyle extends TimelineGridBackgroundStyle {
+  backgroundRepeat: string;
+  backgroundPositionY: string;
+}
+
+/**
+ * Builds ruler tick gradients phase-locked 1:1 to buildTimelineGridBackground so bar, beat,
+ * and subdivision lines flow continuously from the timeline ruler down into the arrangement grid.
+ */
+export function buildTimelineRulerTicksBackground(
+  params: TimelineGridBackgroundParams
+): TimelineRulerTicksBackgroundStyle {
+  const {
+    pixelsPerBar,
+    gridStepBeats,
+    majorBarColor,
+    barColor,
+    beatColor,
+    subColor,
+    phaseOffsetPx = 0,
+  } = params;
+
+  const safeBarPx = Math.max(8, pixelsPerBar);
+  const pxPerBeat = safeBarPx / 4;
+  const pxPerMajorBar = safeBarPx * 4;
+
+  let effectiveStep = Math.max(0.000244140625, gridStepBeats || 0.25);
+  while (effectiveStep < 16 && effectiveStep * pxPerBeat < 4) {
+    effectiveStep *= 2;
+  }
+  const pxPerSub = effectiveStep * pxPerBeat;
+
+  const layers: string[] = [];
+  const sizes: string[] = [];
+  const repeats: string[] = [];
+  const posYs: string[] = [];
+
+  // Major 4-bar line (full tick-area height)
+  layers.push(
+    `linear-gradient(to right, ${majorBarColor} 0, ${majorBarColor} 2px, transparent 2px)`
+  );
+  sizes.push(`${pxPerMajorBar}px 100%`);
+  repeats.push('repeat-x');
+  posYs.push('bottom');
+
+  // Bar boundary line (full tick-area height)
+  layers.push(
+    `linear-gradient(to right, ${barColor} 0, ${barColor} 1px, transparent 1px)`
+  );
+  sizes.push(`${safeBarPx}px 100%`);
+  repeats.push('repeat-x');
+  posYs.push('bottom');
+
+  // Beat tick (bottom 55% of tick area)
+  if (pxPerBeat >= 6) {
+    layers.push(
+      `linear-gradient(to right, ${beatColor} 0, ${beatColor} 1px, transparent 1px)`
+    );
+    sizes.push(`${pxPerBeat}px 55%`);
+    repeats.push('repeat-x');
+    posYs.push('bottom');
+  }
+
+  // Subdivision tick (bottom 32% of tick area)
+  if (pxPerSub >= 4 && Math.abs(pxPerSub - pxPerBeat) > 0.5 && Math.abs(pxPerSub - safeBarPx) > 0.5) {
+    layers.push(
+      `linear-gradient(to right, ${subColor} 0, ${subColor} 1px, transparent 1px)`
+    );
+    sizes.push(`${pxPerSub}px 32%`);
+    repeats.push('repeat-x');
+    posYs.push('bottom');
+  }
+
+  const normalizedOffset = Math.abs(phaseOffsetPx) < 0.001 ? 0 : -phaseOffsetPx;
+
+  return {
+    backgroundImage: layers.join(', '),
+    backgroundSize: sizes.join(', '),
+    backgroundPositionX: `${normalizedOffset}px`,
+    backgroundPositionY: posYs.join(', '),
+    backgroundRepeat: repeats.join(', '),
+    effectiveStepBeats: effectiveStep,
+  };
+}
+
 export function getGridSubdivisionsPerBar(division: GridDivision, pixelsPerBar: number = 84): number {
   const stepBeats = getGridStepBeats(division, pixelsPerBar);
   return Math.max(1, Math.round(4 / stepBeats));
@@ -1567,6 +1652,167 @@ export function createEmptyMidiClipOnTrack(
   };
   return { track: nextTrack, clip: newClip };
 }
+
+export type LoopDragMode = 'move' | 'resize-left' | 'resize-right';
+
+/**
+ * Updates the arrangement loop brace cleanly: dragging from the center translates the entire
+ * [startBeat, endBeat] window while strictly preserving duration; dragging [ or ] resizes only that edge.
+ */
+export function computeUpdatedLoopRange(params: {
+  mode: LoopDragMode;
+  initialStartBeat: number;
+  initialEndBeat: number;
+  deltaBeats: number;
+  snapStepBeats: number;
+  minLengthBeats?: number;
+}): { startBeat: number; endBeat: number } {
+  const {
+    mode,
+    initialStartBeat,
+    initialEndBeat,
+    deltaBeats,
+    snapStepBeats,
+    minLengthBeats = 1,
+  } = params;
+
+  const minLen = Math.max(0.25, minLengthBeats);
+  const safeInitStart = Math.max(0, initialStartBeat);
+  const safeInitEnd = Math.max(safeInitStart + minLen, initialEndBeat);
+  const loopLen = safeInitEnd - safeInitStart;
+  const step = snapStepBeats > 0 ? snapStepBeats : 0;
+
+  if (mode === 'move') {
+    const rawStart = Math.max(0, safeInitStart + deltaBeats);
+    const snappedStart =
+      step > 0 ? Math.max(0, Math.round(rawStart / step) * step) : rawStart;
+    const startBeat = Number(snappedStart.toFixed(6));
+    const endBeat = Number((startBeat + loopLen).toFixed(6));
+    return { startBeat, endBeat };
+  }
+
+  if (mode === 'resize-left') {
+    const rawStart = Math.max(0, safeInitStart + deltaBeats);
+    const snappedStart = step > 0 ? Math.round(rawStart / step) * step : rawStart;
+    const clampedStart = Math.max(0, Math.min(safeInitEnd - minLen, snappedStart));
+    return {
+      startBeat: Number(clampedStart.toFixed(6)),
+      endBeat: Number(safeInitEnd.toFixed(6)),
+    };
+  }
+
+  const rawEnd = safeInitEnd + deltaBeats;
+  const snappedEnd = step > 0 ? Math.round(rawEnd / step) * step : rawEnd;
+  const clampedEnd = Math.max(safeInitStart + minLen, snappedEnd);
+  return {
+    startBeat: Number(safeInitStart.toFixed(6)),
+    endBeat: Number(clampedEnd.toFixed(6)),
+  };
+}
+
+export interface UnifiedGridSelection {
+  trackIds: string[];
+  primaryTrackId: string;
+  startBeat: number;
+  endBeat: number;
+  isPointClick: boolean;
+}
+
+/**
+ * Pure resolver for unified up/down/left/right selection across user tracks so
+ * clip selections and empty-grid selections never fight or create stale dual highlights.
+ */
+export function resolveUnifiedDragSelection(params: {
+  tracks: Track[];
+  startRowIdx: number;
+  currentRowIdx: number;
+  startBeat: number;
+  currentBeat: number;
+  snapStepBeats: number;
+  hasMoved: boolean;
+  additive?: boolean;
+  existingSelectedClips?: SelectedClipRef[];
+}): {
+  selectedClips: SelectedClipRef[];
+  gridSelection: UnifiedGridSelection | null;
+} {
+  const {
+    tracks,
+    startRowIdx,
+    currentRowIdx,
+    startBeat,
+    currentBeat,
+    snapStepBeats,
+    hasMoved,
+    additive = false,
+    existingSelectedClips = [],
+  } = params;
+
+  if (!tracks || tracks.length === 0) {
+    return { selectedClips: additive ? existingSelectedClips : [], gridSelection: null };
+  }
+
+  const safeStep = Math.max(0.0625, snapStepBeats || 0.25);
+  const clampedStartRow = Math.max(0, Math.min(tracks.length - 1, startRowIdx));
+  const clampedCurrentRow = Math.max(0, Math.min(tracks.length - 1, currentRowIdx));
+
+  if (!hasMoved) {
+    const trk = tracks[clampedStartRow];
+    const colStart = Math.max(0, Math.floor(Math.max(0, startBeat) / safeStep) * safeStep);
+    return {
+      selectedClips: additive ? existingSelectedClips : [],
+      gridSelection: {
+        trackIds: [trk.id],
+        primaryTrackId: trk.id,
+        startBeat: Number(colStart.toFixed(6)),
+        endBeat: Number((colStart + safeStep).toFixed(6)),
+        isPointClick: true,
+      },
+    };
+  }
+
+  const r0 = Math.min(clampedStartRow, clampedCurrentRow);
+  const r1 = Math.max(clampedStartRow, clampedCurrentRow);
+  const loBeat = Math.max(0, Math.min(startBeat, currentBeat));
+  const hiBeat = Math.max(loBeat, Math.max(startBeat, currentBeat));
+
+  const matched = collectMarqueeSelectedClips(tracks, r0, r1, loBeat, hiBeat);
+  const mergedSelectedClips = additive
+    ? [
+        ...existingSelectedClips,
+        ...matched.filter(
+          (m) =>
+            !existingSelectedClips.some(
+              (ex) =>
+                ex.trackId === m.trackId && ex.clipId === m.clipId && ex.clipKind === m.clipKind
+            )
+        ),
+      ]
+    : matched;
+
+  if (mergedSelectedClips.length > 0) {
+    return {
+      selectedClips: mergedSelectedClips,
+      gridSelection: null,
+    };
+  }
+
+  const spannedTrackIds = tracks.slice(r0, r1 + 1).map((t) => t.id);
+  const spanBeats = hiBeat - loBeat;
+  const effectiveEndBeat = spanBeats >= Math.min(0.05, safeStep * 0.25) ? hiBeat : loBeat + safeStep;
+
+  return {
+    selectedClips: [],
+    gridSelection: {
+      trackIds: spannedTrackIds,
+      primaryTrackId: spannedTrackIds[0],
+      startBeat: Number(loBeat.toFixed(6)),
+      endBeat: Number(effectiveEndBeat.toFixed(6)),
+      isPointClick: false,
+    },
+  };
+}
+
 
 
 

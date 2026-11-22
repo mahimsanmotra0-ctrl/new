@@ -7,8 +7,12 @@ import {
   DEFAULT_DAW_THEME_ID,
   DEFAULT_DISPLAY_SETTINGS,
   DEFAULT_GLASS_BLEND,
+  DEFAULT_GRID_VISIBILITY,
+  DEFAULT_HIGH_CONTRAST,
+  DEFAULT_HIGH_CONTRAST_LEVEL,
   clampFontSizePx,
   clampGlassBlend,
+  clampGridVisibility,
   clampHighContrastLevel,
   clampUiScale,
   computeAppleLiquidGlassVars,
@@ -142,5 +146,60 @@ test('dawTheme catalog, Light/Dark modes, Display Settings & Apple Liquid Glass'
     assert.ok(vars['--daw-font-family'].includes('IBM Plex Sans'));
     assert.ok(parseInt(vars['--daw-sidebar-w'], 10) < 288);
     assert.ok(parseInt(vars['--daw-track-ctrl-w'], 10) < 256);
+  });
+
+  await t.test('defaults Contrast ON at 50%, defaults Gridlines Intensity to 65% with non-whitish colors, and keeps Piano Roll heavily frosted', () => {
+    assert.equal(DEFAULT_HIGH_CONTRAST, true);
+    assert.equal(DEFAULT_HIGH_CONTRAST_LEVEL, 0.5);
+    assert.equal(DEFAULT_GRID_VISIBILITY, 0.65);
+    assert.equal(DEFAULT_DISPLAY_SETTINGS.gridVisibility, 0.65);
+
+    assert.equal(clampGridVisibility(0), 0.15);
+    assert.equal(clampGridVisibility(5), 2.0);
+
+    const theme = getDawThemeById('mint_mocha');
+    const dimGrid = computeAppleLiquidGlassVars(theme, 0.25, true, 0.5, 'dark', 0.3);
+    const defaultGrid = computeAppleLiquidGlassVars(theme, 0.25, true, 0.5, 'dark', DEFAULT_GRID_VISIBILITY);
+    const brightGrid = computeAppleLiquidGlassVars(theme, 0.25, true, 0.5, 'dark', 1.8);
+
+    const extractAlpha = (rgba: string) => {
+      const m = /,\s*([0-9.]+)\)$/.exec(rgba);
+      return m ? parseFloat(m[1]) : 0;
+    };
+
+    assert.ok(
+      extractAlpha(dimGrid['--daw-grid-bar-line']) < extractAlpha(defaultGrid['--daw-grid-bar-line']) &&
+        extractAlpha(defaultGrid['--daw-grid-bar-line']) < extractAlpha(brightGrid['--daw-grid-bar-line']),
+      'Gridlines visibility slider must scale bar line alpha monotonically'
+    );
+    assert.ok(
+      extractAlpha(defaultGrid['--daw-grid-beat-line']) >= 0.11,
+      'Default grid beat visibility should remain readable at 65% default intensity'
+    );
+    assert.ok(
+      !defaultGrid['--daw-grid-bar-line'].startsWith('rgba(255, 255, 255'),
+      'Dark mode gridlines must use theme-integrated slate hues rather than pure white'
+    );
+    assert.equal(defaultGrid['--daw-clip-grid-bar'], defaultGrid['--daw-grid-bar-line']);
+    assert.equal(defaultGrid['--daw-clip-grid-beat'], defaultGrid['--daw-grid-beat-line']);
+
+    // Light mode scaling too
+    const lightBright = computeAppleLiquidGlassVars(theme, 0.25, true, 0.5, 'light', 1.8);
+    assert.ok(extractAlpha(lightBright['--daw-grid-major-bar']) > 0.7);
+
+    // Piano roll glass is noticeably less translucent (higher opacity) & more blurred than general dock
+    const pianoAlphaMatch = /rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)/.exec(defaultGrid['--glass-piano-roll-bg']);
+    assert.ok(pianoAlphaMatch && parseFloat(pianoAlphaMatch[1]) >= 0.78);
+    assert.ok(
+      parseInt(defaultGrid['--glass-blur-piano-roll'], 10) >
+        parseInt(defaultGrid['--glass-blur-surface'], 10)
+    );
+
+    // At 100% Frost (glassBlend = 0) with default 50% Contrast, DAW surfaces stay crisply translucent
+    const frost100 = computeAppleLiquidGlassVars(theme, 0, true, 0.5, 'dark', DEFAULT_GRID_VISIBILITY);
+    const surfAlphaMatch = /rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)/.exec(frost100['--glass-surface-bg']);
+    const ctrlAlphaMatch = /rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)/.exec(frost100['--glass-track-controls-bg']);
+    assert.ok(surfAlphaMatch && parseFloat(surfAlphaMatch[1]) < 0.33);
+    assert.ok(ctrlAlphaMatch && parseFloat(ctrlAlphaMatch[1]) < 0.30);
   });
 });

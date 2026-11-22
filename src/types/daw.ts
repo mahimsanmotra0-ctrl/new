@@ -25,11 +25,28 @@ export interface AudioClipData {
   volume?: number;
 }
 
+export type DrumPadSymbolId =
+  | 'kick'
+  | 'snare'
+  | 'clap'
+  | 'hihat'
+  | 'openhat'
+  | 'tom'
+  | 'crash'
+  | 'ride'
+  | 'rimshot'
+  | 'shaker'
+  | 'bass808'
+  | 'perc'
+  | 'cowbell'
+  | 'fx';
+
 export interface DrumPad {
   id: number;
   name: string;
   keyTrigger: string;
   soundType: 'kick' | 'snare' | 'clap' | 'hihat' | 'openhat' | 'tom' | 'crash' | 'ride' | 'rimshot' | 'shaker' | 'bass808' | 'perc';
+  symbolId?: DrumPadSymbolId;
   bufferId?: string;
   sampleFileName?: string;
   peaks: number[];

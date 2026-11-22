@@ -210,18 +210,26 @@ export default function App() {
   const handleUndo = () => {
     if (historyStack.length === 0) return;
     const previous = historyStack[historyStack.length - 1];
-    setRedoStack((prev) => [...prev, projectRef.current]);
+    const currentSnapshot = projectRef.current;
+    setRedoStack((prev) => [...prev, currentSnapshot]);
     setHistoryStack((prev) => prev.slice(0, -1));
+    projectRef.current = previous;
     setProject(previous);
   };
+  const handleUndoRef = useRef(handleUndo);
+  handleUndoRef.current = handleUndo;
 
   const handleRedo = () => {
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
-    setHistoryStack((prev) => [...prev, projectRef.current]);
+    const currentSnapshot = projectRef.current;
+    setHistoryStack((prev) => [...prev, currentSnapshot]);
     setRedoStack((prev) => prev.slice(0, -1));
+    projectRef.current = next;
     setProject(next);
   };
+  const handleRedoRef = useRef(handleRedo);
+  handleRedoRef.current = handleRedo;
 
   useEffect(() => {
     projectRef.current = project;
@@ -404,15 +412,15 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault();
         if (e.shiftKey) {
-          handleRedo();
+          handleRedoRef.current();
         } else {
-          handleUndo();
+          handleUndoRef.current();
         }
         return;
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
         e.preventDefault();
-        handleRedo();
+        handleRedoRef.current();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
@@ -475,27 +483,42 @@ export default function App() {
   };
 
   const handleUpdateTrack = (trackId: string, updates: Partial<Track>) => {
-    setProject((p) => ({
-      ...p,
-      tracks: p.tracks.map((t) => {
-        if (t.id !== trackId) return t;
-        if (updates.notes !== undefined && updates.midiClips === undefined) {
-          const syncedClips = ensureTrackMidiClipsCoverNotes(t, updates.notes);
-          const nextTrack: Track = {
-            ...t,
-            ...updates,
-            midiClips: syncedClips,
-            clipStartBeat: syncedClips[0]?.startBeat ?? t.clipStartBeat ?? 0,
-            clipDurationBeats: syncedClips[0]?.durationBeats ?? t.clipDurationBeats ?? 16,
-          };
+    setProject((p) => {
+      const nextProject: ProjectState = {
+        ...p,
+        tracks: p.tracks.map((t) => {
+          if (t.id !== trackId) return t;
+          if (updates.notes !== undefined && updates.midiClips === undefined) {
+            const syncedClips = ensureTrackMidiClipsCoverNotes(t, updates.notes);
+            const nextTrack: Track = {
+              ...t,
+              ...updates,
+              midiClips: syncedClips,
+              clipStartBeat: syncedClips[0]?.startBeat ?? t.clipStartBeat ?? 0,
+              clipDurationBeats: syncedClips[0]?.durationBeats ?? t.clipDurationBeats ?? 16,
+            };
+            audioEngine.registerTrack(nextTrack);
+            return nextTrack;
+          }
+          const nextTrack = { ...t, ...updates };
           audioEngine.registerTrack(nextTrack);
           return nextTrack;
-        }
-        const nextTrack = { ...t, ...updates };
-        audioEngine.registerTrack(nextTrack);
-        return nextTrack;
-      }),
-    }));
+        }),
+      };
+      projectRef.current = nextProject;
+      return nextProject;
+    });
+  };
+
+  const handleRecordNotesUndoSnapshot = (trackId: string, preStrokeNotes: MidiNote[]) => {
+    const snap: ProjectState = {
+      ...projectRef.current,
+      tracks: projectRef.current.tracks.map((t) =>
+        t.id === trackId ? { ...t, notes: preStrokeNotes } : t
+      ),
+    };
+    setHistoryStack((prev) => [...prev.slice(-25), snap]);
+    setRedoStack([]);
   };
 
   const handleRenameClip = (
@@ -2917,7 +2940,7 @@ export default function App() {
           }}
           onSetLoopRange={(start, end) => {
             const startBeat = Math.max(0, Math.min(start, end));
-            const endBeat = Math.max(startBeat + 1, Math.max(start, end));
+            const endBeat = Math.max(startBeat + 0.5, Math.max(start, end));
             audioEngine.setLoop(startBeat, endBeat, project.isLooping);
             setProject((p) => ({ ...p, loopStartBeat: startBeat, loopEndBeat: endBeat }));
           }}
@@ -2970,6 +2993,7 @@ export default function App() {
           onClearNotes={handleClearNotes}
           onQuantizeNotes={handleQuantizeTrackNotes}
           onUpdateTrack={handleUpdateTrack}
+          onRecordNotesUndoSnapshot={handleRecordNotesUndoSnapshot}
           isRecording={isRecording}
           onLiveRecordNote={handleLiveRecordNote}
           onSwitchKit={handleSwitchDrumKit}

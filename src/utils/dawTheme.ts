@@ -46,6 +46,7 @@ export interface DawDisplaySettings {
   fontFamily: DawFontFamilyId;
   fontBold: boolean;
   fontItalic: boolean;
+  gridVisibility: number;
 }
 
 export interface DawFontOption {
@@ -110,8 +111,9 @@ export const DEFAULT_COLOR_MODE: DawColorMode = 'dark';
  * Default leans balanced-translucent while preserving crisp studio readability.
  */
 export const DEFAULT_GLASS_BLEND = 0.25;
-export const DEFAULT_HIGH_CONTRAST = false;
-export const DEFAULT_HIGH_CONTRAST_LEVEL = 0.75;
+export const DEFAULT_HIGH_CONTRAST = true;
+export const DEFAULT_HIGH_CONTRAST_LEVEL = 0.5;
+export const DEFAULT_GRID_VISIBILITY = 0.65;
 
 export const DEFAULT_DISPLAY_SETTINGS: DawDisplaySettings = {
   densityPreset: 'standard',
@@ -120,6 +122,7 @@ export const DEFAULT_DISPLAY_SETTINGS: DawDisplaySettings = {
   fontFamily: 'jakarta',
   fontBold: false,
   fontItalic: false,
+  gridVisibility: DEFAULT_GRID_VISIBILITY,
 };
 
 export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
@@ -402,6 +405,11 @@ export function clampFontSizePx(value: number): number {
   return Math.round(Math.max(12, Math.min(18, value)));
 }
 
+export function clampGridVisibility(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_GRID_VISIBILITY;
+  return Number(Math.max(0.15, Math.min(2.0, value)).toFixed(2));
+}
+
 export function getDensityPresetScale(preset: DawScreenDensity, customScale?: number): number {
   if (preset === 'custom') return clampUiScale(customScale ?? DEFAULT_DISPLAY_SETTINGS.uiScale);
   const found = DAW_DENSITY_PRESETS.find((p) => p.id === preset);
@@ -410,7 +418,7 @@ export function getDensityPresetScale(preset: DawScreenDensity, customScale?: nu
 
 /**
  * Computes CSS custom properties for the active whole-DAW theme (Dark or Light),
- * Apple iOS Liquid Glass blend, and Contrast mode.
+ * Apple iOS Liquid Glass blend, Contrast mode, and Gridlines visibility.
  * - glassBlend = 0 (Left): Apple iOS Translucent Liquid Glass (high frost, multi-layer specular refraction)
  * - glassBlend = 1 (Right): Rich Studio Liquid Glass
  * - highContrast = true:
@@ -422,11 +430,13 @@ export function computeAppleLiquidGlassVars(
   glassBlend: number,
   highContrast: boolean = false,
   highContrastLevel: number = 1,
-  colorMode: DawColorMode = 'dark'
+  colorMode: DawColorMode = 'dark',
+  gridVisibility: number = DEFAULT_GRID_VISIBILITY
 ): Record<string, string> {
   const blend = clampGlassBlend(glassBlend);
   const appleAmount = 1 - blend;
   const hcAmount = highContrast ? clampHighContrastLevel(highContrastLevel) : 0;
+  const gridVis = clampGridVisibility(gridVisibility);
   const isLight = colorMode === 'light';
   const palette: DawThemePalette = isLight ? theme.light : theme;
 
@@ -496,28 +506,38 @@ export function computeAppleLiquidGlassVars(
   const glassCardRgb = isLight ? { r: 248, g: 250, b: 252 } : { r: 30, g: 32, b: 36 };
 
   // Surface opacity & blur calibrated for real Apple iOS/macOS frosted translucency
-  // blend = 0 (Left = Frosted Translucent): background elements visibly frost through with crisp blur
+  // blend = 0 (Left = Frost 100%): slightly more translucent see-through glass across DAW surfaces
   // blend = 1 (Right = Solid Studio): higher opacity for traditional opaque studio panels
-  const hcOpacityLift = 0.08 * hcAmount;
+  const hcOpacityLift = lerp(0.025, 0.08, blend) * hcAmount;
   const dockTopAlpha = Number(Math.min(0.94, lerp(isLight ? 0.36 : 0.30, isLight ? 0.90 : 0.88, blend) + hcOpacityLift).toFixed(3));
-  const dockBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.48 : 0.42, isLight ? 0.94 : 0.93, blend) + hcOpacityLift).toFixed(3));
-  const surfaceTopAlpha = Number(Math.min(0.95, lerp(isLight ? 0.40 : 0.33, isLight ? 0.88 : 0.86, blend) + hcOpacityLift).toFixed(3));
-  const surfaceBotAlpha = Number(Math.min(0.97, lerp(isLight ? 0.52 : 0.45, isLight ? 0.93 : 0.92, blend) + hcOpacityLift).toFixed(3));
-  const trackCtrlTopAlpha = Number(Math.min(0.93, lerp(isLight ? 0.38 : 0.30, isLight ? 0.86 : 0.82, blend) + hcOpacityLift).toFixed(3));
-  const trackCtrlBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.50 : 0.42, isLight ? 0.92 : 0.89, blend) + hcOpacityLift).toFixed(3));
-  const cardTopAlpha = Number(Math.min(0.92, lerp(isLight ? 0.34 : 0.22, isLight ? 0.78 : 0.64, blend) + hcOpacityLift).toFixed(3));
-  const cardBotAlpha = Number(Math.min(0.95, lerp(isLight ? 0.46 : 0.32, isLight ? 0.86 : 0.76, blend) + hcOpacityLift).toFixed(3));
-  const itemTopAlpha = Number(Math.min(0.90, lerp(isLight ? 0.32 : 0.20, isLight ? 0.76 : 0.58, blend) + hcOpacityLift).toFixed(3));
-  const itemBotAlpha = Number(Math.min(0.94, lerp(isLight ? 0.44 : 0.29, isLight ? 0.84 : 0.72, blend) + hcOpacityLift).toFixed(3));
-  const itemHoverTopAlpha = Number(Math.min(0.95, lerp(isLight ? 0.48 : 0.32, isLight ? 0.85 : 0.74, blend) + hcOpacityLift).toFixed(3));
-  const itemHoverBotAlpha = Number(Math.min(0.97, lerp(isLight ? 0.60 : 0.42, isLight ? 0.92 : 0.84, blend) + hcOpacityLift).toFixed(3));
-  const popoverTopAlpha = Number(Math.min(0.96, lerp(isLight ? 0.54 : 0.46, isLight ? 0.92 : 0.88, blend) + hcOpacityLift).toFixed(3));
-  const popoverBotAlpha = Number(Math.min(0.98, lerp(isLight ? 0.66 : 0.58, isLight ? 0.96 : 0.94, blend) + hcOpacityLift).toFixed(3));
+  const dockBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.43 : 0.37, isLight ? 0.94 : 0.93, blend) + hcOpacityLift).toFixed(3));
+  const surfaceTopAlpha = Number(Math.min(0.95, lerp(isLight ? 0.35 : 0.28, isLight ? 0.88 : 0.86, blend) + hcOpacityLift).toFixed(3));
+  const surfaceBotAlpha = Number(Math.min(0.97, lerp(isLight ? 0.46 : 0.39, isLight ? 0.93 : 0.92, blend) + hcOpacityLift).toFixed(3));
+  const trackCtrlTopAlpha = Number(Math.min(0.93, lerp(isLight ? 0.33 : 0.25, isLight ? 0.86 : 0.82, blend) + hcOpacityLift).toFixed(3));
+  const trackCtrlBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.44 : 0.36, isLight ? 0.92 : 0.89, blend) + hcOpacityLift).toFixed(3));
+  const cardTopAlpha = Number(Math.min(0.92, lerp(isLight ? 0.29 : 0.18, isLight ? 0.78 : 0.64, blend) + hcOpacityLift).toFixed(3));
+  const cardBotAlpha = Number(Math.min(0.95, lerp(isLight ? 0.40 : 0.27, isLight ? 0.86 : 0.76, blend) + hcOpacityLift).toFixed(3));
+  const itemTopAlpha = Number(Math.min(0.90, lerp(isLight ? 0.27 : 0.16, isLight ? 0.76 : 0.58, blend) + hcOpacityLift).toFixed(3));
+  const itemBotAlpha = Number(Math.min(0.94, lerp(isLight ? 0.38 : 0.24, isLight ? 0.84 : 0.72, blend) + hcOpacityLift).toFixed(3));
+  const itemHoverTopAlpha = Number(Math.min(0.95, lerp(isLight ? 0.43 : 0.28, isLight ? 0.85 : 0.74, blend) + hcOpacityLift).toFixed(3));
+  const itemHoverBotAlpha = Number(Math.min(0.97, lerp(isLight ? 0.54 : 0.38, isLight ? 0.92 : 0.84, blend) + hcOpacityLift).toFixed(3));
+  const popoverTopAlpha = Number(Math.min(0.96, lerp(isLight ? 0.48 : 0.40, isLight ? 0.92 : 0.88, blend) + hcOpacityLift).toFixed(3));
+  const popoverBotAlpha = Number(Math.min(0.98, lerp(isLight ? 0.60 : 0.52, isLight ? 0.96 : 0.94, blend) + hcOpacityLift).toFixed(3));
 
-  const blurSurfacePx = Math.round(lerp(22, 12, blend));
-  const blurCardPx = Math.round(lerp(18, 10, blend));
+  const blurSurfacePx = Math.round(lerp(24, 12, blend));
+  const blurCardPx = Math.round(lerp(20, 10, blend));
   const blurPopoverPx = Math.round(lerp(28, 18, blend));
-  const saturatePct = Math.round(lerp(180, 125, blend));
+  const saturatePct = Math.round(lerp(185, 125, blend));
+
+  // Dedicated Piano Roll frost tokens: less translucent & heavier frosting so timeline behind doesn't distract
+  const pianoRollTopAlpha = Number(
+    Math.min(0.96, lerp(isLight ? 0.80 : 0.78, isLight ? 0.95 : 0.94, blend) + hcOpacityLift * 0.5).toFixed(3)
+  );
+  const pianoRollBotAlpha = Number(
+    Math.min(0.98, lerp(isLight ? 0.88 : 0.86, isLight ? 0.98 : 0.97, blend) + hcOpacityLift * 0.5).toFixed(3)
+  );
+  const blurPianoRollPx = Math.round(lerp(36, 20, blend));
+  const pianoRollSaturatePct = Math.round(lerp(150, 115, blend));
 
   const hcEdgeDamp = isLight ? 1 : 1 - 0.42 * hcAmount;
   const specularAlpha = Number(
@@ -534,9 +554,17 @@ export function computeAppleLiquidGlassVars(
   const refractionAlpha = Number((lerp(0.085, 0.02, blend) * (isLight ? 1.35 : 1 - 0.25 * hcAmount)).toFixed(3));
   const meshOpacity = Number((lerp(isLight ? 0.36 : 0.58, isLight ? 0.20 : 0.20, blend) * (1 - 0.25 * hcAmount)).toFixed(3));
 
-  // Keep timeline grid tokens steady & crisp in active Dark/Light theme (untouched by Contrast toggles)
+  // Keep timeline & clip gridlines cohesive, calm, and non-whitish, scaled by Gridlines Visibility (default 65%)
+  const scaleAlpha = (base: number) => Number(Math.max(0.01, Math.min(0.95, base * gridVis)).toFixed(3));
   const gridBeatColor = mixHexColors(palette.bg, palette.accent, isLight ? 0.18 : 0.16);
   const gridBarColor = mixHexColors(palette.bg, palette.accent, isLight ? 0.36 : 0.34);
+  const gridLineBaseHex = isLight
+    ? mixHexColors(palette.borderStrong, palette.textSubtle, 0.45)
+    : mixHexColors(palette.borderStrong, palette.textSubtle, 0.36);
+  const majorBarLineHex = mixHexColors(gridLineBaseHex, palette.accent, isLight ? 0.55 : 0.42);
+  const laneDividerHex = isLight
+    ? mixHexColors(resolvedBorderStrong, palette.textSubtle, 0.3)
+    : mixHexColors(palette.border, palette.textSubtle, 0.22);
 
   return {
     '--daw-bg': resolvedBg,
@@ -546,6 +574,7 @@ export function computeAppleLiquidGlassVars(
     '--daw-surface-elevated': resolvedSurfaceElevated,
     '--daw-border': resolvedBorder,
     '--daw-border-strong': resolvedBorderStrong,
+    '--daw-lane-divider': hexToRgba(laneDividerHex, isLight ? 0.52 : 0.58),
     '--daw-accent': palette.accent,
     '--daw-accent-2': palette.accent2,
     '--daw-accent-ink': palette.accentInk,
@@ -556,6 +585,18 @@ export function computeAppleLiquidGlassVars(
     '--daw-text-subtle': resolvedTextSubtle,
     '--daw-grid-beat': hexToRgba(gridBeatColor, isLight ? 0.42 : 0.45),
     '--daw-grid-bar': hexToRgba(gridBarColor, isLight ? 0.65 : 0.72),
+    '--daw-grid-major-bar': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.56 : 0.54)),
+    '--daw-grid-bar-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.36 : 0.44)),
+    '--daw-grid-beat-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.20 : 0.25)),
+    '--daw-grid-sub-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.105 : 0.125)),
+    '--daw-clip-grid-major': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.56 : 0.54)),
+    '--daw-clip-grid-bar': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.36 : 0.44)),
+    '--daw-clip-grid-beat': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.20 : 0.25)),
+    '--daw-clip-grid-sub': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.105 : 0.125)),
+    '--daw-drum-grid-bar': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.62 : 0.64)),
+    '--daw-drum-grid-beat': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.36 : 0.44)),
+    '--daw-drum-grid-sub': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.19 : 0.23)),
+    '--daw-drum-grid-alt': hexToRgba(gridLineBaseHex, isLight ? 0.045 : 0.04),
     '--daw-mesh-a': hexToRgba(palette.meshGlowA, meshOpacity),
     '--daw-mesh-b': hexToRgba(palette.meshGlowB, meshOpacity * 0.85),
     '--daw-apple-amount': String(Number(appleAmount.toFixed(3))),
@@ -577,18 +618,21 @@ export function computeAppleLiquidGlassVars(
     '--daw-hover-glow': hexToRgba(palette.accent, isLight ? 0.07 : 0.055),
 
     '--glass-dock-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${dockTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${dockBotAlpha}) 100%)`,
+    '--glass-piano-roll-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${pianoRollTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${pianoRollBotAlpha}) 100%)`,
     '--glass-surface-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${surfaceTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${surfaceBotAlpha}) 100%)`,
     '--glass-track-controls-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${trackCtrlTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${trackCtrlBotAlpha}) 100%)`,
     '--glass-card-bg': `linear-gradient(160deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${cardTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${cardBotAlpha}) 100%)`,
     '--glass-item-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${itemTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${itemBotAlpha}) 100%)`,
     '--glass-item-hover-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${itemHoverTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${itemHoverBotAlpha}) 100%)`,
     '--glass-popover-bg': `linear-gradient(155deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${popoverTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${popoverBotAlpha}) 100%)`,
-    '--glass-topbar-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${Number(Math.min(0.98, lerp(isLight ? 0.44 : 0.36, isLight ? 0.90 : 0.92, blend) + hcOpacityLift).toFixed(3))}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${Number(Math.min(0.99, lerp(isLight ? 0.56 : 0.46, isLight ? 0.94 : 0.95, blend) + hcOpacityLift).toFixed(3))}) 100%)`,
+    '--glass-topbar-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${Number(Math.min(0.98, lerp(isLight ? 0.39 : 0.31, isLight ? 0.90 : 0.92, blend) + hcOpacityLift).toFixed(3))}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${Number(Math.min(0.99, lerp(isLight ? 0.50 : 0.40, isLight ? 0.94 : 0.95, blend) + hcOpacityLift).toFixed(3))}) 100%)`,
 
     '--glass-blur-surface': `${blurSurfacePx}px`,
+    '--glass-blur-piano-roll': `${blurPianoRollPx}px`,
     '--glass-blur-card': `${blurCardPx}px`,
     '--glass-blur-popover': `${blurPopoverPx}px`,
     '--glass-saturate': `${saturatePct}%`,
+    '--glass-piano-roll-saturate': `${pianoRollSaturatePct}%`,
     '--glass-specular': `rgba(255, 255, 255, ${specularAlpha})`,
     '--glass-specular-hover': isLight
       ? `rgba(${borderRgb.r}, ${borderRgb.g}, ${borderRgb.b}, ${(0.38 + 0.16 * hcAmount).toFixed(3)})`
@@ -626,7 +670,7 @@ export function computeDisplayCssVars(display: DawDisplaySettings): Record<strin
 export function applyDawAppearanceToRoot(
   themeId: DawThemeId,
   glassBlend: number,
-  highContrast: boolean = false,
+  highContrast: boolean = DEFAULT_HIGH_CONTRAST,
   highContrastLevel: number = DEFAULT_HIGH_CONTRAST_LEVEL,
   colorMode: DawColorMode = DEFAULT_COLOR_MODE,
   display: DawDisplaySettings = DEFAULT_DISPLAY_SETTINGS
@@ -635,7 +679,15 @@ export function applyDawAppearanceToRoot(
   const theme = getDawThemeById(themeId);
   const resolvedLevel = clampHighContrastLevel(highContrastLevel);
   const resolvedMode: DawColorMode = colorMode === 'light' ? 'light' : 'dark';
-  const vars = computeAppleLiquidGlassVars(theme, glassBlend, highContrast, resolvedLevel, resolvedMode);
+  const resolvedGridVis = clampGridVisibility(display.gridVisibility);
+  const vars = computeAppleLiquidGlassVars(
+    theme,
+    glassBlend,
+    highContrast,
+    resolvedLevel,
+    resolvedMode,
+    resolvedGridVis
+  );
   const displayVars = computeDisplayCssVars(display);
   const root = document.documentElement;
 
@@ -660,7 +712,7 @@ export function applyDawAppearanceToRoot(
   }
 }
 
-export const DAW_APPEARANCE_STORAGE_KEY = 'ablemini_daw_appearance_v2';
+export const DAW_APPEARANCE_STORAGE_KEY = 'ablemini_daw_appearance_v4';
 
 export interface DawAppearanceState {
   themeId: DawThemeId;
@@ -690,17 +742,16 @@ export function loadDawAppearanceState(): DawAppearanceState {
   };
   try {
     if (typeof localStorage === 'undefined') return fallback;
-    const raw =
-      localStorage.getItem(DAW_APPEARANCE_STORAGE_KEY) ||
-      localStorage.getItem('ablemini_daw_appearance_v1');
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw);
+    const rawV3 = localStorage.getItem(DAW_APPEARANCE_STORAGE_KEY);
+    if (!rawV3) return fallback;
+    const parsed = JSON.parse(rawV3);
     const theme = getDawThemeById(parsed?.themeId);
     const colorMode: DawColorMode = parsed?.colorMode === 'light' ? 'light' : 'dark';
     const glassBlend = clampGlassBlend(
       typeof parsed?.glassBlend === 'number' ? parsed.glassBlend : DEFAULT_GLASS_BLEND
     );
-    const highContrast = typeof parsed?.highContrast === 'boolean' ? parsed.highContrast : false;
+    const highContrast =
+      typeof parsed?.highContrast === 'boolean' ? parsed.highContrast : DEFAULT_HIGH_CONTRAST;
     const highContrastLevel = clampHighContrastLevel(
       typeof parsed?.highContrastLevel === 'number'
         ? parsed.highContrastLevel
@@ -720,6 +771,11 @@ export function loadDawAppearanceState(): DawAppearanceState {
       fontFamily,
       fontBold: typeof d.fontBold === 'boolean' ? d.fontBold : false,
       fontItalic: typeof d.fontItalic === 'boolean' ? d.fontItalic : false,
+      gridVisibility: clampGridVisibility(
+        typeof d.gridVisibility === 'number'
+          ? d.gridVisibility
+          : DEFAULT_DISPLAY_SETTINGS.gridVisibility
+      ),
     };
     return { themeId: theme.id, colorMode, glassBlend, highContrast, highContrastLevel, display };
   } catch {
@@ -745,6 +801,7 @@ export function saveDawAppearanceState(state: DawAppearanceState): void {
           fontFamily: getDawFontOptionById(state.display.fontFamily).id,
           fontBold: Boolean(state.display.fontBold),
           fontItalic: Boolean(state.display.fontItalic),
+          gridVisibility: clampGridVisibility(state.display.gridVisibility),
         },
       })
     );

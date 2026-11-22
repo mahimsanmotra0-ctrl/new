@@ -13,11 +13,16 @@ import {
   Minimize2,
   Ghost,
   SlidersHorizontal,
+  Magnet,
+  Pencil,
+  Eraser,
+  X,
 } from 'lucide-react';
 import { DrumPad, MasterFxChainNode, MidiNote, Track } from '../types/daw';
 import { StereoLevels } from '../utils/trackMetering';
 import { AudioEngine } from '../audio/AudioEngine';
 import { DrumRackDeck } from './DrumRackDeck';
+import { DrumPadSymbolIcon } from './DrumPadSymbolIcon';
 import { SimplerDeck } from './SimplerDeck';
 import { KeyInstrumentFaceplate, NoteActivityPing } from './KeyInstrumentFaceplate';
 import { SynthInstrumentFaceplate } from './SynthInstrumentFaceplate';
@@ -31,14 +36,36 @@ import { isOrchestraInstrumentId } from '../utils/orchestraInstruments';
 import { isDrumVocalInstrumentId } from '../utils/drumVocalInstruments';
 import { isAetherWaveInstrumentId } from '../utils/aetherWave';
 import { exportTrackToMidiFile } from '../utils/midiExport';
+import { resolveDrumPadSymbolId } from '../utils/drumPadSymbols';
+import { CustomDrumKitPreset, getCustomDrumPresets } from '../utils/presets';
 import { clampVelocity, quantizeMidiNotes } from '../utils/timelineClips';
 import {
   buildPianoRollGridBackground,
   computeAnchoredAxisZoom,
   computeDragZoomLevel,
   computePianoRollBeatFromOffset,
+  computePianoRollMovedStartBeat,
+  computePianoRollResizedNote,
   computeSmoothWheelZoomFactor,
 } from '../utils/waveformGeometry';
+import {
+  FreehandStepSample,
+  MUSICAL_SCALES,
+  MusicalScaleId,
+  NOTE_ROOT_NAMES,
+  SketchArticulation,
+  SketchPitchMode,
+  buildFreehandTrailSvgPath,
+  buildShiftRampSamples,
+  compileFreehandSketchNotes,
+  findNotesHitByEraseSegment,
+  formatMidiPitchName,
+  isPitchInMusicalScale,
+  mergeSketchStrokeNotes,
+  resolveSketchStepBeats,
+  sampleFreehandPathSegment,
+  snapPitchToMusicalScale,
+} from '../utils/pianoRollFreehandSketch';
 
 const MIN_PIANO_STEP_PX = 6;
 const DEFAULT_PIANO_STEP_PX = 24;
@@ -61,6 +88,7 @@ interface PianoRollDeckProps {
   onClearNotes: () => void;
   onQuantizeNotes?: (trackId: string, gridStepBeats: number) => void;
   onUpdateTrack?: (trackId: string, updates: Partial<Track>) => void;
+  onRecordNotesUndoSnapshot?: (trackId: string, preStrokeNotes: MidiNote[]) => void;
   isRecording?: boolean;
   onLiveRecordNote?: (pitch: number, durationBeats?: number) => void;
   onSwitchKit?: (kitName: '808' | '909' | 'acoustic' | 'lofi' | string, customPads?: DrumPad[]) => void;
@@ -83,6 +111,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   onClearNotes,
   onQuantizeNotes,
   onUpdateTrack,
+  onRecordNotesUndoSnapshot,
   isRecording = false,
   onLiveRecordNote,
   onSwitchKit,
@@ -102,13 +131,25 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   const [isDraggingDeckHeight, setIsDraggingDeckHeight] = useState<boolean>(false);
   const [dragStartY, setDragStartY] = useState<number>(0);
   const [startDeckHeight, setStartDeckHeight] = useState<number>(330);
+  const [customKits, setCustomKits] = useState<CustomDrumKitPreset[]>(() => getCustomDrumPresets());
+  const [showCustomKitMenu, setShowCustomKitMenu] = useState<boolean>(false);
+
+  useEffect(() => {
+    const syncCustomKits = () => setCustomKits(getCustomDrumPresets());
+    window.addEventListener('ablemini-drum-presets-changed', syncCustomKits);
+    window.addEventListener('storage', syncCustomKits);
+    return () => {
+      window.removeEventListener('ablemini-drum-presets-changed', syncCustomKits);
+      window.removeEventListener('storage', syncCustomKits);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     if (!selectedTrack) {
       onOverlayHeightChange?.(0);
       return;
     }
-    onOverlayHeightChange?.(isFullScreen ? 0 : (isMinimized ? 46 : customDeckHeight) + 24);
+    onOverlayHeightChange?.(isFullScreen ? 0 : (isMinimized ? 46 : customDeckHeight));
   }, [selectedTrack, isFullScreen, isMinimized, customDeckHeight, onOverlayHeightChange]);
 
   // Ghost Notes State (FL Studio Alt+V & Ableton Multi-Clip reference overlay)
@@ -126,9 +167,31 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   const [velocityPaintState, setVelocityPaintState] = useState<{ activeNoteId: string | null } | null>(null);
 
   // Single unified cursor interaction: Click to draw, double-click to delete, drag edge to resize, hold to move!
+  const [isGridSnapEnabled, setIsGridSnapEnabled] = useState<boolean>(true);
   const [noteDuration, setNoteDuration] = useState<number>(0.25); // 1/16 default
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [extraBars, setExtraBars] = useState<number>(0);
+
+  // Live Freehand Sketch Tool State (continuous path painting, Shift straight ramps, Scale Lock, Legato/Chopped, Right-click swipe erase)
+  const [isSketchMode, setIsSketchMode] = useState<boolean>(false);
+  const [sketchPitchMode, setSketchPitchMode] = useState<SketchPitchMode>('scale');
+  const [sketchRootSemitone, setSketchRootSemitone] = useState<number>(0);
+  const [sketchScaleId, setSketchScaleId] = useState<MusicalScaleId>('minor');
+  const [sketchArticulation, setSketchArticulation] = useState<SketchArticulation>('legato');
+
+  const [activeSketchPreview, setActiveSketchPreview] = useState<{
+    action: 'paint' | 'erase';
+    mode: 'chromatic' | 'drum';
+    trailPoints: Array<{ x: number; y: number }>;
+    anchorX: number;
+    anchorY: number;
+    curX: number;
+    curY: number;
+    isShiftRamp: boolean;
+    currentPitch: number;
+    generatedCount: number;
+    erasedCount: number;
+  } | null>(null);
 
   const [resizingNote, setResizingNote] = useState<{
     noteId: string;
@@ -148,6 +211,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const rowsContainerRef = useRef<HTMLDivElement | null>(null);
   const velocityCanvasRef = useRef<HTMLDivElement | null>(null);
   const pianoPlayheadRef = useRef<HTMLDivElement | null>(null);
   const audioEngine = AudioEngine.getInstance();
@@ -178,6 +242,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   } | null>(null);
   const rulerRafRef = useRef<number | null>(null);
   const suppressNextClickRef = useRef<boolean>(false);
+  const suppressNextContextMenuRef = useRef<boolean>(false);
 
   const isSimplerTrack =
     selectedTrack?.type !== 'audio' &&
@@ -534,10 +599,43 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     };
   }, [rulerDrag]);
 
-  // Keyboard shortcuts: Alt+V ghost notes toggle, Delete/Backspace to delete selected note, Arrow keys to shift
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  // Keyboard shortcuts: L toggles Line-Draw, Esc cancels/exits Line-Draw, Alt+V ghost notes toggle, Q quantize, Delete/Backspace, Arrows
+  const keyboardShortcutHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyboardShortcutHandlerRef.current = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (activeSketchStrokeRef.current) {
+          e.preventDefault();
+          cancelActiveSketchStroke();
+          return;
+        }
+        if (isSketchMode) {
+          e.preventDefault();
+          setIsSketchMode(false);
+          return;
+        }
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'l' || e.key === 'L')) {
+        if ((activeTab === 'piano' || activeTab === 'drumlanes') && selectedTrack) {
+          e.preventDefault();
+          setIsSketchMode((prev) => {
+            const next = !prev;
+            if (next && !isFullScreen) {
+              setCustomDeckHeight((h) => (h < 375 ? Math.min(window.innerHeight - 165, 390) : h));
+            }
+            return next;
+          });
+          return;
+        }
+      }
 
       if (e.altKey && (e.key === 'v' || e.key === 'V')) {
         e.preventDefault();
@@ -568,11 +666,13 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       }
 
       // Note length nudge with [ and ]
+      const nudgeStep = isGridSnapEnabled ? 0.25 : 0.05;
+      const minNoteDur = isGridSnapEnabled ? 0.125 : 0.04;
       if ((e.key === '[' || e.key === ']') && selectedNoteId && selectedTrack && onUpdateTrack) {
         const cur = selectedTrack.notes.find((n) => n.id === selectedNoteId);
         if (cur) {
-          const delta = e.key === ']' ? 0.25 : -0.25;
-          const nextDur = Math.max(0.125, Math.min(32, cur.durationBeats + delta));
+          const delta = e.key === ']' ? nudgeStep : -nudgeStep;
+          const nextDur = Math.max(minNoteDur, Math.min(32, Number((cur.durationBeats + delta).toFixed(4))));
           onUpdateTrack(selectedTrack.id, {
             notes: selectedTrack.notes.map((n) =>
               n.id === selectedNoteId ? { ...n, durationBeats: nextDur } : n
@@ -588,14 +688,14 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
           if (e.key === 'ArrowLeft') {
             e.preventDefault();
             if (e.shiftKey) {
-              const nextDur = Math.max(0.125, cur.durationBeats - 0.25);
+              const nextDur = Math.max(minNoteDur, Number((cur.durationBeats - nudgeStep).toFixed(4)));
               onUpdateTrack(selectedTrack.id, {
                 notes: selectedTrack.notes.map((n) =>
                   n.id === selectedNoteId ? { ...n, durationBeats: nextDur } : n
                 ),
               });
             } else {
-              const nextBeat = Math.max(0, cur.startBeat - 0.25);
+              const nextBeat = Math.max(0, Number((cur.startBeat - nudgeStep).toFixed(4)));
               onUpdateTrack(selectedTrack.id, {
                 notes: selectedTrack.notes.map((n) =>
                   n.id === selectedNoteId ? { ...n, startBeat: nextBeat } : n
@@ -605,14 +705,14 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
           } else if (e.key === 'ArrowRight') {
             e.preventDefault();
             if (e.shiftKey) {
-              const nextDur = Math.min(32, cur.durationBeats + 0.25);
+              const nextDur = Math.min(32, Number((cur.durationBeats + nudgeStep).toFixed(4)));
               onUpdateTrack(selectedTrack.id, {
                 notes: selectedTrack.notes.map((n) =>
                   n.id === selectedNoteId ? { ...n, durationBeats: nextDur } : n
                 ),
               });
             } else {
-              const nextBeat = cur.startBeat + 0.25;
+              const nextBeat = Number((cur.startBeat + nudgeStep).toFixed(4));
               onUpdateTrack(selectedTrack.id, {
                 notes: selectedTrack.notes.map((n) =>
                   n.id === selectedNoteId ? { ...n, startBeat: nextBeat } : n
@@ -670,9 +770,11 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       }
     };
 
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [selectedNoteId, selectedTrack, onUpdateTrack, onQuantizeNotes, noteDuration, isDrumTrack, activeTab, drumLanes]);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => keyboardShortcutHandlerRef.current(e);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Clamp custom deck height if viewport shrinks
   useEffect(() => {
@@ -715,39 +817,37 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     };
   }, [isDraggingDeckHeight, dragStartY, startDeckHeight]);
 
-  // Interactive Note Resizing Drag Handler
+  // Interactive Note Resizing Drag Handler (snapped when Magnet is ON, completely free when OFF)
   useEffect(() => {
     const handleResizeMove = (e: MouseEvent) => {
       if (!resizingNote || !selectedTrack || !onUpdateTrack) return;
       const deltaX = e.clientX - resizingNote.startX;
       const deltaBeats = deltaX / (stepPixelWidth * 4); // 4 steps = 1 beat
-      const snappedDelta = Math.round(deltaBeats * 4) / 4;
+      const snapStep = noteDuration <= 0.13 ? 0.125 : 0.25;
+      const resized = computePianoRollResizedNote({
+        initialStartBeat: resizingNote.startBeat,
+        initialDurationBeats: resizingNote.initialDur,
+        deltaBeats,
+        edge: resizingNote.edge,
+        snapEnabled: isGridSnapEnabled,
+        snapStepBeats: snapStep,
+      });
 
       if (scrollRef.current && e.clientX > window.innerWidth - 80) {
         scrollRef.current.scrollLeft += 16;
       }
 
-      if (resizingNote.edge === 'right') {
-        const nextDur = Math.max(0.125, resizingNote.initialDur + snappedDelta);
-        if (resizingNote.startBeat + nextDur >= totalBeats - 4) {
-          setExtraBars((prev) => prev + 8);
-        }
-        onUpdateTrack(selectedTrack.id, {
-          notes: selectedTrack.notes.map((n) =>
-            n.id === resizingNote.noteId ? { ...n, durationBeats: nextDur } : n
-          ),
-        });
-      } else {
-        const nextStart = Math.max(0, resizingNote.startBeat + snappedDelta);
-        const nextDur = Math.max(0.125, resizingNote.initialDur - snappedDelta);
-        onUpdateTrack(selectedTrack.id, {
-          notes: selectedTrack.notes.map((n) =>
-            n.id === resizingNote.noteId
-              ? { ...n, startBeat: nextStart, durationBeats: nextDur }
-              : n
-          ),
-        });
+      if (resized.startBeat + resized.durationBeats >= totalBeats - 4) {
+        setExtraBars((prev) => prev + 8);
       }
+
+      onUpdateTrack(selectedTrack.id, {
+        notes: selectedTrack.notes.map((n) =>
+          n.id === resizingNote.noteId
+            ? { ...n, startBeat: resized.startBeat, durationBeats: resized.durationBeats }
+            : n
+        ),
+      });
     };
 
     const handleResizeUp = () => {
@@ -762,7 +862,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       window.removeEventListener('mousemove', handleResizeMove);
       window.removeEventListener('mouseup', handleResizeUp);
     };
-  }, [resizingNote, selectedTrack, onUpdateTrack, stepPixelWidth]);
+  }, [resizingNote, selectedTrack, onUpdateTrack, stepPixelWidth, isGridSnapEnabled, noteDuration, totalBeats]);
 
   // Interactive Note Move / Drag Handler (Moving notes in time & pitch)
   useEffect(() => {
@@ -775,9 +875,14 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
         scrollRef.current.scrollLeft += 16;
       }
 
-      // Snap to 1/16th beats
-      const deltaBeats = Math.round((deltaX / stepPixelWidth)) * 0.25;
-      const newStartBeat = Math.max(0, draggingNote.initialStartBeat + deltaBeats);
+      const deltaBeats = deltaX / (stepPixelWidth * 4);
+      const snapStep = noteDuration <= 0.13 ? 0.125 : 0.25;
+      const newStartBeat = computePianoRollMovedStartBeat({
+        initialStartBeat: draggingNote.initialStartBeat,
+        deltaBeats,
+        snapEnabled: isGridSnapEnabled,
+        snapStepBeats: snapStep,
+      });
 
       // Auto-extend infinite timeline if note is moved near right edge
       if (newStartBeat + 4 >= totalBeats - 4) {
@@ -820,7 +925,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       window.removeEventListener('mousemove', handleDragMove);
       window.removeEventListener('mouseup', handleDragUp);
     };
-  }, [draggingNote, selectedTrack, onUpdateTrack, isDrumTrack, activeTab, drumLanes, stepPixelWidth, drumRowHeight, pianoRowHeight]);
+  }, [draggingNote, selectedTrack, onUpdateTrack, isDrumTrack, activeTab, drumLanes, stepPixelWidth, drumRowHeight, pianoRowHeight, isGridSnapEnabled, noteDuration, totalBeats]);
 
   // Velocity Lane Vertical Resize Handler
   useEffect(() => {
@@ -886,6 +991,464 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     };
   }, [velocityPaintState, selectedTrack, onUpdateTrack, stepPixelWidth]);
 
+  // Live Freehand Sketch Stroke Ref & Real-Time Application Helper (paint + Shift straight ramps + right-click swipe erase)
+  const activeSketchStrokeRef = useRef<{
+    action: 'paint' | 'erase';
+    strokeId: string;
+    mode: 'chromatic' | 'drum';
+    trackId: string;
+    preStrokeNotes: MidiNote[];
+    anchorBeat: number;
+    anchorRowVal: number;
+    anchorX: number;
+    anchorY: number;
+    lastBeat: number;
+    lastRowVal: number;
+    lastX: number;
+    lastY: number;
+    freehandMap: Map<number, FreehandStepSample>;
+    seqOrder: number;
+    trailPoints: Array<{ x: number; y: number }>;
+    erasedIds: Set<string>;
+    lastShiftHeld: boolean;
+    lastAuditionedPitch: number | null;
+    lastAuditionAt: number;
+  } | null>(null);
+
+  const sketchConfigRef = useRef({
+    pitchMode: sketchPitchMode,
+    rootSemitone: sketchRootSemitone,
+    scaleId: sketchScaleId,
+    articulation: sketchArticulation,
+    stepBeats: noteDuration,
+    gridSnapEnabled: isGridSnapEnabled,
+    baseVelocity: defaultDrawVelocity,
+    stepPixelWidth,
+    pianoRowHeight,
+    drumRowHeight,
+    totalBeats,
+    drumLanePitches: drumLanes.map((dl) => dl.pitch),
+  });
+  sketchConfigRef.current = {
+    pitchMode: sketchPitchMode,
+    rootSemitone: sketchRootSemitone,
+    scaleId: sketchScaleId,
+    articulation: sketchArticulation,
+    stepBeats: noteDuration,
+    gridSnapEnabled: isGridSnapEnabled,
+    baseVelocity: defaultDrawVelocity,
+    stepPixelWidth,
+    pianoRowHeight,
+    drumRowHeight,
+    totalBeats,
+    drumLanePitches: drumLanes.map((dl) => dl.pitch),
+  };
+
+  const latestStrokeTrackRef = useRef<Track | undefined>(selectedTrack);
+  latestStrokeTrackRef.current = selectedTrack;
+
+  const cancelActiveSketchStroke = useCallback(() => {
+    const stroke = activeSketchStrokeRef.current;
+    if (!stroke) return;
+    activeSketchStrokeRef.current = null;
+    setActiveSketchPreview(null);
+    if (onUpdateTrack) {
+      onUpdateTrack(stroke.trackId, { notes: stroke.preStrokeNotes });
+    }
+  }, [onUpdateTrack]);
+
+  const applyActivePaintStrokeUpdate = useCallback(
+    (isShiftRamp: boolean, auditionDelta: boolean) => {
+      const stroke = activeSketchStrokeRef.current;
+      const trk = latestStrokeTrackRef.current;
+      if (!stroke || stroke.action !== 'paint' || !trk || trk.id !== stroke.trackId || !onUpdateTrack) return;
+
+      const cfg = sketchConfigRef.current;
+      const isDrum = stroke.mode === 'drum';
+      const drumCount = cfg.drumLanePitches.length;
+      const stepSizeBeats = resolveSketchStepBeats(cfg.stepBeats, cfg.gridSnapEnabled);
+
+      const sampleMap = isShiftRamp
+        ? buildShiftRampSamples({
+            anchorBeat: stroke.anchorBeat,
+            anchorPitch: stroke.anchorRowVal,
+            curBeat: stroke.lastBeat,
+            curPitch: stroke.lastRowVal,
+            stepSizeBeats,
+            baseVelocity: cfg.baseVelocity,
+          })
+        : stroke.freehandMap;
+
+      const generated = compileFreehandSketchNotes({
+        samples: sampleMap,
+        stepSizeBeats,
+        pitchMode: isDrum ? 'chromatic' : cfg.pitchMode,
+        rootSemitone: cfg.rootSemitone,
+        scaleId: cfg.scaleId,
+        articulation: cfg.articulation,
+        strokeId: stroke.strokeId,
+        minPitch: isDrum ? 0 : 24,
+        maxPitch: isDrum ? Math.max(0, drumCount - 1) : 96,
+      });
+
+      const resolvedNotes: MidiNote[] =
+        isDrum && drumCount > 0
+          ? generated.map((gn) => {
+              const idx = Math.max(0, Math.min(drumCount - 1, Math.round(gn.pitch)));
+              const realPitch = cfg.drumLanePitches[idx] ?? 36;
+              return { ...gn, pitch: realPitch };
+            })
+          : generated;
+
+      const strokePrefix = `${stroke.strokeId}_`;
+      const merged = mergeSketchStrokeNotes(stroke.preStrokeNotes, resolvedNotes, strokePrefix);
+
+      if (Math.max(stroke.anchorBeat, stroke.lastBeat) + 4 >= cfg.totalBeats - 4) {
+        setExtraBars((prev) => prev + 8);
+      }
+
+      onUpdateTrack(stroke.trackId, { notes: merged });
+
+      const latestSample = isDrum
+        ? cfg.drumLanePitches[Math.max(0, Math.min(drumCount - 1, Math.round(stroke.lastRowVal)))] ?? 36
+        : snapPitchToMusicalScale({
+            rawPitch: stroke.lastRowVal,
+            pitchMode: cfg.pitchMode,
+            rootSemitone: cfg.rootSemitone,
+            scaleId: cfg.scaleId,
+          });
+
+      if (resolvedNotes.length > 0) {
+        setSelectedNoteId(resolvedNotes[resolvedNotes.length - 1].id);
+      }
+
+      if (auditionDelta && !isPlaying) {
+        const nowMs = performance.now();
+        const prevAud = stroke.lastAuditionedPitch;
+        if (
+          (prevAud === null || Math.abs(latestSample - prevAud) >= 0.35) &&
+          nowMs - stroke.lastAuditionAt > 48
+        ) {
+          stroke.lastAuditionedPitch = latestSample;
+          stroke.lastAuditionAt = nowMs;
+          void audioEngine.initContext().then(() => {
+            if (isDrum) {
+              const dl = drumLanes.find((d) => d.pitch === latestSample);
+              if (dl) {
+                audioEngine.triggerDrumPad(dl.pad, stroke.trackId, 0, cfg.baseVelocity);
+              }
+            } else {
+              audioEngine.noteOn(latestSample, cfg.baseVelocity, trk);
+              setLastNoteActivity({
+                pitch: latestSample,
+                velocity: cfg.baseVelocity,
+                timestamp: Date.now(),
+              });
+              window.setTimeout(() => {
+                audioEngine.noteOff(latestSample, trk.id, 0, trk.release);
+              }, 140);
+            }
+          });
+        }
+      }
+
+      setActiveSketchPreview({
+        action: 'paint',
+        mode: stroke.mode,
+        trailPoints: [...stroke.trailPoints],
+        anchorX: stroke.anchorX,
+        anchorY: stroke.anchorY,
+        curX: stroke.lastX,
+        curY: stroke.lastY,
+        isShiftRamp,
+        currentPitch: latestSample,
+        generatedCount: resolvedNotes.length,
+        erasedCount: 0,
+      });
+    },
+    [audioEngine, drumLanes, isPlaying, onUpdateTrack]
+  );
+
+  // Window MouseMove / MouseUp / Shift handlers while painting or swipe-erasing in Freehand Sketch Mode
+  useEffect(() => {
+    const computePointFromPointer = (clientX: number, clientY: number, mode: 'chromatic' | 'drum') => {
+      const container = rowsContainerRef.current;
+      if (!container) return null;
+      const rect = container.getBoundingClientRect();
+      const cfg = sketchConfigRef.current;
+      const xInGrid = Math.max(0, clientX - rect.left - 64);
+      const beat = Math.max(0, xInGrid / Math.max(1, cfg.stepPixelWidth * 4));
+      const yInRows = Math.max(0, Math.min(rect.height, clientY - rect.top));
+
+      if (mode === 'drum') {
+        const count = Math.max(1, cfg.drumLanePitches.length);
+        const rowVal = Math.max(0, Math.min(count - 1, yInRows / cfg.drumRowHeight - 0.5));
+        return { beat, rowVal, x: xInGrid, y: yInRows };
+      }
+
+      const rowVal = Math.max(24, Math.min(96, 96.5 - yInRows / cfg.pianoRowHeight));
+      return { beat, rowVal, x: xInGrid, y: yInRows };
+    };
+
+    const onWindowMouseMove = (e: MouseEvent) => {
+      const stroke = activeSketchStrokeRef.current;
+      if (!stroke) return;
+
+      const scroller = scrollRef.current;
+      if (scroller && e.clientX > window.innerWidth - 72) {
+        scroller.scrollLeft += 18;
+      } else if (scroller && e.clientX < scroller.getBoundingClientRect().left + 84) {
+        scroller.scrollLeft = Math.max(0, scroller.scrollLeft - 14);
+      }
+
+      const pt = computePointFromPointer(e.clientX, e.clientY, stroke.mode);
+      if (!pt) return;
+
+      const cfg = sketchConfigRef.current;
+      const stepSizeBeats = resolveSketchStepBeats(cfg.stepBeats, cfg.gridSnapEnabled);
+
+      if (stroke.action === 'erase') {
+        const prevBeat = stroke.lastBeat;
+        const prevRowVal = stroke.lastRowVal;
+        stroke.lastBeat = pt.beat;
+        stroke.lastRowVal = pt.rowVal;
+        stroke.lastX = pt.x;
+        stroke.lastY = pt.y;
+        const lastTrail = stroke.trailPoints[stroke.trailPoints.length - 1];
+        if (!lastTrail || Math.hypot(pt.x - lastTrail.x, pt.y - lastTrail.y) >= 3) {
+          stroke.trailPoints.push({ x: pt.x, y: pt.y });
+        }
+
+        const drumLaneIndexByPitch = new Map<number, number>();
+        if (stroke.mode === 'drum') {
+          cfg.drumLanePitches.forEach((p, idx) => drumLaneIndexByPitch.set(p, idx));
+        }
+
+        const hits = findNotesHitByEraseSegment({
+          notes: stroke.preStrokeNotes.filter((n) => !stroke.erasedIds.has(n.id)),
+          prevBeat,
+          prevRowValue: prevRowVal,
+          curBeat: pt.beat,
+          curRowValue: pt.rowVal,
+          getNoteRowValue:
+            stroke.mode === 'drum'
+              ? (n) => drumLaneIndexByPitch.get(n.pitch) ?? -99
+              : (n) => n.pitch,
+          rowTolerance: stroke.mode === 'drum' ? 0.55 : 0.65,
+        });
+
+        if (hits.length > 0 && onUpdateTrack) {
+          hits.forEach((id) => stroke.erasedIds.add(id));
+          onUpdateTrack(stroke.trackId, {
+            notes: stroke.preStrokeNotes.filter((n) => !stroke.erasedIds.has(n.id)),
+          });
+        }
+
+        setActiveSketchPreview({
+          action: 'erase',
+          mode: stroke.mode,
+          trailPoints: [...stroke.trailPoints],
+          anchorX: stroke.anchorX,
+          anchorY: stroke.anchorY,
+          curX: pt.x,
+          curY: pt.y,
+          isShiftRamp: false,
+          currentPitch: pt.rowVal,
+          generatedCount: 0,
+          erasedCount: stroke.erasedIds.size,
+        });
+        return;
+      }
+
+      // Paint mode
+      const res = sampleFreehandPathSegment({
+        prevBeat: stroke.lastBeat,
+        prevPitch: stroke.lastRowVal,
+        curBeat: pt.beat,
+        curPitch: pt.rowVal,
+        stepSizeBeats,
+        baseVelocity: cfg.baseVelocity,
+        startingSeqOrder: stroke.seqOrder,
+        targetMap: stroke.freehandMap,
+      });
+      stroke.freehandMap = res.samples;
+      stroke.seqOrder = res.nextSeqOrder;
+      stroke.lastBeat = pt.beat;
+      stroke.lastRowVal = pt.rowVal;
+      stroke.lastX = pt.x;
+      stroke.lastY = pt.y;
+      stroke.lastShiftHeld = e.shiftKey;
+
+      const lastTrail = stroke.trailPoints[stroke.trailPoints.length - 1];
+      if (!lastTrail || Math.hypot(pt.x - lastTrail.x, pt.y - lastTrail.y) >= 3) {
+        stroke.trailPoints.push({ x: pt.x, y: pt.y });
+      }
+
+      applyActivePaintStrokeUpdate(e.shiftKey, true);
+    };
+
+    const onWindowMouseUp = () => {
+      const stroke = activeSketchStrokeRef.current;
+      if (!stroke) return;
+      activeSketchStrokeRef.current = null;
+      setActiveSketchPreview(null);
+      const shouldRecordUndo =
+        stroke.action === 'paint' || (stroke.action === 'erase' && stroke.erasedIds.size > 0);
+      if (shouldRecordUndo && onRecordNotesUndoSnapshot) {
+        onRecordNotesUndoSnapshot(stroke.trackId, stroke.preStrokeNotes);
+      }
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+        suppressNextContextMenuRef.current = false;
+      }, 40);
+    };
+
+    const onShiftToggleDuringPaint = (e: KeyboardEvent) => {
+      if (e.key !== 'Shift') return;
+      const stroke = activeSketchStrokeRef.current;
+      if (!stroke || stroke.action !== 'paint') return;
+      if (stroke.lastShiftHeld !== e.shiftKey) {
+        stroke.lastShiftHeld = e.shiftKey;
+        applyActivePaintStrokeUpdate(e.shiftKey, false);
+      }
+    };
+
+    window.addEventListener('mousemove', onWindowMouseMove);
+    window.addEventListener('mouseup', onWindowMouseUp);
+    window.addEventListener('keydown', onShiftToggleDuringPaint);
+    window.addEventListener('keyup', onShiftToggleDuringPaint);
+    return () => {
+      window.removeEventListener('mousemove', onWindowMouseMove);
+      window.removeEventListener('mouseup', onWindowMouseUp);
+      window.removeEventListener('keydown', onShiftToggleDuringPaint);
+      window.removeEventListener('keyup', onShiftToggleDuringPaint);
+    };
+  }, [applyActivePaintStrokeUpdate, onRecordNotesUndoSnapshot, onUpdateTrack]);
+
+  const startFreehandSketchStroke = (e: React.MouseEvent, mode: 'chromatic' | 'drum') => {
+    if (!isSketchMode || e.altKey || !selectedTrack || !onUpdateTrack) return;
+    if (e.button !== 0 && e.button !== 2) return;
+    const container = rowsContainerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const xInGrid = e.clientX - rect.left - 64;
+    if (xInGrid < 0) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    const isErase = e.button === 2;
+    suppressNextClickRef.current = true;
+    if (isErase) suppressNextContextMenuRef.current = true;
+
+    const cfg = sketchConfigRef.current;
+    const beat = Math.max(0, xInGrid / Math.max(1, cfg.stepPixelWidth * 4));
+    const yInRows = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+
+    let rowVal = 60;
+    if (mode === 'drum') {
+      const count = Math.max(1, cfg.drumLanePitches.length);
+      rowVal = Math.max(0, Math.min(count - 1, yInRows / cfg.drumRowHeight - 0.5));
+    } else {
+      rowVal = Math.max(24, Math.min(96, 96.5 - yInRows / cfg.pianoRowHeight));
+    }
+
+    if (isErase) {
+      const drumLaneIndexByPitch = new Map<number, number>();
+      if (mode === 'drum') {
+        cfg.drumLanePitches.forEach((p, idx) => drumLaneIndexByPitch.set(p, idx));
+      }
+      const initialHits = findNotesHitByEraseSegment({
+        notes: selectedTrack.notes,
+        prevBeat: beat,
+        prevRowValue: rowVal,
+        curBeat: beat,
+        curRowValue: rowVal,
+        getNoteRowValue:
+          mode === 'drum' ? (n) => drumLaneIndexByPitch.get(n.pitch) ?? -99 : (n) => n.pitch,
+        rowTolerance: mode === 'drum' ? 0.55 : 0.65,
+      });
+      const erasedIds = new Set<string>(initialHits);
+      if (erasedIds.size > 0) {
+        onUpdateTrack(selectedTrack.id, {
+          notes: selectedTrack.notes.filter((n) => !erasedIds.has(n.id)),
+        });
+      }
+
+      activeSketchStrokeRef.current = {
+        action: 'erase',
+        strokeId: `er_${Date.now()}`,
+        mode,
+        trackId: selectedTrack.id,
+        preStrokeNotes: [...selectedTrack.notes],
+        anchorBeat: beat,
+        anchorRowVal: rowVal,
+        anchorX: xInGrid,
+        anchorY: yInRows,
+        lastBeat: beat,
+        lastRowVal: rowVal,
+        lastX: xInGrid,
+        lastY: yInRows,
+        freehandMap: new Map(),
+        seqOrder: 0,
+        trailPoints: [{ x: xInGrid, y: yInRows }],
+        erasedIds,
+        lastShiftHeld: false,
+        lastAuditionedPitch: null,
+        lastAuditionAt: 0,
+      };
+      setActiveSketchPreview({
+        action: 'erase',
+        mode,
+        trailPoints: [{ x: xInGrid, y: yInRows }],
+        anchorX: xInGrid,
+        anchorY: yInRows,
+        curX: xInGrid,
+        curY: yInRows,
+        isShiftRamp: false,
+        currentPitch: rowVal,
+        generatedCount: 0,
+        erasedCount: erasedIds.size,
+      });
+      return;
+    }
+
+    const stepSizeBeats = resolveSketchStepBeats(cfg.stepBeats, cfg.gridSnapEnabled);
+    const initialSample = sampleFreehandPathSegment({
+      prevBeat: beat,
+      prevPitch: rowVal,
+      curBeat: beat,
+      curPitch: rowVal,
+      stepSizeBeats,
+      baseVelocity: cfg.baseVelocity,
+      startingSeqOrder: 0,
+    });
+
+    activeSketchStrokeRef.current = {
+      action: 'paint',
+      strokeId: `sk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      mode,
+      trackId: selectedTrack.id,
+      preStrokeNotes: [...selectedTrack.notes],
+      anchorBeat: beat,
+      anchorRowVal: rowVal,
+      anchorX: xInGrid,
+      anchorY: yInRows,
+      lastBeat: beat,
+      lastRowVal: rowVal,
+      lastX: xInGrid,
+      lastY: yInRows,
+      freehandMap: initialSample.samples,
+      seqOrder: initialSample.nextSeqOrder,
+      trailPoints: [{ x: xInGrid, y: yInRows }],
+      erasedIds: new Set(),
+      lastShiftHeld: e.shiftKey,
+      lastAuditionedPitch: null,
+      lastAuditionAt: 0,
+    };
+    applyActivePaintStrokeUpdate(e.shiftKey, true);
+  };
+
   if (!selectedTrack) return null;
 
   const updateNoteVelocity = (noteId: string, nextVel: number) => {
@@ -920,9 +1483,12 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 
     await audioEngine.initContext();
 
-    // Check if clicking existing note
+    // Check if clicking inside an existing note range
     const existing = selectedTrack.notes.find(
-      (n) => n.pitch === pitch && Math.abs(n.startBeat - beat) < 0.2
+      (n) =>
+        n.pitch === pitch &&
+        ((beat >= n.startBeat && beat < n.startBeat + n.durationBeats) ||
+          (isGridSnapEnabled && Math.abs(n.startBeat - beat) < 0.08))
     );
 
     const auditionVel = existing ? clampVelocity(existing.velocity) : defaultDrawVelocity;
@@ -994,8 +1560,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
         isFullScreen
           ? 'fixed inset-0 z-50 h-screen w-screen'
           : isMinimized
-          ? 'absolute bottom-6 left-0 right-0 z-30 h-[46px] overflow-hidden'
-          : 'absolute bottom-6 left-0 right-0 z-30'
+          ? 'absolute bottom-0 left-0 right-0 z-30 h-[46px] overflow-hidden'
+          : 'absolute bottom-0 left-0 right-0 z-30'
       }`}
       style={!isMinimized && !isFullScreen ? { height: `${customDeckHeight}px` } : {}}
     >
@@ -1196,7 +1762,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 
           {/* Drum Kit Switcher inside Drum Track */}
           {isDrumTrack && onSwitchKit && (
-            <div className="flex items-center gap-1 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10px] font-mono">
+            <div className="relative flex items-center gap-1 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10px] font-mono">
               <span className="text-[#6c7d74] px-1.5">Kit:</span>
               {[
                 { id: '808' as const, label: '808' },
@@ -1206,7 +1772,10 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               ].map((k) => (
                 <button
                   key={k.id}
-                  onClick={() => onSwitchKit(k.id)}
+                  onClick={() => {
+                    setShowCustomKitMenu(false);
+                    onSwitchKit(k.id);
+                  }}
                   className={`px-2 py-0.5 rounded transition-colors ${
                     (selectedTrack.drumKitName || '808') === k.id
                       ? 'bg-[#57d99f] text-stone-950 font-bold'
@@ -1217,6 +1786,56 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                   {k.label}
                 </button>
               ))}
+              {customKits.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="pianoroll-custom-kits-btn"
+                  onClick={() => setShowCustomKitMenu((v) => !v)}
+                  className={`px-2 py-0.5 rounded transition-colors flex items-center gap-1 ${
+                    !['808', '909', 'acoustic', 'lofi'].includes(selectedTrack.drumKitName || '808')
+                      ? 'bg-[#57d99f] text-stone-950 font-bold'
+                      : 'text-[#57d99f] hover:bg-white/[0.06]'
+                  }`}
+                  title="Load saved custom drum kit presets"
+                >
+                  <span className="max-w-[90px] truncate">
+                    {!['808', '909', 'acoustic', 'lofi'].includes(selectedTrack.drumKitName || '808')
+                      ? selectedTrack.drumKitName
+                      : `My Kits (${customKits.length})`}
+                  </span>
+                  <span>▾</span>
+                </button>
+              )}
+              {showCustomKitMenu && customKits.length > 0 && (
+                <div
+                  data-testid="pianoroll-custom-kits-menu"
+                  className="absolute left-0 bottom-9 w-56 liquid-glass-popover rounded-[10px] p-1.5 z-50 border border-white/[0.12] shadow-2xl"
+                >
+                  <div className="px-2 py-1 text-[9px] font-bold text-[#7c8c84] uppercase tracking-wider border-b border-white/[0.08] mb-1">
+                    Custom Drum Kits
+                  </div>
+                  <div className="max-h-40 overflow-y-auto space-y-0.5">
+                    {customKits.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          onSwitchKit(preset.name, preset.pads);
+                          setShowCustomKitMenu(false);
+                        }}
+                        className={`w-full text-left px-2 py-1 rounded text-[10px] flex items-center justify-between transition-colors ${
+                          selectedTrack.drumKitName === preset.name
+                            ? 'bg-[#57d99f]/20 text-[#57d99f] font-bold'
+                            : 'text-[#d4dfd9] hover:bg-white/[0.08]'
+                        }`}
+                      >
+                        <span className="truncate">{preset.name}</span>
+                        <span className="text-[8.5px] opacity-60 shrink-0">{preset.pads.length}p</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1368,10 +1987,56 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             </button>
           )}
 
-          {/* Note Duration & Grid Density Selector */}
+          {/* Freehand Sketch Tool Toggle (Live Path Painting, Scale Lock, Legato/Chopped, Shift Ramps, Right-Drag Erase) */}
+          {(activeTab === 'piano' || activeTab === 'drumlanes') && (
+            <button
+              type="button"
+              data-testid="piano-roll-sketch-toggle"
+              aria-pressed={isSketchMode}
+              onClick={() => {
+                if (activeSketchStrokeRef.current) cancelActiveSketchStroke();
+                setIsSketchMode((v) => {
+                  const next = !v;
+                  if (next && !isFullScreen) {
+                    setCustomDeckHeight((h) => (h < 375 ? Math.min(window.innerHeight - 165, 390) : h));
+                  }
+                  return next;
+                });
+              }}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] font-mono text-[10px] border whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                isSketchMode
+                  ? 'bg-[#57d99f] text-stone-950 font-bold border-[#57d99f] shadow-[0_0_12px_rgba(87,217,159,0.28)]'
+                  : 'bg-white/[0.04] text-[#cfdad4] hover:text-[#57d99f] hover:bg-white/[0.08] border-white/[0.09]'
+              }`}
+              title="Freehand Sketch Mode (L) — Paint continuous fluid note paths live • Shift-drag for straight ramps • Right-drag to swipe-erase"
+            >
+              <Pencil className="w-3.5 h-3.5 shrink-0" />
+              <span>Freehand Sketch</span>
+            </button>
+          )}
+
+          {/* Note Duration & Grid Density Selector + Magnet Snap Toggle */}
           {(activeTab === 'piano' || activeTab === 'drumlanes') && (
             <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10px] font-mono">
-              <span className="text-[#6c7d74] px-1.5">Grid:</span>
+              <button
+                type="button"
+                data-testid="piano-roll-snap-toggle"
+                aria-pressed={isGridSnapEnabled}
+                onClick={() => setIsGridSnapEnabled((v) => !v)}
+                className={`p-1 rounded transition-colors cursor-pointer mr-0.5 flex items-center justify-center ${
+                  isGridSnapEnabled
+                    ? 'bg-[#57d99f] text-stone-950 font-bold shadow-xs'
+                    : 'text-[#8e9e95] hover:text-white hover:bg-white/[0.08]'
+                }`}
+                title={
+                  isGridSnapEnabled
+                    ? 'Grid Snap ON (Magnet) — Click to disable for free custom note drawing, moving & resizing'
+                    : 'Grid Snap OFF (Free Custom) — Click to re-enable magnetic grid snapping'
+                }
+              >
+                <Magnet className="w-3 h-3" />
+              </button>
+              <span className="text-[#6c7d74] px-1">Grid:</span>
               {[
                 { label: '1/32', val: 0.125 },
                 { label: '1/16', val: 0.25 },
@@ -1566,6 +2231,135 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
         </div>
       </div>
 
+      {/* Contextual Freehand Sketch Mode Controls Strip */}
+      {!isMinimized && isSketchMode && (activeTab === 'piano' || activeTab === 'drumlanes') && (
+        <div
+          data-testid="piano-roll-sketch-bar"
+          title="Drag freely to paint notes live • Hold Shift for straight riser ramps • Right-click swipe to erase quickly • Esc cancels or exits"
+          className="w-full bg-[var(--daw-control-bg)] border-b border-[var(--daw-accent)]/30 px-3 py-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10px] font-mono shrink-0"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[var(--daw-accent)] font-bold flex items-center gap-1 pr-1">
+              <Pencil className="w-3 h-3" />
+              <span>Live Sketch</span>
+            </span>
+
+            {/* 1. Scale Lock / Chromatic / Free uTone */}
+            {!isDrumLanesActive && (
+              <div className="flex items-center gap-0.5 bg-[var(--daw-well-bg)] p-0.5 rounded-[7px] border border-[var(--daw-control-border)]">
+                <span className="text-[var(--daw-text-muted)] px-1 font-semibold">Lock</span>
+                {[
+                  { id: 'scale' as const, label: 'Scale Lock', title: 'Auto-snap painted pitches to chosen musical scale' },
+                  { id: 'chromatic' as const, label: 'Chromatic', title: 'Snap painted pitches to 12-TET semitones' },
+                  { id: 'microtonal' as const, label: 'Free µTone', title: 'Continuous unquantized micro-tonal pitch sweep' },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    data-testid={`sketch-pitch-mode-${m.id}`}
+                    onClick={() => setSketchPitchMode(m.id)}
+                    className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                      sketchPitchMode === m.id
+                        ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
+                        : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                    }`}
+                    title={m.title}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+                {sketchPitchMode === 'scale' && (
+                  <>
+                    <select
+                      aria-label="Scale Root Note"
+                      data-testid="sketch-root-select"
+                      value={sketchRootSemitone}
+                      onChange={(e) => setSketchRootSemitone(Number(e.target.value))}
+                      className="bg-[var(--daw-control-bg)] text-[var(--daw-text)] border border-[var(--daw-control-border)] rounded px-1 py-0.5 text-[10px] outline-none cursor-pointer"
+                    >
+                      {NOTE_ROOT_NAMES.map((name, idx) => (
+                        <option key={name} value={idx}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Musical Scale"
+                      data-testid="sketch-scale-select"
+                      value={sketchScaleId}
+                      onChange={(e) => setSketchScaleId(e.target.value as MusicalScaleId)}
+                      className="bg-[var(--daw-control-bg)] text-[var(--daw-text)] border border-[var(--daw-control-border)] rounded px-1 py-0.5 text-[10px] outline-none cursor-pointer"
+                    >
+                      {MUSICAL_SCALES.map((sc) => (
+                        <option key={sc.id} value={sc.id}>
+                          {sc.name}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* 2. Legato vs Chopped (Staccato) Flow */}
+            <div className="flex items-center gap-0.5 bg-[var(--daw-well-bg)] p-0.5 rounded-[7px] border border-[var(--daw-control-border)]">
+              <span className="text-[var(--daw-text-muted)] px-1 font-semibold">Mode</span>
+              <button
+                type="button"
+                data-testid="sketch-articulation-legato"
+                onClick={() => setSketchArticulation('legato')}
+                className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                  sketchArticulation === 'legato'
+                    ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
+                    : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                }`}
+                title="Legato — Connects held pitches smoothly into sustained notes with zero gaps"
+              >
+                Legato
+              </button>
+              <button
+                type="button"
+                data-testid="sketch-articulation-staccato"
+                onClick={() => setSketchArticulation('staccato')}
+                className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                  sketchArticulation === 'staccato'
+                    ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
+                    : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                }`}
+                title="Chopped (Staccato) — Triggers crisp rapid rhythmic hits along every painted step"
+              >
+                Chopped (Staccato)
+              </button>
+            </div>
+
+            {/* 3. Gestural Modifiers Quick Legend */}
+            <div className="hidden lg:flex items-center gap-2 text-[9.5px] text-[var(--daw-text-muted)] pl-1">
+              <span className="px-1.5 py-0.5 rounded bg-[var(--daw-well-bg)] border border-[var(--daw-control-border)]">
+                <strong className="text-[var(--daw-text)]">Shift + Drag</strong> Straight Ramp
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-[var(--daw-well-bg)] border border-[var(--daw-control-border)] flex items-center gap-1">
+                <Eraser className="w-2.5 h-2.5 text-rose-400" />
+                <strong className="text-[var(--daw-text)]">Right-Drag</strong> Swipe Erase
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-testid="sketch-exit-btn"
+            onClick={() => {
+              if (activeSketchStrokeRef.current) cancelActiveSketchStroke();
+              setIsSketchMode(false);
+            }}
+            className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--daw-well-bg)] hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-text)] border border-[var(--daw-control-border)] cursor-pointer transition-colors shrink-0"
+            title="Exit Freehand Sketch Mode (Esc or L)"
+          >
+            <X className="w-3 h-3" />
+            <span>Esc</span>
+          </button>
+        </div>
+      )}
+
       {/* Main Content Area */}
       {!isMinimized && (
         <div className="flex-1 flex overflow-hidden min-h-0">
@@ -1626,6 +2420,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               onOpenDrumRoll={() => setActiveTab('drumlanes')}
               isRecording={isRecording}
               onLiveRecordHit={(pad) => onLiveRecordNote?.(36 + pad.id, 0.25)}
+              onSwitchKit={onSwitchKit}
+              currentKitName={selectedTrack.drumKitName || '808'}
             />
           ) : activeTab === 'fx' ? (
             <MasterFxDeviceStrip
@@ -1793,49 +2589,137 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                       })}
                     </div>
 
-                    {/* Drum Pad Lanes (Pad 15 down to Pad 0) */}
+                    {/* Drum Pad Lanes (Pad 15 down to Pad 0) wrapped for Freehand Sketch & Right-Click Swipe Erase */}
+                    <div
+                      ref={rowsContainerRef}
+                      data-testid="piano-roll-drum-rows"
+                      onMouseDown={(e) => startFreehandSketchStroke(e, 'drum')}
+                      onContextMenu={(e) => {
+                        if (isSketchMode || suppressNextContextMenuRef.current) {
+                          e.preventDefault();
+                        }
+                      }}
+                      className={`relative flex flex-col shrink-0 ${
+                        isSketchMode ? 'cursor-crosshair' : ''
+                      }`}
+                    >
+                      {/* Live Freehand Sketch / Swipe-Erase SVG Trail Overlay (Drum Lanes) */}
+                      {activeSketchPreview && activeSketchPreview.mode === 'drum' && (() => {
+                        const isErase = activeSketchPreview.action === 'erase';
+                        const trailD = activeSketchPreview.isShiftRamp
+                          ? `M ${activeSketchPreview.anchorX.toFixed(1)} ${activeSketchPreview.anchorY.toFixed(1)} L ${activeSketchPreview.curX.toFixed(1)} ${activeSketchPreview.curY.toFixed(1)}`
+                          : buildFreehandTrailSvgPath(activeSketchPreview.trailPoints);
+                        const hudLeft = Math.max(
+                          8,
+                          Math.min(totalBeats * 4 * stepPixelWidth - 190, activeSketchPreview.curX + 14)
+                        );
+                        const hudTop = Math.max(
+                          4,
+                          Math.min(drumLanes.length * drumRowHeight - 26, activeSketchPreview.curY - 12)
+                        );
+                        return (
+                          <div
+                            data-testid={isErase ? 'sketch-erase-overlay' : 'sketch-trail-overlay'}
+                            className="absolute top-0 bottom-0 right-0 left-[64px] pointer-events-none z-25 overflow-visible"
+                          >
+                            <svg className="w-full h-full overflow-visible">
+                              <path
+                                d={trailD}
+                                fill="none"
+                                stroke={isErase ? '#fb7185' : 'var(--daw-accent)'}
+                                strokeWidth={isErase ? '3' : '2.5'}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeDasharray={activeSketchPreview.isShiftRamp ? '5 4' : undefined}
+                                style={{
+                                  filter: isErase
+                                    ? 'drop-shadow(0 0 6px rgba(251,113,133,0.75))'
+                                    : 'drop-shadow(0 0 6px var(--daw-accent))',
+                                }}
+                              />
+                              <circle
+                                cx={activeSketchPreview.curX}
+                                cy={activeSketchPreview.curY}
+                                r="4.5"
+                                fill={isErase ? '#fb7185' : 'var(--daw-accent)'}
+                                stroke="#0d1310"
+                                strokeWidth="1.5"
+                              />
+                            </svg>
+                            <div
+                              className={`absolute px-2 py-0.5 rounded bg-[#0e1311]/92 text-[9.5px] font-mono text-[#e6ece9] shadow-lg whitespace-nowrap border ${
+                                isErase ? 'border-rose-400/70' : 'border-[var(--daw-accent)]/60'
+                              }`}
+                              style={{ left: `${hudLeft}px`, top: `${hudTop}px` }}
+                            >
+                              {isErase
+                                ? `Erase Swipe · ${activeSketchPreview.erasedCount} removed`
+                                : `${activeSketchPreview.isShiftRamp ? 'Shift Ramp' : 'Freehand'} · ${activeSketchPreview.generatedCount} hits · ${sketchArticulation === 'legato' ? 'Legato' : 'Chopped'}`}
+                            </div>
+                          </div>
+                        );
+                      })()}
+
                     {drumLanes.map(({ pad, pitch, name, color, key }) => {
                       const rowNotes = selectedTrack.notes.filter((n) => n.pitch === pitch);
                       const laneGridBg = buildPianoRollGridBackground({
                         stepPixelWidth,
                         noteDuration,
                         variant: 'drum',
+                        barColor: 'var(--daw-drum-grid-bar)',
+                        beatColor: 'var(--daw-drum-grid-beat)',
+                        subColor: 'var(--daw-drum-grid-sub)',
+                        altBeatColor: 'var(--daw-drum-grid-alt)',
+                        baseColor: 'transparent',
                       });
 
                       return (
                         <div
                           key={pad.id}
-                          className="flex border-b border-[#1b221e] hover:brightness-110 group shrink-0"
+                          className="flex border-b border-[var(--daw-lane-divider)] hover:brightness-110 group shrink-0"
                           style={{ height: `${drumRowHeight}px` }}
                         >
                           {/* Sticky Left Pad Trigger Button */}
                           <button
                             onClick={() => handleAuditionPad(pad)}
-                            className="w-16 h-full sticky left-0 z-10 flex items-center justify-between px-1.5 text-[9.5px] font-mono border-r border-white/[0.1] liquid-glass-card hover:brightness-125 text-[#cfdad4] transition-colors shrink-0 cursor-pointer"
+                            className="w-16 h-full sticky left-0 z-10 flex items-center justify-between gap-1 px-1 text-[9px] font-mono border-r border-white/[0.1] liquid-glass-card hover:brightness-125 text-[#cfdad4] transition-colors shrink-0 cursor-pointer"
                             style={{ borderLeft: `3px solid ${color}` }}
                             title={`Click to audition ${name} (${key})`}
                           >
-                            <span className="truncate">{name}</span>
-                            <span className="text-[7.5px] text-[#6c7d74] font-bold opacity-60">
+                            <span className="flex items-center gap-1 min-w-0">
+                              <span style={{ color }} className="shrink-0">
+                                <DrumPadSymbolIcon
+                                  symbolId={resolveDrumPadSymbolId(pad)}
+                                  className="w-2.5 h-2.5 shrink-0"
+                                />
+                              </span>
+                              <span className="truncate">{name}</span>
+                            </span>
+                            <span className="hidden group-hover:inline text-[7.5px] text-[#6c7d74] font-bold opacity-70 shrink-0">
                               {key}
                             </span>
                           </button>
 
                           {/* GPU-Composited Step Grid + Interactive Notes for this Drum Lane */}
                           <div
-                            className="flex-1 relative cursor-pointer"
+                            className={`flex-1 relative ${isSketchMode ? 'cursor-crosshair' : 'cursor-pointer'}`}
                             style={laneGridBg}
                             onClick={(e) => {
-                              if (suppressNextClickRef.current) return;
+                              if (isSketchMode || suppressNextClickRef.current) return;
                               const rect = e.currentTarget.getBoundingClientRect();
                               const beatPos = computePianoRollBeatFromOffset({
                                 offsetPx: e.clientX - rect.left,
                                 stepPixelWidth,
                                 noteDuration,
+                                snapEnabled: isGridSnapEnabled,
                               });
                               void handleCellClick(pitch, beatPos, pad, e.altKey);
                             }}
-                            title={`${name} • Click to place drum hit (Ctrl+Wheel zoom, Middle/Alt+drag pan)`}
+                            title={
+                              isSketchMode
+                                ? `${name} • Drag to paint live freehand hits · Right-drag to swipe erase`
+                                : `${name} • Click to place drum hit (Ctrl+Wheel zoom, Middle/Alt+drag pan)`
+                            }
                           >
                             {/* Ghost Drum Hits from other tracks */}
                             {showGhostNotes &&
@@ -1870,8 +2754,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                             {rowNotes.map((note) => {
                               const leftPx = (note.startBeat / 0.25) * stepPixelWidth;
                               const widthPx = Math.max(
-                                Math.max(4, stepPixelWidth - 2),
-                                (note.durationBeats / 0.25) * stepPixelWidth - 2
+                                5,
+                                (note.durationBeats / 0.25) * stepPixelWidth - 1.5
                               );
                               const isSelected = selectedNoteId === note.id;
                               const vel = clampVelocity(note.velocity);
@@ -1883,7 +2767,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                   data-testid={`drum-note-${note.id}`}
                                   data-velocity={vel}
                                   onMouseDown={(e) => {
-                                    if (e.button !== 0 || e.altKey) return;
+                                    if (isSketchMode || e.button !== 0 || e.altKey) return;
                                     e.stopPropagation();
                                     setSelectedNoteId(note.id);
                                     setDraggingNote({
@@ -1906,6 +2790,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                   onContextMenu={(e) => {
                                     e.preventDefault();
                                     e.stopPropagation();
+                                    if (isSketchMode || suppressNextContextMenuRef.current) return;
                                     onDeleteNote(note.id);
                                     if (selectedNoteId === note.id) setSelectedNoteId(null);
                                   }}
@@ -1972,6 +2857,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                         </div>
                       );
                     })}
+                    </div>
                     {/* Seamless bottom grid filler when deck height exceeds 16 drum lanes */}
                     <div className="flex flex-1 min-h-0">
                       <div className="w-16 sticky left-0 z-10 liquid-glass-card border-r border-white/[0.1] shrink-0" />
@@ -1981,6 +2867,11 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                           stepPixelWidth,
                           noteDuration,
                           variant: 'drum',
+                          barColor: 'var(--daw-drum-grid-bar)',
+                          beatColor: 'var(--daw-drum-grid-beat)',
+                          subColor: 'var(--daw-drum-grid-sub)',
+                          altBeatColor: 'var(--daw-drum-grid-alt)',
+                          baseColor: 'transparent',
                         })}
                       />
                     </div>
@@ -2044,22 +2935,107 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                       })}
                     </div>
 
-                    {/* Chromatic Piano Key Rows (96 down to 24) */}
+                    {/* Chromatic Piano Key Rows (96 down to 24) wrapped for Freehand Sketch & Right-Click Swipe Erase */}
+                    <div
+                      ref={rowsContainerRef}
+                      data-testid="piano-roll-chromatic-rows"
+                      onMouseDown={(e) => startFreehandSketchStroke(e, 'chromatic')}
+                      onContextMenu={(e) => {
+                        if (isSketchMode || suppressNextContextMenuRef.current) {
+                          e.preventDefault();
+                        }
+                      }}
+                      className={`relative flex flex-col shrink-0 ${
+                        isSketchMode ? 'cursor-crosshair' : ''
+                      }`}
+                    >
+                      {/* Live Freehand Sketch / Swipe-Erase SVG Trail Overlay (Chromatic Piano Roll) */}
+                      {activeSketchPreview && activeSketchPreview.mode === 'chromatic' && (() => {
+                        const isErase = activeSketchPreview.action === 'erase';
+                        const trailD = activeSketchPreview.isShiftRamp
+                          ? `M ${activeSketchPreview.anchorX.toFixed(1)} ${activeSketchPreview.anchorY.toFixed(1)} L ${activeSketchPreview.curX.toFixed(1)} ${activeSketchPreview.curY.toFixed(1)}`
+                          : buildFreehandTrailSvgPath(activeSketchPreview.trailPoints);
+                        const hudLeft = Math.max(
+                          8,
+                          Math.min(totalBeats * 4 * stepPixelWidth - 230, activeSketchPreview.curX + 14)
+                        );
+                        const hudTop = Math.max(
+                          4,
+                          Math.min(allPitches.length * pianoRowHeight - 28, activeSketchPreview.curY - 14)
+                        );
+                        const scaleLabel =
+                          sketchPitchMode === 'scale'
+                            ? `${NOTE_ROOT_NAMES[sketchRootSemitone]} ${MUSICAL_SCALES.find((s) => s.id === sketchScaleId)?.name ?? ''}`
+                            : sketchPitchMode === 'microtonal'
+                            ? 'Micro-tonal'
+                            : 'Chromatic';
+                        return (
+                          <div
+                            data-testid={isErase ? 'sketch-erase-overlay' : 'sketch-trail-overlay'}
+                            className="absolute top-0 bottom-0 right-0 left-[64px] pointer-events-none z-25 overflow-visible"
+                          >
+                            <svg className="w-full h-full overflow-visible">
+                              <path
+                                d={trailD}
+                                fill="none"
+                                stroke={isErase ? '#fb7185' : 'var(--daw-accent)'}
+                                strokeWidth={isErase ? '3' : '2.5'}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeDasharray={activeSketchPreview.isShiftRamp ? '5 4' : undefined}
+                                style={{
+                                  filter: isErase
+                                    ? 'drop-shadow(0 0 6px rgba(251,113,133,0.75))'
+                                    : 'drop-shadow(0 0 6px var(--daw-accent))',
+                                }}
+                              />
+                              <circle
+                                cx={activeSketchPreview.curX}
+                                cy={activeSketchPreview.curY}
+                                r="4.5"
+                                fill={isErase ? '#fb7185' : 'var(--daw-accent)'}
+                                stroke="#0d1310"
+                                strokeWidth="1.5"
+                              />
+                            </svg>
+                            <div
+                              className={`absolute px-2 py-0.5 rounded bg-[#0e1311]/92 text-[9.5px] font-mono text-[#e6ece9] shadow-lg whitespace-nowrap border ${
+                                isErase ? 'border-rose-400/70' : 'border-[var(--daw-accent)]/60'
+                              }`}
+                              style={{ left: `${hudLeft}px`, top: `${hudTop}px` }}
+                            >
+                              {isErase
+                                ? `Erase Swipe · ${activeSketchPreview.erasedCount} removed`
+                                : `${activeSketchPreview.isShiftRamp ? 'Shift Ramp' : 'Sketch'} · ${formatMidiPitchName(activeSketchPreview.currentPitch)} · ${activeSketchPreview.generatedCount} notes · ${scaleLabel} · ${sketchArticulation === 'legato' ? 'Legato' : 'Chopped'}`}
+                            </div>
+                          </div>
+                        );
+                      })()}
+
                     {allPitches.map((k) => {
                       const isC = k.name.startsWith('C') && !k.isBlack;
+                      const showScaleTint =
+                        isSketchMode &&
+                        sketchPitchMode === 'scale' &&
+                        isPitchInMusicalScale(k.pitch, sketchRootSemitone, sketchScaleId);
                       const keyGridBg = buildPianoRollGridBackground({
                         stepPixelWidth,
                         noteDuration,
                         variant: 'chromatic',
                         isBlackKey: k.isBlack,
                         isCKey: isC,
+                        barColor: 'var(--daw-grid-bar-line)',
+                        beatColor: 'var(--daw-grid-beat-line)',
+                        subColor: 'var(--daw-grid-sub-line)',
+                        baseColor: showScaleTint ? 'rgba(87, 217, 159, 0.055)' : undefined,
                       });
 
                       return (
                         <div
                           key={k.pitch}
-                          className={`flex border-b border-white/[0.05] group shrink-0 ${
-                            isC ? 'border-b-white/[0.12]' : ''
+                          data-piano-pitch={k.pitch}
+                          className={`flex border-b border-[var(--daw-border)]/70 group shrink-0 ${
+                            isC ? 'border-b-[var(--daw-lane-divider)]' : ''
                           }`}
                           style={{ height: `${pianoRowHeight}px` }}
                         >
@@ -2078,6 +3054,12 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                 {k.name}
                               </span>
                               <div className="flex items-center gap-0.5">
+                                {showScaleTint && (
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full bg-[#57d99f]/85"
+                                    title="In selected scale"
+                                  />
+                                )}
                                 {showGhostNotes && ghostPitchSet.has(k.pitch) && (
                                   <span
                                     data-ghost-key="true"
@@ -2094,24 +3076,29 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 
                           {/* GPU-Composited Step Grid + Interactive Notes for this pitch */}
                           <div
-                            className="flex-1 relative cursor-pointer"
+                            className={`flex-1 relative ${isSketchMode ? 'cursor-crosshair' : 'cursor-pointer'}`}
                             style={keyGridBg}
                             onClick={(e) => {
-                              if (suppressNextClickRef.current) return;
+                              if (isSketchMode || suppressNextClickRef.current) return;
                               const rect = e.currentTarget.getBoundingClientRect();
                               const beatPos = computePianoRollBeatFromOffset({
                                 offsetPx: e.clientX - rect.left,
                                 stepPixelWidth,
                                 noteDuration,
+                                snapEnabled: isGridSnapEnabled,
                               });
                               void handleCellClick(k.pitch, beatPos, undefined, e.altKey);
                             }}
-                            title={`${k.name} • Click to place note (Ctrl+Wheel zoom, Alt+Wheel key height, Middle/Alt+drag pan)`}
+                            title={
+                              isSketchMode
+                                ? `${k.name} • Drag freely to sketch live • Shift+Drag for straight ramp • Right-drag to erase`
+                                : `${k.name} • Click to place note (Ctrl+Wheel zoom, Alt+Wheel key height, Middle/Alt+drag pan)`
+                            }
                           >
                             {/* Render Ghost Notes on this pitch behind active notes (click-through) */}
                             {showGhostNotes &&
                               ghostNotes
-                                .filter((g) => g.note.pitch === k.pitch)
+                                .filter((g) => Math.round(g.note.pitch) === k.pitch)
                                 .map((gn) => {
                                   const leftPx = (gn.note.startBeat / 0.25) * stepPixelWidth;
                                   const widthPx = Math.max(
@@ -2137,26 +3124,32 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                   );
                                 })}
 
-                            {/* Render active notes on this chromatic key */}
+                            {/* Render active notes on this chromatic pitch row (including continuous micro-tonal offsets) */}
                             {selectedTrack.notes
-                              .filter((n) => n.pitch === k.pitch)
+                              .filter((n) => Math.max(24, Math.min(96, Math.round(n.pitch))) === k.pitch)
                               .map((note) => {
                                 const leftPx = (note.startBeat / 0.25) * stepPixelWidth;
                                 const widthPx = Math.max(
-                                  Math.max(4, stepPixelWidth - 2),
-                                  (note.durationBeats / 0.25) * stepPixelWidth - 2
+                                  5,
+                                  (note.durationBeats / 0.25) * stepPixelWidth - 1.5
                                 );
                                 const isSelected = selectedNoteId === note.id;
                                 const vel = clampVelocity(note.velocity);
                                 const velOpacity = 0.42 + 0.58 * (vel / 127);
+                                const isMicro = Math.abs(note.pitch - Math.round(note.pitch)) > 1e-4;
+                                const microOffsetPx = (Math.round(note.pitch) - note.pitch) * pianoRowHeight;
+                                const pitchLabel = formatMidiPitchName(note.pitch);
 
                                 return (
                                   <div
                                     key={note.id}
                                     data-testid={`piano-note-${note.id}`}
+                                    data-pitch={note.pitch}
+                                    data-start-beat={note.startBeat}
+                                    data-duration-beats={note.durationBeats}
                                     data-velocity={vel}
                                     onMouseDown={(e) => {
-                                      if (e.button !== 0 || e.altKey) return;
+                                      if (isSketchMode || e.button !== 0 || e.altKey) return;
                                       e.stopPropagation();
                                       setSelectedNoteId(note.id);
                                       setDraggingNote({
@@ -2179,25 +3172,32 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                     onContextMenu={(e) => {
                                       e.preventDefault();
                                       e.stopPropagation();
+                                      if (isSketchMode || suppressNextContextMenuRef.current) return;
                                       onDeleteNote(note.id);
                                       if (selectedNoteId === note.id) setSelectedNoteId(null);
                                     }}
                                     className={`absolute top-0.5 bottom-0.5 rounded-xs shadow-sm flex items-center justify-between z-20 transition-colors border cursor-grab active:cursor-grabbing ${
                                       isSelected
                                         ? 'bg-[#70f2b6] border-white ring-2 ring-white/90 shadow-md'
+                                        : isMicro
+                                        ? 'bg-[#4cd2c0] border-[#a5f3fc] hover:bg-[#5ce0ce]'
                                         : 'bg-[#57d99f] border-[#85f3c5] hover:bg-[#68e4aa]'
                                     }`}
                                     style={{
                                       left: `${leftPx}px`,
                                       width: `${widthPx}px`,
                                       opacity: velOpacity,
+                                      transform:
+                                        Math.abs(microOffsetPx) > 0.1
+                                          ? `translateY(${microOffsetPx.toFixed(2)}px)`
+                                          : undefined,
                                     }}
-                                    title={`${k.name} (${note.durationBeats.toFixed(2)} beats • Vel ${vel}) • Double-click or Right-click to delete.`}
+                                    title={`${pitchLabel} (${note.durationBeats.toFixed(2)} beats • Vel ${vel}) • Double-click or Right-click to delete.`}
                                   >
                                     {/* Left Edge Drag Handle to resize note start */}
                                     <div
                                       onMouseDown={(e) => {
-                                        if (e.button !== 0 || e.altKey) return;
+                                        if (isSketchMode || e.button !== 0 || e.altKey) return;
                                         e.stopPropagation();
                                         setSelectedNoteId(note.id);
                                         setResizingNote({
@@ -2215,13 +3215,13 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                     </div>
 
                                     <span className="text-[8px] font-bold text-stone-950 truncate select-none px-0.5 pointer-events-none">
-                                      {k.name}
+                                      {pitchLabel}
                                     </span>
 
                                     {/* Right Edge Drag Handle to resize note length */}
                                     <div
                                       onMouseDown={(e) => {
-                                        if (e.button !== 0 || e.altKey) return;
+                                        if (isSketchMode || e.button !== 0 || e.altKey) return;
                                         e.stopPropagation();
                                         setSelectedNoteId(note.id);
                                         setResizingNote({
@@ -2244,6 +3244,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                         </div>
                       );
                     })}
+                    </div>
                   </>
                 )}
 

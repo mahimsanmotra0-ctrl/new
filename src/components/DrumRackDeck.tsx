@@ -8,6 +8,7 @@
  */
 
 import React, { useRef, useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Upload,
   Play,
@@ -24,9 +25,16 @@ import {
   X,
   Pencil,
 } from 'lucide-react';
-import { DrumPad, Track } from '../types/daw';
+import { DrumPad, DrumPadSymbolId, Track } from '../types/daw';
 import { AudioEngine } from '../audio/AudioEngine';
 import { CanvasWaveform } from './CanvasWaveform';
+import { DrumPadSymbolIcon } from './DrumPadSymbolIcon';
+import {
+  DRUM_PAD_SYMBOLS,
+  applyDrumPadSymbolChoice,
+  getDrumPadSymbolMeta,
+  resolveDrumPadSymbolId,
+} from '../utils/drumPadSymbols';
 import {
   CustomDrumKitPreset,
   getCustomDrumPresets,
@@ -96,26 +104,77 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
     rulerWidth: number;
   } | null>(null);
 
-  // Custom Drum Kits Presets State
+  // Custom Drum Kits Presets State & Double-Click Pad Symbol Picker State
   const [isSaveKitModalOpen, setIsSaveKitModalOpen] = useState<boolean>(false);
+  const [isMyKitsOpen, setIsMyKitsOpen] = useState<boolean>(false);
   const [kitNameInput, setKitNameInput] = useState<string>('');
   const [customKits, setCustomKits] = useState<CustomDrumKitPreset[]>(() => getCustomDrumPresets());
   const [saveKitNotice, setSaveKitNotice] = useState<string | null>(null);
+  const [symbolPicker, setSymbolPicker] = useState<{ padId: number; anchorRect: DOMRect } | null>(null);
+  const [symbolNameDraft, setSymbolNameDraft] = useState<string>('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const waveformContainerRef = useRef<HTMLDivElement | null>(null);
   const rulerRef = useRef<HTMLDivElement | null>(null);
+  const myKitsRef = useRef<HTMLDivElement | null>(null);
+  const symbolPopoverRef = useRef<HTMLDivElement | null>(null);
 
-  const refreshCustomKits = () => {
+  const activeKitName = currentKitName || selectedTrack?.drumKitName || '808';
+
+  const refreshCustomKits = useCallback(() => {
     setCustomKits(getCustomDrumPresets());
-  };
+  }, []);
+
+  useEffect(() => {
+    const onPresetsChanged = () => {
+      setCustomKits(getCustomDrumPresets());
+    };
+    window.addEventListener('ablemini-drum-presets-changed', onPresetsChanged);
+    return () => window.removeEventListener('ablemini-drum-presets-changed', onPresetsChanged);
+  }, []);
+
+  useEffect(() => {
+    if (!isMyKitsOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (myKitsRef.current && !myKitsRef.current.contains(e.target as Node)) {
+        setIsMyKitsOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDocDown);
+    return () => window.removeEventListener('mousedown', onDocDown);
+  }, [isMyKitsOpen]);
+
+  useEffect(() => {
+    if (!symbolPicker) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (symbolPopoverRef.current && !symbolPopoverRef.current.contains(e.target as Node)) {
+        setSymbolPicker(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSymbolPicker(null);
+    };
+    window.addEventListener('mousedown', onDocDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDocDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [symbolPicker]);
 
   const handleSaveCurrentKit = () => {
-    const name = kitNameInput.trim() || `Custom Drum Kit ${customKits.length + 1}`;
+    const trimmed = kitNameInput.trim();
+    const name = trimmed || `Custom Drum Kit ${customKits.length + 1}`;
     const saved = saveCustomDrumPreset(name, drumPads);
     setCustomKits(getCustomDrumPresets());
+    window.dispatchEvent(new Event('ablemini-drum-presets-changed'));
+    if (onSwitchKit) {
+      onSwitchKit(saved.name, saved.pads);
+    } else if (selectedTrack && onUpdateTrack) {
+      onUpdateTrack(selectedTrack.id, { drumKitName: saved.name });
+    }
     setIsSaveKitModalOpen(false);
-    setSaveKitNotice(`Saved "${saved.name}" to Drum Presets!`);
+    setSaveKitNotice(`Saved "${saved.name}" to My Kits`);
     setTimeout(() => setSaveKitNotice(null), 3000);
   };
 
@@ -123,13 +182,17 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
     onUpdateDrumPads(preset.pads);
     if (onSwitchKit) {
       onSwitchKit(preset.name, preset.pads);
+    } else if (selectedTrack && onUpdateTrack) {
+      onUpdateTrack(selectedTrack.id, { drumKitName: preset.name });
     }
+    setIsMyKitsOpen(false);
   };
 
   const handleDeleteCustomKit = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     const updated = deleteCustomDrumPreset(id);
     setCustomKits(updated);
+    window.dispatchEvent(new Event('ablemini-drum-presets-changed'));
   };
 
   const audioEngine = AudioEngine.getInstance();
@@ -286,6 +349,34 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
     setEditingPadId(pad.id);
     setEditingPadSource(source);
     setPadNameDraft(pad.name);
+  };
+
+  const openPadSymbolPicker = (pad: DrumPad, anchorEl: HTMLElement, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setSelectedPadId(pad.id);
+    setSymbolNameDraft(pad.name);
+    setSymbolPicker({ padId: pad.id, anchorRect: anchorEl.getBoundingClientRect() });
+  };
+
+  const handleSelectPadSymbol = (padId: number, choiceId: DrumPadSymbolId) => {
+    const targetPad = drumPads.find((p) => p.id === padId);
+    if (!targetPad) return;
+    const basePad: DrumPad =
+      symbolNameDraft.trim() && symbolNameDraft.trim() !== targetPad.name
+        ? { ...targetPad, name: symbolNameDraft.trim() }
+        : targetPad;
+    const nextPad = applyDrumPadSymbolChoice(basePad, choiceId);
+    setSymbolNameDraft(nextPad.name);
+    const updated = drumPads.map((p) => (p.id === padId ? nextPad : p));
+    onUpdateDrumPads(updated);
+    triggerPad(nextPad);
+  };
+
+  const handleCommitSymbolPickerName = (padId: number) => {
+    const trimmed = symbolNameDraft.trim();
+    if (!trimmed) return;
+    const updated = drumPads.map((p) => (p.id === padId ? { ...p, name: trimmed } : p));
+    onUpdateDrumPads(updated);
   };
 
   const commitPadRename = (padId: number) => {
@@ -578,7 +669,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
   );
 
   return (
-    <div data-testid="drum-rack-deck" className="flex-1 flex flex-col liquid-glass-surface select-none text-[#d6ded9] overflow-hidden">
+    <div data-testid="drum-rack-deck" className="relative flex-1 flex flex-col liquid-glass-surface select-none text-[#d6ded9] overflow-hidden">
       {/* Top Deck Toolbar */}
       <div className="h-7 bg-white/[0.04] border-b border-white/[0.08] px-3 flex items-center justify-between text-xs shrink-0">
         <div className="flex items-center gap-3">
@@ -589,56 +680,78 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
 
           {/* Kit Switcher Pill & Custom Presets */}
           <div className="flex items-center gap-1.5">
-            {onSwitchKit && (
-              <div className="flex items-center gap-0.5 bg-[#1c221f] rounded p-0.5 border border-[#27322b] text-[10px] font-mono">
-                <span className="text-[9px] text-[#7e8f86] px-1 hidden md:inline">Kit:</span>
-                {[
-                  { id: '808' as const, label: '808 Trap' },
-                  { id: '909' as const, label: '909 Techno' },
-                  { id: 'acoustic' as const, label: 'Acoustic' },
-                  { id: 'lofi' as const, label: 'Lo-Fi' },
-                ].map((k) => (
-                  <button
-                    key={k.id}
-                    onClick={() => onSwitchKit(k.id)}
-                    className={`px-1.5 py-0.2 rounded transition-colors ${
-                      currentKitName === k.id
-                        ? 'bg-[#57d99f] text-stone-950 font-bold'
-                        : 'text-[#8e9e95] hover:text-white'
-                    }`}
-                    title={`Switch Drum Rack to ${k.label} preset`}
-                  >
-                    {k.label}
-                  </button>
-                ))}
+            <div className="flex items-center gap-0.5 bg-[#1c221f] rounded p-0.5 border border-[#27322b] text-[10px] font-mono">
+              {onSwitchKit && (
+                <>
+                  <span className="text-[9px] text-[#7e8f86] px-1 hidden md:inline">Kit:</span>
+                  {[
+                    { id: '808' as const, label: '808 Trap' },
+                    { id: '909' as const, label: '909 Techno' },
+                    { id: 'acoustic' as const, label: 'Acoustic' },
+                    { id: 'lofi' as const, label: 'Lo-Fi' },
+                  ].map((k) => (
+                    <button
+                      key={k.id}
+                      type="button"
+                      onClick={() => onSwitchKit(k.id)}
+                      className={`px-1.5 py-0.2 rounded transition-colors cursor-pointer ${
+                        activeKitName === k.id
+                          ? 'bg-[#57d99f] text-stone-950 font-bold'
+                          : 'text-[#8e9e95] hover:text-white'
+                      }`}
+                      title={`Switch Drum Rack to ${k.label} preset`}
+                    >
+                      {k.label}
+                    </button>
+                  ))}
+                </>
+              )}
 
-                {/* My Custom Kits Dropdown */}
-                <div className="relative group border-l border-[#27352d] pl-0.5 ml-0.5">
-                  <button
-                    onClick={refreshCustomKits}
-                    className={`px-1.5 py-0.2 rounded transition-colors flex items-center gap-1 ${
-                      customKits.some((k) => k.name === currentKitName)
-                        ? 'bg-[#57d99f] text-stone-950 font-bold'
-                        : 'text-[#8e9e95] hover:text-white'
-                    }`}
-                    title="Browse and load your custom drum kit presets"
-                  >
-                    <span>My Kits ({customKits.length}) ▾</span>
-                  </button>
+              {/* Click-Toggled My Custom Kits Dropdown */}
+              <div
+                ref={myKitsRef}
+                className={`relative ${onSwitchKit ? 'border-l border-[#27352d] pl-0.5 ml-0.5' : ''}`}
+              >
+                <button
+                  type="button"
+                  data-testid="drum-my-kits-btn"
+                  aria-expanded={isMyKitsOpen}
+                  onClick={() => {
+                    refreshCustomKits();
+                    setIsMyKitsOpen((v) => !v);
+                  }}
+                  className={`px-1.5 py-0.2 rounded transition-colors flex items-center gap-1 cursor-pointer ${
+                    customKits.some((k) => k.name === activeKitName)
+                      ? 'bg-[#57d99f] text-stone-950 font-bold'
+                      : 'text-[#8e9e95] hover:text-white'
+                  }`}
+                  title="Browse and load your custom drum kit presets"
+                >
+                  <span>My Kits ({customKits.length}) ▾</span>
+                </button>
 
-                  <div className="hidden group-hover:flex flex-col absolute left-0 top-full liquid-glass-popover rounded shadow-2xl py-1.5 z-50 w-52 text-[10px]">
+                {isMyKitsOpen && (
+                  <div
+                    data-testid="drum-my-kits-menu"
+                    className="flex flex-col absolute left-0 top-full mt-1 liquid-glass-popover rounded shadow-2xl py-1.5 z-50 w-56 text-[10px]"
+                  >
                     <div className="px-2.5 py-1 text-[8.5px] uppercase font-mono font-bold text-[#57d99f] border-b border-[#252f29] flex items-center justify-between">
                       <span>Saved Drum Kits</span>
                       <span className="text-[#7e8f86]">{customKits.length} kits</span>
                     </div>
 
                     {customKits.length > 0 ? (
-                      <div className="max-h-40 overflow-y-auto py-0.5">
+                      <div className="max-h-44 overflow-y-auto py-0.5">
                         {customKits.map((ck) => (
                           <div
                             key={ck.id}
+                            data-testid={`drum-custom-kit-${ck.id}`}
                             onClick={() => handleLoadCustomKit(ck)}
-                            className="px-2.5 py-1 hover:bg-[#27352d] text-[#e6ece9] hover:text-white flex items-center justify-between cursor-pointer group/item"
+                            className={`px-2.5 py-1 hover:bg-[#27352d] flex items-center justify-between cursor-pointer group/item ${
+                              ck.name === activeKitName
+                                ? 'bg-[#1f3328] text-[#57d99f]'
+                                : 'text-[#e6ece9] hover:text-white'
+                            }`}
                           >
                             <div className="truncate pr-1">
                               <div className="font-semibold truncate">{ck.name}</div>
@@ -647,8 +760,10 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                               </div>
                             </div>
                             <button
+                              type="button"
+                              aria-label={`Delete custom kit ${ck.name}`}
                               onClick={(e) => handleDeleteCustomKit(e, ck.id)}
-                              className="text-[#6c7d74] hover:text-red-400 p-1 opacity-0 group-hover/item:opacity-100 transition-opacity"
+                              className="text-[#6c7d74] hover:text-red-400 p-1 opacity-70 hover:opacity-100 transition-opacity cursor-pointer"
                               title="Delete this custom drum kit"
                             >
                               <Trash2 className="w-3 h-3" />
@@ -658,25 +773,31 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                       </div>
                     ) : (
                       <div className="px-2.5 py-2 text-[8.5px] text-[#6c7d74] italic">
-                        No custom drum kits saved yet. Click &quot;Save Kit&quot; to store your customized pads!
+                        No custom drum kits saved yet. Click &quot;Save Preset&quot; to name and store your pads!
                       </div>
                     )}
                   </div>
-                </div>
+                )}
               </div>
-            )}
+            </div>
 
-            {/* Save Current Drum Kit Button */}
+            {/* Save Current Drum Kit Preset Button */}
             <button
+              type="button"
+              data-testid="drum-save-preset-btn"
               onClick={() => {
-                setKitNameInput(`Custom ${currentKitName} Kit`);
+                setKitNameInput(
+                  activeKitName && !['808', '909', 'acoustic', 'lofi'].includes(activeKitName)
+                    ? activeKitName
+                    : ''
+                );
                 setIsSaveKitModalOpen(true);
               }}
-              className="flex items-center gap-1 text-[10px] text-[#57d99f] hover:text-white px-2 py-0.5 rounded bg-[#1f2823] hover:bg-[#2a3830] border border-[#2c3d33] transition-colors font-semibold"
-              title="Save all current drum pads and samples as a custom drum kit preset"
+              className="flex items-center gap-1 text-[10px] text-[#57d99f] hover:text-white px-2 py-0.5 rounded bg-[#1f2823] hover:bg-[#2a3830] border border-[#2c3d33] transition-colors font-semibold cursor-pointer"
+              title="Name and save all current drum pads, symbols, and samples as a custom preset"
             >
               <Bookmark className="w-3 h-3 text-[#57d99f]" />
-              <span className="hidden sm:inline">Save Kit</span>
+              <span className="hidden sm:inline">Save Preset</span>
             </button>
           </div>
 
@@ -755,76 +876,196 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
         </div>
       )}
 
-      {/* Save Custom Drum Kit Modal Dialog */}
-      {isSaveKitModalOpen && (
-        <div className="absolute inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="liquid-glass-popover rounded-md p-4 w-96 max-w-full shadow-2xl space-y-3 text-xs">
-            <div className="flex items-center justify-between border-b border-[#242e27] pb-2">
-              <div className="flex items-center gap-2 font-bold text-white">
-                <Bookmark className="w-4 h-4 text-[#57d99f]" />
-                <span>Save Custom Drum Kit Preset</span>
+      {/* Save Custom Drum Kit Modal Dialog (Portal so it never clips inside overflow-hidden) */}
+      {isSaveKitModalOpen &&
+        createPortal(
+          <div
+            data-testid="drum-save-preset-modal"
+            className="fixed inset-0 bg-black/55 backdrop-blur-sm flex items-center justify-center z-[140] p-4"
+            onClick={() => setIsSaveKitModalOpen(false)}
+          >
+            <div
+              className="liquid-glass-popover rounded-md p-4 w-96 max-w-full shadow-2xl space-y-3 text-xs text-[var(--daw-text)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-[#242e27] pb-2">
+                <div className="flex items-center gap-2 font-bold text-white">
+                  <Bookmark className="w-4 h-4 text-[#57d99f]" />
+                  <span>Save Custom Drum Kit Preset</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsSaveKitModalOpen(false)}
+                  className="text-[#6c7d74] hover:text-white cursor-pointer"
+                  aria-label="Close Save Preset Modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                onClick={() => setIsSaveKitModalOpen(false)}
-                className="text-[#6c7d74] hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            <div className="space-y-1.5">
-              <label className="text-[10px] uppercase font-mono font-bold text-[#8e9e95] block">
-                Drum Kit Name
-              </label>
-              <input
-                type="text"
-                autoFocus
-                value={kitNameInput}
-                onChange={(e) => setKitNameInput(e.target.value)}
-                placeholder="e.g. My Drill 808s, Vinyl BoomBap, Acoustic Studio..."
-                className="w-full bg-[#111413] border border-[#2a362f] rounded px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#57d99f]"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleSaveCurrentKit();
-                  if (e.key === 'Escape') setIsSaveKitModalOpen(false);
-                }}
-              />
-            </div>
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="drum-preset-name-field"
+                  className="text-[10px] uppercase font-mono font-bold text-[#8e9e95] block"
+                >
+                  Drum Kit Preset Name
+                </label>
+                <input
+                  id="drum-preset-name-field"
+                  data-testid="drum-preset-name-input"
+                  type="text"
+                  autoFocus
+                  value={kitNameInput}
+                  onChange={(e) => setKitNameInput(e.target.value)}
+                  placeholder="e.g. My Drill 808s, Vinyl BoomBap, Night Trap..."
+                  className="w-full bg-[#111413] border border-[#2a362f] rounded px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#57d99f]"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleSaveCurrentKit();
+                    if (e.key === 'Escape') setIsSaveKitModalOpen(false);
+                  }}
+                />
+              </div>
 
-            {/* Kit Summary */}
-            <div className="bg-[#111413] border border-[#222a25] rounded p-2 text-[9.5px] font-mono space-y-1 text-[#8e9e95]">
-              <div className="flex justify-between">
-                <span>Pads Stored:</span>
-                <span className="text-[#57d99f] font-bold">{drumPads.length} Drum Pads</span>
+              {/* Kit Summary */}
+              <div className="bg-[#111413] border border-[#222a25] rounded p-2 text-[9.5px] font-mono space-y-1 text-[#8e9e95]">
+                <div className="flex justify-between">
+                  <span>Pads Stored:</span>
+                  <span className="text-[#57d99f] font-bold">{drumPads.length} Drum Pads</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Custom Samples / Symbols:</span>
+                  <span className="text-white">
+                    {drumPads.filter((p) => p.sampleFileName).length} Audio Files • {drumPads.filter((p) => p.symbolId).length} Assigned Symbols
+                  </span>
+                </div>
+                <div className="text-[8.5px] text-[#6c7d74] pt-1">
+                  Saves all pad symbols, sound types, names, trims, volumes, and pitches so you can reuse this preset anytime.
+                </div>
               </div>
-              <div className="flex justify-between">
-                <span>Custom Samples / Sound Types:</span>
-                <span className="text-white">
-                  {drumPads.filter((p) => p.sampleFileName).length} Custom Audio Files
-                </span>
-              </div>
-              <div className="text-[8.5px] text-[#6c7d74] pt-1">
-                Saves all pad sound types, trims, volumes, and pitches so you can reuse this kit anytime.
-              </div>
-            </div>
 
-            <div className="flex items-center justify-end gap-2 pt-1 border-t border-[#242e27]">
-              <button
-                onClick={() => setIsSaveKitModalOpen(false)}
-                className="px-3 py-1 rounded bg-[#202723] hover:bg-[#2b3530] text-[#a5b5ad]"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleSaveCurrentKit}
-                className="px-3.5 py-1 rounded bg-[#57d99f] hover:bg-[#6ef3b2] text-stone-950 font-bold flex items-center gap-1 shadow"
-              >
-                <Bookmark className="w-3.5 h-3.5 fill-stone-950" />
-                <span>Save Kit Preset</span>
-              </button>
+              <div className="flex items-center justify-end gap-2 pt-1 border-t border-[#242e27]">
+                <button
+                  type="button"
+                  onClick={() => setIsSaveKitModalOpen(false)}
+                  className="px-3 py-1 rounded bg-[#202723] hover:bg-[#2b3530] text-[#a5b5ad] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  data-testid="drum-save-preset-confirm-btn"
+                  onClick={handleSaveCurrentKit}
+                  className="px-3.5 py-1 rounded bg-[#57d99f] hover:bg-[#6ef3b2] text-stone-950 font-bold flex items-center gap-1 shadow cursor-pointer"
+                >
+                  <Bookmark className="w-3.5 h-3.5 fill-stone-950" />
+                  <span>Save Kit Preset</span>
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
+
+      {/* Double-Click Pad Symbol & Name Picker Popover */}
+      {symbolPicker &&
+        (() => {
+          const targetPad = drumPads.find((p) => p.id === symbolPicker.padId);
+          if (!targetPad) return null;
+          const activeSymId = resolveDrumPadSymbolId(targetPad);
+          const popW = 296;
+          const popH = 290;
+          const left = Math.max(
+            12,
+            Math.min(window.innerWidth - popW - 12, symbolPicker.anchorRect.left)
+          );
+          const openAbove = symbolPicker.anchorRect.top > popH + 16;
+          const top = openAbove
+            ? Math.max(12, symbolPicker.anchorRect.top - popH - 8)
+            : Math.min(window.innerHeight - popH - 12, symbolPicker.anchorRect.bottom + 8);
+
+          return createPortal(
+            <div
+              ref={symbolPopoverRef}
+              data-testid="drum-pad-symbol-popover"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="fixed z-[145] w-[296px] rounded-md liquid-glass-popover liquid-pop-in p-2.5 text-xs text-[var(--daw-text)] space-y-2 shadow-2xl"
+              style={{ left: `${left}px`, top: `${top}px` }}
+            >
+              <div className="flex items-center justify-between border-b border-white/[0.08] pb-1.5">
+                <div className="flex items-center gap-1.5 font-bold text-[11px] text-white">
+                  <DrumPadSymbolIcon symbolId={activeSymId} className="w-3.5 h-3.5 text-[#57d99f]" />
+                  <span>Pad #{targetPad.id + 1} Symbol &amp; Sound</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSymbolPicker(null)}
+                  className="text-[#7e8f86] hover:text-white cursor-pointer"
+                  aria-label="Close Pad Symbol Picker"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  data-testid="drum-pad-symbol-name-input"
+                  value={symbolNameDraft}
+                  onChange={(e) => setSymbolNameDraft(e.target.value)}
+                  onBlur={() => handleCommitSymbolPickerName(targetPad.id)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') {
+                      handleCommitSymbolPickerName(targetPad.id);
+                      setSymbolPicker(null);
+                    }
+                    if (e.key === 'Escape') setSymbolPicker(null);
+                  }}
+                  placeholder="Custom pad name..."
+                  className="flex-1 bg-[#111513] border border-[#2a362f] rounded px-2 py-1 text-[11px] text-white focus:outline-none focus:border-[#57d99f]"
+                  aria-label="Pad Name"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCommitSymbolPickerName(targetPad.id);
+                    setSymbolPicker(null);
+                  }}
+                  className="px-2 py-1 rounded bg-[#57d99f] text-stone-950 font-bold text-[10px] cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1">
+                {DRUM_PAD_SYMBOLS.map((sym) => {
+                  const isChosen = activeSymId === sym.id;
+                  return (
+                    <button
+                      key={sym.id}
+                      type="button"
+                      data-testid={`drum-symbol-option-${sym.id}`}
+                      onClick={() => handleSelectPadSymbol(targetPad.id, sym.id)}
+                      className={`px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+                        isChosen
+                          ? 'bg-[#57d99f] text-stone-950 border-[#57d99f] font-bold'
+                          : 'bg-[#151917] border-[#26322b] text-[#cfd9d3] hover:bg-[#1f2924] hover:border-[#57d99f]/50'
+                      }`}
+                      title={`Assign ${sym.label} symbol & ${sym.soundType} voice`}
+                    >
+                      <DrumPadSymbolIcon symbolId={sym.id} className="w-3.5 h-3.5" />
+                      <span className="text-[8.5px] leading-none truncate w-full text-center">
+                        {sym.shortLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>,
+            document.body
+          );
+        })()}
 
       {/* Main Body: Drum Pads + Ableton Simpler Waveform Editor */}
       <div className="flex-1 flex overflow-hidden">
@@ -845,11 +1086,14 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
               {displayPads.map((pad) => {
                 const isSelected = pad.id === selectedPadId;
                 const isTriggered = activePadAnimation === pad.id;
+                const padSymbolId = resolveDrumPadSymbolId(pad);
+                const symMeta = getDrumPadSymbolMeta(padSymbolId);
 
                 return (
                   <div
                     key={pad.id}
                     data-testid={`drum-pad-${pad.id}`}
+                    data-symbol-id={padSymbolId}
                     draggable={editingPadId !== pad.id}
                     onDragStart={(e) => {
                       e.dataTransfer.setData('text/pad-id', pad.id.toString());
@@ -862,6 +1106,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                         triggerPad(pad);
                       }
                     }}
+                    onDoubleClick={(e) => openPadSymbolPicker(pad, e.currentTarget, e)}
                     onDragOver={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -889,18 +1134,28 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                         ? 'bg-[#222c26] border-[#57d99f] text-[#e6ece9]'
                         : 'bg-[#1a1e1c] border-[#26312a] text-[#8e9e95] hover:bg-[#202723] hover:border-[#35433a]'
                     }`}
-                    title={`Click or press [${pad.keyTrigger}] to play. Drag & drop onto another pad to swap, or drop an audio file.`}
+                    title={`Click or [${pad.keyTrigger}] to play • Double-click to choose symbol (${symMeta.label}) & rename • Drop audio file`}
                   >
-                    {/* Top Row: Key shortcut & Pad number */}
-                    <div className="flex items-center justify-between text-[8px] font-mono leading-none">
+                    {/* Top Row: Key shortcut, Pad Symbol Icon & Pad number */}
+                    <div className="flex items-center justify-between text-[8px] font-mono leading-none gap-0.5">
                       <span
-                        className={`px-1 py-0.2 rounded font-bold ${
+                        className={`px-1 py-0.2 rounded font-bold shrink-0 ${
                           isSelected ? 'bg-[#57d99f] text-stone-950' : 'bg-[#141615] text-[#7a8a81]'
                         }`}
                       >
                         {pad.keyTrigger}
                       </span>
-                      <span className="opacity-40">#{pad.id + 1}</span>
+                      <span
+                        data-testid={`drum-pad-symbol-${pad.id}`}
+                        className="flex items-center justify-center shrink-0"
+                        style={{ color: isTriggered ? '#101312' : pad.color || symMeta.defaultColor }}
+                      >
+                        <DrumPadSymbolIcon
+                          symbolId={padSymbolId}
+                          className={gridSize === '4x4' ? 'w-3.5 h-3.5' : 'w-3 h-3'}
+                        />
+                      </span>
+                      <span className="opacity-40 shrink-0">#{pad.id + 1}</span>
                     </div>
 
                     {/* Mini High-Detail PCM Waveform preview inside pad */}
@@ -915,7 +1170,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                       />
                     </div>
 
-                    {/* Pad Name (Double-click to rename cleanly) */}
+                    {/* Pad Name */}
                     {editingPadId === pad.id && editingPadSource === 'grid' ? (
                       <input
                         data-testid={`drum-pad-rename-input-${pad.id}`}
@@ -939,9 +1194,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                     ) : (
                       <div
                         data-testid={`drum-pad-name-${pad.id}`}
-                        onDoubleClick={(e) => beginPadRename(pad, 'grid', e)}
                         className="text-[8.5px] font-bold truncate leading-tight"
-                        title={`${pad.name} (double-click to rename pad)`}
                       >
                         {pad.name}
                       </div>
@@ -955,13 +1208,19 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
 
         {/* Right: Pad Detailed PCM Waveform Editor */}
         <div className="flex-1 flex flex-col bg-transparent overflow-hidden">
-          {/* Header Strip with Pad Info, Rename Control & File Drop Prompt */}
+          {/* Header Strip with Pad Symbol Button, Name, Rename Control & File Drop Prompt */}
           <div className="h-7 bg-white/[0.03] border-b border-white/[0.07] px-3 flex items-center justify-between text-xs">
             <div className="flex items-center gap-2">
-              <span
-                className="w-2.5 h-2.5 rounded-full"
-                style={{ backgroundColor: currentPad.color || '#57d99f' }}
-              />
+              <button
+                type="button"
+                data-testid="drum-active-pad-symbol-btn"
+                onClick={(e) => openPadSymbolPicker(currentPad, e.currentTarget, e)}
+                className="w-5 h-5 rounded border border-white/[0.12] bg-[#161b18] hover:border-[#57d99f] flex items-center justify-center cursor-pointer transition-colors"
+                style={{ color: currentPad.color || '#57d99f' }}
+                title="Click to change pad symbol & sound role"
+              >
+                <DrumPadSymbolIcon symbolId={resolveDrumPadSymbolId(currentPad)} className="w-3.5 h-3.5" />
+              </button>
               {editingPadId === currentPad.id && editingPadSource === 'header' ? (
                 <input
                   data-testid="drum-active-pad-rename-input"
@@ -991,9 +1250,10 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                     Pad: {currentPad.name}
                   </span>
                   <button
+                    type="button"
                     data-testid="drum-pad-rename-btn"
                     onClick={(e) => beginPadRename(currentPad, 'header', e)}
-                    className="p-0.5 rounded text-[#7e8f86] hover:text-[#57d99f] transition-colors"
+                    className="p-0.5 rounded text-[#7e8f86] hover:text-[#57d99f] transition-colors cursor-pointer"
                     title="Rename selected drum pad"
                   >
                     <Pencil className="w-2.5 h-2.5" />

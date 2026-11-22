@@ -449,18 +449,88 @@ export function computeAnchoredAxisZoom(params: {
 }
 
 /**
- * Map a pointer offset (in px relative to grid start) to a snapped beat position in Piano Roll.
+ * Map a pointer offset (in px relative to grid start) to a snapped or free-form beat position in Piano Roll.
  */
 export function computePianoRollBeatFromOffset(params: {
   offsetPx: number;
   stepPixelWidth: number;
   noteDuration: number;
+  snapEnabled?: boolean;
 }): number {
-  const { offsetPx, stepPixelWidth, noteDuration } = params;
+  const { offsetPx, stepPixelWidth, noteDuration, snapEnabled = true } = params;
   const pxPerBeat = Math.max(1, stepPixelWidth * 4);
   const rawBeat = Math.max(0, offsetPx) / pxPerBeat;
+  if (!snapEnabled) {
+    return Math.max(0, Number(rawBeat.toFixed(4)));
+  }
   const clickSnap = noteDuration <= 0.13 ? 0.125 : 0.25;
   return Math.max(0, Math.floor(rawBeat / clickSnap + 1e-9) * clickSnap);
+}
+
+/**
+ * Computes moved note start beat with magnetic grid snapping on or free micro placement off.
+ */
+export function computePianoRollMovedStartBeat(params: {
+  initialStartBeat: number;
+  deltaBeats: number;
+  snapEnabled: boolean;
+  snapStepBeats?: number;
+}): number {
+  const { initialStartBeat, deltaBeats, snapEnabled, snapStepBeats = 0.25 } = params;
+  const raw = Math.max(0, initialStartBeat + deltaBeats);
+  if (!snapEnabled) {
+    return Math.max(0, Number(raw.toFixed(4)));
+  }
+  const step = Math.max(0.0625, snapStepBeats);
+  return Math.max(0, Number((Math.round(raw / step) * step).toFixed(6)));
+}
+
+/**
+ * Computes resized note startBeat & durationBeats from left or right edge drag,
+ * snapping onto the grid when snapEnabled is true or allowing custom free-form lengths when false.
+ */
+export function computePianoRollResizedNote(params: {
+  initialStartBeat: number;
+  initialDurationBeats: number;
+  deltaBeats: number;
+  edge: 'left' | 'right';
+  snapEnabled: boolean;
+  snapStepBeats?: number;
+  minDurationBeats?: number;
+}): { startBeat: number; durationBeats: number } {
+  const {
+    initialStartBeat,
+    initialDurationBeats,
+    deltaBeats,
+    edge,
+    snapEnabled,
+    snapStepBeats = 0.25,
+    minDurationBeats,
+  } = params;
+
+  const safeInitStart = Math.max(0, initialStartBeat);
+  const safeInitDur = Math.max(0.04, initialDurationBeats);
+  const initialEnd = safeInitStart + safeInitDur;
+  const minDur = minDurationBeats ?? (snapEnabled ? Math.min(0.125, Math.max(0.0625, snapStepBeats)) : 0.04);
+  const step = Math.max(0.0625, snapStepBeats);
+
+  if (edge === 'right') {
+    const rawEnd = initialEnd + deltaBeats;
+    const targetEnd = snapEnabled ? Math.round(rawEnd / step) * step : rawEnd;
+    const clampedEnd = Math.max(safeInitStart + minDur, targetEnd);
+    return {
+      startBeat: Number(safeInitStart.toFixed(4)),
+      durationBeats: Number((clampedEnd - safeInitStart).toFixed(4)),
+    };
+  }
+
+  const rawStart = Math.max(0, safeInitStart + deltaBeats);
+  const targetStart = snapEnabled ? Math.round(rawStart / step) * step : rawStart;
+  const clampedStart = Math.max(0, Math.min(initialEnd - minDur, targetStart));
+  return {
+    startBeat: Number(clampedStart.toFixed(4)),
+    durationBeats: Number(Math.max(minDur, initialEnd - clampedStart).toFixed(4)),
+  };
 }
 
 /**
@@ -473,8 +543,24 @@ export function buildPianoRollGridBackground(params: {
   variant: 'drum' | 'chromatic';
   isBlackKey?: boolean;
   isCKey?: boolean;
+  barColor?: string;
+  beatColor?: string;
+  subColor?: string;
+  altBeatColor?: string;
+  baseColor?: string;
 }): { backgroundImage: string; backgroundSize: string; backgroundColor: string } {
-  const { stepPixelWidth, noteDuration, variant, isBlackKey = false, isCKey = false } = params;
+  const {
+    stepPixelWidth,
+    noteDuration,
+    variant,
+    isBlackKey = false,
+    isCKey = false,
+    barColor = 'rgba(255,255,255,0.14)',
+    beatColor = 'rgba(255,255,255,0.075)',
+    subColor = 'rgba(255,255,255,0.032)',
+    altBeatColor = 'rgba(255,255,255,0.015)',
+    baseColor,
+  } = params;
   const pxPerBeat = Math.max(4, stepPixelWidth * 4);
   const pxPerBar = pxPerBeat * 4;
   const subBeats = Math.max(0.125, Math.min(4, noteDuration));
@@ -485,20 +571,20 @@ export function buildPianoRollGridBackground(params: {
 
   // 1. Bar boundary line (right edge of every 4 beats)
   layers.push(
-    `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerBar - 1)}px, rgba(255,255,255,0.14) ${Math.max(1, pxPerBar - 1)}px, rgba(255,255,255,0.14) ${pxPerBar}px)`
+    `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerBar - 1)}px, ${barColor} ${Math.max(1, pxPerBar - 1)}px, ${barColor} ${pxPerBar}px)`
   );
   sizes.push(`${pxPerBar}px 100%`);
 
   // 2. Beat boundary line
   layers.push(
-    `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerBeat - 1)}px, rgba(255,255,255,0.075) ${Math.max(1, pxPerBeat - 1)}px, rgba(255,255,255,0.075) ${pxPerBeat}px)`
+    `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerBeat - 1)}px, ${beatColor} ${Math.max(1, pxPerBeat - 1)}px, ${beatColor} ${pxPerBeat}px)`
   );
   sizes.push(`${pxPerBeat}px 100%`);
 
   // 3. Active subdivision line (only when spaced enough to remain clean)
   if (pxPerSub >= 6 && Math.abs(pxPerSub - pxPerBeat) > 0.5) {
     layers.push(
-      `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerSub - 1)}px, rgba(255,255,255,0.032) ${Math.max(1, pxPerSub - 1)}px, rgba(255,255,255,0.032) ${pxPerSub}px)`
+      `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerSub - 1)}px, ${subColor} ${Math.max(1, pxPerSub - 1)}px, ${subColor} ${pxPerSub}px)`
     );
     sizes.push(`${pxPerSub}px 100%`);
   }
@@ -506,19 +592,20 @@ export function buildPianoRollGridBackground(params: {
   // 4. Drum alternating beat shading (1 beat light, 1 beat slightly darker)
   if (variant === 'drum') {
     layers.push(
-      `repeating-linear-gradient(to right, rgba(255,255,255,0.015) 0, rgba(255,255,255,0.015) ${pxPerBeat}px, transparent ${pxPerBeat}px, transparent ${pxPerBeat * 2}px)`
+      `repeating-linear-gradient(to right, ${altBeatColor} 0, ${altBeatColor} ${pxPerBeat}px, transparent ${pxPerBeat}px, transparent ${pxPerBeat * 2}px)`
     );
     sizes.push(`${pxPerBeat * 2}px 100%`);
   }
 
   const backgroundColor =
-    variant === 'drum'
+    baseColor ??
+    (variant === 'drum'
       ? 'rgba(255, 255, 255, 0.02)'
       : isBlackKey
       ? 'rgba(0, 0, 0, 0.16)'
       : isCKey
       ? 'rgba(255, 255, 255, 0.055)'
-      : 'rgba(255, 255, 255, 0.018)';
+      : 'rgba(255, 255, 255, 0.018)');
 
   return {
     backgroundImage: layers.join(', '),
