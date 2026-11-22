@@ -485,6 +485,29 @@ export function computeAnchoredAxisZoom(params: {
 }
 
 /**
+ * Returns the exact visible vertical gridline spacing (in beats) for Piano Roll & Drum Lanes
+ * at the given horizontal zoom (`stepPixelWidth`) and active grid division (`noteDuration`).
+ * When zoomed out so sub-beat lines (< 7px apart) are hidden, snap steps automatically adapt
+ * to the finest visible gridline (Beat 1.0 or Bar 4.0) so crosshair, click, drag & resize stay 1:1.
+ */
+export function getPianoRollVisibleSnapStep(
+  stepPixelWidth: number,
+  noteDuration: number
+): number {
+  const pxPerBeat = Math.max(4, stepPixelWidth * 4);
+  const subBeats = Math.max(0.125, Math.min(4, noteDuration || 0.25));
+  if (subBeats >= 1) {
+    if (pxPerBeat < 10 && subBeats < 4) return 4;
+    return subBeats;
+  }
+  // Sub-beat lines are only rendered in buildPianoRollGridBackground when spaced >= 7px
+  if (subBeats * pxPerBeat >= 7) {
+    return subBeats;
+  }
+  return pxPerBeat >= 10 ? 1 : 4;
+}
+
+/**
  * Map a pointer offset (in px relative to grid start) to a snapped or free-form beat position in Piano Roll.
  */
 export function computePianoRollBeatFromOffset(params: {
@@ -499,8 +522,8 @@ export function computePianoRollBeatFromOffset(params: {
   if (!snapEnabled) {
     return Math.max(0, Number(rawBeat.toFixed(4)));
   }
-  const clickSnap = noteDuration <= 0.13 ? 0.125 : 0.25;
-  return Math.max(0, Math.floor(rawBeat / clickSnap + 1e-9) * clickSnap);
+  const clickSnap = getPianoRollVisibleSnapStep(stepPixelWidth, noteDuration);
+  return Math.max(0, Number((Math.floor(rawBeat / clickSnap + 1e-9) * clickSnap).toFixed(6)));
 }
 
 /**
@@ -605,22 +628,28 @@ export function buildPianoRollGridBackground(params: {
   const layers: string[] = [];
   const sizes: string[] = [];
 
-  // 1. Bar boundary line (right edge of every 4 beats)
+  // 1. Bar boundary line (aligned to exact beat 0, 4, 8... column origin at 0..1px)
   layers.push(
-    `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerBar - 1)}px, ${barColor} ${Math.max(1, pxPerBar - 1)}px, ${barColor} ${pxPerBar}px)`
+    `repeating-linear-gradient(to right, ${barColor} 0, ${barColor} 1px, transparent 1px, transparent ${pxPerBar}px)`
   );
   sizes.push(`${pxPerBar}px 100%`);
 
-  // 2. Beat boundary line
-  layers.push(
-    `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerBeat - 1)}px, ${beatColor} ${Math.max(1, pxPerBeat - 1)}px, ${beatColor} ${pxPerBeat}px)`
-  );
-  sizes.push(`${pxPerBeat}px 100%`);
-
-  // 3. Active subdivision line (only when spaced enough to remain clean)
-  if (pxPerSub >= 7 && Math.abs(pxPerSub - pxPerBeat) > 0.5) {
+  // 2. Beat boundary line (when >= 10px apart so zoomed-out bars remain legible)
+  if (pxPerBeat >= 10) {
     layers.push(
-      `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, pxPerSub - 1)}px, ${subColor} ${Math.max(1, pxPerSub - 1)}px, ${subColor} ${pxPerSub}px)`
+      `repeating-linear-gradient(to right, ${beatColor} 0, ${beatColor} 1px, transparent 1px, transparent ${pxPerBeat}px)`
+    );
+    sizes.push(`${pxPerBeat}px 100%`);
+  }
+
+  // 3. Active subdivision line (only when spaced >= 7px and distinct from beat/bar)
+  if (
+    pxPerSub >= 7 &&
+    Math.abs(pxPerSub - pxPerBeat) > 0.5 &&
+    Math.abs(pxPerSub - pxPerBar) > 0.5
+  ) {
+    layers.push(
+      `repeating-linear-gradient(to right, ${subColor} 0, ${subColor} 1px, transparent 1px, transparent ${pxPerSub}px)`
     );
     sizes.push(`${pxPerSub}px 100%`);
   }

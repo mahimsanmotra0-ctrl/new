@@ -1246,10 +1246,19 @@ export function getVisibleColumnSnapStep(
   pixelsPerBar: number,
   altFreeMode: boolean = false
 ): number {
-  const pxPerBeat = Math.max(2, Math.max(8, pixelsPerBar) / 4);
+  const safeBarPx = Math.max(8, pixelsPerBar);
+  const pxPerBeat = safeBarPx / 4;
   let visibleColStep = Math.max(0.000244140625, getGridStepBeats(division, pixelsPerBar));
   while (visibleColStep < 16 && visibleColStep * pxPerBeat < 8) {
     visibleColStep *= 2;
+  }
+  // When zoomed out past beat visibility (pxPerBeat < 10), beat lines are hidden by buildTimelineGridBackground;
+  // align snap strictly with visible Bar (4) or Major-Bar (16) lines.
+  if (pxPerBeat < 10 && visibleColStep < 4) {
+    visibleColStep = 4;
+  }
+  if (safeBarPx < 10 && visibleColStep < 16) {
+    visibleColStep = 16;
   }
   if (altFreeMode) {
     return Math.max(0.015625, Math.min(0.0625, visibleColStep / 4));
@@ -1813,6 +1822,35 @@ export function resolveUnifiedDragSelection(params: {
     },
   };
 }
+
+/**
+ * Immutably reorders a track up, down, or to an explicit target index inside the track list.
+ * Returns the original array reference if no move occurred.
+ */
+export function reorderTracksInList(
+  tracks: Track[],
+  trackId: string,
+  directionOrIndex: 'up' | 'down' | number
+): Track[] {
+  if (!Array.isArray(tracks) || tracks.length <= 1) return tracks;
+  const fromIdx = tracks.findIndex((t) => t.id === trackId);
+  if (fromIdx === -1) return tracks;
+
+  const rawTarget =
+    directionOrIndex === 'up'
+      ? fromIdx - 1
+      : directionOrIndex === 'down'
+      ? fromIdx + 1
+      : Math.trunc(directionOrIndex);
+  const toIdx = Math.max(0, Math.min(tracks.length - 1, rawTarget));
+  if (toIdx === fromIdx) return tracks;
+
+  const next = [...tracks];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}
+
 
 
 

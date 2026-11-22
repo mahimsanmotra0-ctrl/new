@@ -148,11 +148,11 @@ test('dawTheme catalog, Light/Dark modes, Display Settings & Apple Liquid Glass'
     assert.ok(parseInt(vars['--daw-track-ctrl-w'], 10) < 256);
   });
 
-  await t.test('defaults Contrast ON at 50%, defaults Gridlines Intensity to 65% with non-whitish colors, and keeps Piano Roll heavily frosted', () => {
+  await t.test('defaults Contrast ON at 50%, defaults Gridlines Intensity to 90% with non-whitish colors, and keeps Piano Roll heavily frosted', () => {
     assert.equal(DEFAULT_HIGH_CONTRAST, true);
     assert.equal(DEFAULT_HIGH_CONTRAST_LEVEL, 0.5);
-    assert.equal(DEFAULT_GRID_VISIBILITY, 0.65);
-    assert.equal(DEFAULT_DISPLAY_SETTINGS.gridVisibility, 0.65);
+    assert.equal(DEFAULT_GRID_VISIBILITY, 0.9);
+    assert.equal(DEFAULT_DISPLAY_SETTINGS.gridVisibility, 0.9);
 
     assert.equal(clampGridVisibility(0), 0.15);
     assert.equal(clampGridVisibility(5), 2.0);
@@ -174,7 +174,7 @@ test('dawTheme catalog, Light/Dark modes, Display Settings & Apple Liquid Glass'
     );
     assert.ok(
       extractAlpha(defaultGrid['--daw-grid-beat-line']) >= 0.11,
-      'Default grid beat visibility should remain readable at 65% default intensity'
+      'Default grid beat visibility should remain readable at 90% default intensity'
     );
     assert.ok(
       !defaultGrid['--daw-grid-bar-line'].startsWith('rgba(255, 255, 255'),
@@ -213,5 +213,10 @@ test('dawTheme catalog, Light/Dark modes, Display Settings & Apple Liquid Glass'
     const ctrlAlphaMatch = /rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)/.exec(frost100['--glass-track-controls-bg']);
     assert.ok(surfAlphaMatch && parseFloat(surfAlphaMatch[1]) < 0.33);
     assert.ok(ctrlAlphaMatch && parseFloat(ctrlAlphaMatch[1]) < 0.30);
+    assert.ok(
+      parseInt(defaultGrid['--glass-blur-track-controls'], 10) >
+        parseInt(defaultGrid['--glass-blur-surface'], 10),
+      'Track Controls should have stronger frosted blur than general surfaces'
+    );
   });
 });

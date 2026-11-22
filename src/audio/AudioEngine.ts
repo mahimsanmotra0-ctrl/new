@@ -7,6 +7,7 @@ import { AudioClipData, DrumPad, ProjectState, Track } from '../types/daw';
 import { SoundfontManager } from './SoundfontManager';
 import { EffectNodeChain, MODULAR_EFFECTS_REGISTRY } from './ModularEffectsRack';
 import { getTrackAudioClips, getTrackMidiClips } from '../utils/timelineClips';
+import { getActiveParametricEqBands } from '../utils/masterFxRack';
 import { loadPcmBufferFromCache, savePcmBufferToCache } from '../utils/audioBufferCache';
 import { isSynthInstrumentId } from '../utils/synthInstruments';
 import { isOrchestraInstrumentId } from '../utils/orchestraInstruments';
@@ -67,6 +68,7 @@ export class AudioEngine {
       highpass: BiquadFilterNode;
       lowShelf: BiquadFilterNode;
       highShelf: BiquadFilterNode;
+      eqFilters: [BiquadFilterNode, BiquadFilterNode, BiquadFilterNode, BiquadFilterNode];
       filter: BiquadFilterNode;
       driveGain: GainNode;
       shaper: WaveShaperNode;
@@ -997,6 +999,20 @@ export class AudioEngine {
       highShelf.frequency.value = 5200;
       highShelf.gain.value = track.fx.highShelfGainDb ?? 0;
 
+      // 0b. 4-Band Parametric EQ (synced with track.masterFxChain parametric_eq / Spectrum Grab)
+      const eqFilters: [BiquadFilterNode, BiquadFilterNode, BiquadFilterNode, BiquadFilterNode] = [
+        this.ctx.createBiquadFilter(),
+        this.ctx.createBiquadFilter(),
+        this.ctx.createBiquadFilter(),
+        this.ctx.createBiquadFilter(),
+      ];
+      for (const eqf of eqFilters) {
+        eqf.type = 'peaking';
+        eqf.frequency.value = 1000;
+        eqf.Q.value = 1.4;
+        eqf.gain.value = 0;
+      }
+
       // 1. Multi-mode Lowpass Filter (Cutoff + Resonance)
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
@@ -1052,11 +1068,15 @@ export class AudioEngine {
       widthDelayR.delayTime.value = 0.015;
       const widthMerger = this.ctx.createChannelMerger(2);
 
-      // Routing: Input -> HPF -> LowShelf -> HighShelf -> Filter -> [Drive & Clean] -> Compressor -> [Reverb, Delay, Dry] -> Output
+      // Routing: Input -> HPF -> LowShelf -> HighShelf -> 4-Band Parametric EQ -> Filter -> [Drive & Clean] -> Compressor -> [Reverb, Delay, Dry] -> Output
       input.connect(highpass);
       highpass.connect(lowShelf);
       lowShelf.connect(highShelf);
-      highShelf.connect(filter);
+      highShelf.connect(eqFilters[0]);
+      eqFilters[0].connect(eqFilters[1]);
+      eqFilters[1].connect(eqFilters[2]);
+      eqFilters[2].connect(eqFilters[3]);
+      eqFilters[3].connect(filter);
 
       filter.connect(shaper);
       shaper.connect(driveGain);
@@ -1112,6 +1132,7 @@ export class AudioEngine {
         highpass,
         lowShelf,
         highShelf,
+        eqFilters,
         filter,
         driveGain,
         shaper,
@@ -1137,6 +1158,21 @@ export class AudioEngine {
     nodes.highpass.frequency.setTargetAtTime(Math.max(20, Math.min(2500, track.fx.highpassHz ?? 20)), now, tc);
     nodes.lowShelf.gain.setTargetAtTime(Math.max(-12, Math.min(12, track.fx.lowShelfGainDb ?? 0)), now, tc);
     nodes.highShelf.gain.setTargetAtTime(Math.max(-12, Math.min(12, track.fx.highShelfGainDb ?? 0)), now, tc);
+
+    const activeEqBands = getActiveParametricEqBands(track.masterFxChain);
+    for (let i = 0; i < 4; i++) {
+      const filterNode = nodes.eqFilters[i];
+      const band = activeEqBands?.[i];
+      if (band && band.enabled) {
+        if (filterNode.type !== band.type) filterNode.type = band.type;
+        filterNode.frequency.setTargetAtTime(Math.max(20, Math.min(20000, band.freqHz)), now, tc);
+        filterNode.Q.setTargetAtTime(Math.max(0.25, Math.min(18, band.q)), now, tc);
+        filterNode.gain.setTargetAtTime(Math.max(-18, Math.min(18, band.gainDb)), now, tc);
+      } else {
+        filterNode.gain.setTargetAtTime(0, now, tc);
+      }
+    }
+
     nodes.filter.frequency.setTargetAtTime(track.fx.filterCutoff || 16000, now, tc);
     nodes.filter.Q.setTargetAtTime(track.fx.resonance ?? 1, now, tc);
     nodes.reverbGain.gain.setTargetAtTime(track.fx.reverbMix || 0, now, tc);
@@ -1907,6 +1943,10 @@ export class AudioEngine {
     const now = time > 0 ? time : this.ctx.currentTime;
     const dest = this.getTrackInput(trackId) || this.masterGain;
     if (!dest) return;
+
+    if (pad.isEmpty && !pad.bufferId) {
+      return;
+    }
 
     const velMul = Math.max(1, Math.min(127, velocity)) / 127;
 
@@ -2944,6 +2984,18 @@ export class AudioEngine {
     if (this.onPlaybackStateChange) {
       this.onPlaybackStateChange(false);
     }
+  }
+
+  public pausePlayback() {
+    const exactBeat = this.isPlaying ? this.getExactContinuousBeat() : this.currentBeat;
+    this.currentBeat = exactBeat;
+    this.stopPlayback();
+    this.emitBeatTick(
+      exactBeat,
+      Math.floor(exactBeat / 4) + 1,
+      (Math.floor(exactBeat) % 4) + 1,
+      (Math.floor(exactBeat * 4) % 4) + 1
+    );
   }
 
   /**

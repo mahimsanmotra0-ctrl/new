@@ -28,16 +28,16 @@
   --daw-clip-grid-bar: rgba(75, 88, 81, 0.234);
   --daw-clip-grid-beat: rgba(75, 88, 81, 0.13);
   --daw-clip-grid-sub: rgba(75, 88, 81, 0.065);
-  --daw-piano-grid-bar: rgba(80, 141, 113, 0.442);
-  --daw-piano-grid-beat: rgba(75, 88, 81, 0.299);
-  --daw-piano-grid-sub: rgba(75, 88, 81, 0.163);
-  --daw-piano-row-black: rgba(0, 0, 0, 0.24);
-  --daw-piano-row-c: rgba(255, 255, 255, 0.068);
-  --daw-piano-row-white: rgba(255, 255, 255, 0.024);
-  --daw-drum-grid-bar: rgba(80, 141, 113, 0.455);
-  --daw-drum-grid-beat: rgba(75, 88, 81, 0.312);
-  --daw-drum-grid-sub: rgba(75, 88, 81, 0.169);
-  --daw-drum-grid-alt: rgba(75, 88, 81, 0.048);
+  --daw-piano-grid-bar: rgba(80, 141, 113, 0.351);
+  --daw-piano-grid-beat: rgba(75, 88, 81, 0.221);
+  --daw-piano-grid-sub: rgba(75, 88, 81, 0.117);
+  --daw-piano-row-black: rgba(0, 0, 0, 0.22);
+  --daw-piano-row-c: rgba(255, 255, 255, 0.062);
+  --daw-piano-row-white: rgba(255, 255, 255, 0.02);
+  --daw-drum-grid-bar: rgba(80, 141, 113, 0.364);
+  --daw-drum-grid-beat: rgba(75, 88, 81, 0.234);
+  --daw-drum-grid-sub: rgba(75, 88, 81, 0.124);
+  --daw-drum-grid-alt: rgba(75, 88, 81, 0.042);
   --daw-mesh-a: rgba(35, 89, 67, 0.22);
   --daw-mesh-b: rgba(40, 63, 82, 0.18);
   --daw-apple-amount: 0.65;
@@ -69,6 +69,7 @@
   --glass-topbar-bg: linear-gradient(180deg, rgba(22, 24, 27, 0.62) 0%, rgba(15, 17, 20, 0.74) 100%);
 
   --glass-blur-surface: 26px;
+  --glass-blur-track-controls: 106px;
   --glass-blur-piano-roll: 32px;
   --glass-blur-card: 18px;
   --glass-blur-popover: 32px;
@@ -265,39 +266,41 @@
     box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Apple Liquid Glass header/master chrome; disable expensive per-row blur inside scrolling track rows */
+/* Frosted Liquid Glass across all Track Controls sections (header, track rows, master controls) */
 .liquid-glass-track-controls {
-  background-color: var(--daw-surface-alt) !important;
-  background-image: var(--glass-refraction), var(--glass-track-controls-bg);
-  backdrop-filter: blur(var(--glass-blur-surface)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur-surface)) saturate(var(--glass-saturate));
+  background-color: transparent !important;
+  background-image:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.015) 45%, rgba(255, 255, 255, 0.04) 100%),
+    var(--glass-track-controls-bg);
+  backdrop-filter: blur(var(--glass-blur-track-controls)) saturate(calc(var(--glass-saturate) + 55%)) brightness(1.08);
+  -webkit-backdrop-filter: blur(var(--glass-blur-track-controls)) saturate(calc(var(--glass-saturate) + 55%)) brightness(1.08);
+  backface-visibility: hidden;
   box-shadow:
-    inset 1px 0 0 var(--glass-specular),
-    inset 0 1px 0 var(--glass-inner-rim),
-    -6px 0 20px rgba(0, 0, 0, 0.22);
+    inset 1px 0 0 rgba(255, 255, 255, 0.16),
+    inset 0 0 28px rgba(255, 255, 255, 0.03),
+    -10px 0 28px rgba(0, 0, 0, 0.24);
   transition:
     background 190ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 190ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 190ms cubic-bezier(0.22, 1, 0.36, 1);
+    border-color 190ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-track-row-id] {
-  contain: layout style paint;
+  contain: style;
 }
 
 [data-track-row-id] .liquid-glass-track-controls {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  background-color: color-mix(in srgb, var(--daw-surface-alt) 94%, var(--daw-bg) 6%) !important;
+  background-color: transparent !important;
+  backdrop-filter: blur(var(--glass-blur-track-controls)) saturate(calc(var(--glass-saturate) + 55%)) brightness(1.08);
+  -webkit-backdrop-filter: blur(var(--glass-blur-track-controls)) saturate(calc(var(--glass-saturate) + 55%)) brightness(1.08);
   box-shadow:
-    inset 1px 0 0 var(--glass-inner-rim),
-    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    inset 1px 0 0 rgba(255, 255, 255, 0.14),
+    inset 0 0 24px rgba(255, 255, 255, 0.025),
+    -8px 0 22px rgba(0, 0, 0, 0.18);
 }
 
 .liquid-glass-track-controls:hover {
   box-shadow:
-    inset 1px 0 0 var(--glass-specular-hover),
-    inset 0 1px 0 var(--glass-specular),
+    inset 1px 0 0 var(--glass-specular),
     -6px 0 22px var(--daw-hover-glow);
 }
 
@@ -311,6 +314,24 @@
     inset 0 1px 0 var(--glass-specular),
     inset 0 0 0 0.5px var(--glass-inner-rim),
     0 -10px 32px rgba(0, 0, 0, 0.34);
+}
+
+/* Translucent see-through frosted glass when Spectrum Analyzer is open (Dock, Side-Right, Ceiling, Floating) */
+[data-testid="piano-roll-deck"][data-active-tab="spectrum"],
+.liquid-glass-spectrum-host {
+  background-color: transparent !important;
+  background-image:
+    var(--glass-refraction),
+    linear-gradient(180deg, rgba(16, 20, 18, 0.36) 0%, rgba(12, 15, 14, 0.48) 100%);
+  backdrop-filter: blur(28px) saturate(168%);
+  -webkit-backdrop-filter: blur(28px) saturate(168%);
+}
+
+[data-color-mode="light"] [data-testid="piano-roll-deck"][data-active-tab="spectrum"],
+[data-color-mode="light"] .liquid-glass-spectrum-host {
+  background-image:
+    var(--glass-refraction),
+    linear-gradient(180deg, rgba(240, 244, 242, 0.46) 0%, rgba(226, 232, 229, 0.58) 100%);
 }
 
 [data-testid="piano-roll-scroll"] [data-piano-pitch],

@@ -895,3 +895,151 @@ export function computeGoniometerPoints(
   );
   return { points, correlation };
 }
+
+export function createFlatEqBands(): EqBandState[] {
+  return [
+    { id: 1, enabled: true, freqHz: 90, gainDb: 0, q: 0.75, type: 'lowshelf' },
+    { id: 2, enabled: true, freqHz: 420, gainDb: 0, q: 2.2, type: 'peaking' },
+    { id: 3, enabled: true, freqHz: 2600, gainDb: 0, q: 2.2, type: 'peaking' },
+    { id: 4, enabled: true, freqHz: 9500, gainDb: 0, q: 0.8, type: 'highshelf' },
+  ];
+}
+
+export function getActiveParametricEqBands(
+  chain: MasterFxChainNode[] | undefined
+): EqBandState[] | null {
+  if (!chain || chain.length === 0) return null;
+  for (const node of chain) {
+    if (node.kind === 'effect') {
+      if (node.effectId === 'parametric_eq' && node.enabled) {
+        return getCardActiveEqBands(node);
+      }
+    } else if (node.kind === 'rack' && node.enabled) {
+      for (const child of node.children) {
+        if (child.effectId === 'parametric_eq' && child.enabled) {
+          return getCardActiveEqBands(child);
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function applySpectrumGrabCutToChain(
+  chain: MasterFxChainNode[] | undefined,
+  cut: {
+    freqHz: number;
+    gainDb: number;
+    q?: number;
+    bandId?: 1 | 2 | 3 | 4;
+  }
+): {
+  nextChain: MasterFxChainNode[];
+  cardInstanceId: string;
+  bandId: 1 | 2 | 3 | 4;
+  bands: EqBandState[];
+} {
+  const safeFreq = Math.max(20, Math.min(20000, cut.freqHz));
+  const safeGain = Math.max(-18, Math.min(18, cut.gainDb));
+  const safeQ = Math.max(0.3, Math.min(12, cut.q ?? 4.2));
+  const sourceChain = chain ? [...chain] : [];
+
+  const chooseTargetBandId = (bands: EqBandState[]): 1 | 2 | 3 | 4 => {
+    if (cut.bandId) return cut.bandId;
+    // 1. Prefer an existing peaking band already close in frequency
+    let closestMatch: { id: 1 | 2 | 3 | 4; dist: number } | null = null;
+    for (const b of bands) {
+      const dist = Math.abs(Math.log2(Math.max(20, b.freqHz) / safeFreq));
+      if (dist < 0.35 && (b.type === 'peaking' || Math.abs(b.gainDb) < 0.25)) {
+        if (!closestMatch || dist < closestMatch.dist) {
+          closestMatch = { id: b.id, dist };
+        }
+      }
+    }
+    if (closestMatch) return closestMatch.id;
+
+    // 2. Pick a neutral/unused peaking band (2 or 3)
+    const neutralPeaking = bands.find((b) => (b.id === 2 || b.id === 3) && Math.abs(b.gainDb) < 0.25);
+    if (neutralPeaking) return neutralPeaking.id;
+
+    // 3. Pick any neutral band
+    const anyNeutral = bands.find((b) => Math.abs(b.gainDb) < 0.25);
+    if (anyNeutral) return anyNeutral.id;
+
+    // 4. Fallback to closest frequency peaking band (2 or 3)
+    const b2 = bands.find((b) => b.id === 2) || bands[1];
+    const b3 = bands.find((b) => b.id === 3) || bands[2];
+    const d2 = Math.abs(Math.log2(Math.max(20, b2.freqHz) / safeFreq));
+    const d3 = Math.abs(Math.log2(Math.max(20, b3.freqHz) / safeFreq));
+    return d2 <= d3 ? b2.id : b3.id;
+  };
+
+  const patchCard = (card: MasterFxCardNode) => {
+    const baseBands = getCardActiveEqBands(card);
+    const chosenId = chooseTargetBandId(baseBands);
+    const updatedCard = updateParametricEqBand(card, chosenId, {
+      enabled: true,
+      type: 'peaking',
+      freqHz: safeFreq,
+      gainDb: safeGain,
+      q: safeQ,
+    });
+    return {
+      updatedCard,
+      chosenId,
+      bands: getCardActiveEqBands(updatedCard),
+    };
+  };
+
+  // Search existing enabled parametric EQ card at top level or inside a rack
+  for (let i = 0; i < sourceChain.length; i++) {
+    const node = sourceChain[i];
+    if (node.kind === 'effect' && node.effectId === 'parametric_eq' && node.enabled) {
+      const { updatedCard, chosenId, bands } = patchCard(node);
+      sourceChain[i] = updatedCard;
+      return {
+        nextChain: sourceChain,
+        cardInstanceId: updatedCard.instanceId,
+        bandId: chosenId,
+        bands,
+      };
+    }
+    if (node.kind === 'rack' && node.enabled) {
+      const childIdx = node.children.findIndex(
+        (c) => c.effectId === 'parametric_eq' && c.enabled
+      );
+      if (childIdx !== -1) {
+        const { updatedCard, chosenId, bands } = patchCard(node.children[childIdx]);
+        const nextChildren = [...node.children];
+        nextChildren[childIdx] = updatedCard;
+        sourceChain[i] = { ...node, children: nextChildren };
+        return {
+          nextChain: sourceChain,
+          cardInstanceId: updatedCard.instanceId,
+          bandId: chosenId,
+          bands,
+        };
+      }
+    }
+  }
+
+  // No active Parametric EQ found -> create a clean flat Parametric EQ card with the requested cut
+  const flatBands = createFlatEqBands();
+  const baseCard = createMasterFxCard('parametric_eq', '< Default >');
+  const flatCard: MasterFxCardNode = {
+    ...baseCard,
+    presetName: 'Spectrum Grab',
+    eqBandsA: flatBands.map((b) => ({ ...b })),
+    eqBandsB: flatBands.map((b) => ({ ...b })),
+  };
+  const { updatedCard, chosenId, bands } = patchCard(flatCard);
+  sourceChain.push(updatedCard);
+
+  return {
+    nextChain: sourceChain,
+    cardInstanceId: updatedCard.instanceId,
+    bandId: chosenId,
+    bands,
+  };
+}
+

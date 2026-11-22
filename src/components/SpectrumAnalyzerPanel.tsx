@@ -1,68 +1,89 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  Camera,
   Crosshair,
   Eye,
   EyeOff,
   HelpCircle,
   Lock,
+  Move,
+  PanelBottom,
+  PanelRight,
+  PanelTop,
   RotateCcw,
   Sparkles,
   Volume2,
+  X,
 } from 'lucide-react';
 import { AudioEngine } from '../audio/AudioEngine';
 import { Track } from '../types/daw';
 import {
   applySpectralBallistics,
   analyzeStereoLoudness,
+  buildWaterfallColorLut,
   canvasXToFreq,
   canvasYToDb,
   computeMagnitudeSpectrumDb,
+  computeSpectralCollisions,
   createLoudnessAccumulator,
   dbToCanvasY,
   detectMixHints,
+  evaluateReferenceCurveDb,
   formatFrequencyLabel,
   freqToCanvasX,
+  freqToNormX,
   freqToNoteInfo,
-  MAX_SPECTRUM_DB,
-  MIN_SPECTRUM_DB,
+  MAX_SPECTRUM_HZ,
+  MIN_SPECTRUM_HZ,
   MixHintBadge,
   sampleLogSpectrumPoints,
+  SPECTRUM_COLOR_MODES,
+  SPECTRUM_DB_RANGES,
+  SPECTRUM_FREQ_RANGES,
   SPECTRUM_FREQUENCY_ZONES,
+  SPECTRUM_HEAT_STOPS,
   SPECTRUM_MODES,
+  SPECTRUM_REFERENCE_PRESETS,
+  SPECTRUM_ZONE_TINTS,
   SpectrumChannelMode,
+  SpectrumColorMode,
+  SpectrumDbRangeId,
+  SpectrumFftSize,
+  SpectrumFreqRangeId,
   SpectrumModePreset,
+  SpectrumReferenceCurveId,
+  SpectrumViewMode,
 } from '../utils/spectrumDsp';
+import { hexToRgba } from '../utils/trackAppearance';
 
 export type SpectrumTargetSource = 'master' | string;
+export type SpectrumPlacementMode = 'dock' | 'bottom-right' | 'top-ceiling' | 'floating';
 
 interface SpectrumAnalyzerPanelProps {
   tracks: Track[];
   targetSourceId: SpectrumTargetSource;
-  onChangeTargetSource: (sourceId: SpectrumTargetSource) => void;
+  sourceSetting?: 'auto' | 'master' | string;
+  activeTrackId?: string;
+  onChangeTargetSource: (sourceId: 'auto' | 'master' | string) => void;
   isPlaying: boolean;
+  placementMode?: SpectrumPlacementMode;
+  onChangePlacementMode?: (mode: SpectrumPlacementMode) => void;
+  showPlacementInRibbon?: boolean;
 }
 
 const LOG_POINTS = 240;
 const MAX_RING = 8192;
 
-const FREQ_GRID_LINES = [
-  { hz: 20, label: '20' },
-  { hz: 30, label: '30' },
-  { hz: 50, label: '50' },
-  { hz: 100, label: '100' },
-  { hz: 200, label: '200' },
-  { hz: 300, label: '300' },
-  { hz: 500, label: '500' },
-  { hz: 1000, label: '1k' },
-  { hz: 2000, label: '2k' },
-  { hz: 3000, label: '3k' },
-  { hz: 5000, label: '5k' },
-  { hz: 10000, label: '10k' },
-  { hz: 20000, label: '20k' },
+const ALL_FREQ_TICKS = [
+  20, 30, 40, 50, 60, 80, 100, 150, 200, 300, 400, 500, 700, 1000, 1500, 2000, 3000, 5000, 7000,
+  10000, 15000, 20000,
 ];
 
-const DB_GRID_LINES = [0, -12, -24, -36, -48, -60, -72, -84, -90];
+function formatFreqTick(hz: number): string {
+  if (hz >= 1000) return `${hz / 1000}k`;
+  return String(hz);
+}
 
 const SLOPE_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 4.5, label: '4.5 dB/oct' },
@@ -74,15 +95,39 @@ const SLOPE_OPTIONS: Array<{ value: number; label: string }> = [
 export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
   tracks,
   targetSourceId,
+  sourceSetting,
+  activeTrackId,
   onChangeTargetSource,
   isPlaying,
+  placementMode = 'dock',
+  onChangePlacementMode,
+  showPlacementInRibbon = true,
 }) => {
   const audioEngine = useMemo(() => AudioEngine.getInstance(), []);
+  const panelRootRef = useRef<HTMLDivElement | null>(null);
+  const [panelDims, setPanelDims] = useState<{ width: number; height: number }>({
+    width: 960,
+    height: 280,
+  });
+  const isCompactWidth = panelDims.width < 680;
+  const isShortHeight = panelDims.height < 185;
 
   const [underlaySourceId, setUnderlaySourceId] = useState<string>('none');
   const [modePreset, setModePreset] = useState<SpectrumModePreset>('high-res');
   const [slopeDbPerOct, setSlopeDbPerOct] = useState<number>(4.5);
   const [channelMode, setChannelMode] = useState<SpectrumChannelMode>('stereo');
+  const [colorMode, setColorMode] = useState<SpectrumColorMode>('theme');
+  const [viewMode, setViewMode] = useState<SpectrumViewMode>('curve');
+  const [freqRangeId, setFreqRangeId] = useState<SpectrumFreqRangeId | 'custom'>('full');
+  const [freqWindow, setFreqWindow] = useState<{ minHz: number; maxHz: number }>({
+    minHz: MIN_SPECTRUM_HZ,
+    maxHz: MAX_SPECTRUM_HZ,
+  });
+  const [dbRangeId, setDbRangeId] = useState<SpectrumDbRangeId>('mixing');
+  const [refCurveId, setRefCurveId] = useState<SpectrumReferenceCurveId>('none');
+  const [hasSnapshot, setHasSnapshot] = useState<boolean>(false);
+  const [showSnapshot, setShowSnapshot] = useState<boolean>(false);
+
   const [smoothing, setSmoothing] = useState<number>(SPECTRUM_MODES['high-res'].defaultSmoothing);
   const [showPeakHold, setShowPeakHold] = useState<boolean>(true);
   const [isFrozen, setIsFrozen] = useState<boolean>(false);
@@ -95,6 +140,12 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
 
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const goniometerCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fillLayerCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const waterfallCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const waterfallRowImgRef = useRef<ImageData | null>(null);
+  const waterfallLutRef = useMemo(() => buildWaterfallColorLut(), []);
+
   const canvasDimsRef = useRef<{ width: number; height: number; dpr: number }>({
     width: 960,
     height: 220,
@@ -104,6 +155,7 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
   // Direct DOM refs for 60 FPS crosshair & 20 Hz metering without React re-render overhead
   const crosshairHudRef = useRef<HTMLDivElement | null>(null);
   const sweepHudRef = useRef<HTMLDivElement | null>(null);
+  const clashBadgeElRef = useRef<HTMLSpanElement | null>(null);
   const samplePeakElRef = useRef<HTMLSpanElement | null>(null);
   const truePeakElRef = useRef<HTMLSpanElement | null>(null);
   const rmsElRef = useRef<HTMLSpanElement | null>(null);
@@ -128,6 +180,33 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
   const loudnessAccRef = useRef(createLoudnessAccumulator());
   const freezeTriggerRef = useRef<boolean>(false);
   const resetTriggerRef = useRef<boolean>(false);
+  const snapshotTriggerRef = useRef<boolean>(false);
+
+  // Sync DAW theme accent colors without polling inside the 60 FPS loop
+  const themeAccentsRef = useRef<{ accent: string; accent2: string }>({
+    accent: '#57d99f',
+    accent2: '#9be28f',
+  });
+
+  useEffect(() => {
+    const syncThemeAccents = () => {
+      if (typeof window === 'undefined') return;
+      const styles = getComputedStyle(document.documentElement);
+      const a1 = styles.getPropertyValue('--daw-accent').trim();
+      const a2 = styles.getPropertyValue('--daw-accent-2').trim();
+      themeAccentsRef.current = {
+        accent: /^#[0-9a-f]{6}$/i.test(a1) ? a1 : '#57d99f',
+        accent2: /^#[0-9a-f]{6}$/i.test(a2) ? a2 : '#9be28f',
+      };
+    };
+    syncThemeAccents();
+    const observer = new MutationObserver(syncThemeAccents);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['style', 'data-daw-theme', 'data-color-mode', 'class'],
+    });
+    return () => observer.disconnect();
+  }, []);
 
   // Pre-allocated zero-GC typed workspaces for 60 FPS canvas loop
   const workspaceRef = useRef({
@@ -143,6 +222,9 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
     binsPrimary: new Float32Array(MAX_RING / 2 + 1),
     binsSecondary: new Float32Array(MAX_RING / 2 + 1),
     binsUnderlay: new Float32Array(MAX_RING / 2 + 1),
+    snapshotBinsDb: new Float32Array(MAX_RING / 2 + 1).fill(-105),
+    snapshotSampleRate: 48000,
+    snapshotFftSize: 8192 as SpectrumFftSize,
     freqs: new Float32Array(LOG_POINTS),
     targetPrimary: new Float32Array(LOG_POINTS),
     smoothedPrimary: new Float32Array(LOG_POINTS).fill(-105),
@@ -155,29 +237,26 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
     targetUnderlay: new Float32Array(LOG_POINTS),
     smoothedUnderlay: new Float32Array(LOG_POINTS).fill(-105),
     underlayPeakDummy: new Float32Array(LOG_POINTS).fill(-105),
+    snapshotResampledDb: new Float32Array(LOG_POINTS).fill(-105),
+    refCurveDb: new Float32Array(LOG_POINTS).fill(-105),
+    clashScores: new Float32Array(LOG_POINTS),
+    overlapDb: new Float32Array(LOG_POINTS),
     hasFrozenSnapshot: false,
-  });
-
-  const liveSettingsRef = useRef({
-    targetSourceId,
-    underlaySourceId,
-    modePreset,
-    slopeDbPerOct,
-    channelMode,
-    smoothing,
-    showPeakHold,
-    isFrozen,
-    showZones,
-    showHints,
-    showMeters,
-    primaryColor: '#57d99f',
-    underlayColor: '#f59e0b',
+    hasCapturedSnapshot: false,
+    lastZoomSig: '20:20000',
   });
 
   const selectedTrackObj = useMemo(
     () => (targetSourceId === 'master' ? null : tracks.find((t) => t.id === targetSourceId) || null),
     [tracks, targetSourceId]
   );
+
+  const activeTrackObj = useMemo(
+    () => (activeTrackId ? tracks.find((t) => t.id === activeTrackId) || null : null),
+    [tracks, activeTrackId]
+  );
+
+  const effectiveSourceSelectValue = sourceSetting ?? targetSourceId;
 
   const underlayTrackObj = useMemo(
     () =>
@@ -187,21 +266,52 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
     [tracks, underlaySourceId]
   );
 
+  const liveSettingsRef = useRef({
+    targetSourceId,
+    underlaySourceId,
+    modePreset,
+    slopeDbPerOct,
+    channelMode,
+    colorMode,
+    viewMode,
+    minHz: freqWindow.minHz,
+    maxHz: freqWindow.maxHz,
+    minDb: SPECTRUM_DB_RANGES[dbRangeId].minDb,
+    maxDb: SPECTRUM_DB_RANGES[dbRangeId].maxDb,
+    dbGridLines: SPECTRUM_DB_RANGES[dbRangeId].gridLines,
+    refCurveId,
+    showSnapshot,
+    smoothing,
+    showPeakHold,
+    isFrozen,
+    showZones,
+    showHints,
+    showMeters,
+  });
+
   useEffect(() => {
+    const dbRange = SPECTRUM_DB_RANGES[dbRangeId];
     liveSettingsRef.current = {
       targetSourceId,
       underlaySourceId,
       modePreset,
       slopeDbPerOct,
       channelMode,
+      colorMode,
+      viewMode,
+      minHz: freqWindow.minHz,
+      maxHz: freqWindow.maxHz,
+      minDb: dbRange.minDb,
+      maxDb: dbRange.maxDb,
+      dbGridLines: dbRange.gridLines,
+      refCurveId,
+      showSnapshot,
       smoothing,
       showPeakHold,
       isFrozen,
       showZones,
       showHints,
       showMeters,
-      primaryColor: selectedTrackObj?.color || '#57d99f',
-      underlayColor: underlayTrackObj?.color || '#f59e0b',
     };
   }, [
     targetSourceId,
@@ -209,14 +319,19 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
     modePreset,
     slopeDbPerOct,
     channelMode,
+    colorMode,
+    viewMode,
+    freqWindow.minHz,
+    freqWindow.maxHz,
+    dbRangeId,
+    refCurveId,
+    showSnapshot,
     smoothing,
     showPeakHold,
     isFrozen,
     showZones,
     showHints,
     showMeters,
-    selectedTrackObj?.color,
-    underlayTrackObj?.color,
   ]);
 
   // Register inspected tracks so synth voices route through per-track WebAudio nodes & taps
@@ -264,10 +379,73 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
     });
   }, []);
 
+  const handleCaptureSnapshot = useCallback(() => {
+    snapshotTriggerRef.current = true;
+    setHasSnapshot(true);
+    setShowSnapshot(true);
+    setCopiedLabel('Captured Before Snapshot');
+    window.setTimeout(() => setCopiedLabel(null), 1500);
+  }, []);
+
+  const handleClearSnapshot = useCallback(() => {
+    workspaceRef.current.hasCapturedSnapshot = false;
+    setHasSnapshot(false);
+    setShowSnapshot(false);
+  }, []);
+
+  const handleExportSnapshotPng = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const out = document.createElement('canvas');
+    out.width = canvas.width;
+    out.height = canvas.height;
+    const octx = out.getContext('2d');
+    if (!octx) return;
+
+    octx.fillStyle = '#0c100e';
+    octx.fillRect(0, 0, out.width, out.height);
+    octx.drawImage(canvas, 0, 0);
+
+    const link = document.createElement('a');
+    const sourceSlug = (selectedTrackObj?.name || 'master')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+    link.download = `ablemini-spectrum-${sourceSlug}-${Date.now()}.png`;
+    link.href = out.toDataURL('image/png');
+    link.click();
+
+    setCopiedLabel('Exported Spectrum PNG');
+    window.setTimeout(() => setCopiedLabel(null), 1600);
+  }, [selectedTrackObj?.name]);
+
   const handleSelectMode = useCallback((nextMode: SpectrumModePreset) => {
     setModePreset(nextMode);
     setSmoothing(SPECTRUM_MODES[nextMode].defaultSmoothing);
     resetTriggerRef.current = true;
+  }, []);
+
+  const handleSelectFreqRange = useCallback((id: SpectrumFreqRangeId) => {
+    const preset = SPECTRUM_FREQ_RANGES[id];
+    setFreqRangeId(id);
+    setFreqWindow({ minHz: preset.minHz, maxHz: preset.maxHz });
+  }, []);
+
+  // Track overall panel size for compact layout adaptation in Side-Right / Ceiling / Floating modes
+  useEffect(() => {
+    const root = panelRootRef.current;
+    if (!root) return;
+    const syncDims = () => {
+      const rect = root.getBoundingClientRect();
+      setPanelDims((prev) =>
+        Math.abs(prev.width - rect.width) > 4 || Math.abs(prev.height - rect.height) > 4
+          ? { width: Math.round(rect.width), height: Math.round(rect.height) }
+          : prev
+      );
+    };
+    syncDims();
+    const observer = new ResizeObserver(syncDims);
+    observer.observe(root);
+    return () => observer.disconnect();
   }, []);
 
   // ResizeObserver for crisp HiDPI canvas sizing
@@ -278,8 +456,8 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
 
     const updateSize = () => {
       const rect = container.getBoundingClientRect();
-      const width = Math.max(240, Math.floor(rect.width));
-      const height = Math.max(110, Math.floor(rect.height));
+      const width = Math.max(200, Math.floor(rect.width));
+      const height = Math.max(52, Math.floor(rect.height));
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       canvasDimsRef.current = { width, height, dpr };
       canvas.width = Math.floor(width * dpr);
@@ -292,21 +470,21 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
     return () => observer.disconnect();
   }, []);
 
-  // Clean up solo sweep filter if unmounted or window loses focus
+  // Clean up solo sweep listeners if unmounted or window loses focus
   useEffect(() => {
-    const releaseSweep = () => {
+    const releaseAll = () => {
       if (soloSweepRef.current.active) {
         soloSweepRef.current.active = false;
         audioEngine.setSpectrumSoloSweep(false, soloSweepRef.current.freqHz);
         if (sweepHudRef.current) sweepHudRef.current.style.opacity = '0';
       }
     };
-    window.addEventListener('mouseup', releaseSweep);
-    window.addEventListener('blur', releaseSweep);
+    window.addEventListener('mouseup', releaseAll);
+    window.addEventListener('blur', releaseAll);
     return () => {
-      window.removeEventListener('mouseup', releaseSweep);
-      window.removeEventListener('blur', releaseSweep);
-      releaseSweep();
+      window.removeEventListener('mouseup', releaseAll);
+      window.removeEventListener('blur', releaseAll);
+      releaseAll();
     };
   }, [audioEngine]);
 
@@ -318,29 +496,26 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
     let lastHintUpdate = 0;
     let lastHintSig = '';
 
-    const drawCurve = (
+    const traceCurvePath = (
       ctx: CanvasRenderingContext2D,
       freqs: Float32Array,
       valuesDb: Float32Array,
       width: number,
-      height: number,
-      strokeColor: string,
-      fillStyle: string | CanvasGradient | null,
-      lineWidth: number = 1.5,
-      dashed: boolean = false
+      curveHeight: number,
+      minHz: number,
+      maxHz: number,
+      minDb: number,
+      maxDb: number
     ) => {
-      ctx.save();
-      if (dashed) ctx.setLineDash([4, 3]);
       ctx.beginPath();
-
       const len = LOG_POINTS;
-      let prevX = freqToCanvasX(freqs[0], width);
-      let prevY = dbToCanvasY(valuesDb[0], height, MIN_SPECTRUM_DB, MAX_SPECTRUM_DB);
+      let prevX = freqToCanvasX(freqs[0], width, minHz, maxHz);
+      let prevY = dbToCanvasY(valuesDb[0], curveHeight, minDb, maxDb);
       ctx.moveTo(prevX, prevY);
 
       for (let i = 1; i < len; i++) {
-        const x = freqToCanvasX(freqs[i], width);
-        const y = dbToCanvasY(valuesDb[i], height, MIN_SPECTRUM_DB, MAX_SPECTRUM_DB);
+        const x = freqToCanvasX(freqs[i], width, minHz, maxHz);
+        const y = dbToCanvasY(valuesDb[i], curveHeight, minDb, maxDb);
         const midX = (prevX + x) * 0.5;
         const midY = (prevY + y) * 0.5;
         ctx.quadraticCurveTo(prevX, prevY, midX, midY);
@@ -348,38 +523,101 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
         prevY = y;
       }
       ctx.lineTo(prevX, prevY);
+    };
+
+    const drawCurve = (
+      ctx: CanvasRenderingContext2D,
+      freqs: Float32Array,
+      valuesDb: Float32Array,
+      width: number,
+      curveHeight: number,
+      minHz: number,
+      maxHz: number,
+      minDb: number,
+      maxDb: number,
+      strokeColor: string | CanvasGradient,
+      fillStyle: string | CanvasGradient | null,
+      lineWidth: number = 1.5,
+      dashPattern?: number[],
+      glow?: { color: string; blur: number }
+    ) => {
+      ctx.save();
+      if (dashPattern && dashPattern.length > 0) ctx.setLineDash(dashPattern);
 
       if (fillStyle) {
-        ctx.save();
-        ctx.lineTo(width, height + 2);
-        ctx.lineTo(0, height + 2);
+        traceCurvePath(ctx, freqs, valuesDb, width, curveHeight, minHz, maxHz, minDb, maxDb);
+        ctx.lineTo(width, curveHeight + 2);
+        ctx.lineTo(0, curveHeight + 2);
         ctx.closePath();
         ctx.fillStyle = fillStyle;
         ctx.fill();
-        ctx.restore();
-
-        // Redraw stroke path cleanly over fill
-        ctx.beginPath();
-        prevX = freqToCanvasX(freqs[0], width);
-        prevY = dbToCanvasY(valuesDb[0], height, MIN_SPECTRUM_DB, MAX_SPECTRUM_DB);
-        ctx.moveTo(prevX, prevY);
-        for (let i = 1; i < len; i++) {
-          const x = freqToCanvasX(freqs[i], width);
-          const y = dbToCanvasY(valuesDb[i], height, MIN_SPECTRUM_DB, MAX_SPECTRUM_DB);
-          const midX = (prevX + x) * 0.5;
-          const midY = (prevY + y) * 0.5;
-          ctx.quadraticCurveTo(prevX, prevY, midX, midY);
-          prevX = x;
-          prevY = y;
-        }
-        ctx.lineTo(prevX, prevY);
       }
 
+      traceCurvePath(ctx, freqs, valuesDb, width, curveHeight, minHz, maxHz, minDb, maxDb);
       ctx.strokeStyle = strokeColor;
       ctx.lineWidth = lineWidth;
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
+      if (glow) {
+        ctx.shadowColor = glow.color;
+        ctx.shadowBlur = glow.blur;
+      }
       ctx.stroke();
+      ctx.restore();
+    };
+
+    const drawZoneTintedFill = (
+      ctx: CanvasRenderingContext2D,
+      freqs: Float32Array,
+      valuesDb: Float32Array,
+      width: number,
+      curveHeight: number,
+      dpr: number,
+      minHz: number,
+      maxHz: number,
+      minDb: number,
+      maxDb: number
+    ) => {
+      let layer = fillLayerCanvasRef.current;
+      if (!layer) {
+        layer = document.createElement('canvas');
+        fillLayerCanvasRef.current = layer;
+      }
+      const targetW = Math.max(1, Math.floor(width * dpr));
+      const targetH = Math.max(1, Math.floor(curveHeight * dpr));
+      if (layer.width !== targetW || layer.height !== targetH) {
+        layer.width = targetW;
+        layer.height = targetH;
+      }
+      const lctx = layer.getContext('2d');
+      if (!lctx) return;
+
+      lctx.save();
+      lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      lctx.clearRect(0, 0, width, curveHeight);
+
+      const hGrad = lctx.createLinearGradient(0, 0, width, 0);
+      for (const stop of SPECTRUM_ZONE_TINTS) {
+        hGrad.addColorStop(freqToNormX(stop.hz, minHz, maxHz), stop.fill);
+      }
+      traceCurvePath(lctx, freqs, valuesDb, width, curveHeight, minHz, maxHz, minDb, maxDb);
+      lctx.lineTo(width, curveHeight + 2);
+      lctx.lineTo(0, curveHeight + 2);
+      lctx.closePath();
+      lctx.fillStyle = hGrad;
+      lctx.fill();
+
+      lctx.globalCompositeOperation = 'destination-in';
+      const vMask = lctx.createLinearGradient(0, 0, 0, curveHeight);
+      vMask.addColorStop(0, 'rgba(255, 255, 255, 1.0)');
+      vMask.addColorStop(0.55, 'rgba(255, 255, 255, 0.58)');
+      vMask.addColorStop(1, 'rgba(255, 255, 255, 0.08)');
+      lctx.fillStyle = vMask;
+      lctx.fillRect(0, 0, width, curveHeight);
+      lctx.restore();
+
+      ctx.save();
+      ctx.drawImage(layer, 0, 0, width, curveHeight);
       ctx.restore();
     };
 
@@ -427,19 +665,21 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
         computeMagnitudeSpectrumDb(leftSlice, fftSize, ws.reScratch, ws.imScratch, ws.binsPrimary);
         computeMagnitudeSpectrumDb(rightSlice, fftSize, ws.reScratch, ws.imScratch, ws.binsSecondary);
       } else {
-        // Stereo combined average in time-domain or power-domain (use L+R stereo energy)
         computeMagnitudeSpectrumDb(leftSlice, fftSize, ws.reScratch, ws.imScratch, ws.binsPrimary);
         computeMagnitudeSpectrumDb(rightSlice, fftSize, ws.reScratch, ws.imScratch, ws.binsSecondary);
         const binCount = (fftSize >>> 1) + 1;
         for (let b = 0; b < binCount; b++) {
-          // Power average between L and R so stereo panned elements both appear accurately
           const lDb = ws.binsPrimary[b];
           const rDb = ws.binsSecondary[b];
           ws.binsPrimary[b] = Math.max(lDb, rDb) * 0.72 + ((lDb + rDb) * 0.5) * 0.28;
         }
       }
 
-      const resetFlag = resetTriggerRef.current;
+      const zoomSig = `${cfg.minHz.toFixed(1)}:${cfg.maxHz.toFixed(1)}`;
+      const zoomChanged = ws.lastZoomSig !== zoomSig;
+      ws.lastZoomSig = zoomSig;
+
+      const resetFlag = resetTriggerRef.current || zoomChanged;
       resetTriggerRef.current = false;
 
       sampleLogSpectrumPoints({
@@ -450,13 +690,15 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
         slopeDbPerOct: cfg.slopeDbPerOct,
         outDb: ws.targetPrimary,
         outFreqs: ws.freqs,
+        minHz: cfg.minHz,
+        maxHz: cfg.maxHz,
       });
 
       applySpectralBallistics({
         targetDb: ws.targetPrimary,
         smoothedDb: ws.smoothedPrimary,
         peakHoldDb: ws.peakHoldPrimary,
-        smoothing: cfg.smoothing,
+        smoothing: zoomChanged ? 0 : cfg.smoothing,
         dtSec,
         resetPeak: resetFlag,
       });
@@ -469,18 +711,19 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
           pointCount: LOG_POINTS,
           slopeDbPerOct: cfg.slopeDbPerOct,
           outDb: ws.targetSecondary,
+          minHz: cfg.minHz,
+          maxHz: cfg.maxHz,
         });
         applySpectralBallistics({
           targetDb: ws.targetSecondary,
           smoothedDb: ws.smoothedSecondary,
           peakHoldDb: ws.peakHoldSecondary,
-          smoothing: cfg.smoothing,
+          smoothing: zoomChanged ? 0 : cfg.smoothing,
           dtSec,
           resetPeak: resetFlag,
         });
       }
 
-      // Optional underlay track comparison
       const hasUnderlay = cfg.underlaySourceId !== 'none' && cfg.underlaySourceId !== cfg.targetSourceId;
       if (hasUnderlay) {
         const uRes = audioEngine.readStereoSpectrumTimeDomain(
@@ -507,12 +750,14 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
           pointCount: LOG_POINTS,
           slopeDbPerOct: cfg.slopeDbPerOct,
           outDb: ws.targetUnderlay,
+          minHz: cfg.minHz,
+          maxHz: cfg.maxHz,
         });
         applySpectralBallistics({
           targetDb: ws.targetUnderlay,
           smoothedDb: ws.smoothedUnderlay,
           peakHoldDb: ws.underlayPeakDummy,
-          smoothing: cfg.smoothing,
+          smoothing: zoomChanged ? 0 : cfg.smoothing,
           dtSec,
           resetPeak: resetFlag,
         });
@@ -523,6 +768,14 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
         ws.frozenPrimary.set(ws.smoothedPrimary);
         ws.frozenSecondary.set(ws.smoothedSecondary);
         ws.hasFrozenSnapshot = true;
+      }
+
+      if (snapshotTriggerRef.current) {
+        snapshotTriggerRef.current = false;
+        ws.snapshotBinsDb.set(ws.binsPrimary);
+        ws.snapshotSampleRate = sampleRate;
+        ws.snapshotFftSize = fftSize;
+        ws.hasCapturedSnapshot = true;
       }
 
       // 2. Loudness, True Peak, Correlation & Mix Hints
@@ -558,7 +811,6 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             metrics.correlation < 0 ? '#fb7185' : metrics.correlation < 0.25 ? '#f59e0b' : '#57d99f';
         }
         if (corrBarElRef.current) {
-          // Correlation bar spans -1..+1 relative to center 50%
           const c = metrics.correlation;
           const pct = Math.abs(c) * 50;
           corrBarElRef.current.style.left = c >= 0 ? '50%' : `${50 - pct}%`;
@@ -596,174 +848,687 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
         setMixHints([]);
       }
 
-      // 3. Draw Canvas at 60 FPS
+      // 3. Draw Mini Stereo Phase Scope (Goniometer) in bottom metering strip
+      const gCanvas = goniometerCanvasRef.current;
+      if (gCanvas && cfg.showMeters) {
+        const gctx = gCanvas.getContext('2d');
+        if (gctx) {
+          const gw = gCanvas.width;
+          const gh = gCanvas.height;
+          gctx.fillStyle = 'rgba(9, 13, 11, 0.36)';
+          gctx.fillRect(0, 0, gw, gh);
+
+          const cx = gw * 0.5;
+          const cy = gh * 0.5;
+          // L / R +45° / -45° reference axes
+          gctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+          gctx.lineWidth = 1;
+          gctx.beginPath();
+          gctx.moveTo(2, 2);
+          gctx.lineTo(gw - 2, gh - 2);
+          gctx.moveTo(gw - 2, 2);
+          gctx.lineTo(2, gh - 2);
+          gctx.stroke();
+
+          const gLen = 160;
+          const gStart = MAX_RING - gLen;
+          let maxAbs = 0.002;
+          for (let i = 0; i < gLen; i++) {
+            const al = Math.abs(ws.leftRing[gStart + i]);
+            const ar = Math.abs(ws.rightRing[gStart + i]);
+            if (al > maxAbs) maxAbs = al;
+            if (ar > maxAbs) maxAbs = ar;
+          }
+          const scale = maxAbs > 0.01 ? 0.85 / maxAbs : 1;
+          const radX = gw * 0.44;
+          const radY = gh * 0.44;
+
+          gctx.strokeStyle =
+            metrics.correlation < 0
+              ? 'rgba(251, 113, 133, 0.85)'
+              : metrics.correlation < 0.25
+              ? 'rgba(251, 191, 36, 0.85)'
+              : 'rgba(87, 217, 159, 0.85)';
+          gctx.lineWidth = 1.1;
+          gctx.beginPath();
+          for (let i = 0; i < gLen; i += 2) {
+            const l = ws.leftRing[gStart + i] * scale;
+            const r = ws.rightRing[gStart + i] * scale;
+            const sx = (l - r) * 0.7071;
+            const my = (l + r) * 0.7071;
+            const px = cx + sx * radX;
+            const py = cy - my * radY;
+            if (i === 0) gctx.moveTo(px, py);
+            else gctx.lineTo(px, py);
+          }
+          gctx.stroke();
+        }
+      }
+
+      // 4. Draw Main Spectrum / Waterfall / Hybrid Canvas at 60 FPS
       const canvas = canvasRef.current;
       if (canvas) {
         const ctx = canvas.getContext('2d');
         if (ctx) {
           const { width, height, dpr } = canvasDimsRef.current;
+          const curveHeight =
+            cfg.viewMode === 'curve'
+              ? height
+              : cfg.viewMode === 'waterfall'
+              ? 0
+              : Math.floor(height * 0.56);
+          const waterfallTop = cfg.viewMode === 'hybrid' ? curveHeight + 1 : 0;
+          const waterfallHeight =
+            cfg.viewMode === 'curve' ? 0 : Math.max(0, height - waterfallTop);
+
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, width, height);
 
-          // Base dark studio canvas
-          ctx.fillStyle = '#0c100e';
+          ctx.fillStyle = 'rgba(10, 14, 12, 0.22)';
           ctx.fillRect(0, 0, width, height);
 
-          // Beginner Frequency Zones subtle bands & top labels
-          if (cfg.showZones) {
+          // ---- CURVE SECTION (Curve or Hybrid top) ----
+          if (curveHeight > 0) {
             ctx.save();
-            ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-            ctx.textBaseline = 'top';
-            SPECTRUM_FREQUENCY_ZONES.forEach((zone, idx) => {
-              const x0 = freqToCanvasX(zone.minHz, width);
-              const x1 = freqToCanvasX(zone.maxHz, width);
-              if (idx % 2 === 1) {
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.018)';
-                ctx.fillRect(x0, 0, x1 - x0, height);
-              }
-              if (idx > 0) {
-                ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
-                ctx.lineWidth = 1;
-                ctx.beginPath();
-                ctx.moveTo(x0, 0);
-                ctx.lineTo(x0, height);
-                ctx.stroke();
-              }
-              if (x1 - x0 > 46) {
-                ctx.fillStyle = 'rgba(165, 181, 173, 0.56)';
-                ctx.fillText(zone.label, x0 + 6, 5);
-              }
-            });
-            ctx.restore();
-          }
-
-          // Horizontal dB Grid Lines (-90 to 0 dB)
-          ctx.save();
-          ctx.font = '500 9px ui-monospace, SFMono-Regular, Menlo, monospace';
-          ctx.textBaseline = 'middle';
-          for (const db of DB_GRID_LINES) {
-            const y = Math.round(dbToCanvasY(db, height, MIN_SPECTRUM_DB, MAX_SPECTRUM_DB)) + 0.5;
-            if (y < 10 || y > height - 8) continue;
-            ctx.strokeStyle =
-              db === 0
-                ? 'rgba(244, 63, 94, 0.32)'
-                : db === -24 || db === -48
-                ? 'rgba(255, 255, 255, 0.08)'
-                : 'rgba(255, 255, 255, 0.04)';
-            ctx.lineWidth = 1;
             ctx.beginPath();
-            ctx.moveTo(0, y);
-            ctx.lineTo(width, y);
-            ctx.stroke();
+            ctx.rect(0, 0, width, curveHeight);
+            ctx.clip();
 
-            ctx.fillStyle = 'rgba(142, 158, 149, 0.72)';
-            ctx.fillText(`${db}`, 6, y);
-          }
-
-          // Vertical Logarithmic Frequency Grid Lines (20 Hz to 20 kHz)
-          ctx.textBaseline = 'bottom';
-          for (const tickLine of FREQ_GRID_LINES) {
-            const x = Math.round(freqToCanvasX(tickLine.hz, width)) + 0.5;
-            ctx.strokeStyle =
-              tickLine.hz === 100 || tickLine.hz === 1000 || tickLine.hz === 10000
-                ? 'rgba(255, 255, 255, 0.09)'
-                : 'rgba(255, 255, 255, 0.04)';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(x, 0);
-            ctx.lineTo(x, height);
-            ctx.stroke();
-
-            if (x > 22 && x < width - 16) {
-              ctx.fillStyle = 'rgba(142, 158, 149, 0.78)';
-              ctx.fillText(tickLine.label, x + 3, height - 4);
+            // Frequency Zones subtle bands & top labels
+            if (cfg.showZones) {
+              ctx.save();
+              ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+              ctx.textBaseline = 'top';
+              SPECTRUM_FREQUENCY_ZONES.forEach((zone, idx) => {
+                if (zone.maxHz < cfg.minHz || zone.minHz > cfg.maxHz) return;
+                const zMin = Math.max(cfg.minHz, zone.minHz);
+                const zMax = Math.min(cfg.maxHz, zone.maxHz);
+                const x0 = freqToCanvasX(zMin, width, cfg.minHz, cfg.maxHz);
+                const x1 = freqToCanvasX(zMax, width, cfg.minHz, cfg.maxHz);
+                const zoneTint = SPECTRUM_ZONE_TINTS.find((z) => z.zoneId === zone.id);
+                if (cfg.colorMode === 'zones' && zoneTint) {
+                  ctx.fillStyle = hexToRgba(zoneTint.stroke, 0.045);
+                  ctx.fillRect(x0, 0, x1 - x0, curveHeight);
+                } else if (idx % 2 === 1) {
+                  ctx.fillStyle = 'rgba(255, 255, 255, 0.018)';
+                  ctx.fillRect(x0, 0, x1 - x0, curveHeight);
+                }
+                if (zone.minHz > cfg.minHz) {
+                  ctx.strokeStyle =
+                    cfg.colorMode === 'zones' && zoneTint
+                      ? hexToRgba(zoneTint.stroke, 0.2)
+                      : 'rgba(255, 255, 255, 0.06)';
+                  ctx.lineWidth = 1;
+                  ctx.beginPath();
+                  ctx.moveTo(x0, 0);
+                  ctx.lineTo(x0, curveHeight);
+                  ctx.stroke();
+                }
+                if (x1 - x0 > 42) {
+                  ctx.fillStyle =
+                    cfg.colorMode === 'zones' && zoneTint
+                      ? hexToRgba(zoneTint.stroke, 0.85)
+                      : 'rgba(165, 181, 173, 0.56)';
+                  ctx.fillText(zone.label, x0 + 6, 5);
+                }
+              });
+              ctx.restore();
             }
-          }
-          ctx.restore();
 
-          // Underlay comparison curve behind primary
-          if (hasUnderlay) {
-            const uGrad = ctx.createLinearGradient(0, 0, 0, height);
-            uGrad.addColorStop(0, `${cfg.underlayColor}44`);
-            uGrad.addColorStop(1, `${cfg.underlayColor}05`);
-            drawCurve(
-              ctx,
-              ws.freqs,
-              ws.smoothedUnderlay,
-              width,
-              height,
-              `${cfg.underlayColor}cc`,
-              uGrad,
-              1.3
-            );
-          }
+            // Horizontal dB Grid Lines (dynamic for Mixing -90..0 vs Mastering -36..0)
+            ctx.save();
+            ctx.font = '500 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.textBaseline = 'middle';
+            for (const db of cfg.dbGridLines) {
+              const y = Math.round(dbToCanvasY(db, curveHeight, cfg.minDb, cfg.maxDb)) + 0.5;
+              if (y < 8 || y > curveHeight - 6) continue;
+              ctx.strokeStyle =
+                db === 0
+                  ? 'rgba(244, 63, 94, 0.32)'
+                  : db === -12 || db === -24 || db === -48
+                  ? 'rgba(255, 255, 255, 0.08)'
+                  : 'rgba(255, 255, 255, 0.04)';
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(0, y);
+              ctx.lineTo(width, y);
+              ctx.stroke();
 
-          // Primary spectrum fill + stroke
-          const primColor = cfg.primaryColor || '#57d99f';
-          const grad = ctx.createLinearGradient(0, 0, 0, height);
-          grad.addColorStop(0, `${primColor}52`);
-          grad.addColorStop(0.65, `${primColor}1c`);
-          grad.addColorStop(1, `${primColor}03`);
+              ctx.fillStyle = 'rgba(142, 158, 149, 0.72)';
+              ctx.fillText(`${db}`, 6, y);
+            }
 
-          drawCurve(ctx, ws.freqs, ws.smoothedPrimary, width, height, primColor, grad, 1.75);
+            // Vertical Logarithmic Frequency Grid Lines (zoom-aware)
+            ctx.textBaseline = 'bottom';
+            for (const hz of ALL_FREQ_TICKS) {
+              if (hz < cfg.minHz || hz > cfg.maxHz) continue;
+              const x = Math.round(freqToCanvasX(hz, width, cfg.minHz, cfg.maxHz)) + 0.5;
+              ctx.strokeStyle =
+                hz === 100 || hz === 1000 || hz === 10000
+                  ? 'rgba(255, 255, 255, 0.09)'
+                  : 'rgba(255, 255, 255, 0.04)';
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(x, 0);
+              ctx.lineTo(x, curveHeight);
+              ctx.stroke();
 
-          // Secondary trace for Mid/Side (Side = amber) or Left/Right (Right = sky blue)
-          if (hasSecondary) {
-            const secColor = cfg.channelMode === 'mid-side' ? '#f59e0b' : '#38bdf8';
-            const secGrad = ctx.createLinearGradient(0, 0, 0, height);
-            secGrad.addColorStop(0, `${secColor}30`);
-            secGrad.addColorStop(1, `${secColor}03`);
-            drawCurve(ctx, ws.freqs, ws.smoothedSecondary, width, height, secColor, secGrad, 1.35);
-          }
+              if (x > 20 && x < width - 16) {
+                ctx.fillStyle = 'rgba(142, 158, 149, 0.78)';
+                ctx.fillText(formatFreqTick(hz), x + 3, curveHeight - 4);
+              }
+            }
+            ctx.restore();
 
-          // Peak Hold trace
-          if (cfg.showPeakHold) {
-            drawCurve(
-              ctx,
-              ws.freqs,
-              ws.peakHoldPrimary,
-              width,
-              height,
-              'rgba(226, 232, 240, 0.5)',
-              null,
-              1
-            );
-          }
-
-          // Hold / Freeze Snapshot overlay
-          if (cfg.isFrozen && ws.hasFrozenSnapshot) {
-            drawCurve(
-              ctx,
-              ws.freqs,
-              ws.frozenPrimary,
-              width,
-              height,
-              '#e2e8f0',
-              null,
-              1.5,
-              true
-            );
-            if (hasSecondary) {
+            // Underlay comparison curve behind primary
+            if (hasUnderlay) {
+              const uGrad = ctx.createLinearGradient(0, 0, 0, curveHeight);
+              uGrad.addColorStop(0, 'rgba(129, 140, 248, 0.36)');
+              uGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.16)');
+              uGrad.addColorStop(1, 'rgba(30, 58, 138, 0.03)');
               drawCurve(
                 ctx,
                 ws.freqs,
-                ws.frozenSecondary,
+                ws.smoothedUnderlay,
                 width,
-                height,
-                'rgba(245, 158, 11, 0.75)',
-                null,
-                1.1,
-                true
+                curveHeight,
+                cfg.minHz,
+                cfg.maxHz,
+                cfg.minDb,
+                cfg.maxDb,
+                '#818cf8',
+                uGrad,
+                1.5,
+                undefined,
+                { color: 'rgba(129, 140, 248, 0.45)', blur: 7 }
               );
+            }
+
+            // Primary spectrum rendering by active Color Mode
+            const { accent, accent2 } = themeAccentsRef.current;
+            if (cfg.colorMode === 'heat') {
+              const heatFillGrad = ctx.createLinearGradient(0, 0, 0, curveHeight);
+              const heatStrokeGrad = ctx.createLinearGradient(0, 0, 0, curveHeight);
+              // Map true dB thresholds onto active [minDb..maxDb] range so Mastering Zoom (-36..0) stays physically accurate
+              const heatDbStops: Array<{ db: number; stroke: string; fill: string }> = [
+                { db: 0, stroke: SPECTRUM_HEAT_STOPS[0].stroke, fill: SPECTRUM_HEAT_STOPS[0].fill },
+                { db: -12, stroke: SPECTRUM_HEAT_STOPS[1].stroke, fill: SPECTRUM_HEAT_STOPS[1].fill },
+                { db: -24, stroke: SPECTRUM_HEAT_STOPS[2].stroke, fill: SPECTRUM_HEAT_STOPS[2].fill },
+                { db: -38, stroke: SPECTRUM_HEAT_STOPS[3].stroke, fill: SPECTRUM_HEAT_STOPS[3].fill },
+                { db: -56, stroke: SPECTRUM_HEAT_STOPS[4].stroke, fill: SPECTRUM_HEAT_STOPS[4].fill },
+                { db: -74, stroke: SPECTRUM_HEAT_STOPS[5].stroke, fill: SPECTRUM_HEAT_STOPS[5].fill },
+                { db: -90, stroke: SPECTRUM_HEAT_STOPS[6].stroke, fill: SPECTRUM_HEAT_STOPS[6].fill },
+              ];
+              let prevOff = -1;
+              for (const hs of heatDbStops) {
+                const rawOff = (cfg.maxDb - hs.db) / Math.max(1, cfg.maxDb - cfg.minDb);
+                const off = Math.max(0, Math.min(1, rawOff));
+                if (off > prevOff + 0.001) {
+                  heatFillGrad.addColorStop(off, hs.fill);
+                  heatStrokeGrad.addColorStop(off, hs.stroke);
+                  prevOff = off;
+                }
+              }
+              drawCurve(
+                ctx,
+                ws.freqs,
+                ws.smoothedPrimary,
+                width,
+                curveHeight,
+                cfg.minHz,
+                cfg.maxHz,
+                cfg.minDb,
+                cfg.maxDb,
+                heatStrokeGrad,
+                heatFillGrad,
+                1.95,
+                undefined,
+                { color: 'rgba(87, 217, 159, 0.38)', blur: 8 }
+              );
+
+              const hotPeakY = dbToCanvasY(-20, curveHeight, cfg.minDb, cfg.maxDb);
+              if (hotPeakY > 2) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(0, 0, width, hotPeakY);
+                ctx.clip();
+                traceCurvePath(
+                  ctx,
+                  ws.freqs,
+                  ws.smoothedPrimary,
+                  width,
+                  curveHeight,
+                  cfg.minHz,
+                  cfg.maxHz,
+                  cfg.minDb,
+                  cfg.maxDb
+                );
+                ctx.strokeStyle = '#ff6b6b';
+                ctx.lineWidth = 2.4;
+                ctx.lineJoin = 'round';
+                ctx.lineCap = 'round';
+                ctx.shadowColor = 'rgba(255, 77, 109, 0.85)';
+                ctx.shadowBlur = 13;
+                ctx.stroke();
+                ctx.restore();
+              }
+            } else if (cfg.colorMode === 'zones') {
+              drawZoneTintedFill(
+                ctx,
+                ws.freqs,
+                ws.smoothedPrimary,
+                width,
+                curveHeight,
+                dpr,
+                cfg.minHz,
+                cfg.maxHz,
+                cfg.minDb,
+                cfg.maxDb
+              );
+              const zoneStrokeGrad = ctx.createLinearGradient(0, 0, width, 0);
+              for (const stop of SPECTRUM_ZONE_TINTS) {
+                zoneStrokeGrad.addColorStop(freqToNormX(stop.hz, cfg.minHz, cfg.maxHz), stop.stroke);
+              }
+              drawCurve(
+                ctx,
+                ws.freqs,
+                ws.smoothedPrimary,
+                width,
+                curveHeight,
+                cfg.minHz,
+                cfg.maxHz,
+                cfg.minDb,
+                cfg.maxDb,
+                zoneStrokeGrad,
+                null,
+                1.95,
+                undefined,
+                { color: 'rgba(87, 217, 159, 0.42)', blur: 9 }
+              );
+            } else {
+              // Theme Gradient (Default): Deep blue base fading into bright mint/lime green
+              const themeFillGrad = ctx.createLinearGradient(0, 0, 0, curveHeight);
+              themeFillGrad.addColorStop(0.0, hexToRgba(accent2, 0.56));
+              themeFillGrad.addColorStop(0.26, hexToRgba(accent, 0.4));
+              themeFillGrad.addColorStop(0.56, 'rgba(24, 108, 148, 0.25)');
+              themeFillGrad.addColorStop(0.84, 'rgba(18, 54, 112, 0.13)');
+              themeFillGrad.addColorStop(1.0, 'rgba(12, 26, 62, 0.03)');
+
+              const themeStrokeGrad = ctx.createLinearGradient(0, 0, 0, curveHeight);
+              themeStrokeGrad.addColorStop(0.0, '#d9ffad');
+              themeStrokeGrad.addColorStop(0.26, accent2);
+              themeStrokeGrad.addColorStop(0.52, accent);
+              themeStrokeGrad.addColorStop(0.78, '#38bdf8');
+              themeStrokeGrad.addColorStop(1.0, '#2563eb');
+
+              drawCurve(
+                ctx,
+                ws.freqs,
+                ws.smoothedPrimary,
+                width,
+                curveHeight,
+                cfg.minHz,
+                cfg.maxHz,
+                cfg.minDb,
+                cfg.maxDb,
+                themeStrokeGrad,
+                themeFillGrad,
+                2.0,
+                undefined,
+                { color: hexToRgba(accent, 0.65), blur: 11 }
+              );
+            }
+
+            // Secondary trace for Mid/Side (Side = translucent lavender-violet) or Left/Right (Right = sky cyan)
+            if (hasSecondary) {
+              const isMs = cfg.channelMode === 'mid-side';
+              const secStroke = isMs ? '#a78bfa' : '#38bdf8';
+              const secGrad = ctx.createLinearGradient(0, 0, 0, curveHeight);
+              secGrad.addColorStop(
+                0,
+                isMs ? 'rgba(167, 139, 250, 0.34)' : 'rgba(56, 189, 248, 0.32)'
+              );
+              secGrad.addColorStop(
+                0.6,
+                isMs ? 'rgba(139, 92, 246, 0.13)' : 'rgba(14, 165, 233, 0.12)'
+              );
+              secGrad.addColorStop(1, 'rgba(30, 58, 138, 0.03)');
+              drawCurve(
+                ctx,
+                ws.freqs,
+                ws.smoothedSecondary,
+                width,
+                curveHeight,
+                cfg.minHz,
+                cfg.maxHz,
+                cfg.minDb,
+                cfg.maxDb,
+                secStroke,
+                secGrad,
+                1.45,
+                undefined,
+                {
+                  color: isMs ? 'rgba(167, 139, 250, 0.45)' : 'rgba(56, 189, 248, 0.45)',
+                  blur: 7,
+                }
+              );
+            }
+
+            // Automatic warm red/amber collision glow where two tracks (or Mid vs Side) clash
+            const showCollisions = hasUnderlay || cfg.channelMode === 'mid-side';
+            let topClashLabel = '';
+            if (showCollisions) {
+              const secondaryForClash = hasUnderlay ? ws.smoothedUnderlay : ws.smoothedSecondary;
+              const clashBands = computeSpectralCollisions({
+                primaryDb: ws.smoothedPrimary,
+                secondaryDb: secondaryForClash,
+                freqs: ws.freqs,
+                outClash: ws.clashScores,
+              });
+
+              if (clashBands.length > 0) {
+                for (let i = 0; i < LOG_POINTS; i++) {
+                  ws.overlapDb[i] = Math.min(ws.smoothedPrimary[i], secondaryForClash[i]);
+                }
+
+                const bandsToDraw = clashBands.slice(0, 4);
+                for (const band of bandsToDraw) {
+                  const x0 = Math.max(0, freqToCanvasX(band.startHz, width, cfg.minHz, cfg.maxHz) - 4);
+                  const x1 = Math.min(width, freqToCanvasX(band.endHz, width, cfg.minHz, cfg.maxHz) + 4);
+                  const bandW = Math.max(6, x1 - x0);
+                  const peakX = freqToCanvasX(band.peakHz, width, cfg.minHz, cfg.maxHz);
+
+                  const beamGrad = ctx.createLinearGradient(x0, 0, x1, 0);
+                  beamGrad.addColorStop(0, 'rgba(245, 158, 11, 0)');
+                  beamGrad.addColorStop(
+                    0.5,
+                    `rgba(239, 68, 68, ${(0.08 + band.intensity * 0.14).toFixed(3)})`
+                  );
+                  beamGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+                  ctx.fillStyle = beamGrad;
+                  ctx.fillRect(x0, 0, bandW, curveHeight);
+
+                  ctx.save();
+                  ctx.beginPath();
+                  ctx.rect(x0, 0, bandW, curveHeight);
+                  ctx.clip();
+
+                  const clashFill = ctx.createLinearGradient(0, 0, 0, curveHeight);
+                  clashFill.addColorStop(
+                    0,
+                    `rgba(244, 63, 94, ${(0.44 * band.intensity).toFixed(3)})`
+                  );
+                  clashFill.addColorStop(
+                    0.55,
+                    `rgba(245, 158, 11, ${(0.24 * band.intensity).toFixed(3)})`
+                  );
+                  clashFill.addColorStop(1, 'rgba(239, 68, 68, 0.02)');
+
+                  drawCurve(
+                    ctx,
+                    ws.freqs,
+                    ws.overlapDb,
+                    width,
+                    curveHeight,
+                    cfg.minHz,
+                    cfg.maxHz,
+                    cfg.minDb,
+                    cfg.maxDb,
+                    '#fb7185',
+                    clashFill,
+                    2.2,
+                    undefined,
+                    { color: 'rgba(245, 158, 11, 0.9)', blur: 13 }
+                  );
+                  ctx.restore();
+
+                  if (band.intensity >= 0.24) {
+                    const peakIdx = Math.max(
+                      0,
+                      Math.min(
+                        LOG_POINTS - 1,
+                        Math.round(freqToNormX(band.peakHz, cfg.minHz, cfg.maxHz) * (LOG_POINTS - 1))
+                      )
+                    );
+                    const peakY = dbToCanvasY(ws.overlapDb[peakIdx], curveHeight, cfg.minDb, cfg.maxDb);
+                    ctx.save();
+                    ctx.fillStyle = '#fbbf24';
+                    ctx.shadowColor = 'rgba(239, 68, 68, 0.95)';
+                    ctx.shadowBlur = 10;
+                    ctx.beginPath();
+                    ctx.arc(peakX, peakY, 3, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.shadowBlur = 0;
+                    ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+                    ctx.fillStyle = '#fca5a5';
+                    ctx.textBaseline = 'bottom';
+                    const tagText = `Clash ${formatFrequencyLabel(band.peakHz)}`;
+                    const tagX = Math.max(6, Math.min(width - 78, peakX - 24));
+                    const tagY = Math.max(22, peakY - 7);
+                    ctx.fillText(tagText, tagX, tagY);
+                    ctx.restore();
+                  }
+                }
+
+                topClashLabel = `Clash ${formatFrequencyLabel(clashBands[0].peakHz)}`;
+              }
+            }
+
+            if (clashBadgeElRef.current) {
+              if (topClashLabel) {
+                clashBadgeElRef.current.style.display = 'inline-flex';
+                clashBadgeElRef.current.textContent = topClashLabel;
+              } else {
+                clashBadgeElRef.current.style.display = 'none';
+              }
+            }
+
+            // Built-in Tonal Balance Reference Target Guide (dotted subtle curve)
+            if (cfg.refCurveId !== 'none') {
+              const anchorDb = cfg.minDb >= -40 ? -15 : -24;
+              for (let i = 0; i < LOG_POINTS; i++) {
+                ws.refCurveDb[i] = evaluateReferenceCurveDb(
+                  cfg.refCurveId,
+                  ws.freqs[i],
+                  cfg.slopeDbPerOct,
+                  anchorDb
+                );
+              }
+              drawCurve(
+                ctx,
+                ws.freqs,
+                ws.refCurveDb,
+                width,
+                curveHeight,
+                cfg.minHz,
+                cfg.maxHz,
+                cfg.minDb,
+                cfg.maxDb,
+                'rgba(186, 230, 253, 0.56)',
+                null,
+                1.35,
+                [2, 4]
+              );
+            }
+
+            // Captured Before-and-After Snapshot Overlay (re-sampled at active zoom & slope!)
+            if (cfg.showSnapshot && ws.hasCapturedSnapshot) {
+              sampleLogSpectrumPoints({
+                binsDb: ws.snapshotBinsDb,
+                sampleRate: ws.snapshotSampleRate,
+                fftSize: ws.snapshotFftSize,
+                pointCount: LOG_POINTS,
+                slopeDbPerOct: cfg.slopeDbPerOct,
+                outDb: ws.snapshotResampledDb,
+                minHz: cfg.minHz,
+                maxHz: cfg.maxHz,
+              });
+              drawCurve(
+                ctx,
+                ws.freqs,
+                ws.snapshotResampledDb,
+                width,
+                curveHeight,
+                cfg.minHz,
+                cfg.maxHz,
+                cfg.minDb,
+                cfg.maxDb,
+                'rgba(251, 191, 36, 0.82)',
+                null,
+                1.4,
+                [5, 3]
+              );
+            }
+
+            // Peak Hold trace
+            if (cfg.showPeakHold) {
+              drawCurve(
+                ctx,
+                ws.freqs,
+                ws.peakHoldPrimary,
+                width,
+                curveHeight,
+                cfg.minHz,
+                cfg.maxHz,
+                cfg.minDb,
+                cfg.maxDb,
+                'rgba(226, 232, 240, 0.5)',
+                null,
+                1
+              );
+            }
+
+            // Hold / Freeze Snapshot overlay
+            if (cfg.isFrozen && ws.hasFrozenSnapshot) {
+              drawCurve(
+                ctx,
+                ws.freqs,
+                ws.frozenPrimary,
+                width,
+                curveHeight,
+                cfg.minHz,
+                cfg.maxHz,
+                cfg.minDb,
+                cfg.maxDb,
+                '#e2e8f0',
+                null,
+                1.5,
+                [4, 3]
+              );
+              if (hasSecondary) {
+                drawCurve(
+                  ctx,
+                  ws.freqs,
+                  ws.frozenSecondary,
+                  width,
+                  curveHeight,
+                  cfg.minHz,
+                  cfg.maxHz,
+                  cfg.minDb,
+                  cfg.maxDb,
+                  'rgba(167, 139, 250, 0.75)',
+                  null,
+                  1.1,
+                  [4, 3]
+                );
+              }
+            }
+
+            ctx.restore();
+          }
+
+          // ---- WATERFALL SPECTROGRAM SECTION (Waterfall or Hybrid bottom) ----
+          if (waterfallHeight > 0) {
+            if (cfg.viewMode === 'hybrid') {
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+              ctx.fillRect(0, curveHeight, width, 1);
+            }
+
+            let wfCanvas = waterfallCanvasRef.current;
+            if (!wfCanvas) {
+              wfCanvas = document.createElement('canvas');
+              waterfallCanvasRef.current = wfCanvas;
+            }
+            const wfW = Math.max(120, Math.floor(width));
+            const wfH = Math.max(80, Math.floor(waterfallHeight));
+            if (wfCanvas.width !== wfW || wfCanvas.height !== wfH) {
+              wfCanvas.width = wfW;
+              wfCanvas.height = wfH;
+              const initCtx = wfCanvas.getContext('2d');
+              if (initCtx) {
+                initCtx.fillStyle = '#0a0e0d';
+                initCtx.fillRect(0, 0, wfW, wfH);
+              }
+              waterfallRowImgRef.current = null;
+            }
+
+            const wctx = wfCanvas.getContext('2d');
+            if (wctx) {
+              if (!cfg.isFrozen) {
+                const rowStep = 2;
+                wctx.drawImage(wfCanvas, 0, 0, wfW, wfH - rowStep, 0, rowStep, wfW, wfH - rowStep);
+
+                if (!waterfallRowImgRef.current || waterfallRowImgRef.current.width !== wfW) {
+                  waterfallRowImgRef.current = wctx.createImageData(wfW, 1);
+                }
+                const rowImg = waterfallRowImgRef.current;
+                const data = rowImg.data;
+                const dbSpan = Math.max(1, cfg.maxDb - cfg.minDb);
+                const lut = waterfallLutRef;
+
+                for (let x = 0; x < wfW; x++) {
+                  const pos = wfW > 1 ? (x / (wfW - 1)) * (LOG_POINTS - 1) : 0;
+                  const idx0 = Math.floor(pos);
+                  const idx1 = Math.min(LOG_POINTS - 1, idx0 + 1);
+                  const frac = pos - idx0;
+                  const db = ws.smoothedPrimary[idx0] * (1 - frac) + ws.smoothedPrimary[idx1] * frac;
+                  const norm = Math.max(0, Math.min(1, (db - cfg.minDb) / dbSpan));
+                  const lutIdx = Math.min(255, Math.max(0, Math.round(norm * 255))) * 4;
+                  const outIdx = x * 4;
+                  data[outIdx] = lut[lutIdx];
+                  data[outIdx + 1] = lut[lutIdx + 1];
+                  data[outIdx + 2] = lut[lutIdx + 2];
+                  data[outIdx + 3] = 255;
+                }
+                wctx.putImageData(rowImg, 0, 0);
+                wctx.putImageData(rowImg, 0, 1);
+              }
+
+              ctx.drawImage(wfCanvas, 0, waterfallTop, width, waterfallHeight);
+
+              // Frequency vertical ticks over waterfall so alignment with Curve & Piano is razor-sharp
+              ctx.save();
+              ctx.font = '500 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+              ctx.textBaseline = 'bottom';
+              for (const hz of ALL_FREQ_TICKS) {
+                if (hz < cfg.minHz || hz > cfg.maxHz) continue;
+                const x = Math.round(freqToCanvasX(hz, width, cfg.minHz, cfg.maxHz)) + 0.5;
+                ctx.strokeStyle =
+                  hz === 100 || hz === 1000 || hz === 10000
+                    ? 'rgba(255, 255, 255, 0.14)'
+                    : 'rgba(255, 255, 255, 0.06)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(x, waterfallTop);
+                ctx.lineTo(x, height);
+                ctx.stroke();
+
+                if (cfg.viewMode === 'waterfall' && x > 20 && x < width - 16) {
+                  ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
+                  ctx.fillText(formatFreqTick(hz), x + 3, height - 4);
+                }
+              }
+              ctx.restore();
             }
           }
 
-          // Narrow-band Solo Sweep bracket overlay while sweeping
+          // Narrow-band Solo Sweep bracket overlay across full stage
           if (soloSweepRef.current.active) {
             const sf = soloSweepRef.current.freqHz;
-            const bwLeft = freqToCanvasX(sf * 0.86, width);
-            const bwRight = freqToCanvasX(sf * 1.16, width);
-            const sx = freqToCanvasX(sf, width);
+            const bwLeft = freqToCanvasX(sf * 0.86, width, cfg.minHz, cfg.maxHz);
+            const bwRight = freqToCanvasX(sf * 1.16, width, cfg.minHz, cfg.maxHz);
+            const sx = freqToCanvasX(sf, width, cfg.minHz, cfg.maxHz);
 
             ctx.save();
             ctx.fillStyle = 'rgba(87, 217, 159, 0.14)';
@@ -777,7 +1542,7 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             ctx.restore();
           }
 
-          // Hover Precision Crosshair
+          // Hover Precision Crosshair across Curve + Waterfall
           if (hoverRef.current.active) {
             const hx = hoverRef.current.x;
             const hy = hoverRef.current.y;
@@ -801,17 +1566,22 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [audioEngine, isPlaying]);
+  }, [audioEngine, isPlaying, waterfallLutRef]);
 
   const updateCrosshairFromPointer = useCallback(
     (clientX: number, clientY: number, engageSweep: boolean, updateSweepIfActive: boolean) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
+      const cfg = liveSettingsRef.current;
       const rect = canvas.getBoundingClientRect();
       const x = Math.max(0, Math.min(rect.width, clientX - rect.left));
       const y = Math.max(0, Math.min(rect.height, clientY - rect.top));
-      const freqHz = canvasXToFreq(x, rect.width);
-      const db = canvasYToDb(y, rect.height, MIN_SPECTRUM_DB, MAX_SPECTRUM_DB);
+      const freqHz = canvasXToFreq(x, rect.width, cfg.minHz, cfg.maxHz);
+      const curveHeight =
+        cfg.viewMode === 'hybrid'
+          ? Math.floor(rect.height * 0.56)
+          : rect.height;
+      const db = canvasYToDb(Math.min(y, curveHeight), curveHeight, cfg.minDb, cfg.maxDb);
       const note = freqToNoteInfo(freqHz);
 
       hoverRef.current = { active: true, x, y, freqHz, db };
@@ -860,11 +1630,56 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
     }
   };
 
+  const handleCanvasWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const anchorNorm = rect.width > 0 ? x / rect.width : 0.5;
+    const zoomFactor = e.deltaY < 0 ? 0.82 : 1.22;
+
+    setFreqWindow((prev) => {
+      const logMin = Math.log10(prev.minHz);
+      const logMax = Math.log10(prev.maxHz);
+      const span = logMax - logMin;
+      const anchorLog = logMin + anchorNorm * span;
+      const nextSpan = Math.max(0.28, Math.min(3.0, span * zoomFactor));
+      let nextLogMin = anchorLog - anchorNorm * nextSpan;
+      let nextLogMax = nextLogMin + nextSpan;
+
+      const absMinLog = Math.log10(MIN_SPECTRUM_HZ);
+      const absMaxLog = Math.log10(MAX_SPECTRUM_HZ);
+      if (nextLogMin < absMinLog) {
+        nextLogMin = absMinLog;
+        nextLogMax = Math.min(absMaxLog, absMinLog + nextSpan);
+      }
+      if (nextLogMax > absMaxLog) {
+        nextLogMax = absMaxLog;
+        nextLogMin = Math.max(absMinLog, absMaxLog - nextSpan);
+      }
+
+      const nextMinHz = Math.round(Math.pow(10, nextLogMin));
+      const nextMaxHz = Math.round(Math.pow(10, nextLogMax));
+      if (nextMinHz <= 21 && nextMaxHz >= 19800) {
+        setFreqRangeId('full');
+        return { minHz: MIN_SPECTRUM_HZ, maxHz: MAX_SPECTRUM_HZ };
+      }
+      setFreqRangeId('custom');
+      return { minHz: nextMinHz, maxHz: nextMaxHz };
+    });
+  };
+
+  const handleCanvasDoubleClick = () => {
+    handleSelectFreqRange('full');
+  };
+
   const handleCanvasContextMenu = async (e: React.MouseEvent<HTMLCanvasElement>) => {
     e.preventDefault();
+    const cfg = liveSettingsRef.current;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-    const freqHz = canvasXToFreq(x, rect.width);
+    const freqHz = canvasXToFreq(x, rect.width, cfg.minHz, cfg.maxHz);
     const formatted = `${freqHz.toFixed(1)} Hz`;
     try {
       await navigator.clipboard.writeText(formatted);
@@ -895,24 +1710,33 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
 
   return (
     <div
+      ref={panelRootRef}
       data-testid="spectrum-analyzer-panel"
       data-target-source={targetSourceId}
-      className="flex-1 flex flex-col min-h-0 bg-[#0d110f] text-[#dbe4df] select-none overflow-hidden"
+      data-placement-mode={placementMode}
+      className="flex-1 flex flex-col min-h-0 bg-transparent text-[#dbe4df] select-none overflow-hidden"
     >
       {/* Top Precision Control Ribbon */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-[#121714] border-b border-white/[0.08] text-[10.5px] font-mono shrink-0">
-        {/* Left Group: Source, Compare Underlay, Resolution Mode, Slope, Stereo Mode */}
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
+      <div
+        className={`flex items-center justify-between gap-1.5 bg-white/[0.03] border-b border-white/[0.08] text-[10.5px] font-mono shrink-0 ${
+          isCompactWidth ? 'flex-nowrap overflow-x-auto px-2 py-1' : 'flex-wrap px-3 py-1.5'
+        }`}
+      >
+        {/* Left Group: Source, Underlay, View Mode, Color Mode, Channel Mode, Zoom/dB, Reference */}
+        <div className={`flex items-center gap-1.5 min-w-0 ${isCompactWidth ? 'flex-nowrap shrink-0' : 'flex-wrap'}`}>
           {/* Source Selector */}
-          <label className="flex items-center gap-1.5 text-[#8e9e95]">
+          <label className="flex items-center gap-1 text-[#8e9e95] shrink-0">
             <Activity className="w-3.5 h-3.5 text-[#57d99f] shrink-0" />
-            <span className="hidden sm:inline">Source</span>
+            {!isCompactWidth && <span className="hidden sm:inline">Source</span>}
             <select
               data-testid="spectrum-source-select"
-              value={targetSourceId}
+              value={effectiveSourceSelectValue}
               onChange={(e) => onChangeTargetSource(e.target.value)}
-              className="bg-[#181f1b] border border-white/[0.1] rounded px-2 py-0.5 text-[10.5px] text-[#e6ece9] focus:outline-none focus:border-[#57d99f] cursor-pointer"
+              className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#e6ece9] focus:outline-none focus:border-[#57d99f] cursor-pointer max-w-[140px]"
             >
+              <option value="auto">
+                Active Track{activeTrackObj ? ` (${activeTrackObj.name})` : ' (Live)'}
+              </option>
               <option value="master">Master Bus (Out 1/2)</option>
               {tracks.map((trk) => (
                 <option key={trk.id} value={trk.id}>
@@ -923,15 +1747,15 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
           </label>
 
           {/* Underlay Comparison Track */}
-          <label className="flex items-center gap-1.5 text-[#8e9e95]">
-            <span>Underlay</span>
+          <label className="flex items-center gap-1 text-[#8e9e95]">
+            <span>vs</span>
             <select
               data-testid="spectrum-underlay-select"
               value={underlaySourceId}
               onChange={(e) => setUnderlaySourceId(e.target.value)}
-              className="bg-[#181f1b] border border-white/[0.1] rounded px-2 py-0.5 text-[10.5px] text-[#e6ece9] focus:outline-none focus:border-[#f59e0b] cursor-pointer"
+              className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#e6ece9] focus:outline-none focus:border-[#818cf8] cursor-pointer"
             >
-              <option value="none">Off</option>
+              <option value="none">Underlay: Off</option>
               {targetSourceId !== 'master' && <option value="master">Master Bus</option>}
               {tracks
                 .filter((trk) => trk.id !== targetSourceId)
@@ -943,35 +1767,65 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             </select>
           </label>
 
-          {/* Resolution / Analysis Mode */}
-          <select
-            data-testid="spectrum-mode-select"
-            value={modePreset}
-            onChange={(e) => handleSelectMode(e.target.value as SpectrumModePreset)}
-            className="bg-[#181f1b] border border-white/[0.1] rounded px-2 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#57d99f] cursor-pointer"
-            title={SPECTRUM_MODES[modePreset].description}
+          {/* View Mode Switcher: Curve / Waterfall / Hybrid */}
+          <div
+            data-testid="spectrum-view-mode"
+            className="flex items-center bg-[#181f1b] p-0.5 rounded border border-white/[0.08]"
+            title="Switch between FFT Curve, Waterfall Spectrogram, or Split Hybrid view"
           >
-            {Object.values(SPECTRUM_MODES).map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
+            {(
+              [
+                { id: 'curve', label: 'Curve' },
+                { id: 'waterfall', label: 'Waterfall' },
+                { id: 'hybrid', label: 'Hybrid' },
+              ] as Array<{ id: SpectrumViewMode; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`spectrum-view-${opt.id}`}
+                aria-pressed={viewMode === opt.id}
+                onClick={() => setViewMode(opt.id)}
+                className={`px-1.5 py-0.5 rounded-[3px] transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === opt.id
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#8e9e95] hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
             ))}
-          </select>
+          </div>
 
-          {/* Visual Slope / Tilt */}
-          <select
-            data-testid="spectrum-slope-select"
-            value={String(slopeDbPerOct)}
-            onChange={(e) => setSlopeDbPerOct(Number(e.target.value))}
-            className="bg-[#181f1b] border border-white/[0.1] rounded px-2 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#57d99f] cursor-pointer"
-            title="Frequency tilt slope around 1 kHz (4.5 dB/oct SPAN default)"
+          {/* Spectrum Color Mode Segmented Toggle */}
+          <div
+            data-testid="spectrum-color-mode"
+            className="flex items-center bg-[#181f1b] p-0.5 rounded border border-white/[0.08]"
           >
-            {SLOPE_OPTIONS.map((opt) => (
-              <option key={opt.label} value={opt.value}>
-                Slope {opt.label}
-              </option>
+            {(
+              [
+                { id: 'theme', label: 'Theme' },
+                { id: 'heat', label: 'Heat' },
+                { id: 'zones', label: 'Zones' },
+              ] as Array<{ id: SpectrumColorMode; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`spectrum-color-${opt.id}`}
+                aria-pressed={colorMode === opt.id}
+                onClick={() => setColorMode(opt.id)}
+                title={SPECTRUM_COLOR_MODES[opt.id].description}
+                className={`px-1.5 py-0.5 rounded-[3px] transition-colors cursor-pointer whitespace-nowrap ${
+                  colorMode === opt.id
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#8e9e95] hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
             ))}
-          </select>
+          </div>
 
           {/* Stereo / M-S / L-R Segmented Toggle */}
           <div
@@ -990,7 +1844,7 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
                 type="button"
                 data-testid={`spectrum-channel-${opt.id}`}
                 onClick={() => setChannelMode(opt.id)}
-                className={`px-2 py-0.5 rounded-[3px] transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-1.5 py-0.5 rounded-[3px] transition-colors cursor-pointer whitespace-nowrap ${
                   channelMode === opt.id
                     ? 'bg-[#57d99f] text-stone-950 font-bold'
                     : 'text-[#8e9e95] hover:text-white'
@@ -1000,11 +1854,93 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
               </button>
             ))}
           </div>
+
+          {/* Frequency Axis Zoom Preset */}
+          <select
+            data-testid="spectrum-freq-range"
+            value={freqRangeId}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val !== 'custom') handleSelectFreqRange(val as SpectrumFreqRangeId);
+            }}
+            className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#57d99f] cursor-pointer"
+            title="Zoom frequency axis (or scroll mouse wheel on graph, double-click to reset)"
+          >
+            {Object.values(SPECTRUM_FREQ_RANGES).map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.label}
+              </option>
+            ))}
+            {freqRangeId === 'custom' && (
+              <option value="custom">
+                Zoom {freqWindow.minHz}–{formatFreqTick(freqWindow.maxHz)}
+              </option>
+            )}
+          </select>
+
+          {/* dB Dynamic Range Preset (Mixing -90..0 vs Mastering -36..0) */}
+          <select
+            data-testid="spectrum-db-range"
+            value={dbRangeId}
+            onChange={(e) => setDbRangeId(e.target.value as SpectrumDbRangeId)}
+            className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#57d99f] cursor-pointer"
+            title="Switch between Mixing (-90..0 dB) and Mastering Zoom (-36..0 dB)"
+          >
+            {Object.values(SPECTRUM_DB_RANGES).map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+
+          {/* Reference Balance Curve Guide */}
+          <select
+            data-testid="spectrum-ref-select"
+            value={refCurveId}
+            onChange={(e) => setRefCurveId(e.target.value as SpectrumReferenceCurveId)}
+            className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#38bdf8] cursor-pointer"
+            title={SPECTRUM_REFERENCE_PRESETS[refCurveId].description}
+          >
+            {Object.values(SPECTRUM_REFERENCE_PRESETS).map((ref) => (
+              <option key={ref.id} value={ref.id}>
+                {ref.label}
+              </option>
+            ))}
+          </select>
+
+          {/* Resolution & Slope */}
+          <select
+            data-testid="spectrum-mode-select"
+            value={modePreset}
+            onChange={(e) => handleSelectMode(e.target.value as SpectrumModePreset)}
+            className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#57d99f] cursor-pointer"
+            title={SPECTRUM_MODES[modePreset].description}
+          >
+            {Object.values(SPECTRUM_MODES).map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.shortLabel}
+              </option>
+            ))}
+          </select>
+
+          <select
+            data-testid="spectrum-slope-select"
+            value={String(slopeDbPerOct)}
+            onChange={(e) => setSlopeDbPerOct(Number(e.target.value))}
+            className="bg-[#181f1b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10.5px] text-[#dbe4df] focus:outline-none focus:border-[#57d99f] cursor-pointer"
+            title="Frequency tilt slope around 1 kHz (4.5 dB/oct SPAN default)"
+          >
+            {SLOPE_OPTIONS.map((opt) => (
+              <option key={opt.label} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </div>
 
-        {/* Right Group: Smoothing, Peak, Freeze, Sweep, Zones, Hints, Meters, Reset */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <label className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#181f1b] border border-white/[0.08] text-[#8e9e95]">
+        {/* Right Group: Smoothing, Peak, Hold, Snap, Export, Sweep, Zones, Hints, Meters, Reset & Placement */}
+        <div className={`flex items-center gap-1 ${isCompactWidth ? 'flex-nowrap shrink-0' : 'flex-wrap'}`}>
+          <label className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#181f1b] border border-white/[0.08] text-[#8e9e95]">
             <span>Smooth</span>
             <input
               data-testid="spectrum-smoothing-slider"
@@ -1013,9 +1949,9 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
               max={92}
               value={Math.round(smoothing * 100)}
               onChange={(e) => setSmoothing(Number(e.target.value) / 100)}
-              className="w-14 h-1 bg-[#252c28] rounded appearance-none cursor-pointer accent-[#57d99f]"
+              className="w-12 h-1 bg-[#252c28] rounded appearance-none cursor-pointer accent-[#57d99f]"
             />
-            <span className="w-7 text-right tabular-nums text-[#cfdad4]">
+            <span className="w-6 text-right tabular-nums text-[#cfdad4]">
               {Math.round(smoothing * 100)}%
             </span>
           </label>
@@ -1025,7 +1961,7 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             data-testid="spectrum-peak-toggle"
             aria-pressed={showPeakHold}
             onClick={() => setShowPeakHold((v) => !v)}
-            className={`px-2 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
               showPeakHold
                 ? 'bg-white/[0.12] border-white/25 text-white font-semibold'
                 : 'bg-[#181f1b] border-white/[0.08] text-[#7b8c83] hover:text-white'
@@ -1040,7 +1976,7 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             data-testid="spectrum-freeze-btn"
             aria-pressed={isFrozen}
             onClick={handleToggleFreeze}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`flex items-center gap-1 px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
               isFrozen
                 ? 'bg-[#f59e0b]/20 border-[#f59e0b]/60 text-[#fcd34d] font-bold'
                 : 'bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white'
@@ -1051,12 +1987,51 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             <span>{isFrozen ? 'Frozen' : 'Hold'}</span>
           </button>
 
+          {/* One-Click Before/After Snapshot Capture & Toggle */}
+          <div className="flex items-center">
+            <button
+              type="button"
+              data-testid="spectrum-snapshot-btn"
+              onClick={handleCaptureSnapshot}
+              className={`flex items-center gap-1 px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                hasSnapshot && showSnapshot
+                  ? 'bg-[#f59e0b]/20 border-[#f59e0b]/55 text-[#fcd34d] font-semibold'
+                  : 'bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white'
+              }`}
+              title="Capture current frequency curve as Before snapshot for before/after comparison"
+            >
+              <Camera className="w-2.5 h-2.5" />
+              <span>Snap</span>
+            </button>
+            {hasSnapshot && (
+              <button
+                type="button"
+                data-testid="spectrum-snapshot-clear"
+                onClick={handleClearSnapshot}
+                className="ml-0.5 px-1 py-0.5 rounded border bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-rose-300 cursor-pointer"
+                title="Clear captured Before/After snapshot"
+              >
+                <X className="w-2.5 h-2.5" />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            data-testid="spectrum-export-btn"
+            onClick={handleExportSnapshotPng}
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded border bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+            title="Export Spectrum Graph PNG Snapshot"
+          >
+            <span>PNG</span>
+          </button>
+
           <button
             type="button"
             data-testid="spectrum-solo-sweep-toggle"
             aria-pressed={soloSweepArmed}
             onClick={() => setSoloSweepArmed((v) => !v)}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`flex items-center gap-1 px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
               soloSweepArmed
                 ? 'bg-[#57d99f] border-[#57d99f] text-stone-950 font-bold'
                 : 'bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white'
@@ -1072,7 +2047,7 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             data-testid="spectrum-zones-toggle"
             aria-pressed={showZones}
             onClick={() => setShowZones((v) => !v)}
-            className={`px-2 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
               showZones
                 ? 'bg-white/[0.1] border-white/20 text-[#dbe4df]'
                 : 'bg-[#181f1b] border-white/[0.08] text-[#7b8c83] hover:text-white'
@@ -1087,7 +2062,7 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             data-testid="spectrum-hints-toggle"
             aria-pressed={showHints}
             onClick={() => setShowHints((v) => !v)}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`flex items-center gap-1 px-1.5 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
               showHints
                 ? 'bg-white/[0.1] border-white/20 text-[#dbe4df]'
                 : 'bg-[#181f1b] border-white/[0.08] text-[#7b8c83] hover:text-white'
@@ -1103,8 +2078,8 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             data-testid="spectrum-meters-toggle"
             aria-pressed={showMeters}
             onClick={() => setShowMeters((v) => !v)}
-            className="flex items-center gap-1 px-2 py-0.5 rounded border bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-            title={showMeters ? 'Hide bottom metering strip for wide view' : 'Show loudness & correlation meters'}
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded border bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+            title={showMeters ? 'Hide bottom metering strip for wide view' : 'Show loudness & phase scope'}
           >
             {showMeters ? <Eye className="w-2.5 h-2.5" /> : <EyeOff className="w-2.5 h-2.5" />}
             <span>Meters</span>
@@ -1114,19 +2089,53 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             type="button"
             data-testid="spectrum-reset-btn"
             onClick={handleReset}
-            className="flex items-center gap-1 px-2 py-0.5 rounded border bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded border bg-[#181f1b] border-white/[0.08] text-[#9eb0a7] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
             title="Reset Peak Hold, True Peak Max, Clip indicator, and Integrated LUFS"
           >
             <RotateCcw className="w-2.5 h-2.5" />
             <span>Reset</span>
           </button>
+
+          {onChangePlacementMode && showPlacementInRibbon && (
+            <div
+              data-testid="spectrum-placement-switcher"
+              className="flex items-center bg-[#181f1b] p-0.5 rounded border border-white/[0.08] ml-0.5 shrink-0"
+              title="Choose Spectrum Analyzer window placement"
+            >
+              {(
+                [
+                  { id: 'dock', label: 'Dock', title: 'Dock inside bottom deck tab', Icon: PanelBottom },
+                  { id: 'bottom-right', label: 'Side R', title: 'Pin to Bottom Right side-by-side while playing instruments', Icon: PanelRight },
+                  { id: 'top-ceiling', label: 'Ceiling', title: 'Pin full-width along Topmost Ceiling', Icon: PanelTop },
+                  { id: 'floating', label: 'Float', title: 'Detach as freely movable & resizable window anywhere', Icon: Move },
+                ] as const
+              ).map(({ id, label, title, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`spectrum-place-${id}`}
+                  aria-pressed={placementMode === id}
+                  onClick={() => onChangePlacementMode(id)}
+                  title={title}
+                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] transition-colors cursor-pointer whitespace-nowrap ${
+                    placementMode === id
+                      ? 'bg-[#57d99f] text-stone-950 font-bold'
+                      : 'text-[#8e9e95] hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-2.5 h-2.5 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Main 60 FPS FFT Canvas Stage */}
+      {/* Main 60 FPS FFT / Waterfall Canvas Stage (See-through Frosted Glass) */}
       <div
         ref={canvasContainerRef}
-        className="relative flex-1 min-h-0 overflow-hidden bg-[#0c100e]"
+        className="relative flex-1 min-h-0 overflow-hidden bg-transparent"
       >
         <canvas
           ref={canvasRef}
@@ -1134,6 +2143,8 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
           onMouseDown={handleCanvasMouseDown}
           onMouseMove={handleCanvasMouseMove}
           onMouseLeave={handleCanvasMouseLeave}
+          onWheel={handleCanvasWheel}
+          onDoubleClick={handleCanvasDoubleClick}
           onContextMenu={handleCanvasContextMenu}
           className="block w-full h-full cursor-crosshair"
         />
@@ -1142,16 +2153,23 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
         <div className="absolute top-1.5 right-2.5 flex items-center gap-3 text-[9.5px] font-mono pointer-events-none">
           <span className="flex items-center gap-1 text-[#cfdad4]">
             <span
-              className="w-2 h-0.5 inline-block"
-              style={{ backgroundColor: selectedTrackObj?.color || '#57d99f' }}
+              className="w-2.5 h-0.5 inline-block"
+              style={{
+                background:
+                  colorMode === 'heat'
+                    ? 'linear-gradient(90deg, #3b82f6, #57d99f, #f59e0b, #ff3b5c)'
+                    : colorMode === 'zones'
+                    ? 'linear-gradient(90deg, #818cf8, #38bdf8, #57d99f, #fbbf24)'
+                    : 'linear-gradient(90deg, #2563eb, #57d99f, #9be28f)',
+              }}
             />
             <span>{selectedTrackObj ? selectedTrackObj.name : 'Master'}</span>
             {channelMode === 'mid-side' && <span className="text-[#8e9e95]">(Mid)</span>}
             {channelMode === 'left-right' && <span className="text-[#8e9e95]">(L)</span>}
           </span>
           {channelMode === 'mid-side' && (
-            <span className="flex items-center gap-1 text-[#fcd34d]">
-              <span className="w-2 h-0.5 inline-block bg-[#f59e0b]" />
+            <span className="flex items-center gap-1 text-[#c4b5fd]">
+              <span className="w-2 h-0.5 inline-block bg-[#a78bfa]" />
               <span>Side</span>
             </span>
           )}
@@ -1162,16 +2180,31 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             </span>
           )}
           {underlaySourceId !== 'none' && underlaySourceId !== targetSourceId && (
-            <span className="flex items-center gap-1 text-[#fcd34d]">
-              <span
-                className="w-2 h-0.5 inline-block"
-                style={{ backgroundColor: underlayTrackObj?.color || '#f59e0b' }}
-              />
+            <span className="flex items-center gap-1 text-[#a5b4fc]">
+              <span className="w-2 h-0.5 inline-block bg-[#818cf8]" />
               <span>Underlay: {underlayTrackObj ? underlayTrackObj.name : 'Master'}</span>
             </span>
           )}
-          <span className="text-[#6c7d74] hidden md:inline">
-            Ctrl+Click: Sweep Solo · Right-Click: Copy Hz
+          {hasSnapshot && showSnapshot && (
+            <span className="flex items-center gap-1 text-[#fcd34d]">
+              <span className="w-2 h-0.5 inline-block border-t border-dashed border-[#fbbf24]" />
+              <span>Snap</span>
+            </span>
+          )}
+          {refCurveId !== 'none' && (
+            <span className="flex items-center gap-1 text-[#bae6fd]">
+              <span className="w-2 h-0.5 inline-block border-t border-dotted border-[#bae6fd]" />
+              <span>{SPECTRUM_REFERENCE_PRESETS[refCurveId].label}</span>
+            </span>
+          )}
+          <span
+            ref={clashBadgeElRef}
+            data-testid="spectrum-clash-readout"
+            className="items-center gap-1 text-[#fca5a5]"
+            style={{ display: 'none' }}
+          />
+          <span className="text-[#6c7d74] hidden xl:inline">
+            Wheel: Zoom · Ctrl+Click: Sweep
           </span>
         </div>
 
@@ -1179,7 +2212,7 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
         <div
           ref={crosshairHudRef}
           data-testid="spectrum-crosshair-readout"
-          className="absolute bottom-2 right-2.5 px-2 py-0.5 rounded bg-[#0a0d0b]/90 border border-white/[0.12] text-[10px] font-mono tabular-nums text-[#e6ece9] pointer-events-none transition-opacity duration-100"
+          className="absolute bottom-2 right-2.5 px-2 py-0.5 rounded bg-black/55 border border-white/[0.12] text-[10px] font-mono tabular-nums text-[#e6ece9] pointer-events-none transition-opacity duration-100"
           style={{ opacity: 0 }}
         />
 
@@ -1187,14 +2220,14 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
         <div
           ref={sweepHudRef}
           data-testid="spectrum-sweep-readout"
-          className="absolute top-6 right-2.5 px-2 py-0.5 rounded bg-[#0e1914]/95 border border-[#57d99f]/50 text-[10px] font-mono tabular-nums text-[#57d99f] pointer-events-none transition-opacity duration-100 flex items-center gap-1"
+          className="absolute top-6 right-2.5 px-2 py-0.5 rounded bg-black/60 border border-[#57d99f]/50 text-[10px] font-mono tabular-nums text-[#57d99f] pointer-events-none transition-opacity duration-100 flex items-center gap-1"
           style={{ opacity: 0 }}
         >
           <Volume2 className="w-3 h-3" />
           <span />
         </div>
 
-        {/* Clipboard Copy Confirmation */}
+        {/* Clipboard / Snapshot Toast Confirmation */}
         {copiedLabel && (
           <div
             data-testid="spectrum-copy-toast"
@@ -1217,8 +2250,8 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
                 onClick={() => handleJumpSweepHint(hint.freqHz)}
                 className={`flex items-center gap-1.5 px-2 py-0.5 rounded border text-[9.5px] font-mono cursor-pointer transition-colors ${
                   hint.severity === 'warn'
-                    ? 'bg-[#1c150c]/90 border-[#f59e0b]/45 text-[#fcd34d] hover:border-[#f59e0b]'
-                    : 'bg-[#101815]/90 border-white/[0.14] text-[#cfdad4] hover:border-[#57d99f]/50'
+                    ? 'bg-[#1c150c]/80 border-[#f59e0b]/45 text-[#fcd34d] hover:border-[#f59e0b]'
+                    : 'bg-black/45 border-white/[0.14] text-[#cfdad4] hover:border-[#57d99f]/50'
                 }`}
                 title={`${hint.detail} — Click to solo-audition ${Math.round(hint.freqHz)} Hz briefly`}
               >
@@ -1231,11 +2264,11 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
         )}
       </div>
 
-      {/* Compact Integrated Metering Strip (Toggleable) */}
-      {showMeters && (
+      {/* Compact Integrated Metering Strip + Mini Stereo Phase Scope (Goniometer) */}
+      {showMeters && !isShortHeight && (
         <div
           data-testid="spectrum-metering-strip"
-          className="h-8 px-3 bg-[#101512] border-t border-white/[0.08] flex items-center justify-between gap-4 text-[10px] font-mono tabular-nums shrink-0 overflow-x-auto"
+          className="h-9 px-3 bg-white/[0.03] border-t border-white/[0.08] flex items-center justify-between gap-4 text-[10px] font-mono tabular-nums shrink-0 overflow-x-auto"
         >
           <div className="flex items-center gap-4 shrink-0">
             <div className="flex items-center gap-1.5">
@@ -1295,11 +2328,25 @@ export const SpectrumAnalyzerPanel: React.FC<SpectrumAnalyzerPanelProps> = ({
             </div>
           </div>
 
-          {/* Stereo Correlation Meter (-1 to +1) */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Stereo Correlation Meter (-1 to +1) + Mini Goniometer Phase Scope */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[#788a81]">Phase</span>
+              <canvas
+                ref={goniometerCanvasRef}
+                data-testid="spectrum-goniometer-canvas"
+                width={44}
+                height={28}
+                title="Real-time Stereo Goniometer Phase Scope (vertical = mono center, diagonal = L/R, horizontal = out-of-phase)"
+                className="w-11 h-7 rounded-[3px] bg-black/25 border border-white/[0.12] shrink-0"
+              />
+            </div>
+
+            <div className="h-4 w-px bg-white/[0.08]" />
+
             <span className="text-[#788a81]">Correlation</span>
             <span className="text-[9px] text-[#64756c]">-1</span>
-            <div className="relative w-28 h-2.5 rounded-[2px] bg-[#0a0d0b] border border-white/[0.1] overflow-hidden">
+            <div className="relative w-24 h-2.5 rounded-[2px] bg-black/30 border border-white/[0.1] overflow-hidden">
               <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/25 z-10" />
               <div
                 ref={corrBarElRef}

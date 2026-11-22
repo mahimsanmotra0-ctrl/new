@@ -64,8 +64,8 @@ interface DrumRackDeckProps {
   onOpenDrumRoll?: () => void;
   isRecording?: boolean;
   onLiveRecordHit?: (pad: DrumPad) => void;
-  onSwitchKit?: (kitName: '808' | '909' | 'acoustic' | 'lofi' | string, customPads?: DrumPad[]) => void;
-  currentKitName?: '808' | '909' | 'acoustic' | 'lofi' | string;
+  onSwitchKit?: (kitName: '808' | '909' | 'acoustic' | 'lofi' | 'empty' | string, customPads?: DrumPad[]) => void;
+  currentKitName?: '808' | '909' | 'acoustic' | 'lofi' | 'empty' | string;
 }
 
 export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
@@ -236,17 +236,31 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
   const handleDropOnPad = async (padId: number, file: File) => {
     try {
       const res = await audioEngine.decodeAudioFile(file);
+      const cleanName = file.name.replace(/\.[^/.]+$/, '').substring(0, 16);
       const updated = drumPads.map((p) => {
         if (p.id === padId) {
+          const wasEmpty = Boolean(p.isEmpty || p.symbolId === 'empty');
+          const inferredSymbol = wasEmpty
+            ? resolveDrumPadSymbolId({
+                name: cleanName,
+                soundType: p.soundType,
+                isEmpty: false,
+                bufferId: res.bufferId,
+              })
+            : p.symbolId;
+          const symMeta = inferredSymbol ? getDrumPadSymbolMeta(inferredSymbol) : null;
           return {
             ...p,
-            name: file.name.replace(/\.[^/.]+$/, '').substring(0, 16),
+            name: cleanName,
             sampleFileName: file.name,
             bufferId: res.bufferId,
             peaks: res.peaks,
             durationSeconds: Math.round(res.buffer.duration * 100) / 100,
             trimStart: 0,
             trimEnd: 1,
+            isEmpty: false,
+            symbolId: inferredSymbol,
+            color: wasEmpty && symMeta ? symMeta.defaultColor : p.color,
           };
         }
         return p;
@@ -271,6 +285,9 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
           ...p,
           name: padB.name,
           soundType: padB.soundType,
+          symbolId: padB.symbolId,
+          isEmpty: padB.isEmpty,
+          color: padB.color,
           bufferId: padB.bufferId,
           sampleFileName: padB.sampleFileName,
           peaks: padB.peaks,
@@ -288,6 +305,9 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
           ...p,
           name: padA.name,
           soundType: padA.soundType,
+          symbolId: padA.symbolId,
+          isEmpty: padA.isEmpty,
+          color: padA.color,
           bufferId: padA.bufferId,
           sampleFileName: padA.sampleFileName,
           peaks: padA.peaks,
@@ -689,6 +709,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                     { id: '909' as const, label: '909 Techno' },
                     { id: 'acoustic' as const, label: 'Acoustic' },
                     { id: 'lofi' as const, label: 'Lo-Fi' },
+                    { id: 'empty' as const, label: 'Empty' },
                   ].map((k) => (
                     <button
                       key={k.id}
@@ -787,7 +808,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
               data-testid="drum-save-preset-btn"
               onClick={() => {
                 setKitNameInput(
-                  activeKitName && !['808', '909', 'acoustic', 'lofi'].includes(activeKitName)
+                  activeKitName && !['808', '909', 'acoustic', 'lofi', 'empty'].includes(activeKitName)
                     ? activeKitName
                     : ''
                 );
@@ -1089,11 +1110,15 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                 const padSymbolId = resolveDrumPadSymbolId(pad);
                 const symMeta = getDrumPadSymbolMeta(padSymbolId);
 
+                const isEmptyPad = Boolean(pad.isEmpty && !pad.bufferId);
+                const padRadiusClass = gridSize === '4x4' ? 'rounded-xl' : 'rounded-lg';
+
                 return (
                   <div
                     key={pad.id}
                     data-testid={`drum-pad-${pad.id}`}
                     data-symbol-id={padSymbolId}
+                    data-empty-pad={isEmptyPad ? 'true' : 'false'}
                     draggable={editingPadId !== pad.id}
                     onDragStart={(e) => {
                       e.dataTransfer.setData('text/pad-id', pad.id.toString());
@@ -1127,78 +1152,87 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                         }
                       }
                     }}
-                    className={`rounded-sm border p-1 flex flex-col justify-between cursor-pointer transition-all duration-75 relative overflow-hidden select-none ${
+                    className={`${padRadiusClass} border p-1.5 flex flex-col cursor-pointer transition-all duration-100 relative overflow-hidden select-none shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] ${
                       isTriggered
                         ? 'scale-[0.96] bg-[#57d99f] border-[#9ff5cf] text-stone-950'
                         : isSelected
-                        ? 'bg-[#222c26] border-[#57d99f] text-[#e6ece9]'
-                        : 'bg-[#1a1e1c] border-[#26312a] text-[#8e9e95] hover:bg-[#202723] hover:border-[#35433a]'
+                        ? 'bg-[#222c26] border-[#57d99f] text-[#e6ece9] shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_0_0_1px_rgba(87,217,159,0.22)]'
+                        : isEmptyPad
+                        ? 'bg-[#151817]/75 border-dashed border-[#2b352f] text-[#7c8c84] hover:bg-[#1b201d] hover:border-[#3e4d44]'
+                        : 'bg-[#1a1e1c] border-[#29342d] text-[#a5b5ad] hover:bg-[#202723] hover:border-[#3a4a40]'
                     }`}
-                    title={`Click or [${pad.keyTrigger}] to play • Double-click to choose symbol (${symMeta.label}) & rename • Drop audio file`}
+                    title={
+                      isEmptyPad
+                        ? `Empty pad [${pad.keyTrigger}] • Drop an audio file or double-click to choose a drum sound`
+                        : `Click or [${pad.keyTrigger}] to play • Double-click to choose symbol (${symMeta.label}) & rename • Drop audio file`
+                    }
                   >
-                    {/* Top Row: Key shortcut, Pad Symbol Icon & Pad number */}
-                    <div className="flex items-center justify-between text-[8px] font-mono leading-none gap-0.5">
+                    {/* Subtle Top Corners: Key shortcut & Pad number */}
+                    <div className="flex items-center justify-between text-[7.5px] font-mono leading-none shrink-0">
                       <span
-                        className={`px-1 py-0.2 rounded font-bold shrink-0 ${
-                          isSelected ? 'bg-[#57d99f] text-stone-950' : 'bg-[#141615] text-[#7a8a81]'
+                        className={`px-1 py-0.5 rounded-md font-bold leading-none ${
+                          isTriggered
+                            ? 'bg-black/15 text-stone-950'
+                            : isSelected
+                            ? 'bg-[#57d99f] text-stone-950'
+                            : 'bg-black/30 text-[#7d8e85]'
                         }`}
                       >
                         {pad.keyTrigger}
                       </span>
+                      <span className="opacity-40">#{pad.id + 1}</span>
+                    </div>
+
+                    {/* Centered Logo + Pad Name Below (No Waveform) */}
+                    <div className="flex-1 flex flex-col items-center justify-center gap-1 min-h-0 px-0.5 text-center">
                       <span
                         data-testid={`drum-pad-symbol-${pad.id}`}
-                        className="flex items-center justify-center shrink-0"
-                        style={{ color: isTriggered ? '#101312' : pad.color || symMeta.defaultColor }}
+                        className="flex items-center justify-center shrink-0 transition-transform duration-100"
+                        style={{
+                          color: isTriggered
+                            ? '#101312'
+                            : isEmptyPad
+                            ? '#6b7d73'
+                            : pad.color || symMeta.defaultColor,
+                        }}
                       >
                         <DrumPadSymbolIcon
                           symbolId={padSymbolId}
-                          className={gridSize === '4x4' ? 'w-3.5 h-3.5' : 'w-3 h-3'}
+                          className={gridSize === '4x4' ? 'w-5 h-5' : 'w-3.5 h-3.5'}
                         />
                       </span>
-                      <span className="opacity-40 shrink-0">#{pad.id + 1}</span>
-                    </div>
 
-                    {/* Mini High-Detail PCM Waveform preview inside pad */}
-                    <div className="h-3.5 my-0.5 flex items-center justify-center opacity-85 pointer-events-none">
-                      <CanvasWaveform
-                        bufferId={pad.bufferId}
-                        drumPad={pad}
-                        peaks={pad.peaks}
-                        color={isTriggered ? '#101312' : isSelected ? '#57d99f' : '#6b7d73'}
-                        height={14}
-                        gridLines={0}
-                      />
+                      {editingPadId === pad.id && editingPadSource === 'grid' ? (
+                        <input
+                          data-testid={`drum-pad-rename-input-${pad.id}`}
+                          type="text"
+                          autoFocus
+                          value={padNameDraft}
+                          onChange={(e) => setPadNameDraft(e.target.value)}
+                          onClick={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                          onBlur={() => commitPadRename(pad.id)}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter') commitPadRename(pad.id);
+                            if (e.key === 'Escape') {
+                              setEditingPadId(null);
+                              setEditingPadSource(null);
+                            }
+                          }}
+                          className="w-full bg-[#111513] border border-[#57d99f] rounded px-1 py-0 text-[8.5px] font-bold text-white text-center focus:outline-none"
+                        />
+                      ) : (
+                        <div
+                          data-testid={`drum-pad-name-${pad.id}`}
+                          className={`w-full text-center truncate leading-tight ${
+                            gridSize === '4x4' ? 'text-[9px]' : 'text-[7.5px]'
+                          } ${isEmptyPad ? 'font-medium opacity-75' : 'font-semibold'}`}
+                        >
+                          {pad.name}
+                        </div>
+                      )}
                     </div>
-
-                    {/* Pad Name */}
-                    {editingPadId === pad.id && editingPadSource === 'grid' ? (
-                      <input
-                        data-testid={`drum-pad-rename-input-${pad.id}`}
-                        type="text"
-                        autoFocus
-                        value={padNameDraft}
-                        onChange={(e) => setPadNameDraft(e.target.value)}
-                        onClick={(e) => e.stopPropagation()}
-                        onDoubleClick={(e) => e.stopPropagation()}
-                        onBlur={() => commitPadRename(pad.id)}
-                        onKeyDown={(e) => {
-                          e.stopPropagation();
-                          if (e.key === 'Enter') commitPadRename(pad.id);
-                          if (e.key === 'Escape') {
-                            setEditingPadId(null);
-                            setEditingPadSource(null);
-                          }
-                        }}
-                        className="w-full bg-[#111513] border border-[#57d99f] rounded px-1 py-0 text-[8.5px] font-bold text-white focus:outline-none"
-                      />
-                    ) : (
-                      <div
-                        data-testid={`drum-pad-name-${pad.id}`}
-                        className="text-[8.5px] font-bold truncate leading-tight"
-                      >
-                        {pad.name}
-                      </div>
-                    )}
                   </div>
                 );
               })}
@@ -1261,7 +1295,11 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                 </div>
               )}
               <span className="text-[9px] font-mono text-[#6c7d74]">
-                {currentPad.sampleFileName ? `File: ${currentPad.sampleFileName}` : 'Synthesized Pad Audio'}
+                {currentPad.sampleFileName
+                  ? `File: ${currentPad.sampleFileName}`
+                  : currentPad.isEmpty && !currentPad.bufferId
+                  ? 'Empty Pad — Drop Audio File or Double-Click Pad'
+                  : 'Synthesized Pad Audio'}
               </span>
             </div>
 
@@ -1440,21 +1478,33 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
               className="flex-1 min-h-0 bg-[#0e1110] border border-[#28332c] rounded-b relative cursor-crosshair overflow-hidden flex items-center justify-center group"
               title="Click and drag to set start & end trim points • Ctrl+Wheel zoom • Middle or Alt+drag pan"
             >
-              {/* Genuine Stereo/Mono PCM Canvas Waveform */}
-              <div className="absolute inset-0 pointer-events-none">
-                <CanvasWaveform
-                  bufferId={currentPad.bufferId}
-                  drumPad={currentPad}
-                  peaks={currentPad.peaks}
-                  color={currentPad.color || '#57d99f'}
-                  trimStart={currentPad.trimStart}
-                  trimEnd={currentPad.trimEnd}
-                  viewStart={clampedPadViewStart}
-                  viewEnd={padViewEnd}
-                  gridLines={16}
-                  showChannelLabels={true}
-                />
-              </div>
+              {/* Genuine Stereo/Mono PCM Canvas Waveform or Empty Pad Hint */}
+              {currentPad.isEmpty && !currentPad.bufferId ? (
+                <div className="flex flex-col items-center justify-center gap-1.5 text-center px-4 pointer-events-none select-none">
+                  <DrumPadSymbolIcon symbolId="empty" className="w-7 h-7 text-[#6b7d73]" />
+                  <div className="text-xs font-semibold text-[#9aa8a0]">
+                    Empty Pad #{currentPad.id + 1} [{currentPad.keyTrigger}]
+                  </div>
+                  <div className="text-[10px] font-mono text-[#6c7d74]">
+                    Drop an audio file here or double-click the pad to choose a drum sound
+                  </div>
+                </div>
+              ) : (
+                <div className="absolute inset-0 pointer-events-none">
+                  <CanvasWaveform
+                    bufferId={currentPad.bufferId}
+                    drumPad={currentPad}
+                    peaks={currentPad.peaks}
+                    color={currentPad.color || '#57d99f'}
+                    trimStart={currentPad.trimStart}
+                    trimEnd={currentPad.trimEnd}
+                    viewStart={clampedPadViewStart}
+                    viewEnd={padViewEnd}
+                    gridLines={16}
+                    showChannelLabels={true}
+                  />
+                </div>
+              )}
 
               {/* Start Trim Marker Flag (Directly Draggable, Double-click to reset) */}
               {(() => {

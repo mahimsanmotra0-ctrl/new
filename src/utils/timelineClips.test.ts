@@ -32,6 +32,7 @@ import {
   createEmptyMidiClipOnTrack,
   computeUpdatedLoopRange,
   resolveUnifiedDragSelection,
+  reorderTracksInList,
 } from './timelineClips';
 import { AudioClipData, MidiClipData, MidiNote, Track } from '../types/daw';
 
@@ -572,6 +573,12 @@ test('getVisibleColumnSnapStep aligns snapping to visible column grid lines and 
   }
   // Holding Alt enables micro sub-step bypassing visible column snap
   assert.ok(getVisibleColumnSnapStep('adaptive', 84, true) < 0.5);
+  // Fully zoomed out (< 40 px/bar => pxPerBeat < 10): beat lines hidden, snaps strictly to Bar (4)
+  assert.equal(getVisibleColumnSnapStep('adaptive', 28, false), 4);
+  assert.equal(getVisibleColumnSnapStep('1/16', 28, false), 4);
+  assert.equal(getVisibleColumnSnapStep('1/4', 28, false), 4);
+  // Extreme zoom-out (< 10 px/bar): snaps cleanly to Major-Bar (16)
+  assert.equal(getVisibleColumnSnapStep('adaptive', 8, false), 16);
 });
 
 test('computeUpdatedLoopRange moves entire loop range from center without changing duration and resizes from handles', () => {
@@ -705,6 +712,32 @@ test('resolveUnifiedDragSelection unifies up/down/left/right marquee selection a
   assert.deepEqual(clipHit.selectedClips.map((c) => c.clipId), ['m0']);
   assert.equal(clipHit.gridSelection, null);
 });
+
+test('reorderTracksInList moves tracks up, down, clamps boundaries, and preserves immutability', () => {
+  const t1 = makeBaseTrack({ id: 't1', name: 'Kick' });
+  const t2 = makeBaseTrack({ id: 't2', name: 'Bass' });
+  const t3 = makeBaseTrack({ id: 't3', name: 'Lead' });
+  const list = [t1, t2, t3];
+
+  // Move middle track up
+  const movedUp = reorderTracksInList(list, 't2', 'up');
+  assert.deepEqual(movedUp.map((t) => t.id), ['t2', 't1', 't3']);
+  assert.deepEqual(list.map((t) => t.id), ['t1', 't2', 't3']);
+
+  // Move middle track down
+  const movedDown = reorderTracksInList(list, 't2', 'down');
+  assert.deepEqual(movedDown.map((t) => t.id), ['t1', 't3', 't2']);
+
+  // Boundary clamp: moving first up or last down returns original reference unchanged
+  assert.equal(reorderTracksInList(list, 't1', 'up'), list);
+  assert.equal(reorderTracksInList(list, 't3', 'down'), list);
+  assert.equal(reorderTracksInList(list, 'unknown', 'up'), list);
+
+  // Explicit target index
+  const jump = reorderTracksInList(list, 't3', 0);
+  assert.deepEqual(jump.map((t) => t.id), ['t3', 't1', 't2']);
+});
+
 
 
 

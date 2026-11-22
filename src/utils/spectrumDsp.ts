@@ -5,9 +5,15 @@
  * ITU-R BS.1770 K-weighted LUFS / RMS, phase correlation, and mix hints.
  */
 
+import { EqBandState } from '../types/daw';
+
 export type SpectrumFftSize = 1024 | 2048 | 4096 | 8192;
 export type SpectrumModePreset = 'high-res' | 'mastering' | 'smooth' | 'transient';
 export type SpectrumChannelMode = 'stereo' | 'mid-side' | 'left-right';
+export type SpectrumViewMode = 'curve' | 'waterfall' | 'hybrid';
+export type SpectrumFreqRangeId = 'full' | 'low-end' | 'mids' | 'highs';
+export type SpectrumDbRangeId = 'mixing' | 'mastering';
+export type SpectrumReferenceCurveId = 'none' | 'balanced' | 'edm-bass' | 'vocal-clarity';
 
 export interface SpectrumModeConfig {
   id: SpectrumModePreset;
@@ -239,28 +245,51 @@ export function computeMagnitudeSpectrumDb(
 }
 
 /**
- * Precomputed logarithmic frequency axis coordinate helpers (20 Hz – 20 kHz).
+ * Precomputed logarithmic frequency axis coordinate helpers (zoomable within [minHz..maxHz], default 20 Hz – 20 kHz).
  */
-const LOG_MIN_HZ = Math.log10(MIN_SPECTRUM_HZ);
-const LOG_SPAN_HZ = Math.log10(MAX_SPECTRUM_HZ) - LOG_MIN_HZ;
-
-export function freqToNormX(freqHz: number): number {
-  const clamped = Math.max(MIN_SPECTRUM_HZ, Math.min(MAX_SPECTRUM_HZ, freqHz));
-  return (Math.log10(clamped) - LOG_MIN_HZ) / LOG_SPAN_HZ;
+export function freqToNormX(
+  freqHz: number,
+  minHz: number = MIN_SPECTRUM_HZ,
+  maxHz: number = MAX_SPECTRUM_HZ
+): number {
+  const safeMin = Math.max(10, minHz);
+  const safeMax = Math.max(safeMin + 10, maxHz);
+  const clamped = Math.max(safeMin, Math.min(safeMax, freqHz));
+  const logMin = Math.log10(safeMin);
+  const logSpan = Math.log10(safeMax) - logMin;
+  return logSpan > 0 ? (Math.log10(clamped) - logMin) / logSpan : 0;
 }
 
-export function normXToFreq(normX: number): number {
+export function normXToFreq(
+  normX: number,
+  minHz: number = MIN_SPECTRUM_HZ,
+  maxHz: number = MAX_SPECTRUM_HZ
+): number {
+  const safeMin = Math.max(10, minHz);
+  const safeMax = Math.max(safeMin + 10, maxHz);
   const clamped = Math.max(0, Math.min(1, normX));
-  return Math.pow(10, LOG_MIN_HZ + clamped * LOG_SPAN_HZ);
+  const logMin = Math.log10(safeMin);
+  const logSpan = Math.log10(safeMax) - logMin;
+  return Math.pow(10, logMin + clamped * logSpan);
 }
 
-export function freqToCanvasX(freqHz: number, width: number): number {
-  return freqToNormX(freqHz) * width;
+export function freqToCanvasX(
+  freqHz: number,
+  width: number,
+  minHz: number = MIN_SPECTRUM_HZ,
+  maxHz: number = MAX_SPECTRUM_HZ
+): number {
+  return freqToNormX(freqHz, minHz, maxHz) * width;
 }
 
-export function canvasXToFreq(x: number, width: number): number {
-  if (width <= 0) return MIN_SPECTRUM_HZ;
-  return normXToFreq(x / width);
+export function canvasXToFreq(
+  x: number,
+  width: number,
+  minHz: number = MIN_SPECTRUM_HZ,
+  maxHz: number = MAX_SPECTRUM_HZ
+): number {
+  if (width <= 0) return minHz;
+  return normXToFreq(x / width, minHz, maxHz);
 }
 
 export function dbToCanvasY(
@@ -308,20 +337,32 @@ export function sampleLogSpectrumPoints(params: {
   slopeDbPerOct: number;
   outDb: Float32Array;
   outFreqs?: Float32Array;
+  minHz?: number;
+  maxHz?: number;
 }): void {
-  const { binsDb, sampleRate, fftSize, pointCount, slopeDbPerOct, outDb, outFreqs } = params;
+  const {
+    binsDb,
+    sampleRate,
+    fftSize,
+    pointCount,
+    slopeDbPerOct,
+    outDb,
+    outFreqs,
+    minHz = MIN_SPECTRUM_HZ,
+    maxHz = MAX_SPECTRUM_HZ,
+  } = params;
   const maxBin = fftSize >>> 1;
   const hzPerBin = sampleRate / fftSize;
 
   for (let i = 0; i < pointCount; i++) {
     const norm = pointCount > 1 ? i / (pointCount - 1) : 0;
-    const freq = normXToFreq(norm);
+    const freq = normXToFreq(norm, minHz, maxHz);
     if (outFreqs) outFreqs[i] = freq;
 
     const nextNorm = pointCount > 1 ? Math.min(1, (i + 0.5) / (pointCount - 1)) : 0;
     const prevNorm = pointCount > 1 ? Math.max(0, (i - 0.5) / (pointCount - 1)) : 0;
-    const fLow = normXToFreq(prevNorm);
-    const fHigh = normXToFreq(nextNorm);
+    const fLow = normXToFreq(prevNorm, minHz, maxHz);
+    const fHigh = normXToFreq(nextNorm, minHz, maxHz);
 
     const exactBin = freq / hzPerBin;
     const binLow = Math.max(1, Math.floor(fLow / hzPerBin));
@@ -744,6 +785,40 @@ export const SPECTRUM_COLOR_MODES: Record<SpectrumColorMode, SpectrumColorOption
   },
 };
 
+export interface SpectrumGradientStop {
+  offset: number;
+  color: string;
+}
+
+export const SPECTRUM_ZONE_TINTS: ReadonlyArray<{
+  zoneId: string;
+  hz: number;
+  stroke: string;
+  fill: string;
+}> = [
+  { zoneId: 'sub', hz: 20, stroke: '#818cf8', fill: 'rgba(129, 140, 248, 0.44)' },
+  { zoneId: 'bass', hz: 60, stroke: '#38bdf8', fill: 'rgba(56, 189, 248, 0.42)' },
+  { zoneId: 'low-mids', hz: 250, stroke: '#2dd4bf', fill: 'rgba(45, 212, 191, 0.40)' },
+  { zoneId: 'mids', hz: 500, stroke: '#57d99f', fill: 'rgba(87, 217, 159, 0.42)' },
+  { zoneId: 'presence', hz: 2000, stroke: '#a3e635', fill: 'rgba(163, 230, 53, 0.42)' },
+  { zoneId: 'air', hz: 8000, stroke: '#fbbf24', fill: 'rgba(251, 191, 36, 0.42)' },
+  { zoneId: 'top', hz: 20000, stroke: '#67e8f9', fill: 'rgba(103, 232, 249, 0.40)' },
+];
+
+export const SPECTRUM_HEAT_STOPS: ReadonlyArray<{
+  offset: number;
+  stroke: string;
+  fill: string;
+}> = [
+  { offset: 0.0, stroke: '#ff3b5c', fill: 'rgba(255, 59, 92, 0.62)' },
+  { offset: 0.14, stroke: '#fb923c', fill: 'rgba(251, 146, 60, 0.50)' },
+  { offset: 0.27, stroke: '#fbbf24', fill: 'rgba(251, 191, 36, 0.40)' },
+  { offset: 0.44, stroke: '#57d99f', fill: 'rgba(87, 217, 159, 0.34)' },
+  { offset: 0.64, stroke: '#22d3ee', fill: 'rgba(34, 211, 238, 0.22)' },
+  { offset: 0.84, stroke: '#3b82f6', fill: 'rgba(59, 130, 246, 0.11)' },
+  { offset: 1.0, stroke: '#1e3a8a', fill: 'rgba(30, 58, 138, 0.03)' },
+];
+
 export interface SpectralCollisionBand {
   startHz: number;
   endHz: number;
@@ -833,4 +908,298 @@ export function computeSpectralCollisions(params: {
 
   return bands.sort((a, b) => b.intensity - a.intensity);
 }
+
+export interface SpectrumFreqRangePreset {
+  id: SpectrumFreqRangeId;
+  label: string;
+  minHz: number;
+  maxHz: number;
+}
+
+export const SPECTRUM_FREQ_RANGES: Record<SpectrumFreqRangeId, SpectrumFreqRangePreset> = {
+  full: { id: 'full', label: 'Full 20–20k', minHz: 20, maxHz: 20000 },
+  'low-end': { id: 'low-end', label: 'Low-End 20–300', minHz: 20, maxHz: 300 },
+  mids: { id: 'mids', label: 'Mids 200–4k', minHz: 200, maxHz: 4000 },
+  highs: { id: 'highs', label: 'Highs 2k–20k', minHz: 2000, maxHz: 20000 },
+};
+
+export interface SpectrumDbRangePreset {
+  id: SpectrumDbRangeId;
+  label: string;
+  minDb: number;
+  maxDb: number;
+  gridLines: number[];
+}
+
+export const SPECTRUM_DB_RANGES: Record<SpectrumDbRangeId, SpectrumDbRangePreset> = {
+  mixing: {
+    id: 'mixing',
+    label: 'Mix -90..0 dB',
+    minDb: -90,
+    maxDb: 0,
+    gridLines: [0, -12, -24, -36, -48, -60, -72, -84, -90],
+  },
+  mastering: {
+    id: 'mastering',
+    label: 'Master -36..0 dB',
+    minDb: -36,
+    maxDb: 0,
+    gridLines: [0, -3, -6, -9, -12, -18, -24, -30, -36],
+  },
+};
+
+export interface SpectrumReferencePreset {
+  id: SpectrumReferenceCurveId;
+  label: string;
+  description: string;
+}
+
+export const SPECTRUM_REFERENCE_PRESETS: Record<SpectrumReferenceCurveId, SpectrumReferencePreset> = {
+  none: { id: 'none', label: 'Ref: Off', description: 'No tonal balance guide' },
+  balanced: {
+    id: 'balanced',
+    label: 'Balanced Mix',
+    description: 'Smooth full-spectrum studio balance guide',
+  },
+  'edm-bass': {
+    id: 'edm-bass',
+    label: 'EDM / Bass',
+    description: 'Punchy sub/kick weight, scooped low-mids, bright presence',
+  },
+  'vocal-clarity': {
+    id: 'vocal-clarity',
+    label: 'Vocal Clarity',
+    description: 'Controlled sub, clean low-mids, forward 2–5 kHz articulation',
+  },
+};
+
+/**
+ * Evaluates a musical tonal balance reference guide curve at freqHz (in dBFS at the requested visual slope).
+ * Curves are defined relative to a 4.5 dB/oct pink-flat baseline centered around anchorDb (default -24 dB).
+ */
+export function evaluateReferenceCurveDb(
+  presetId: SpectrumReferenceCurveId,
+  freqHz: number,
+  slopeDbPerOct: number = 4.5,
+  anchorDb: number = -24
+): number {
+  if (presetId === 'none') return -120;
+  const logF = Math.log10(Math.max(20, Math.min(20000, freqHz)));
+  // Normalized shape offset relative to 4.5 dB/oct pink reference
+  let shapeDb = 0;
+
+  if (presetId === 'balanced') {
+    const subRolloff = freqHz < 34 ? -6 * Math.pow((34 - freqHz) / 14, 1.4) : 0;
+    const lowWeight = 1.6 * Math.exp(-Math.pow((logF - Math.log10(68)) / 0.28, 2));
+    const airRolloff = freqHz > 11000 ? -4.5 * Math.pow((logF - Math.log10(11000)) / 0.26, 1.35) : 0;
+    shapeDb = subRolloff + lowWeight + airRolloff;
+  } else if (presetId === 'edm-bass') {
+    const subBoost = 4.8 * Math.exp(-Math.pow((logF - Math.log10(52)) / 0.3, 2));
+    const mudDip = -2.2 * Math.exp(-Math.pow((logF - Math.log10(340)) / 0.24, 2));
+    const presenceLift = 2.4 * Math.exp(-Math.pow((logF - Math.log10(4200)) / 0.38, 2));
+    const airBoost = 1.4 * Math.exp(-Math.pow((logF - Math.log10(12000)) / 0.22, 2));
+    const subCut = freqHz < 27 ? -7 * ((27 - freqHz) / 7) : 0;
+    shapeDb = subBoost + mudDip + presenceLift + airBoost + subCut;
+  } else if (presetId === 'vocal-clarity') {
+    const subCut = freqHz < 85 ? -10 * Math.pow((85 - freqHz) / 65, 1.35) : 0;
+    const bodyWarmth = 1.2 * Math.exp(-Math.pow((logF - Math.log10(180)) / 0.2, 2));
+    const boxyCut = -2.0 * Math.exp(-Math.pow((logF - Math.log10(380)) / 0.18, 2));
+    const vocalPresence = 3.8 * Math.exp(-Math.pow((logF - Math.log10(3100)) / 0.34, 2));
+    const airSheen = 2.2 * Math.exp(-Math.pow((logF - Math.log10(10500)) / 0.25, 2));
+    shapeDb = subCut + bodyWarmth + boxyCut + vocalPresence + airSheen;
+  }
+
+  return anchorDb + shapeDb + computeSlopeTiltDb(freqHz, slopeDbPerOct - 4.5);
+}
+
+export function midiToFreqHz(midi: number): number {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+export interface PianoStripKey {
+  midi: number;
+  noteName: string;
+  isBlack: boolean;
+  isOctaveC: boolean;
+  centerHz: number;
+  lowHz: number;
+  highHz: number;
+}
+
+const PIANO_BLACK_PCS = new Set([1, 3, 6, 8, 10]);
+
+/**
+ * Generates aligned C1–C8 piano keyboard keys with exact log-frequency boundaries.
+ */
+export function getPianoStripKeys(minMidi: number = 24, maxMidi: number = 108): PianoStripKey[] {
+  const keys: PianoStripKey[] = [];
+  for (let midi = minMidi; midi <= maxMidi; midi++) {
+    const pc = ((midi % 12) + 12) % 12;
+    const octave = Math.floor(midi / 12) - 1;
+    const isBlack = PIANO_BLACK_PCS.has(pc);
+    const centerHz = midiToFreqHz(midi);
+    const lowHz = midiToFreqHz(midi - 0.5);
+    const highHz = midiToFreqHz(midi + 0.5);
+    keys.push({
+      midi,
+      noteName: `${NOTE_NAMES[pc]}${octave}`,
+      isBlack,
+      isOctaveC: pc === 0,
+      centerHz,
+      lowHz,
+      highHz,
+    });
+  }
+  return keys;
+}
+
+/**
+ * Builds a 256-entry RGBA lookup table (length 1024) for 60 FPS Waterfall Spectrogram rendering.
+ * Maps normalized dB intensity [0..255] -> Deep Obsidian -> Cobalt Blue -> Cyan -> Mint -> Lime -> Amber -> Hot Red.
+ */
+export function buildWaterfallColorLut(): Uint8ClampedArray {
+  const lut = new Uint8ClampedArray(256 * 4);
+  const stops: Array<{ pos: number; r: number; g: number; b: number }> = [
+    { pos: 0.0, r: 10, g: 14, b: 13 },      // Silent studio floor
+    { pos: 0.16, r: 17, g: 38, b: 92 },     // Deep midnight blue
+    { pos: 0.34, r: 24, g: 104, b: 168 },   // Cobalt ocean blue
+    { pos: 0.52, r: 34, g: 204, b: 218 },   // Bright cyan
+    { pos: 0.68, r: 87, g: 217, b: 159 },   // AbleMini bright mint
+    { pos: 0.82, r: 196, g: 235, b: 92 },   // Luminous lime-gold
+    { pos: 0.92, r: 249, g: 146, b: 48 },   // Warm amber-orange
+    { pos: 1.0, r: 255, g: 59, b: 92 },     // Hot crimson peak
+  ];
+
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255;
+    let s0 = stops[0];
+    let s1 = stops[stops.length - 1];
+    for (let k = 0; k < stops.length - 1; k++) {
+      if (t >= stops[k].pos && t <= stops[k + 1].pos) {
+        s0 = stops[k];
+        s1 = stops[k + 1];
+        break;
+      }
+    }
+    const span = Math.max(1e-6, s1.pos - s0.pos);
+    const u = Math.max(0, Math.min(1, (t - s0.pos) / span));
+    const idx = i * 4;
+    lut[idx] = Math.round(s0.r + (s1.r - s0.r) * u);
+    lut[idx + 1] = Math.round(s0.g + (s1.g - s0.g) * u);
+    lut[idx + 2] = Math.round(s0.b + (s1.b - s0.b) * u);
+    lut[idx + 3] = 255;
+  }
+  return lut;
+}
+
+/**
+ * Evaluates cumulative magnitude response in dB at `freqHz` for a 4-band Parametric EQ.
+ * Uses RBJ Audio EQ Cookbook biquad transfer function.
+ */
+export function computeBiquadEqResponseDb(
+  bands: EqBandState[],
+  freqHz: number,
+  sampleRate: number = 48000
+): number {
+  let totalDb = 0;
+  const fClamped = Math.max(10, Math.min(sampleRate * 0.49, freqHz));
+  const w = (2 * Math.PI * fClamped) / sampleRate;
+  const cosW = Math.cos(w);
+  const sinW = Math.sin(w);
+  // Complex z^-1 = cosW - j*sinW, z^-2 = cos(2w) - j*sin(2w)
+  const cos2W = cosW * cosW - sinW * sinW;
+  const sin2W = 2 * sinW * cosW;
+
+  for (const band of bands) {
+    if (!band.enabled || Math.abs(band.gainDb) < 0.01) continue;
+    const f0 = Math.max(20, Math.min(sampleRate * 0.48, band.freqHz));
+    const w0 = (2 * Math.PI * f0) / sampleRate;
+    const cosW0 = Math.cos(w0);
+    const sinW0 = Math.sin(w0);
+    const A = Math.pow(10, band.gainDb / 40);
+    const q = Math.max(0.25, Math.min(18, band.q));
+    const alpha = sinW0 / (2 * q);
+
+    let b0 = 1, b1 = 0, b2 = 0, a0 = 1, a1 = 0, a2 = 0;
+
+    if (band.type === 'peaking') {
+      b0 = 1 + alpha * A;
+      b1 = -2 * cosW0;
+      b2 = 1 - alpha * A;
+      a0 = 1 + alpha / A;
+      a1 = -2 * cosW0;
+      a2 = 1 - alpha / A;
+    } else if (band.type === 'lowshelf') {
+      const twoSqrtAAlpha = 2 * Math.sqrt(A) * alpha;
+      b0 = A * (A + 1 - (A - 1) * cosW0 + twoSqrtAAlpha);
+      b1 = 2 * A * (A - 1 - (A + 1) * cosW0);
+      b2 = A * (A + 1 - (A - 1) * cosW0 - twoSqrtAAlpha);
+      a0 = A + 1 + (A - 1) * cosW0 + twoSqrtAAlpha;
+      a1 = -2 * (A - 1 + (A + 1) * cosW0);
+      a2 = A + 1 + (A - 1) * cosW0 - twoSqrtAAlpha;
+    } else {
+      // highshelf
+      const twoSqrtAAlpha = 2 * Math.sqrt(A) * alpha;
+      b0 = A * (A + 1 + (A - 1) * cosW0 + twoSqrtAAlpha);
+      b1 = -2 * A * (A - 1 + (A + 1) * cosW0);
+      b2 = A * (A + 1 + (A - 1) * cosW0 - twoSqrtAAlpha);
+      a0 = A + 1 - (A - 1) * cosW0 + twoSqrtAAlpha;
+      a1 = 2 * (A - 1 - (A + 1) * cosW0);
+      a2 = A + 1 - (A - 1) * cosW0 - twoSqrtAAlpha;
+    }
+
+    const numRe = (b0 + b1 * cosW + b2 * cos2W) / a0;
+    const numIm = (-b1 * sinW - b2 * sin2W) / a0;
+    const denRe = (a0 + a1 * cosW + a2 * cos2W) / a0;
+    const denIm = (-a1 * sinW - a2 * sin2W) / a0;
+    const magSq = (numRe * numRe + numIm * numIm) / Math.max(1e-18, denRe * denRe + denIm * denIm);
+    totalDb += 10 * Math.log10(Math.max(1e-8, magSq));
+  }
+
+  return totalDb;
+}
+
+/**
+ * Finds the highest local resonant peak near `targetFreqHz` within `radiusCols` columns
+ * for Spectrum Grab click-and-pull peak snapping.
+ */
+export function findNearestSpectrumPeak(params: {
+  smoothedDb: Float32Array;
+  freqs: Float32Array;
+  targetFreqHz: number;
+  radiusCols?: number;
+}): { index: number; freqHz: number; db: number } | null {
+  const { smoothedDb, freqs, targetFreqHz, radiusCols = 10 } = params;
+  const len = Math.min(smoothedDb.length, freqs.length);
+  if (len === 0) return null;
+
+  let centerIdx = 0;
+  let bestDiff = Infinity;
+  for (let i = 0; i < len; i++) {
+    const diff = Math.abs(freqs[i] - targetFreqHz);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      centerIdx = i;
+    }
+  }
+
+  const start = Math.max(0, centerIdx - radiusCols);
+  const end = Math.min(len - 1, centerIdx + radiusCols);
+  let peakIdx = centerIdx;
+  let peakDb = smoothedDb[centerIdx];
+
+  for (let i = start; i <= end; i++) {
+    if (smoothedDb[i] > peakDb) {
+      peakDb = smoothedDb[i];
+      peakIdx = i;
+    }
+  }
+
+  return {
+    index: peakIdx,
+    freqHz: freqs[peakIdx],
+    db: peakDb,
+  };
+}
+
 

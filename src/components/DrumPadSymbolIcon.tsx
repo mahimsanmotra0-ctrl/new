@@ -145,6 +145,13 @@ export const DrumPadSymbolIcon: React.FC<DrumPadSymbolIconProps> = ({
           <circle cx="18.5" cy="17.5" r="1.2" fill="currentColor" stroke="none" />
         </svg>
       );
+    case 'empty':
+      return (
+        <svg {...shared} strokeWidth={1.5}>
+          <circle cx="12" cy="12" r="7.5" strokeDasharray="2.5 2.5" opacity="0.65" />
+          <path d="M12 9v6M9 12h6" opacity="0.85" />
+        </svg>
+      );
     case 'perc':
     default:
       return (

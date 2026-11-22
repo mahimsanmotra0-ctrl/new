@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createDefaultDrumPads } from './defaults';
 import {
   DRUM_PAD_SYMBOLS,
   applyDrumPadSymbolChoice,
@@ -71,5 +72,20 @@ test('drumPadSymbols catalog, resolution & assignment', async (t) => {
     assert.equal(assignedRole.symbolId, 'openhat');
     assert.equal(assignedRole.soundType, 'openhat');
     assert.equal(assignedRole.name, 'Open Hat');
+  });
+
+  await t.test('creates silent empty kit pads and activates them when a symbol is assigned', () => {
+    const emptyPads = createDefaultDrumPads('empty');
+    assert.equal(emptyPads.length, 16);
+    assert.equal(emptyPads[0].isEmpty, true);
+    assert.equal(emptyPads[0].name, 'Empty');
+    assert.deepEqual(emptyPads[0].peaks, []);
+    assert.equal(resolveDrumPadSymbolId(emptyPads[0]), 'empty');
+
+    const filled = applyDrumPadSymbolChoice(emptyPads[0], 'snare');
+    assert.equal(filled.isEmpty, false);
+    assert.equal(filled.symbolId, 'snare');
+    assert.equal(filled.soundType, 'snare');
+    assert.equal(filled.name, 'Snare');
   });
 });

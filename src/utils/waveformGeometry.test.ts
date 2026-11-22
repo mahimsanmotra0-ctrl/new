@@ -17,6 +17,7 @@ import {
   computeZoomViewport,
   getClipCanvasBucketWindow,
   getCachedMergedMono,
+  getPianoRollVisibleSnapStep,
   mergePcmChannelsToMono,
 } from './waveformGeometry';
 
@@ -347,6 +348,48 @@ test('Piano Roll snap toggle supports snapped default and completely free custom
   assert.ok(Math.abs(freeLeft.startBeat - 1.37) < 1e-4);
   assert.ok(Math.abs(freeLeft.durationBeats - 0.63) < 1e-4);
 });
+
+test('getPianoRollVisibleSnapStep and computePianoRollBeatFromOffset lock to exact visible gridlines across all zoom levels', () => {
+  // Normal zoom (stepPixelWidth = 24 => pxPerBeat = 96): 1/8 (0.125b = 12px >= 7px) and 1/4 (0.25b = 24px >= 7px) are visible
+  assert.equal(getPianoRollVisibleSnapStep(24, 0.125), 0.125);
+  assert.equal(getPianoRollVisibleSnapStep(24, 0.25), 0.25);
+  assert.equal(getPianoRollVisibleSnapStep(24, 0.5), 0.5);
+  assert.equal(getPianoRollVisibleSnapStep(24, 1), 1);
+
+  // Mid zoom-out (stepPixelWidth = 6 => pxPerBeat = 24): 0.25b = 6px (< 7px threshold, sub lines hidden), 1.0 beat lines still visible (>= 10px)
+  assert.equal(getPianoRollVisibleSnapStep(6, 0.25), 1);
+  assert.equal(getPianoRollVisibleSnapStep(6, 0.125), 1);
+  assert.equal(getPianoRollVisibleSnapStep(6, 0.5), 0.5); // 0.5 * 24 = 12px >= 7px
+
+  // Fully zoomed out (stepPixelWidth = 2 => pxPerBeat = 8 < 10): beat lines hidden, snaps strictly to Bar (4 beats)
+  assert.equal(getPianoRollVisibleSnapStep(2, 0.25), 4);
+  assert.equal(getPianoRollVisibleSnapStep(2, 1), 4);
+  assert.equal(getPianoRollVisibleSnapStep(2, 4), 4);
+
+  // computePianoRollBeatFromOffset at zoomed out (stepPixelWidth = 6, noteDuration = 0.25):
+  // offsetPx = 42 => pxPerBeat = 24 => rawBeat = 1.75 => snaps to visible beat 1.0 instead of invisible 1.75
+  assert.equal(
+    computePianoRollBeatFromOffset({
+      offsetPx: 42,
+      stepPixelWidth: 6,
+      noteDuration: 0.25,
+      snapEnabled: true,
+    }),
+    1
+  );
+
+  // When zoomed in cleanly (stepPixelWidth = 48, noteDuration = 0.25): snaps precisely to 0.25
+  assert.equal(
+    computePianoRollBeatFromOffset({
+      offsetPx: 180, // 180 / 192 = 0.9375 -> 0.75
+      stepPixelWidth: 48,
+      noteDuration: 0.25,
+      snapEnabled: true,
+    }),
+    0.75
+  );
+});
+
 
 
 

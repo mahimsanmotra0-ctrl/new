@@ -6,6 +6,7 @@
 import React, { useRef, useState } from 'react';
 import {
   Play,
+  Pause,
   Square,
   Circle,
   Repeat,
@@ -21,6 +22,7 @@ import {
   Settings,
   Palette,
   Activity,
+  BookOpen,
 } from 'lucide-react';
 import { WebMidiDevice, MidiActivityEvent } from '../utils/midiManager';
 import {
@@ -43,6 +45,7 @@ interface TopBarProps {
   onBpmChange: (bpm: number) => void;
   isPlaying: boolean;
   onTogglePlay: () => void;
+  onPause?: () => void;
   onStop: () => void;
   isRecording: boolean;
   onToggleRecord: () => void;
@@ -91,6 +94,9 @@ interface TopBarProps {
   // Built-in Spectrum Analyzer
   isSpectrumOpen?: boolean;
   onOpenSpectrumAnalyzer?: (target?: 'master' | string) => void;
+  // Studio Welcome & 36-Card Flashcard Guide
+  onOpenTutorial?: () => void;
+  onOpenWelcome?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -98,6 +104,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onBpmChange,
   isPlaying,
   onTogglePlay,
+  onPause,
   onStop,
   isRecording,
   onToggleRecord,
@@ -142,6 +149,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onChangeDisplaySettings,
   isSpectrumOpen = false,
   onOpenSpectrumAnalyzer,
+  onOpenTutorial,
+  onOpenWelcome,
 }) => {
   const [isAutoSaveOpen, setIsAutoSaveOpen] = useState<boolean>(false);
   const [isThemeMenuOpen, setIsThemeMenuOpen] = useState<boolean>(false);
@@ -202,6 +211,15 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <span className="flex items-center gap-1.5"><Plus className="w-3 h-3" /> New Blank Project</span>
                   <span className="text-[9px] opacity-70">Clean</span>
                 </button>
+                {onOpenWelcome && (
+                  <button
+                    onClick={onOpenWelcome}
+                    className="px-2.5 py-1 text-left hover:bg-[#57d99f] hover:text-stone-950 flex items-center gap-1.5"
+                  >
+                    <BookOpen className="w-3 h-3" />
+                    <span>Welcome & Studio Guide</span>
+                  </button>
+                )}
                 <div className="h-px bg-[#2b3530] my-1" />
                 <button
                   onClick={onSaveProjectNow}
@@ -301,8 +319,20 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
 
-        {/* Right side: Auto-Save Status & Render Audio */}
+        {/* Right side: Studio Guide, Auto-Save Status & Render Audio */}
         <div className="flex items-center gap-2 relative">
+          {onOpenTutorial && (
+            <button
+              type="button"
+              data-testid="topbar-tutorial-btn"
+              onClick={onOpenTutorial}
+              className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[11px] text-[#dbe6e0] hover:text-[#57d99f] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              title="Open 36-Card Interactive Studio Guide"
+            >
+              <BookOpen className="w-3 h-3 text-[#57d99f]" />
+              <span>Studio Guide</span>
+            </button>
+          )}
           {/* Best-in-class Auto Save Status Pill & Settings */}
           <div className="relative">
             <button
@@ -447,25 +477,47 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className="hidden lg:inline text-[11px] font-mono text-[var(--daw-text-subtle)]">1 Bar ▾</span>
         </div>
 
-        {/* Center Section: Play, Stop, Record, Counter, Loop Markers */}
+        {/* Center Section: Play/Pause, Pause (||), Stop (■), Record, Counter, Loop Markers */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Play Button */}
+          {/* Play / Resume Toggle Button */}
           <button
+            type="button"
+            data-testid="topbar-play-btn"
             onClick={() => {
-              if (!isPlaying) onTogglePlay();
+              void onTogglePlay();
             }}
-            className={`w-9 h-7 rounded-[5px] flex items-center justify-center liquid-glass-interactive cursor-pointer ${
+            className={`w-8 h-7 rounded-[5px] flex items-center justify-center liquid-glass-interactive cursor-pointer ${
               isPlaying
                 ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] shadow-sm'
                 : 'bg-white/[0.08] hover:bg-white/[0.14] text-[var(--daw-accent)] border border-white/[0.08]'
             }`}
-            title="Play"
+            title={isPlaying ? 'Pause at Current Position (Space)' : 'Play / Resume (Space)'}
           >
             <Play className="w-3.5 h-3.5 fill-current" />
           </button>
 
+          {/* Two Parallel Lines Pause Button (Stops right here without rewinding playhead) */}
+          <button
+            type="button"
+            data-testid="topbar-pause-btn"
+            onClick={() => {
+              if (onPause) onPause();
+              else if (isPlaying) onTogglePlay();
+            }}
+            className={`w-7 h-7 rounded-[5px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
+              isPlaying
+                ? 'bg-white/[0.1] hover:bg-white/[0.18] text-amber-300 border-amber-400/40'
+                : 'bg-white/[0.05] hover:bg-white/[0.11] text-[var(--daw-text-muted)] hover:text-white border-white/[0.08]'
+            }`}
+            title="Pause (||) — Stop playback at current position without rewinding"
+          >
+            <Pause className="w-3.5 h-3.5 fill-current" />
+          </button>
+
           {/* Square Stop Button */}
           <button
+            type="button"
+            data-testid="topbar-stop-btn"
             onClick={onStop}
             className="w-7 h-7 rounded-[5px] bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.08] flex items-center justify-center text-[var(--daw-text-muted)] hover:text-white liquid-glass-interactive cursor-pointer"
             title="Stop & Rewind to Start"

@@ -4,6 +4,7 @@ import {
   MASTER_FX_CATALOG,
   applyMacroKnobValue,
   applyMasterFxPreset,
+  applySpectrumGrabCutToChain,
   computeBitcrusherStepSample,
   computeCompressorTransferPoint,
   computeGoniometerPoints,
@@ -12,7 +13,9 @@ import {
   computeReverbDecayCurve,
   computeWaveshaperCurve,
   createDefaultEqBands,
+  createFlatEqBands,
   createMasterFxCard,
+  getActiveParametricEqBands,
   groupEffectsIntoMacroRack,
   reorderChainNodes,
   toggleMasterFxAbSlot,
@@ -119,4 +122,53 @@ test('DSP math helpers accurately model EQ, Compressor knee, Distortion, Bitcrus
   let comp = createMasterFxCard('dynamic_compressor');
   comp = updateMasterFxParam(comp, 'threshold', -24);
   assert.equal(comp.paramsA.threshold, -24);
+});
+
+test('createFlatEqBands starts neutral and applySpectrumGrabCutToChain creates or reuses EQ bands cleanly', () => {
+  const flat = createFlatEqBands();
+  assert.equal(flat.length, 4);
+  assert.ok(flat.every((b) => b.gainDb === 0));
+  assert.equal(getActiveParametricEqBands([]), null);
+
+  // Auto-creates a flat Parametric EQ card when missing
+  const created = applySpectrumGrabCutToChain([], {
+    freqHz: 460,
+    gainDb: -6.5,
+    q: 4.5,
+  });
+  assert.equal(created.nextChain.length, 1);
+  assert.equal(created.bandId, 2);
+  const createdBands = getActiveParametricEqBands(created.nextChain);
+  assert.ok(createdBands);
+  assert.equal(createdBands[1].freqHz, 460);
+  assert.equal(createdBands[1].gainDb, -6.5);
+  assert.equal(createdBands[1].q, 4.5);
+  assert.equal(createdBands[1].type, 'peaking');
+  // Other bands remain untouched at 0 dB
+  assert.equal(createdBands[0].gainDb, 0);
+  assert.equal(createdBands[2].gainDb, 0);
+
+  // Reuses existing card & updates matching band rather than creating duplicate EQ cards
+  const updated = applySpectrumGrabCutToChain(created.nextChain, {
+    freqHz: 475,
+    gainDb: -9.0,
+    q: 5.0,
+    bandId: created.bandId,
+  });
+  assert.equal(updated.nextChain.length, 1);
+  assert.equal(updated.bandId, created.bandId);
+  assert.equal(updated.bands[1].gainDb, -9.0);
+
+  // Also detects EQ nested inside a Macro Rack
+  const dist = createMasterFxCard('multimode_distortion');
+  const eq = createMasterFxCard('parametric_eq', '< Default >');
+  const rackChain = groupEffectsIntoMacroRack([dist, eq], [dist.instanceId, eq.instanceId]);
+  const rackBands = getActiveParametricEqBands(rackChain);
+  assert.ok(rackBands);
+  const rackUpdated = applySpectrumGrabCutToChain(rackChain, {
+    freqHz: 2550,
+    gainDb: -4.2,
+  });
+  assert.equal(rackUpdated.nextChain.length, 1);
+  assert.equal(rackUpdated.nextChain[0].kind, 'rack');
 });

@@ -3,20 +3,34 @@ import assert from 'node:assert/strict';
 import {
   analyzeStereoLoudness,
   applySpectralBallistics,
+  buildWaterfallColorLut,
   canvasXToFreq,
   canvasYToDb,
+  computeBiquadEqResponseDb,
   computeMagnitudeSpectrumDb,
   computeSlopeTiltDb,
+  computeSpectralCollisions,
   computeStereoCorrelation,
   computeTruePeakLinear4x,
   createLoudnessAccumulator,
   dbToCanvasY,
   detectMixHints,
+  evaluateReferenceCurveDb,
+  findNearestSpectrumPeak,
   freqToCanvasX,
+  freqToNormX,
   freqToNoteInfo,
+  getPianoStripKeys,
+  midiToFreqHz,
   normXToFreq,
   sampleLogSpectrumPoints,
+  SPECTRUM_COLOR_MODES,
+  SPECTRUM_DB_RANGES,
+  SPECTRUM_FREQ_RANGES,
   SPECTRUM_FREQUENCY_ZONES,
+  SPECTRUM_HEAT_STOPS,
+  SPECTRUM_REFERENCE_PRESETS,
+  SPECTRUM_ZONE_TINTS,
 } from './spectrumDsp';
 
 test('computeMagnitudeSpectrumDb identifies pure sine frequency accurately around 0 dBFS', () => {
@@ -192,3 +206,171 @@ test('detectMixHints catches heavy sub buildup and ignores quiet audio', () => {
     0
   );
 });
+
+test('SPECTRUM_COLOR_MODES, heat stops, and frequency zone tints are complete and monotonic', () => {
+  assert.deepEqual(Object.keys(SPECTRUM_COLOR_MODES), ['theme', 'heat', 'zones']);
+  assert.ok(SPECTRUM_HEAT_STOPS.length >= 5);
+  for (let i = 1; i < SPECTRUM_HEAT_STOPS.length; i++) {
+    assert.ok(SPECTRUM_HEAT_STOPS[i].offset > SPECTRUM_HEAT_STOPS[i - 1].offset);
+  }
+  assert.equal(SPECTRUM_ZONE_TINTS[0].hz, 20);
+  assert.equal(SPECTRUM_ZONE_TINTS[SPECTRUM_ZONE_TINTS.length - 1].hz, 20000);
+  for (let i = 1; i < SPECTRUM_ZONE_TINTS.length; i++) {
+    assert.ok(SPECTRUM_ZONE_TINTS[i].hz > SPECTRUM_ZONE_TINTS[i - 1].hz);
+  }
+});
+
+test('computeSpectralCollisions flags overlapping high-energy regions and ignores quiet/separated bands', () => {
+  const n = 128;
+  const freqs = new Float32Array(n);
+  const primaryDb = new Float32Array(n).fill(-65);
+  const secondaryDb = new Float32Array(n).fill(-65);
+  const outClash = new Float32Array(n);
+
+  for (let i = 0; i < n; i++) {
+    const f = normXToFreq(i / (n - 1));
+    freqs[i] = f;
+    // Strong clash around 150-220 Hz where both tracks are loud and within ~2 dB
+    if (f >= 140 && f <= 230) {
+      primaryDb[i] = -12;
+      secondaryDb[i] = -14;
+    }
+    // Non-clashing high-frequency lead only in primary around 4kHz
+    if (f >= 3500 && f <= 5000) {
+      primaryDb[i] = -10;
+      secondaryDb[i] = -58;
+    }
+  }
+
+  const bands = computeSpectralCollisions({
+    primaryDb,
+    secondaryDb,
+    freqs,
+    outClash,
+  });
+
+  assert.equal(bands.length, 1);
+  assert.ok(bands[0].peakHz >= 135 && bands[0].peakHz <= 240);
+  assert.ok(bands[0].intensity > 0.5);
+
+  // Separated 4 kHz region must have zero clash
+  for (let i = 0; i < n; i++) {
+    if (freqs[i] >= 3500 && freqs[i] <= 5000) {
+      assert.equal(outClash[i], 0);
+    }
+  }
+});
+
+test('zoomable frequency axis presets, dB presets, and zoomed FFT sampling align accurately', () => {
+  assert.deepEqual(Object.keys(SPECTRUM_FREQ_RANGES), ['full', 'low-end', 'mids', 'highs']);
+  assert.deepEqual(Object.keys(SPECTRUM_DB_RANGES), ['mixing', 'mastering']);
+  assert.equal(SPECTRUM_FREQ_RANGES['low-end'].minHz, 20);
+  assert.equal(SPECTRUM_FREQ_RANGES['low-end'].maxHz, 300);
+  assert.equal(SPECTRUM_DB_RANGES.mastering.minDb, -36);
+
+  // Zoomed [20..300 Hz] normalization round-trips cleanly
+  assert.ok(Math.abs(freqToNormX(20, 20, 300) - 0) < 1e-6);
+  assert.ok(Math.abs(freqToNormX(300, 20, 300) - 1) < 1e-6);
+  const midHz = normXToFreq(0.5, 20, 300);
+  assert.ok(Math.abs(midHz - Math.sqrt(20 * 300)) < 1e-3);
+
+  const fftSize = 8192 as const;
+  const sampleRate = 48000;
+  const binsDb = new Float32Array(fftSize / 2 + 1).fill(-90);
+  const bin80 = Math.round((80 * fftSize) / sampleRate);
+  binsDb[bin80] = -8;
+  binsDb[bin80 - 1] = -15;
+  binsDb[bin80 + 1] = -15;
+
+  const outDb = new Float32Array(64);
+  const outFreqs = new Float32Array(64);
+  sampleLogSpectrumPoints({
+    binsDb,
+    sampleRate,
+    fftSize,
+    pointCount: 64,
+    slopeDbPerOct: 0,
+    outDb,
+    outFreqs,
+    minHz: 20,
+    maxHz: 300,
+  });
+  assert.ok(outFreqs[0] >= 19.9 && outFreqs[63] <= 300.1);
+  let peakIdx = 0;
+  for (let i = 1; i < 64; i++) {
+    if (outDb[i] > outDb[peakIdx]) peakIdx = i;
+  }
+  assert.ok(Math.abs(outFreqs[peakIdx] - 80) < 10);
+});
+
+test('reference balance curves, C1-C8 piano strip keys, and waterfall LUT behave properly', () => {
+  assert.deepEqual(Object.keys(SPECTRUM_REFERENCE_PRESETS), [
+    'none',
+    'balanced',
+    'edm-bass',
+    'vocal-clarity',
+  ]);
+  assert.equal(evaluateReferenceCurveDb('none', 1000), -120);
+  assert.ok(
+    evaluateReferenceCurveDb('edm-bass', 52, 4.5, -24) >
+      evaluateReferenceCurveDb('vocal-clarity', 52, 4.5, -24)
+  );
+  assert.ok(
+    evaluateReferenceCurveDb('vocal-clarity', 3100, 4.5, -24) >
+      evaluateReferenceCurveDb('vocal-clarity', 40, 4.5, -24)
+  );
+
+  assert.ok(Math.abs(midiToFreqHz(69) - 440) < 1e-6);
+  const keys = getPianoStripKeys(24, 108);
+  assert.equal(keys.length, 85); // C1 (24) through C8 (108) inclusive
+  assert.equal(keys[0].noteName, 'C1');
+  assert.equal(keys[0].isOctaveC, true);
+  assert.equal(keys[0].isBlack, false);
+  assert.equal(keys[1].noteName, 'C#1');
+  assert.equal(keys[1].isBlack, true);
+  assert.equal(keys[keys.length - 1].noteName, 'C8');
+
+  const lut = buildWaterfallColorLut();
+  assert.equal(lut.length, 256 * 4);
+  assert.equal(lut[3], 255);
+  assert.equal(lut[255 * 4 + 3], 255);
+  // Silent floor darker than hot peak
+  assert.ok(lut[0] + lut[1] + lut[2] < lut[255 * 4] + lut[255 * 4 + 1] + lut[255 * 4 + 2]);
+});
+
+test('computeBiquadEqResponseDb and findNearestSpectrumPeak model EQ notches and peak snapping', () => {
+  const cutRespAt1k = computeBiquadEqResponseDb(
+    [{ id: 2, enabled: true, freqHz: 1000, gainDb: -12, q: 3.0, type: 'peaking' }],
+    1000,
+    48000
+  );
+  const cutRespFar = computeBiquadEqResponseDb(
+    [{ id: 2, enabled: true, freqHz: 1000, gainDb: -12, q: 3.0, type: 'peaking' }],
+    80,
+    48000
+  );
+  assert.ok(Math.abs(cutRespAt1k - -12) < 0.35, `expected ~ -12 dB, got ${cutRespAt1k}`);
+  assert.ok(Math.abs(cutRespFar) < 0.2, `expected ~ 0 dB far from bell, got ${cutRespFar}`);
+
+  const n = 64;
+  const freqs = new Float32Array(n);
+  const smoothedDb = new Float32Array(n).fill(-45);
+  for (let i = 0; i < n; i++) {
+    freqs[i] = normXToFreq(i / (n - 1));
+  }
+  // Place sharp resonance at index 30 (~630 Hz area)
+  smoothedDb[29] = -18;
+  smoothedDb[30] = -5.5;
+  smoothedDb[31] = -16;
+
+  const snapped = findNearestSpectrumPeak({
+    smoothedDb,
+    freqs,
+    targetFreqHz: freqs[27], // user clicks slightly to the left of the visible peak
+    radiusCols: 8,
+  });
+  assert.ok(snapped);
+  assert.equal(snapped.index, 30);
+  assert.equal(snapped.db, -5.5);
+});
+

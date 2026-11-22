@@ -16,6 +16,8 @@ import {
   DrumPad,
   KeyInstrumentId,
   KeyInstrumentSettings,
+  MasterFxCardNode,
+  MasterFxChainNode,
   MasterFxId,
   MidiClipData,
   MidiNote,
@@ -36,11 +38,18 @@ import {
   TimelineSelection,
 } from './components/ArrangementTimeline';
 import { PianoRollDeck } from './components/PianoRollDeck';
+import { SpectrumPlacementMode } from './components/SpectrumAnalyzerPanel';
+import {
+  BottomRightSpectrumDims,
+  FloatingSpectrumRect,
+  SpectrumHostOverlay,
+} from './components/SpectrumHostOverlay';
 import { AudioExporter } from './components/AudioExporter';
 import { MidiSettingsModal } from './components/MidiSettingsModal';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { AudioSettingsState } from './utils/audioDriverSettings';
 import { VstPluginWindow } from './components/VstPluginWindow';
+import { SpecularCursorGlow } from './components/SpecularCursorGlow';
 import { BUILTIN_VST_PLUGINS, createVstInstance } from './utils/vstPlugins';
 import {
   MidiManager,
@@ -69,11 +78,17 @@ import {
   moveMidiClipWithNotes,
   moveSelectedClipsByDelta,
   quantizeMidiNotes,
+  reorderTracksInList,
   resolveNonOverlappingAudioClips,
   resolveNonOverlappingMidiClipsAndNotes,
   sliceAudioClipRange,
   sliceMidiClipAndNotes,
 } from './utils/timelineClips';
+import { STUDIO_INSPIRATION_QUOTES } from './data/dawTutorialSlides';
+import {
+  DawTutorialFlashcardsModal,
+  DawWelcomeOverlay,
+} from './components/DawTutorialModal';
 import {
   TimelineClipboardItem,
   copyFromTimelineSelection,
@@ -156,30 +171,101 @@ export default function App() {
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [isMetronomeOn, setIsMetronomeOn] = useState<boolean>(false);
   const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
+  const [isWelcomeOpen, setIsWelcomeOpen] = useState<boolean>(() => project.tracks.length === 0);
+  const [isTutorialOpen, setIsTutorialOpen] = useState<boolean>(false);
+  const [welcomeQuoteIndex, setWelcomeQuoteIndex] = useState<number>(() =>
+    Math.floor(Math.random() * STUDIO_INSPIRATION_QUOTES.length)
+  );
   const [openPianoRollSignal, setOpenPianoRollSignal] = useState<{
     trackId: string;
-    openTab?: 'piano' | 'simpler' | 'fx' | 'spectrum';
+    openTab?: 'piano' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'spectrum';
     fxInstanceId?: string;
     seq: number;
   }>({ trackId: '', openTab: 'piano', seq: 0 });
-  const [spectrumTargetSource, setSpectrumTargetSource] = useState<'master' | string>('master');
+  const [spectrumTargetSource, setSpectrumTargetSource] = useState<'auto' | 'master' | string>('master');
+  const [spectrumPlacement, setSpectrumPlacement] = useState<SpectrumPlacementMode>('dock');
   const [isSpectrumDeckOpen, setIsSpectrumDeckOpen] = useState<boolean>(false);
+  const [bottomRightSpectrumDims, setBottomRightSpectrumDims] = useState<BottomRightSpectrumDims>(() => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+    return { width: Math.max(360, Math.min(520, Math.round(vw * 0.36))), height: 330 };
+  });
+  const [ceilingSpectrumHeight, setCeilingSpectrumHeight] = useState<number>(168);
+  const [floatingSpectrumRect, setFloatingSpectrumRect] = useState<FloatingSpectrumRect>(() => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
+    const width = Math.min(560, Math.max(360, vw - 120));
+    const height = 276;
+    return {
+      x: Math.max(24, vw - width - 32),
+      y: Math.max(64, vh - height - 64),
+      width,
+      height,
+    };
+  });
+  const isMasterSelected = isSpectrumDeckOpen && spectrumTargetSource === 'master';
 
-  const handleOpenSpectrumAnalyzer = (target: 'master' | string = 'master') => {
+  const getDefaultTabForTrack = (trk?: Track): 'piano' | 'instrument' | 'simpler' | 'drumlanes' => {
+    if (!trk) return 'piano';
+    if (trk.instrumentType === 'sampler' || Boolean(trk.sampleBufferId)) return 'simpler';
+    if (trk.instrumentType === 'drums') return 'drumlanes';
+    if (trk.keyInstrumentId) return 'instrument';
+    return 'piano';
+  };
+
+  const handleOpenSpectrumAnalyzer = (target: 'auto' | 'master' | string = 'master') => {
     const resolvedTarget =
-      target !== 'master' && projectRef.current.tracks.some((t) => t.id === target)
+      target === 'auto'
+        ? 'auto'
+        : target !== 'master' && projectRef.current.tracks.some((t) => t.id === target)
         ? target
         : 'master';
     setSpectrumTargetSource(resolvedTarget);
     setIsSpectrumDeckOpen(true);
-    if (resolvedTarget !== 'master') {
+    if (resolvedTarget !== 'master' && resolvedTarget !== 'auto') {
       setProject((p) => ({ ...p, selectedTrackId: resolvedTarget }));
     }
-    setOpenPianoRollSignal((prev) => ({
-      trackId: resolvedTarget === 'master' ? projectRef.current.selectedTrackId || '__master__' : resolvedTarget,
-      openTab: 'spectrum',
-      seq: prev.seq + 1,
-    }));
+    if (spectrumPlacement === 'dock') {
+      setOpenPianoRollSignal((prev) => ({
+        trackId:
+          resolvedTarget === 'master' || resolvedTarget === 'auto'
+            ? projectRef.current.selectedTrackId || '__master__'
+            : resolvedTarget,
+        openTab: 'spectrum',
+        seq: prev.seq + 1,
+      }));
+    }
+  };
+
+  const handleChangeSpectrumPlacement = (nextPlacement: SpectrumPlacementMode) => {
+    setSpectrumPlacement(nextPlacement);
+    setIsSpectrumDeckOpen(true);
+    if (nextPlacement === 'dock') {
+      setOpenPianoRollSignal((prev) => ({
+        trackId: projectRef.current.selectedTrackId || '__master__',
+        openTab: 'spectrum',
+        seq: prev.seq + 1,
+      }));
+    } else {
+      const trk = activeTrackRef.current;
+      if (trk) {
+        setOpenPianoRollSignal((prev) => ({
+          trackId: trk.id,
+          openTab: getDefaultTabForTrack(trk),
+          seq: prev.seq + 1,
+        }));
+      }
+    }
+  };
+
+  const handleToggleSideSpectrum = () => {
+    if (isSpectrumDeckOpen && spectrumPlacement === 'bottom-right') {
+      setIsSpectrumDeckOpen(false);
+      return;
+    }
+    if (!isSpectrumDeckOpen && activeTrackRef.current) {
+      setSpectrumTargetSource('auto');
+    }
+    handleChangeSpectrumPlacement('bottom-right');
   };
 
   // MIDI Controller States (Novation Launchkey MK4, MPK, KeyLab, etc.)
@@ -415,7 +501,7 @@ export default function App() {
   const handleTogglePlay = async () => {
     await audioEngine.initContext();
     if (audioEngine.isRunning()) {
-      audioEngine.stopPlayback();
+      audioEngine.pausePlayback();
       setIsPlaying(false);
     } else {
       await audioEngine.startPlayback(() => projectRef.current.tracks);
@@ -424,6 +510,12 @@ export default function App() {
   };
   const handleTogglePlayRef = useRef(handleTogglePlay);
   handleTogglePlayRef.current = handleTogglePlay;
+
+  const handlePause = () => {
+    audioEngine.initContext();
+    audioEngine.pausePlayback();
+    setIsPlaying(false);
+  };
 
   const handleStop = () => {
     audioEngine.initContext();
@@ -513,20 +605,141 @@ export default function App() {
     }));
   };
 
-  // Delete Track option
+  // Delete Track option (allows deleting down to 0 tracks for a completely empty canvas)
   const handleDeleteTrack = (trackId: string) => {
-    if (project.tracks.length <= 1) {
-      alert('Cannot delete the last remaining track.');
-      return;
-    }
     pushUndoSnapshot();
     audioEngine.unregisterTrack(trackId);
     setProject((p) => {
+      const removedIdx = p.tracks.findIndex((t) => t.id === trackId);
       const remaining = p.tracks.filter((t) => t.id !== trackId);
+      const nextSelectedId =
+        p.selectedTrackId === trackId
+          ? remaining.length > 0
+            ? remaining[Math.min(Math.max(0, removedIdx), remaining.length - 1)].id
+            : ''
+          : p.selectedTrackId;
       return {
         ...p,
         tracks: remaining,
-        selectedTrackId: p.selectedTrackId === trackId ? remaining[0].id : p.selectedTrackId,
+        selectedTrackId: nextSelectedId,
+      };
+    });
+  };
+
+  // Move Track up or down inside Track Controls
+  const handleMoveTrack = (trackId: string, direction: 'up' | 'down') => {
+    const current = projectRef.current.tracks;
+    const reordered = reorderTracksInList(current, trackId, direction);
+    if (reordered === current) return;
+    pushUndoSnapshot();
+    setProject((p) => ({
+      ...p,
+      tracks: reorderTracksInList(p.tracks, trackId, direction),
+    }));
+  };
+
+  // Duplicate Track directly below the source track (deep clone clips, notes, drum pads, and FX chain)
+  const handleDuplicateTrack = (trackId: string) => {
+    const source = projectRef.current.tracks.find((t) => t.id === trackId);
+    if (!source) return;
+
+    pushUndoSnapshot();
+    const uid = () => `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const newTrackId = `trk_${uid()}`;
+    const baseName = source.name.replace(/\s*\(Copy(?:\s+\d+)?\)$/i, '').trim();
+    const clonedNotes = (source.notes || []).map((n, idx) => ({
+      ...n,
+      id: `note_${uid()}_${idx}`,
+    }));
+    const clonedMidiClips = source.midiClips
+      ? source.midiClips.map((c, idx) => ({
+          ...c,
+          id: `mclip_${uid()}_${idx}`,
+        }))
+      : undefined;
+    const clonedAudioClip = source.audioClip
+      ? {
+          ...source.audioClip,
+          id: `aclip_${uid()}`,
+        }
+      : undefined;
+    const clonedAudioClips = source.audioClips
+      ? source.audioClips.map((c, idx) => ({
+          ...c,
+          id: `aclip_${uid()}_${idx}`,
+        }))
+      : undefined;
+    const clonedDrumPads = source.drumPads
+      ? source.drumPads.map((pad) => ({ ...pad }))
+      : undefined;
+
+    const cloneFxCard = (node: MasterFxCardNode, idx: number, suffix: string): MasterFxCardNode => ({
+      ...node,
+      instanceId: `fx_${uid()}_${idx}${suffix}`,
+      paramsA: { ...node.paramsA },
+      paramsB: { ...node.paramsB },
+      eqBandsA: node.eqBandsA ? node.eqBandsA.map((b) => ({ ...b })) : undefined,
+      eqBandsB: node.eqBandsB ? node.eqBandsB.map((b) => ({ ...b })) : undefined,
+    });
+
+    const cloneFxNodes = (nodes?: MasterFxChainNode[]): MasterFxChainNode[] | undefined =>
+      nodes?.map((node, idx) =>
+        node.kind === 'effect'
+          ? cloneFxCard(node, idx, '')
+          : {
+              ...node,
+              instanceId: `rack_${uid()}_${idx}`,
+              macros: node.macros.map((m) => ({
+                ...m,
+                mappings: m.mappings.map((mp) => ({ ...mp })),
+              })) as typeof node.macros,
+              children: node.children.map((child, cIdx) => cloneFxCard(child, idx, `_${cIdx}`)),
+            }
+      );
+
+    const duplicatedTrack: Track = {
+      ...source,
+      id: newTrackId,
+      name: `${baseName} (Copy)`,
+      fx: { ...source.fx },
+      customKnobLabels: source.customKnobLabels ? { ...source.customKnobLabels } : undefined,
+      instrumentSettings: source.instrumentSettings ? structuredClone(source.instrumentSettings) : undefined,
+      samplePeaks: source.samplePeaks ? [...source.samplePeaks] : undefined,
+      notes: clonedNotes,
+      midiClips: clonedMidiClips,
+      audioClip: clonedAudioClip,
+      audioClips: clonedAudioClips,
+      drumPads: clonedDrumPads,
+      masterFxChain: cloneFxNodes(source.masterFxChain),
+      vstPlugins: source.vstPlugins
+        ? source.vstPlugins.map((v, idx) => ({
+            ...v,
+            instanceId: `vst_${uid()}_${idx}`,
+            parameters: { ...v.parameters },
+          }))
+        : undefined,
+      activeVstInstrument: source.activeVstInstrument
+        ? {
+            ...source.activeVstInstrument,
+            instanceId: `vst_${uid()}_inst`,
+            parameters: { ...source.activeVstInstrument.parameters },
+          }
+        : undefined,
+    };
+
+    if (isMasterSelected) {
+      setIsSpectrumDeckOpen(false);
+    }
+
+    setProject((p) => {
+      const idx = p.tracks.findIndex((t) => t.id === trackId);
+      const insertAt = idx >= 0 ? idx + 1 : p.tracks.length;
+      const nextTracks = [...p.tracks];
+      nextTracks.splice(insertAt, 0, duplicatedTrack);
+      return {
+        ...p,
+        tracks: nextTracks,
+        selectedTrackId: duplicatedTrack.id,
       };
     });
   };
@@ -2566,6 +2779,8 @@ export default function App() {
   const activeTrack = project.tracks.find((t) => t.id === project.selectedTrackId) || project.tracks[0];
   const activeTrackRef = useRef(activeTrack);
   const isRecordingRef = useRef(isRecording);
+  const resolvedSpectrumSourceId: 'master' | string =
+    spectrumTargetSource === 'auto' ? activeTrack?.id || 'master' : spectrumTargetSource;
 
   useEffect(() => {
     activeTrackRef.current = activeTrack;
@@ -2744,6 +2959,7 @@ export default function App() {
         case 'selectTrackPrev': {
           if (val > 0) {
             setProject((p) => {
+              if (p.tracks.length === 0) return p;
               const curIdx = p.tracks.findIndex((t) => t.id === p.selectedTrackId);
               const nextIdx = (curIdx - 1 + p.tracks.length) % p.tracks.length;
               return { ...p, selectedTrackId: p.tracks[nextIdx].id };
@@ -2754,6 +2970,7 @@ export default function App() {
         case 'selectTrackNext': {
           if (val > 0) {
             setProject((p) => {
+              if (p.tracks.length === 0) return p;
               const curIdx = p.tracks.findIndex((t) => t.id === p.selectedTrackId);
               const nextIdx = (curIdx + 1) % p.tracks.length;
               return { ...p, selectedTrackId: p.tracks[nextIdx].id };
@@ -2779,12 +2996,14 @@ export default function App() {
 
   return (
     <div className="fixed inset-0 flex flex-col h-screen max-h-screen w-screen daw-ambient-canvas text-[var(--daw-text)] overflow-hidden select-none font-sans">
+      <SpecularCursorGlow />
       {/* Studio Top Bar */}
       <TopBar
         bpm={project.bpm}
         onBpmChange={handleBpmChange}
         isPlaying={isPlaying}
         onTogglePlay={handleTogglePlay}
+        onPause={handlePause}
         onStop={handleStop}
         isRecording={isRecording}
         onToggleRecord={() => setIsRecording(!isRecording)}
@@ -2827,6 +3046,9 @@ export default function App() {
             tracks: [],
             selectedTrackId: '',
           });
+          setWelcomeQuoteIndex((idx) => (idx + 1) % STUDIO_INSPIRATION_QUOTES.length);
+          setIsTutorialOpen(false);
+          setIsWelcomeOpen(true);
         }}
         dawThemeId={dawThemeId}
         onChangeDawTheme={setDawThemeId}
@@ -2843,7 +3065,36 @@ export default function App() {
         onChangeDisplaySettings={setDisplaySettings}
         isSpectrumOpen={isSpectrumDeckOpen}
         onOpenSpectrumAnalyzer={handleOpenSpectrumAnalyzer}
+        onOpenTutorial={() => {
+          setIsWelcomeOpen(false);
+          setIsTutorialOpen(true);
+        }}
+        onOpenWelcome={() => {
+          setIsTutorialOpen(false);
+          setIsWelcomeOpen(true);
+        }}
       />
+
+      {/* Optional Topmost Ceiling Spectrum Analyzer Dock */}
+      {isSpectrumDeckOpen && spectrumPlacement === 'top-ceiling' && (
+        <SpectrumHostOverlay
+          mode="top-ceiling"
+          tracks={project.tracks}
+          targetSourceId={resolvedSpectrumSourceId}
+          sourceSetting={spectrumTargetSource}
+          activeTrackId={activeTrack?.id}
+          onChangeTargetSource={setSpectrumTargetSource}
+          isPlaying={isPlaying}
+          onChangePlacementMode={handleChangeSpectrumPlacement}
+          onClose={() => setIsSpectrumDeckOpen(false)}
+          bottomRightDims={bottomRightSpectrumDims}
+          onChangeBottomRightDims={setBottomRightSpectrumDims}
+          ceilingHeight={ceilingSpectrumHeight}
+          onChangeCeilingHeight={setCeilingSpectrumHeight}
+          floatingRect={floatingSpectrumRect}
+          onChangeFloatingRect={setFloatingSpectrumRect}
+        />
+      )}
 
       {/* Main Workspace (Side Dashboard + Arrangement Timeline with Floating Frosted Bottom Dock) */}
       <div className="relative flex-1 flex overflow-hidden min-h-0">
@@ -2859,20 +3110,43 @@ export default function App() {
           onInspectTrackFx={handleInspectTrackFx}
           onDeleteSelectedTrack={handleDeleteTrack}
           onUpdateTrack={handleUpdateTrack}
-          bottomClearancePx={activeTrack || isSpectrumDeckOpen ? dockOverlayPx : 0}
+          bottomClearancePx={
+            activeTrack || (isSpectrumDeckOpen && spectrumPlacement === 'dock') ? dockOverlayPx : 0
+          }
         />
 
         {/* Center Arrangement Timeline: Track controls next to each lane, real waveforms, no clutter */}
         <ArrangementTimeline
           tracks={project.tracks}
           selectedTrackId={project.selectedTrackId}
+          isMasterSelected={isMasterSelected}
           isPlaying={isPlaying}
           isLooping={project.isLooping}
           loopStartBeat={project.loopStartBeat}
           loopEndBeat={project.loopEndBeat}
-          onSelectTrack={(trkId) => setProject((p) => ({ ...p, selectedTrackId: trkId }))}
+          onSelectTrack={(trkId) => {
+            setProject((p) => ({ ...p, selectedTrackId: trkId }));
+            if (isMasterSelected && spectrumPlacement === 'dock') {
+              setIsSpectrumDeckOpen(false);
+              const trk = projectRef.current.tracks.find((t) => t.id === trkId);
+              setOpenPianoRollSignal((prev) => ({
+                trackId: trkId,
+                openTab: getDefaultTabForTrack(trk),
+                seq: prev.seq + 1,
+              }));
+            }
+          }}
+          onSelectMaster={() => handleOpenSpectrumAnalyzer('master')}
           onUpdateTrack={handleUpdateTrack}
           onDeleteTrack={handleDeleteTrack}
+          onDuplicateTrack={handleDuplicateTrack}
+          onMoveTrack={handleMoveTrack}
+          onAddMidiTrack={handleAddMidiTrack}
+          onAddAudioTrack={handleAddAudioTrack}
+          onOpenTutorial={() => {
+            setIsWelcomeOpen(false);
+            setIsTutorialOpen(true);
+          }}
           onScrubTimeline={(beat) => {
             const clamped = Math.max(0, beat);
             if (audioEngine.isRunning()) {
@@ -2893,6 +3167,7 @@ export default function App() {
           }}
           onOpenPianoRoll={(trkId, forcePianoRoll) => {
             setProject((p) => ({ ...p, selectedTrackId: trkId }));
+            if (isMasterSelected && spectrumPlacement === 'dock') setIsSpectrumDeckOpen(false);
             if (forcePianoRoll) {
               setOpenPianoRollSignal((prev) => ({
                 trackId: trkId,
@@ -2922,16 +3197,24 @@ export default function App() {
           onCopyWholeClip={handleCopyWholeClip}
           onPasteAtPlayhead={handlePasteAtPlayhead}
           onRenameClip={handleRenameClip}
-          bottomClearancePx={activeTrack || isSpectrumDeckOpen ? dockOverlayPx : 0}
+          bottomClearancePx={Math.max(
+            activeTrack || (isSpectrumDeckOpen && spectrumPlacement === 'dock') ? dockOverlayPx : 0,
+            isSpectrumDeckOpen && spectrumPlacement === 'bottom-right'
+              ? bottomRightSpectrumDims.height
+              : 0
+          )}
           bpm={project.bpm}
           onOpenSpectrumAnalyzer={handleOpenSpectrumAnalyzer}
         />
 
-        {/* Floating Frosted Bottom Dock: Piano Roll, Instruments, Drum Rack, FX Strip, Spectrum Analyzer */}
+        {/* Floating Frosted Bottom Dock: Piano Roll, Instruments, Drum Rack, FX Strip, Docked Spectrum */}
         <PianoRollDeck
           selectedTrack={activeTrack}
           allTracks={project.tracks}
-          onSelectTrack={(trkId) => setProject((p) => ({ ...p, selectedTrackId: trkId }))}
+          onSelectTrack={(trkId) => {
+            setProject((p) => ({ ...p, selectedTrackId: trkId }));
+            if (isMasterSelected && spectrumPlacement === 'dock') setIsSpectrumDeckOpen(false);
+          }}
           drumPads={activeTrack?.drumPads || createDefaultDrumPads(activeTrack?.drumKitName || '808')}
           onUpdateDrumPads={handleUpdateDrumPads}
           onAddNote={handleAddNote}
@@ -2944,15 +3227,69 @@ export default function App() {
           onLiveRecordNote={handleLiveRecordNote}
           onSwitchKit={handleSwitchDrumKit}
           isPlaying={isPlaying}
+          onTogglePlay={handleTogglePlay}
+          onPause={handlePause}
+          onStop={handleStop}
           bpm={project.bpm}
           openSignal={openPianoRollSignal}
           onOverlayHeightChange={setDockOverlayPx}
           isSpectrumOpen={isSpectrumDeckOpen}
-          spectrumTargetSource={spectrumTargetSource}
+          spectrumTargetSource={resolvedSpectrumSourceId}
+          spectrumSourceSetting={spectrumTargetSource}
+          spectrumPlacement={spectrumPlacement}
+          sideSpectrumWidthPx={
+            isSpectrumDeckOpen && spectrumPlacement === 'bottom-right'
+              ? bottomRightSpectrumDims.width
+              : 0
+          }
           onChangeSpectrumTarget={setSpectrumTargetSource}
+          onChangeSpectrumPlacement={handleChangeSpectrumPlacement}
+          onToggleSideSpectrum={handleToggleSideSpectrum}
           onCloseSpectrum={() => setIsSpectrumDeckOpen(false)}
         />
+
+        {/* Bottom-Right Side-by-Side Spectrum Analyzer (Live alongside Instrument / Piano Roll / Clips) */}
+        {isSpectrumDeckOpen && spectrumPlacement === 'bottom-right' && (
+          <SpectrumHostOverlay
+            mode="bottom-right"
+            tracks={project.tracks}
+            targetSourceId={resolvedSpectrumSourceId}
+            sourceSetting={spectrumTargetSource}
+            activeTrackId={activeTrack?.id}
+            onChangeTargetSource={setSpectrumTargetSource}
+            isPlaying={isPlaying}
+            onChangePlacementMode={handleChangeSpectrumPlacement}
+            onClose={() => setIsSpectrumDeckOpen(false)}
+            bottomRightDims={bottomRightSpectrumDims}
+            onChangeBottomRightDims={setBottomRightSpectrumDims}
+            ceilingHeight={ceilingSpectrumHeight}
+            onChangeCeilingHeight={setCeilingSpectrumHeight}
+            floatingRect={floatingSpectrumRect}
+            onChangeFloatingRect={setFloatingSpectrumRect}
+          />
+        )}
       </div>
+
+      {/* Freely Movable & 8-Way Resizable Floating Spectrum Analyzer Window */}
+      {isSpectrumDeckOpen && spectrumPlacement === 'floating' && (
+        <SpectrumHostOverlay
+          mode="floating"
+          tracks={project.tracks}
+          targetSourceId={resolvedSpectrumSourceId}
+          sourceSetting={spectrumTargetSource}
+          activeTrackId={activeTrack?.id}
+          onChangeTargetSource={setSpectrumTargetSource}
+          isPlaying={isPlaying}
+          onChangePlacementMode={handleChangeSpectrumPlacement}
+          onClose={() => setIsSpectrumDeckOpen(false)}
+          bottomRightDims={bottomRightSpectrumDims}
+          onChangeBottomRightDims={setBottomRightSpectrumDims}
+          ceilingHeight={ceilingSpectrumHeight}
+          onChangeCeilingHeight={setCeilingSpectrumHeight}
+          floatingRect={floatingSpectrumRect}
+          onChangeFloatingRect={setFloatingSpectrumRect}
+        />
+      )}
 
       {/* Audio Rendering & WAV Export Modal */}
       <AudioExporter
@@ -3025,6 +3362,28 @@ export default function App() {
             setTimeout(() => audioEngine.noteOff(pitch, trk.id), 250);
           }
         }}
+      />
+
+      {/* Welcome & Inspiring Quote Overlay on New Project Open */}
+      <DawWelcomeOverlay
+        isOpen={isWelcomeOpen}
+        quoteIndex={welcomeQuoteIndex}
+        onShuffleQuote={() =>
+          setWelcomeQuoteIndex((idx) => (idx + 1) % STUDIO_INSPIRATION_QUOTES.length)
+        }
+        onStartCreating={() => setIsWelcomeOpen(false)}
+        onOpenTutorial={() => {
+          setIsWelcomeOpen(false);
+          setIsTutorialOpen(true);
+        }}
+        onAddMidiTrack={handleAddMidiTrack}
+      />
+
+      {/* 36-Card Interactive Studio Flashcard Tutorial */}
+      <DawTutorialFlashcardsModal
+        isOpen={isTutorialOpen}
+        onClose={() => setIsTutorialOpen(false)}
+        onStartCreating={() => setIsWelcomeOpen(false)}
       />
     </div>
   );

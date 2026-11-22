@@ -30,8 +30,11 @@ export function getDrumPadSymbolMeta(symbolId?: DrumPadSymbolId | string | null)
 }
 
 export function resolveDrumPadSymbolId(
-  pad: Pick<DrumPad, 'symbolId' | 'soundType' | 'name'>
+  pad: Pick<DrumPad, 'symbolId' | 'soundType' | 'name' | 'isEmpty' | 'bufferId'>
 ): DrumPadSymbolId {
+  if (pad.symbolId === 'empty' || (pad.isEmpty && !pad.bufferId)) {
+    return 'empty';
+  }
   if (pad.symbolId && DRUM_PAD_SYMBOLS.some((s) => s.id === pad.symbolId)) {
     return pad.symbolId;
   }
@@ -58,9 +61,10 @@ export function resolveDrumPadSymbolId(
   return 'perc';
 }
 
-const KNOWN_DEFAULT_NAMES = new Set<string>(
-  DRUM_PAD_SYMBOLS.flatMap((s) => [s.label.toLowerCase(), s.shortLabel.toLowerCase()])
-);
+const KNOWN_DEFAULT_NAMES = new Set<string>([
+  ...DRUM_PAD_SYMBOLS.flatMap((s) => [s.label.toLowerCase(), s.shortLabel.toLowerCase()]),
+  'empty',
+]);
 
 export function applyDrumPadSymbolChoice(
   pad: DrumPad,
@@ -78,6 +82,8 @@ export function applyDrumPadSymbolChoice(
     ...pad,
     symbolId: meta.id,
     soundType: meta.soundType,
+    isEmpty: false,
+    color: pad.isEmpty ? meta.defaultColor : pad.color,
     name: shouldRename ? meta.shortLabel : pad.name,
   };
 }

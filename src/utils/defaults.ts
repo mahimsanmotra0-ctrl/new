@@ -38,6 +38,27 @@ function generateSamplePeaks(type: string): number[] {
 }
 
 export function createDefaultDrumPads(kitName: string = '808'): DrumPad[] {
+  if (kitName === 'empty') {
+    const emptyKeys = ['1', '2', '3', '4', 'Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'Z', 'X', 'C', 'V'];
+    return emptyKeys.map((key, idx) => ({
+      id: idx,
+      name: 'Empty',
+      keyTrigger: key,
+      soundType: 'perc',
+      symbolId: 'empty',
+      isEmpty: true,
+      peaks: [],
+      durationSeconds: 0.25,
+      trimStart: 0,
+      trimEnd: 1,
+      volume: 1.0,
+      pitchSemitones: 0,
+      pan: 0,
+      isLoop: false,
+      color: '#6b7d73',
+    }));
+  }
+
   let padConfigs: Array<{
     name: string;
     soundType: DrumPad['soundType'];

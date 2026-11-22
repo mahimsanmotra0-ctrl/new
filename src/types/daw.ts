@@ -39,7 +39,8 @@ export type DrumPadSymbolId =
   | 'bass808'
   | 'perc'
   | 'cowbell'
-  | 'fx';
+  | 'fx'
+  | 'empty';
 
 export interface DrumPad {
   id: number;
@@ -47,6 +48,7 @@ export interface DrumPad {
   keyTrigger: string;
   soundType: 'kick' | 'snare' | 'clap' | 'hihat' | 'openhat' | 'tom' | 'crash' | 'ride' | 'rimshot' | 'shaker' | 'bass808' | 'perc';
   symbolId?: DrumPadSymbolId;
+  isEmpty?: boolean;
   bufferId?: string;
   sampleFileName?: string;
   peaks: number[];
@@ -592,7 +594,7 @@ export interface Track {
   samplePlaybackMode?: 'classic' | 'oneshot';
   // Drum Rack pads & Kit
   drumPads?: DrumPad[];
-  drumKitName?: '808' | '909' | 'acoustic' | 'lofi' | string;
+  drumKitName?: '808' | '909' | 'acoustic' | 'lofi' | 'empty' | string;
   // UI Display Height
   trackHeight?: number;
   // Simple FX
