@@ -244,22 +244,22 @@ export function buildTimelineRulerTicksBackground(
   repeats.push('repeat-x');
   posYs.push('bottom');
 
-  // Beat tick (bottom 55% of tick area when spaced >= 10px)
+  // Beat tick (bottom 62% of tick area when spaced >= 10px)
   if (pxPerBeat >= 10) {
     layers.push(
       `linear-gradient(to right, ${beatColor} 0, ${beatColor} 1px, transparent 1px)`
     );
-    sizes.push(`${pxPerBeat}px 55%`);
+    sizes.push(`${pxPerBeat}px 62%`);
     repeats.push('repeat-x');
     posYs.push('bottom');
   }
 
-  // Subdivision tick (bottom 32% of tick area when spaced >= 8px)
+  // Subdivision tick (bottom 38% of tick area when spaced >= 8px)
   if (pxPerSub >= 8 && Math.abs(pxPerSub - pxPerBeat) > 0.5 && Math.abs(pxPerSub - safeBarPx) > 0.5) {
     layers.push(
       `linear-gradient(to right, ${subColor} 0, ${subColor} 1px, transparent 1px)`
     );
-    sizes.push(`${pxPerSub}px 32%`);
+    sizes.push(`${pxPerSub}px 38%`);
     repeats.push('repeat-x');
     posYs.push('bottom');
   }
@@ -1850,6 +1850,23 @@ export function reorderTracksInList(
   next.splice(toIdx, 0, moved);
   return next;
 }
+
+/**
+ * Determines whether horizontal scrolling has reached near the right end of a timeline
+ * or Piano Roll canvas and should automatically extend total bars.
+ */
+export function shouldAutoExtendHorizontalBars(params: {
+  worldScrollLeftPx: number;
+  viewportWidthPx: number;
+  worldTotalWidthPx: number;
+  thresholdPx?: number;
+}): boolean {
+  const { worldScrollLeftPx, viewportWidthPx, worldTotalWidthPx, thresholdPx = 220 } = params;
+  if (worldTotalWidthPx <= viewportWidthPx + 24) return false;
+  if (worldScrollLeftPx <= 8) return false;
+  return worldScrollLeftPx + viewportWidthPx >= worldTotalWidthPx - Math.max(80, thresholdPx);
+}
+
 
 
 

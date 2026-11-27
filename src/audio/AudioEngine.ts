@@ -19,6 +19,15 @@ import {
   peakToMeterPercent,
 } from '../utils/trackMetering';
 import {
+  buildCosineFadeCurve,
+  computeMicroFadeSec,
+} from '../utils/audioDeclick';
+import {
+  TruePeakDetectorState,
+  evaluateTruePeakLatch,
+  linearToDbTP,
+} from '../utils/truePeak';
+import {
   computeMidClipPlaybackWindow,
   computeNext16thStepIndex,
   computeScheduledClipDurationSec,
@@ -36,6 +45,12 @@ import {
   resolveSet1VoicingProfile,
   selectAudioRuntimeMode,
 } from './pianoKeysVoicing';
+import { evaluateGroupAndTrackMute } from '../utils/trackGrouping';
+import {
+  BpmDetectionResult,
+  computeClipWarpPlaybackRate,
+  detectBpmFromPcmChannels,
+} from '../utils/bpmDetector';
 
 const SET1_SOUNDFONT_BY_KEY_ID = new Map<string, string>(
   PIANO_KEYS_SET_1.map((preset) => [preset.keyInstrumentId, preset.soundfontInstrumentId])
@@ -64,9 +79,21 @@ export class AudioEngine {
   > = new Map();
   private inspectedSpectrumTrackIds: Set<string> = new Set();
   private masterSampleBuf: Float32Array<ArrayBuffer> = new Float32Array(256);
+  private masterPeakBufL: Float32Array<ArrayBuffer> = new Float32Array(256);
+  private masterPeakBufR: Float32Array<ArrayBuffer> = new Float32Array(256);
   private trackSampleBuf: Float32Array<ArrayBuffer> = new Float32Array(256);
   private wasmTrackPeaks: Float32Array = new Float32Array(32);
   private wasmPeakUpdatedAt: number = 0;
+  private truePeakNode: AudioWorkletNode | null = null;
+  private truePeakSilentSink: GainNode | null = null;
+  private fallbackTruePeakDetector: TruePeakDetectorState = new TruePeakDetectorState();
+  private truePeakWorkletUpdatedAt: number = 0;
+  private masterTruePeakDbtp: number = -96.0;
+  private masterTruePeakMaxDbtp: number = -96.0;
+  private masterTruePeakClipped: boolean = false;
+  private masterTruePeakCeilingDbtp: number = 0.0;
+  private unitCosineInCurve: Float32Array<ArrayBuffer> = buildCosineFadeCurve(64, 'in');
+  private unitCosineOutCurve: Float32Array<ArrayBuffer> = buildCosineFadeCurve(64, 'out');
   private playbackStartTime: number = 0;
   private startPlaybackBeat: number = 0;
   private pendingTracks: Map<string, Track> = new Map();
@@ -97,6 +124,7 @@ export class AudioEngine {
       compressor: DynamicsCompressorNode;
       widthDryGain: GainNode;
       widthWetGain: GainNode;
+      destinationGroupId: string | null;
     }
   > = new Map();
 
@@ -162,8 +190,10 @@ export class AudioEngine {
   private activeBufferSources: AudioBufferSourceNode[] = [];
   private activeClipSources: Array<{
     source: AudioBufferSourceNode;
+    fadeGain: GainNode;
     trackId: string;
     clipPitchSemitones: number;
+    warpRate: number;
   }> = [];
   private activeOneShotNodes: AudioScheduledSourceNode[] = [];
 
@@ -369,6 +399,35 @@ export class AudioEngine {
 
       this.workletNode = node;
 
+      // Zero-allocation 4x Oversampling True Peak Tap on Master Output
+      try {
+        const tpNode = new AudioWorkletNode(this.ctx, 'daw-true-peak-processor', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          outputChannelCount: [2],
+        });
+        const silentSink = this.ctx.createGain();
+        silentSink.gain.setValueAtTime(0, this.ctx.currentTime);
+        if (this.masterLimiter) {
+          this.masterLimiter.connect(tpNode);
+        } else if (this.masterGain) {
+          this.masterGain.connect(tpNode);
+        }
+        tpNode.connect(silentSink);
+        silentSink.connect(this.ctx.destination);
+        tpNode.port.onmessage = (ev) => {
+          const msg = ev.data;
+          if (!msg || msg.type !== 'true-peak') return;
+          const peakLinear = typeof msg.peakLinear === 'number' ? msg.peakLinear : 0;
+          this.recordMasterTruePeakLinear(peakLinear);
+          this.truePeakWorkletUpdatedAt = performance.now();
+        };
+        this.truePeakNode = tpNode;
+        this.truePeakSilentSink = silentSink;
+      } catch {
+        // Fallback pre-allocated TruePeakDetectorState handles true-peak analysis seamlessly
+      }
+
       const resp = await fetch('/dsp-engine.wasm');
       if (resp.ok) {
         const bytes = await resp.arrayBuffer();
@@ -506,6 +565,8 @@ export class AudioEngine {
       }
       this.ctx = null;
       this.workletNode = null;
+      this.truePeakNode = null;
+      this.truePeakSilentSink = null;
       this.workletInitStarted = false;
       this.isWasmActive = false;
       this.sf3Worklet?.dispose();
@@ -984,7 +1045,11 @@ export class AudioEngine {
   public setMasterVolume(val: number) {
     this.lastMasterVolume = Math.max(0, Math.min(1.5, val));
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.lastMasterVolume, this.ctx.currentTime, 0.02);
+      const now = this.ctx.currentTime;
+      const param = this.masterGain.gain;
+      param.cancelScheduledValues(now);
+      param.setValueAtTime(param.value, now);
+      param.linearRampToValueAtTime(this.lastMasterVolume, now + 0.004);
     }
     if (this.workletNode) {
       this.workletNode.port.postMessage({
@@ -992,6 +1057,65 @@ export class AudioEngine {
         masterGain: this.lastMasterVolume,
       });
     }
+  }
+
+  private recordMasterTruePeakLinear(peakLinear: number) {
+    const dbtp = linearToDbTP(peakLinear);
+    this.masterTruePeakDbtp = dbtp;
+    const latched = evaluateTruePeakLatch({
+      currentDbtp: dbtp,
+      ceilingDbtp: this.masterTruePeakCeilingDbtp,
+      prevClipped: this.masterTruePeakClipped,
+      prevMaxDbtp: this.masterTruePeakMaxDbtp,
+    });
+    this.masterTruePeakClipped = latched.clipped;
+    this.masterTruePeakMaxDbtp = latched.maxDbtp;
+  }
+
+  public getMasterTruePeakStatus(): {
+    currentDbtp: number;
+    maxDbtp: number;
+    clipped: boolean;
+    ceilingDbtp: number;
+  } {
+    const workletFresh = performance.now() - this.truePeakWorkletUpdatedAt < 250;
+    if (!workletFresh && this.ctx && this.masterAnalyserL && this.masterAnalyserR) {
+      if (
+        typeof this.masterAnalyserL.getFloatTimeDomainData === 'function' &&
+        typeof this.masterAnalyserR.getFloatTimeDomainData === 'function'
+      ) {
+        this.masterAnalyserL.getFloatTimeDomainData(this.masterPeakBufL);
+        this.masterAnalyserR.getFloatTimeDomainData(this.masterPeakBufR);
+        const peakLinear = this.fallbackTruePeakDetector.processBlock(
+          this.masterPeakBufL,
+          this.masterPeakBufR
+        );
+        this.recordMasterTruePeakLinear(peakLinear);
+      }
+    }
+    return {
+      currentDbtp: this.masterTruePeakDbtp,
+      maxDbtp: this.masterTruePeakMaxDbtp,
+      clipped: this.masterTruePeakClipped,
+      ceilingDbtp: this.masterTruePeakCeilingDbtp,
+    };
+  }
+
+  public setMasterTruePeakCeiling(ceilingDbtp: number) {
+    this.masterTruePeakCeilingDbtp = ceilingDbtp <= -0.5 ? -1.0 : 0.0;
+  }
+
+  public resetMasterTruePeakClip() {
+    this.masterTruePeakClipped = false;
+    this.masterTruePeakMaxDbtp = this.masterTruePeakDbtp;
+  }
+
+  /**
+   * Diagnostic / test helper: evaluate pre-allocated 4x True Peak buffer directly on master meter
+   */
+  public pushMasterTruePeakTestPeak(peakLinear: number) {
+    this.truePeakWorkletUpdatedAt = performance.now();
+    this.recordMasterTruePeakLinear(peakLinear);
   }
 
   private readAnalyserPeak(analyser: AnalyserNode | null, scratch: Float32Array<ArrayBuffer>): number {
@@ -1024,11 +1148,10 @@ export class AudioEngine {
 
   public getTrackPeakLevels(tracks: Track[]): Record<string, StereoLevels> {
     const out: Record<string, StereoLevels> = {};
-    const hasSolo = tracks.some((t) => t.solo);
     const hasFreshWasm = performance.now() - this.wasmPeakUpdatedAt < 250;
 
     for (const track of tracks) {
-      const effectiveMute = track.mute || (hasSolo && !track.solo);
+      const effectiveMute = evaluateGroupAndTrackMute(track, tracks);
       if (effectiveMute) {
         out[track.id] = { left: 0, right: 0 };
         continue;
@@ -1349,16 +1472,64 @@ export class AudioEngine {
         compressor,
         widthDryGain,
         widthWetGain,
+        destinationGroupId: null,
       };
       this.trackNodes.set(track.id, nodes);
     }
 
+    // Dynamic Group Bus Routing: connect child track panner -> parent group's input bus (or masterGain if ungrouped)
+    const desiredGroupId = track.groupId && track.groupId !== track.id && this.trackNodes.has(track.groupId)
+      ? track.groupId
+      : null;
+    if (nodes.destinationGroupId !== desiredGroupId) {
+      try {
+        nodes.panner.disconnect();
+      } catch {
+        // ignore
+      }
+      const groupTarget = desiredGroupId ? this.trackNodes.get(desiredGroupId)?.input : null;
+      nodes.panner.connect(groupTarget || this.masterGain);
+      nodes.panner.connect(nodes.splitter);
+      const specTap = this.trackSpecTaps.get(track.id);
+      if (specTap) {
+        nodes.panner.connect(specTap.splitter);
+      }
+      nodes.destinationGroupId = desiredGroupId;
+    }
+
+    // Also refresh any child tracks waiting for this group track to register
+    if (track.type === 'group' || track.isGroup) {
+      this.pendingTracks.forEach((child) => {
+        if (child.groupId === track.id) {
+          const childNodes = this.trackNodes.get(child.id);
+          if (childNodes && childNodes.destinationGroupId !== track.id) {
+            try {
+              childNodes.panner.disconnect();
+            } catch {
+              // ignore
+            }
+            childNodes.panner.connect(nodes!.input);
+            childNodes.panner.connect(childNodes.splitter);
+            const cSpecTap = this.trackSpecTaps.get(child.id);
+            if (cSpecTap) {
+              childNodes.panner.connect(cSpecTap.splitter);
+            }
+            childNodes.destinationGroupId = track.id;
+          }
+        }
+      });
+    }
+
     const now = this.ctx.currentTime;
     const tc = 0.008; // Responsive 8ms smoothing for instant knob response without clicks
-    const hasSolo = Array.from(this.pendingTracks.values()).some((pt) => pt.solo);
-    const effectiveMute = track.mute || (hasSolo && !track.solo);
+    const rampSec = 0.004; // Sample-accurate 4ms ramp for click-free mute/solo transitions
+    const allTracksList = Array.from(this.pendingTracks.values());
+    const effectiveMute = evaluateGroupAndTrackMute(track, allTracksList);
 
-    nodes.output.gain.setTargetAtTime(effectiveMute ? 0 : track.volume, now, tc);
+    const targetOutGain = effectiveMute ? 0 : track.volume;
+    nodes.output.gain.cancelScheduledValues(now);
+    nodes.output.gain.setValueAtTime(nodes.output.gain.value, now);
+    nodes.output.gain.linearRampToValueAtTime(targetOutGain, now + rampSec);
     nodes.panner.pan.setTargetAtTime(track.pan, now, tc);
     nodes.highpass.frequency.setTargetAtTime(Math.max(20, Math.min(2500, track.fx.highpassHz ?? 20)), now, tc);
     nodes.lowShelf.gain.setTargetAtTime(Math.max(-12, Math.min(12, track.fx.lowShelfGainDb ?? 0)), now, tc);
@@ -1427,7 +1598,7 @@ export class AudioEngine {
     this.activeClipSources.forEach((cs) => {
       if (cs.trackId !== track.id) return;
       try {
-        const rate = Math.pow(2, (cs.clipPitchSemitones + totalPitchOffset) / 12);
+        const rate = Math.pow(2, (cs.clipPitchSemitones + totalPitchOffset) / 12) * (cs.warpRate || 1);
         cs.source.playbackRate.setTargetAtTime(rate, now, tc);
       } catch {
         // ignore ended nodes
@@ -1495,12 +1666,15 @@ export class AudioEngine {
       }
     }
 
-    // Sync solo/mute across all registered tracks whenever any track changes
+    // Sync solo/mute across all registered tracks whenever any track changes (smooth 4ms sample-rate ramp)
     this.pendingTracks.forEach((pt) => {
       const ptNodes = this.trackNodes.get(pt.id);
-      const ptEffectiveMute = pt.mute || (hasSolo && !pt.solo);
+      const ptEffectiveMute = evaluateGroupAndTrackMute(pt, allTracksList);
       if (ptNodes && pt.id !== track.id) {
-        ptNodes.output.gain.setTargetAtTime(ptEffectiveMute ? 0 : pt.volume, now, tc);
+        const target = ptEffectiveMute ? 0 : pt.volume;
+        ptNodes.output.gain.cancelScheduledValues(now);
+        ptNodes.output.gain.setValueAtTime(ptNodes.output.gain.value, now);
+        ptNodes.output.gain.linearRampToValueAtTime(target, now + rampSec);
       }
       if (this.workletNode) {
         this.workletNode.port.postMessage({
@@ -1514,6 +1688,96 @@ export class AudioEngine {
         });
       }
     });
+  }
+
+  /**
+   * Direct low-latency modulator parameter override (called at ~30Hz by ModulationEngine without React state churn).
+   */
+  public applyModulatedTrackParam(trackId: string, targetKey: string, modulatedVal: number) {
+    if (!this.ctx) return;
+    const nodes = this.trackNodes.get(trackId);
+    const track = this.pendingTracks.get(trackId);
+    if (!nodes || !track) return;
+    const now = this.ctx.currentTime;
+    const tc = 0.012;
+
+    switch (targetKey) {
+      case 'track:volume': {
+        const muted = evaluateGroupAndTrackMute(track, Array.from(this.pendingTracks.values()));
+        nodes.output.gain.setTargetAtTime(muted ? 0 : Math.max(0, Math.min(1.2, modulatedVal)), now, tc);
+        break;
+      }
+      case 'track:pan':
+        nodes.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, modulatedVal)), now, tc);
+        break;
+      case 'fx:filterCutoff': {
+        const hz = Math.max(20, Math.min(18000, modulatedVal));
+        nodes.filter.frequency.setTargetAtTime(hz, now, tc);
+        this.activeVoices.forEach((v) => {
+          if (v.trackId === trackId) v.filter.frequency.setTargetAtTime(hz, now, tc);
+        });
+        break;
+      }
+      case 'fx:resonance':
+        nodes.filter.Q.setTargetAtTime(Math.max(0.1, Math.min(15, modulatedVal)), now, tc);
+        break;
+      case 'fx:reverbMix':
+        nodes.reverbGain.gain.setTargetAtTime(Math.max(0, Math.min(1, modulatedVal)), now, tc);
+        break;
+      case 'fx:delayMix':
+        nodes.delayGain.gain.setTargetAtTime(Math.max(0, Math.min(1, modulatedVal)), now, tc);
+        break;
+      case 'fx:drive':
+        nodes.driveGain.gain.setTargetAtTime(Math.max(0, Math.min(1.5, modulatedVal * 1.35)), now, tc);
+        break;
+      case 'fx:highpassHz':
+        nodes.highpass.frequency.setTargetAtTime(Math.max(20, Math.min(2500, modulatedVal)), now, tc);
+        break;
+      case 'fx:chorus': {
+        const w = Math.max(0, Math.min(1, modulatedVal));
+        nodes.widthWetGain.gain.setTargetAtTime(w * 0.65, now, tc);
+        nodes.widthDryGain.gain.setTargetAtTime(1 - w * 0.25, now, tc);
+        break;
+      }
+      case 'fx:pitchSemitones':
+      case 'fx:fineTuneCents': {
+        const st =
+          targetKey === 'fx:pitchSemitones'
+            ? modulatedVal + (track.fx.fineTuneCents ?? 0) / 100
+            : (track.fx.pitchSemitones ?? 0) + modulatedVal / 100;
+        this.activeVoices.forEach((v) => {
+          if (v.trackId === trackId && v.basePitch !== undefined) {
+            const liveFreq = 440 * Math.pow(2, (v.basePitch + st - 69) / 12);
+            v.osc.frequency.setTargetAtTime(liveFreq, now, tc);
+            if (v.osc2) v.osc2.frequency.setTargetAtTime(liveFreq * (v.osc2Multiplier ?? 1), now, tc);
+          }
+        });
+        this.activeClipSources.forEach((cs) => {
+          if (cs.trackId === trackId) {
+            const rate = Math.pow(2, (cs.clipPitchSemitones + st) / 12) * (cs.warpRate || 1);
+            cs.source.playbackRate.setTargetAtTime(rate, now, tc);
+          }
+        });
+        break;
+      }
+    }
+  }
+
+  /**
+   * Read instantaneous raw peak (0..1 linear) for a track or master bus (used by Envelope Follower modulators).
+   */
+  public getRawBusPeakLinear(sourceId: string): number {
+    if (!this.ctx) return 0;
+    if (sourceId === 'master') {
+      const pL = this.readAnalyserPeak(this.masterAnalyserL, this.masterSampleBuf);
+      const pR = this.readAnalyserPeak(this.masterAnalyserR, this.masterSampleBuf);
+      return Math.max(pL, pR);
+    }
+    const nodes = this.trackNodes.get(sourceId);
+    if (!nodes) return 0;
+    const pL = this.readAnalyserPeak(nodes.analyserL, this.trackSampleBuf);
+    const pR = this.readAnalyserPeak(nodes.analyserR, this.trackSampleBuf);
+    return Math.max(pL, pR);
   }
 
   public unregisterTrack(trackId: string) {
@@ -2619,7 +2883,8 @@ export class AudioEngine {
     durationSec?: number,
     pitchSemitones: number = 0,
     clipVolume: number = 1.0,
-    trackPitchSemitones: number = 0
+    trackPitchSemitones: number = 0,
+    warpRate: number = 1
   ): AudioBufferSourceNode | undefined {
     if (!this.ctx || !this.audioBuffers.has(bufferId)) return;
     if (this.ctx.state === 'suspended') {
@@ -2629,26 +2894,42 @@ export class AudioEngine {
     const dest = this.getTrackInput(trackId) || this.masterGain;
     if (!dest) return;
 
+    const startAt = time > 0 ? time : this.ctx.currentTime;
+    const totalPitch = pitchSemitones + trackPitchSemitones;
+    const safeWarp = Math.max(0.25, Math.min(4.0, warpRate || 1));
+    const rate = (totalPitch !== 0 ? Math.pow(2, totalPitch / 12) : 1) * safeWarp;
+
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
-    const totalPitch = pitchSemitones + trackPitchSemitones;
-    if (totalPitch !== 0) {
-      source.playbackRate.setValueAtTime(Math.pow(2, totalPitch / 12), time > 0 ? time : this.ctx.currentTime);
+    if (Math.abs(rate - 1) > 1e-4) {
+      source.playbackRate.setValueAtTime(rate, startAt);
     }
 
-    const clipGain = this.ctx.createGain();
-    clipGain.gain.setValueAtTime(Math.max(0, Math.min(1.5, clipVolume)), time > 0 ? time : this.ctx.currentTime);
-    source.connect(clipGain);
-    clipGain.connect(dest);
-
-    const startAt = time > 0 ? time : this.ctx.currentTime;
     const safeOffset = Math.max(0, Math.min(buffer.duration - 0.005, offsetSec));
     const maxDur = Math.max(0.01, buffer.duration - safeOffset);
     const playDur = durationSec !== undefined ? Math.max(0.01, Math.min(durationSec, maxDur)) : maxDur;
+    const realPlaySec = playDur / Math.max(0.05, rate);
+    const fadeSec = computeMicroFadeSec(realPlaySec, 3.5);
+
+    const fadeGain = this.ctx.createGain();
+    fadeGain.gain.setValueAtTime(0, startAt);
+    fadeGain.gain.setValueCurveAtTime(this.unitCosineInCurve, startAt, fadeSec);
+    if (realPlaySec > fadeSec * 2 + 0.0005) {
+      const fadeOutStart = startAt + realPlaySec - fadeSec;
+      fadeGain.gain.setValueAtTime(1, fadeOutStart);
+      fadeGain.gain.setValueCurveAtTime(this.unitCosineOutCurve, fadeOutStart, fadeSec);
+    }
+
+    const clipGain = this.ctx.createGain();
+    clipGain.gain.setValueAtTime(Math.max(0, Math.min(1.5, clipVolume)), startAt);
+
+    source.connect(fadeGain);
+    fadeGain.connect(clipGain);
+    clipGain.connect(dest);
 
     source.start(startAt, safeOffset, playDur);
     this.activeBufferSources.push(source);
-    const clipEntry = { source, trackId, clipPitchSemitones: pitchSemitones };
+    const clipEntry = { source, fadeGain, trackId, clipPitchSemitones: pitchSemitones, warpRate: safeWarp };
     this.activeClipSources.push(clipEntry);
     source.onended = () => {
       const idx = this.activeClipSources.indexOf(clipEntry);
@@ -2657,6 +2938,25 @@ export class AudioEngine {
       if (bIdx !== -1) this.activeBufferSources.splice(bIdx, 1);
     };
     return source;
+  }
+
+  /**
+   * Detect tempo (BPM) and confidence from a loaded AudioBuffer or cached PCM channels.
+   */
+  public analyzeBufferBpm(bufferId: string): BpmDetectionResult | null {
+    const audioBuf = this.audioBuffers.get(bufferId);
+    if (audioBuf) {
+      const chs: Float32Array[] = [];
+      for (let c = 0; c < Math.min(2, audioBuf.numberOfChannels); c++) {
+        chs.push(audioBuf.getChannelData(c));
+      }
+      return detectBpmFromPcmChannels(chs, audioBuf.sampleRate);
+    }
+    const cached = this.previewChannelsCache.get(bufferId);
+    if (cached && cached.channels.length > 0) {
+      return detectBpmFromPcmChannels(cached.channels, cached.sampleRate);
+    }
+    return null;
   }
 
   /**
@@ -2789,15 +3089,15 @@ export class AudioEngine {
 
     const gain = this.ctx.createGain();
     const targetGain = Math.max(0.05, track?.volume ?? 0.9);
-    const fadeIn = Math.min(0.008, playDurSec * 0.1);
     const realDur = playDurSec / Math.max(0.05, rate);
-    const fadeOut = Math.min(0.015, realDur * 0.15);
+    const fadeIn = computeMicroFadeSec(realDur, 3.5);
+    const fadeOut = computeMicroFadeSec(realDur, 4.0);
 
-    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.setValueAtTime(0, now);
     gain.gain.linearRampToValueAtTime(targetGain, now + fadeIn);
     if (realDur > fadeIn + fadeOut) {
       gain.gain.setValueAtTime(targetGain, now + realDur - fadeOut);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + realDur);
+      gain.gain.linearRampToValueAtTime(0, now + realDur);
     }
 
     source.connect(gain);
@@ -3117,16 +3417,37 @@ export class AudioEngine {
   }
 
   private stopAllActiveSourcesAndVoices() {
-    this.activeBufferSources.forEach((s) => {
+    const now = this.ctx ? this.ctx.currentTime : 0;
+    const stopRampSec = 0.004; // 4ms sample-rate ramp prevents electrical click/pop on abrupt stop
+    const fadedSet = new Set<AudioBufferSourceNode>();
+
+    this.activeClipSources.forEach((cs) => {
+      fadedSet.add(cs.source);
       try {
-        s.stop();
-        s.disconnect();
+        if (this.ctx) {
+          cs.fadeGain.gain.cancelScheduledValues(now);
+          cs.fadeGain.gain.setValueAtTime(cs.fadeGain.gain.value, now);
+          cs.fadeGain.gain.linearRampToValueAtTime(0, now + stopRampSec);
+          cs.source.stop(now + stopRampSec + 0.001);
+        } else {
+          cs.source.stop();
+          cs.source.disconnect();
+        }
+      } catch {
+        // ignore
+      }
+    });
+    this.activeClipSources = [];
+
+    this.activeBufferSources.forEach((s) => {
+      if (fadedSet.has(s)) return;
+      try {
+        s.stop(this.ctx ? now + stopRampSec + 0.001 : undefined);
       } catch {
         // ignore
       }
     });
     this.activeBufferSources = [];
-    this.activeClipSources = [];
 
     this.activeOneShotNodes.forEach((n) => {
       try {
@@ -3140,9 +3461,16 @@ export class AudioEngine {
 
     this.activeVoices.forEach((v) => {
       try {
-        v.gain.gain.setValueAtTime(0.001, this.ctx?.currentTime || 0);
-        v.osc.stop();
-        if (v.osc2) v.osc2.stop();
+        if (this.ctx) {
+          v.gain.gain.cancelScheduledValues(now);
+          v.gain.gain.setValueAtTime(v.gain.gain.value, now);
+          v.gain.gain.linearRampToValueAtTime(0, now + stopRampSec);
+          v.osc.stop(now + stopRampSec + 0.001);
+          if (v.osc2) v.osc2.stop(now + stopRampSec + 0.001);
+        } else {
+          v.osc.stop();
+          if (v.osc2) v.osc2.stop();
+        }
       } catch {
         // ignore
       }
@@ -3151,8 +3479,14 @@ export class AudioEngine {
 
     this.activeSampleVoices.forEach((v) => {
       try {
-        v.gain.gain.setValueAtTime(0.001, this.ctx?.currentTime || 0);
-        v.source.stop();
+        if (this.ctx) {
+          v.gain.gain.cancelScheduledValues(now);
+          v.gain.gain.setValueAtTime(v.gain.gain.value, now);
+          v.gain.gain.linearRampToValueAtTime(0, now + stopRampSec);
+          v.source.stop(now + stopRampSec + 0.001);
+        } else {
+          v.source.stop();
+        }
       } catch {
         // ignore
       }
@@ -3249,12 +3583,11 @@ export class AudioEngine {
       }
     });
 
-    const hasSoloTracks = initialTracks.some((t) => t.solo);
     const resumedMidClipIds = new Set<string>();
 
     // Resume any audio clip already spanning across currentStartBeat (capped cleanly to loopEndBeat)
     initialTracks.forEach((track) => {
-      if (track.mute || (hasSoloTracks && !track.solo)) return;
+      if (evaluateGroupAndTrackMute(track, initialTracks)) return;
       const clips = getTrackAudioClips(track);
       const trackPitch = (track.fx?.pitchSemitones ?? 0) + ((track.fx?.fineTuneCents ?? 0) / 100);
       clips.forEach((clip) => {
@@ -3262,6 +3595,7 @@ export class AudioEngine {
         const buffer = this.audioBuffers.get(clip.bufferId) || this.ensureSamplerAudioBuffer(clip.bufferId);
         if (!buffer) return;
 
+        const warpRate = computeClipWarpPlaybackRate(clip.sourceBpm ?? clip.detectedBpm, this.bpm, clip.warpToProjectBpm);
         const win = computeMidClipPlaybackWindow({
           clipStartBeat: clip.startBeat || 0,
           clipDurationBeats: clip.durationBeats || 4,
@@ -3269,7 +3603,7 @@ export class AudioEngine {
           loopStartBeat: this.loopStartBeat,
           loopEndBeat: this.loopEndBeat,
           isLooping: this.isLooping && this.loopWrapEnabledForCurrentRun,
-          bpm: this.bpm,
+          bpm: this.bpm / warpRate,
           bufferDurationSec: buffer.duration,
           trimStart: clip.trimStart ?? 0,
           trimEnd: clip.trimEnd ?? 1,
@@ -3285,7 +3619,8 @@ export class AudioEngine {
             win.playDurationSec,
             clip.pitchSemitones ?? 0,
             clip.volume ?? 1,
-            trackPitch
+            trackPitch,
+            warpRate
           );
         }
       });
@@ -3327,10 +3662,9 @@ export class AudioEngine {
         this.scheduledBeatTimers.push(beatTid);
 
         const tracks = getTracksCallback();
-        const hasSolo = tracks.some((t) => t.solo);
 
         tracks.forEach((track) => {
-          if (track.mute || (hasSolo && !track.solo)) return;
+          if (evaluateGroupAndTrackMute(track, tracks)) return;
           const trackPitch = (track.fx?.pitchSemitones ?? 0) + ((track.fx?.fineTuneCents ?? 0) / 100);
 
           // 1. Sequenced Notes across ALL track types (supports continuous sub-step timing, accelerando curves & legato phrasing)
@@ -3359,13 +3693,14 @@ export class AudioEngine {
                   resumedMidClipIds.delete(clip.id);
                   return;
                 }
+                const warpRate = computeClipWarpPlaybackRate(clip.sourceBpm ?? clip.detectedBpm, this.bpm, clip.warpToProjectBpm);
                 const playDur = computeScheduledClipDurationSec({
                   clipStartBeat: clip.startBeat || 0,
                   clipDurationBeats: clip.durationBeats || 4,
                   loopStartBeat: this.loopStartBeat,
                   loopEndBeat: this.loopEndBeat,
                   isLooping: this.isLooping && this.loopWrapEnabledForCurrentRun,
-                  bpm: this.bpm,
+                  bpm: this.bpm / warpRate,
                   bufferDurationSec: buffer.duration,
                   trimStart: clip.trimStart ?? 0,
                   trimEnd: clip.trimEnd ?? 1,
@@ -3380,7 +3715,8 @@ export class AudioEngine {
                     playDur,
                     clip.pitchSemitones ?? 0,
                     clip.volume ?? 1,
-                    trackPitch
+                    trackPitch,
+                    warpRate
                   );
                 }
               }
@@ -3498,14 +3834,16 @@ export class AudioEngine {
         const trimStartSec = (clip.trimStart ?? 0) * buf.duration;
         const trimEndSec = (clip.trimEnd ?? 1) * buf.duration;
         const maxClipAudioSec = Math.max(0.02, trimEndSec - trimStartSec);
+        const warpRate = computeClipWarpPlaybackRate(clip.sourceBpm ?? clip.detectedBpm, project.bpm, clip.warpToProjectBpm);
         const timelineDurSec = (clip.durationBeats || 4) * (60 / project.bpm);
-        const playDur = Math.min(maxClipAudioSec, timelineDurSec);
+        const playDur = Math.min(maxClipAudioSec, timelineDurSec * warpRate);
 
         const source = offlineCtx.createBufferSource();
         source.buffer = buf;
         const semitones = (clip.pitchSemitones ?? 0) + (track.fx.pitchSemitones ?? 0);
-        if (semitones !== 0) {
-          source.playbackRate.setValueAtTime(Math.pow(2, semitones / 12), startSec);
+        const totalRate = Math.pow(2, semitones / 12) * warpRate;
+        if (Math.abs(totalRate - 1) > 1e-4) {
+          source.playbackRate.setValueAtTime(totalRate, startSec);
         }
         const clipGain = offlineCtx.createGain();
         clipGain.gain.setValueAtTime(clip.volume ?? 1, startSec);

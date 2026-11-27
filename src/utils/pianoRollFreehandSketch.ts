@@ -402,3 +402,109 @@ export function buildFreehandTrailSvgPath(
     .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
     .join(' ');
 }
+
+export interface ChromaticPitchRow {
+  pitch: number;
+  name: string;
+  isBlack: boolean;
+}
+
+/**
+ * Filters Piano Roll chromatic rows when Fold mode is active:
+ * - Shows only pitch rows that contain at least one note in the current track/clip
+ * - Keeps sensible octave-4 fallback rows (root & C4) when the track has 0 notes so the grid stays usable
+ */
+export function computeFoldedChromaticPitches<T extends ChromaticPitchRow>(params: {
+  allPitches: ReadonlyArray<T>;
+  notes: ReadonlyArray<{ pitch: number }>;
+  foldEnabled: boolean;
+  rootSemitone?: number;
+}): T[] {
+  if (!params.foldEnabled) {
+    return [...params.allPitches];
+  }
+  const usedPitches = new Set<number>();
+  for (const note of params.notes) {
+    const rounded = Math.max(24, Math.min(96, Math.round(note.pitch)));
+    usedPitches.add(rounded);
+  }
+  if (usedPitches.size === 0) {
+    const root = ((Math.round(params.rootSemitone ?? 0) % 12) + 12) % 12;
+    usedPitches.add(60); // C4
+    usedPitches.add(60 + root); // Root in octave 4
+  }
+  const filtered = params.allPitches.filter((row) => usedPitches.has(row.pitch));
+  return filtered.length > 0 ? filtered : params.allPitches.slice(0, 1);
+}
+
+/**
+ * Constrains a pitch to the selected musical scale when Scale Lock is enabled,
+ * or clamps to chromatic semitones when disabled.
+ */
+export function constrainPitchForPianoRoll(params: {
+  rawPitch: number;
+  scaleLockEnabled: boolean;
+  rootSemitone: number;
+  scaleId: MusicalScaleId;
+  minPitch?: number;
+  maxPitch?: number;
+}): number {
+  return snapPitchToMusicalScale({
+    rawPitch: params.rawPitch,
+    pitchMode: params.scaleLockEnabled ? 'scale' : 'chromatic',
+    rootSemitone: params.rootSemitone,
+    scaleId: params.scaleId,
+    minPitch: params.minPitch,
+    maxPitch: params.maxPitch,
+  });
+}
+
+/**
+ * Steps a pitch up or down by 1 scale degree (when Scale Lock is ON) or 1 semitone (when OFF),
+ * or jumps an octave (12 semitones) when octaveJump is true.
+ */
+export function stepPitchInScale(params: {
+  currentPitch: number;
+  direction: 1 | -1;
+  octaveJump?: boolean;
+  scaleLockEnabled: boolean;
+  rootSemitone: number;
+  scaleId: MusicalScaleId;
+  minPitch?: number;
+  maxPitch?: number;
+}): number {
+  const minPitch = params.minPitch ?? 24;
+  const maxPitch = params.maxPitch ?? 96;
+  const base = Math.round(params.currentPitch);
+
+  if (params.octaveJump) {
+    const jumped = Math.max(minPitch, Math.min(maxPitch, base + params.direction * 12));
+    return constrainPitchForPianoRoll({
+      rawPitch: jumped,
+      scaleLockEnabled: params.scaleLockEnabled,
+      rootSemitone: params.rootSemitone,
+      scaleId: params.scaleId,
+      minPitch,
+      maxPitch,
+    });
+  }
+
+  if (!params.scaleLockEnabled) {
+    return Math.max(minPitch, Math.min(maxPitch, base + params.direction));
+  }
+
+  for (let p = base + params.direction; p >= minPitch && p <= maxPitch; p += params.direction) {
+    if (isPitchInMusicalScale(p, params.rootSemitone, params.scaleId)) {
+      return p;
+    }
+  }
+  return constrainPitchForPianoRoll({
+    rawPitch: base,
+    scaleLockEnabled: true,
+    rootSemitone: params.rootSemitone,
+    scaleId: params.scaleId,
+    minPitch,
+    maxPitch,
+  });
+}
+

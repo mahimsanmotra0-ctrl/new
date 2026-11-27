@@ -11,6 +11,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AudioEngine } from './audio/AudioEngine';
+import { ModulationEngine } from './audio/ModulationEngine';
 import {
   AudioClipData,
   DrumPad,
@@ -21,6 +22,7 @@ import {
   MasterFxId,
   MidiClipData,
   MidiNote,
+  ModulatorMapping,
   ProjectState,
   Track,
   VstPluginDefinition,
@@ -64,6 +66,7 @@ import {
   UserCustomSample,
   restoreUserCustomSamplesToAudioEngine,
 } from './utils/customSampleStorage';
+import { snapSplitBeatToZeroCrossing } from './utils/audioDeclick';
 import {
   SelectedClipRef,
   buildAudioClipUpdates,
@@ -104,6 +107,13 @@ import {
   loadDawAppearanceState,
   saveDawAppearanceState,
 } from './utils/dawTheme';
+import { computeWarpedClipDurationBeats } from './utils/bpmDetector';
+import {
+  cascadeGroupColorToChildren,
+  isGroupTrack,
+  ungroupTracks,
+  wrapTracksInGroup,
+} from './utils/trackGrouping';
 
 export default function App() {
   const [project, setProject] = useState<ProjectState>(() => {
@@ -178,9 +188,12 @@ export default function App() {
   const [welcomeQuoteIndex, setWelcomeQuoteIndex] = useState<number>(() =>
     Math.floor(Math.random() * STUDIO_INSPIRATION_QUOTES.length)
   );
+  const [selectedTrackIds, setSelectedTrackIds] = useState<string[]>(() =>
+    project.selectedTrackId ? [project.selectedTrackId] : []
+  );
   const [openPianoRollSignal, setOpenPianoRollSignal] = useState<{
     trackId: string;
-    openTab?: 'piano' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'spectrum';
+    openTab?: 'piano' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'modulators' | 'spectrum';
     fxInstanceId?: string;
     seq: number;
   }>({ trackId: '', openTab: 'piano', seq: 0 });
@@ -438,12 +451,61 @@ export default function App() {
     }
   };
 
-  // Sync Audio DSP with tracks
+  // Sync Audio DSP with tracks (register groups first or update child bus routing)
   useEffect(() => {
-    project.tracks.forEach((t) => {
-      audioEngine.registerTrack(t);
-    });
+    const groups = project.tracks.filter((t) => isGroupTrack(t));
+    const nonGroups = project.tracks.filter((t) => !isGroupTrack(t));
+    groups.forEach((t) => audioEngine.registerTrack(t));
+    nonGroups.forEach((t) => audioEngine.registerTrack(t));
   }, [project.tracks, audioEngine]);
+
+  // Sync Real-Time LFO & Envelope Follower Modulation Engine with Project
+  useEffect(() => {
+    const modEngine = ModulationEngine.getInstance();
+    modEngine.syncProject(project.tracks, project.bpm);
+  }, [project.tracks, project.bpm]);
+
+  useEffect(() => {
+    const modEngine = ModulationEngine.getInstance();
+    modEngine.setAssignHandler((source, target) => {
+      pushUndoSnapshot();
+      setProject((p) => {
+        const nextProject: ProjectState = {
+          ...p,
+          tracks: p.tracks.map((t) => {
+            if (t.id !== source.trackId) return t;
+            const mods = t.modulators || [];
+            const nextMods = mods.map((m) => {
+              if (m.id !== source.modulatorId) return m;
+              const filtered = m.mappings.filter(
+                (mp) =>
+                  !(
+                    mp.targetTrackId === target.targetTrackId &&
+                    mp.targetKey === target.targetKey
+                  )
+              );
+              const newMap: ModulatorMapping = {
+                id: `map_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                targetTrackId: target.targetTrackId,
+                targetKey: target.targetKey,
+                targetLabel: target.targetLabel,
+                depthPct: 45,
+                min: target.min,
+                max: target.max,
+              };
+              return { ...m, enabled: true, mappings: [...filtered, newMap] };
+            });
+            return { ...t, modulators: nextMods };
+          }),
+        };
+        projectRef.current = nextProject;
+        return nextProject;
+      });
+    });
+    return () => {
+      modEngine.setAssignHandler(null);
+    };
+  }, []);
 
   useEffect(() => {
     audioEngine.setMasterVolume(project.masterVolume);
@@ -483,6 +545,11 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
         handleSaveProjectNow();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'g' || e.key === 'G')) {
+        e.preventDefault();
+        handleGroupSelectedTracksRef.current();
         return;
       }
 
@@ -613,13 +680,16 @@ export default function App() {
     }));
   };
 
-  // Delete Track option (allows deleting down to 0 tracks for a completely empty canvas)
+  // Delete Track option (allows deleting down to 0 tracks for a completely empty canvas; detaches grouped children cleanly)
   const handleDeleteTrack = (trackId: string) => {
     pushUndoSnapshot();
     audioEngine.unregisterTrack(trackId);
+    setSelectedTrackIds((prev) => prev.filter((id) => id !== trackId));
     setProject((p) => {
       const removedIdx = p.tracks.findIndex((t) => t.id === trackId);
-      const remaining = p.tracks.filter((t) => t.id !== trackId);
+      const remaining = p.tracks
+        .filter((t) => t.id !== trackId)
+        .map((t) => (t.groupId === trackId ? { ...t, groupId: null } : t));
       const nextSelectedId =
         p.selectedTrackId === trackId
           ? remaining.length > 0
@@ -632,6 +702,256 @@ export default function App() {
         selectedTrackId: nextSelectedId,
       };
     });
+  };
+
+  // Multi-Track Selection & Grouping (Ctrl+G / Cmd+G)
+  const handleSelectTracks = (
+    ids: string[],
+    toggleTrackId?: string,
+    rangeToTrackId?: string
+  ) => {
+    const allTracks = projectRef.current.tracks;
+    if (toggleTrackId) {
+      setSelectedTrackIds((prev) => {
+        const base =
+          prev.length > 0
+            ? prev
+            : projectRef.current.selectedTrackId
+            ? [projectRef.current.selectedTrackId]
+            : [];
+        const exists = base.includes(toggleTrackId);
+        const next = exists
+          ? base.filter((id) => id !== toggleTrackId)
+          : [...base, toggleTrackId];
+        const nextPrimary = !exists
+          ? toggleTrackId
+          : next[0] || projectRef.current.selectedTrackId;
+        if (nextPrimary) {
+          setProject((p) => ({ ...p, selectedTrackId: nextPrimary }));
+        }
+        return next;
+      });
+      return;
+    }
+
+    if (rangeToTrackId) {
+      const anchorId = projectRef.current.selectedTrackId;
+      const aIdx = allTracks.findIndex((t) => t.id === anchorId);
+      const bIdx = allTracks.findIndex((t) => t.id === rangeToTrackId);
+      if (aIdx >= 0 && bIdx >= 0) {
+        const lo = Math.min(aIdx, bIdx);
+        const hi = Math.max(aIdx, bIdx);
+        const rangeIds = allTracks.slice(lo, hi + 1).map((t) => t.id);
+        setSelectedTrackIds(rangeIds);
+        setProject((p) => ({ ...p, selectedTrackId: rangeToTrackId }));
+      }
+      return;
+    }
+
+    setSelectedTrackIds(ids);
+    if (ids.length > 0) {
+      setProject((p) => ({ ...p, selectedTrackId: ids[0] }));
+    }
+  };
+
+  const handleGroupSelectedTracks = () => {
+    const cur = projectRef.current;
+    const candidateIds =
+      selectedTrackIds.length > 0
+        ? selectedTrackIds
+        : cur.selectedTrackId
+        ? [cur.selectedTrackId]
+        : [];
+    const grouped = wrapTracksInGroup({
+      tracks: cur.tracks,
+      selectedTrackIds: candidateIds,
+    });
+    if (!grouped) return;
+    pushUndoSnapshot();
+    setSelectedTrackIds([grouped.groupTrackId]);
+    setProject((p) => {
+      const nextProj: ProjectState = {
+        ...p,
+        tracks: grouped.tracks,
+        selectedTrackId: grouped.groupTrackId,
+      };
+      projectRef.current = nextProj;
+      return nextProj;
+    });
+  };
+  const handleGroupSelectedTracksRef = useRef(handleGroupSelectedTracks);
+  handleGroupSelectedTracksRef.current = handleGroupSelectedTracks;
+
+  const handleUngroupTrack = (groupId: string) => {
+    pushUndoSnapshot();
+    audioEngine.unregisterTrack(groupId);
+    setProject((p) => {
+      const firstChild = p.tracks.find((t) => t.groupId === groupId);
+      const nextTracks = ungroupTracks(p.tracks, groupId);
+      const nextSelected =
+        p.selectedTrackId === groupId
+          ? firstChild?.id || nextTracks[0]?.id || ''
+          : p.selectedTrackId;
+      setSelectedTrackIds(nextSelected ? [nextSelected] : []);
+      return {
+        ...p,
+        tracks: nextTracks,
+        selectedTrackId: nextSelected,
+      };
+    });
+  };
+
+  const handleToggleGroupCollapse = (groupId: string) => {
+    setProject((p) => ({
+      ...p,
+      tracks: p.tracks.map((t) =>
+        t.id === groupId ? { ...t, isGroupCollapsed: !t.isGroupCollapsed } : t
+      ),
+    }));
+  };
+
+  const handleCascadeGroupColor = (groupId: string, hex: string) => {
+    pushUndoSnapshot();
+    setProject((p) => ({
+      ...p,
+      tracks: cascadeGroupColorToChildren(p.tracks, groupId, hex, true),
+    }));
+  };
+
+  // Automatic BPM Detection & Audio Clip Time-Stretch Warping
+  const annotateClipWithDetectedBpm = (clip: AudioClipData): AudioClipData => {
+    const det = audioEngine.analyzeBufferBpm(clip.bufferId);
+    if (!det) return clip;
+    return {
+      ...clip,
+      detectedBpm: det.bpm,
+      bpmConfidence: det.confidence,
+      sourceBpm: clip.sourceBpm ?? det.bpm,
+      warpToProjectBpm: clip.warpToProjectBpm ?? false,
+    };
+  };
+
+  const resolveRawClipSeconds = (clip: AudioClipData, fallbackTrack?: Track, projectBpm = 120): number => {
+    const buf = audioEngine.getAudioBuffer(clip.bufferId);
+    if (buf && buf.duration > 0) return buf.duration;
+    if (fallbackTrack?.sampleBufferId === clip.bufferId && fallbackTrack.sampleDurationSeconds) {
+      return fallbackTrack.sampleDurationSeconds;
+    }
+    const trimSpan = Math.max(0.05, (clip.trimEnd ?? 1) - (clip.trimStart ?? 0));
+    const effBpm = clip.warpToProjectBpm && clip.sourceBpm ? clip.sourceBpm : projectBpm;
+    return (Math.max(0.25, clip.durationBeats) * (60 / Math.max(40, effBpm))) / trimSpan;
+  };
+
+  const handleDetectClipBpm = (trackId: string, clipId: string) => {
+    const trk = projectRef.current.tracks.find((t) => t.id === trackId);
+    const clip = trk ? getTrackAudioClips(trk).find((c) => c.id === clipId) : undefined;
+    if (!trk || !clip) return;
+    const det = audioEngine.analyzeBufferBpm(clip.bufferId);
+    if (!det) return;
+    pushUndoSnapshot();
+    const projectBpm = projectRef.current.bpm || 120;
+    const rawDurationSeconds = resolveRawClipSeconds(clip, trk, projectBpm);
+    setProject((p) => ({
+      ...p,
+      tracks: p.tracks.map((t) => {
+        if (t.id !== trackId) return t;
+        const nextClips = getTrackAudioClips(t).map((c) => {
+          if (c.id !== clipId) return c;
+          const nextDur = c.warpToProjectBpm
+            ? computeWarpedClipDurationBeats({
+                rawDurationSeconds,
+                sourceBpm: det.bpm,
+                projectBpm: p.bpm || 120,
+                trimStart: c.trimStart,
+                trimEnd: c.trimEnd,
+                warpToProjectBpm: true,
+              })
+            : c.durationBeats;
+          return {
+            ...c,
+            detectedBpm: det.bpm,
+            bpmConfidence: det.confidence,
+            sourceBpm: det.bpm,
+            durationBeats: nextDur,
+          };
+        });
+        return { ...t, ...buildAudioClipUpdates(nextClips) };
+      }),
+    }));
+  };
+
+  const handleUpdateClipBpm = (trackId: string, clipId: string, nextBpm: number) => {
+    const clampedBpm = Math.max(40, Math.min(240, Number(nextBpm.toFixed(1))));
+    pushUndoSnapshot();
+    setProject((p) => ({
+      ...p,
+      tracks: p.tracks.map((t) => {
+        if (t.id !== trackId) return t;
+        const nextClips = getTrackAudioClips(t).map((c) => {
+          if (c.id !== clipId) return c;
+          const rawDurationSeconds = resolveRawClipSeconds(c, t, p.bpm || 120);
+          const nextDur = c.warpToProjectBpm
+            ? computeWarpedClipDurationBeats({
+                rawDurationSeconds,
+                sourceBpm: clampedBpm,
+                projectBpm: p.bpm || 120,
+                trimStart: c.trimStart,
+                trimEnd: c.trimEnd,
+                warpToProjectBpm: true,
+              })
+            : c.durationBeats;
+          return {
+            ...c,
+            sourceBpm: clampedBpm,
+            durationBeats: nextDur,
+          };
+        });
+        return { ...t, ...buildAudioClipUpdates(nextClips) };
+      }),
+    }));
+  };
+
+  const handleSyncProjectBpmFromClip = (targetBpm: number) => {
+    const clamped = Math.max(40, Math.min(240, Number(targetBpm.toFixed(1))));
+    pushUndoSnapshot();
+    setProject((p) => ({
+      ...p,
+      bpm: clamped,
+    }));
+  };
+
+  const handleToggleClipWarpBpm = (trackId: string, clipId: string) => {
+    pushUndoSnapshot();
+    setProject((p) => ({
+      ...p,
+      tracks: p.tracks.map((t) => {
+        if (t.id !== trackId) return t;
+        const nextClips = getTrackAudioClips(t).map((c) => {
+          if (c.id !== clipId) return c;
+          const nextWarp = !c.warpToProjectBpm;
+          const det = !c.detectedBpm ? audioEngine.analyzeBufferBpm(c.bufferId) : null;
+          const resolvedSourceBpm = c.sourceBpm ?? c.detectedBpm ?? det?.bpm ?? p.bpm ?? 120;
+          const rawDurationSeconds = resolveRawClipSeconds(c, t, p.bpm || 120);
+          const nextDur = computeWarpedClipDurationBeats({
+            rawDurationSeconds,
+            sourceBpm: resolvedSourceBpm,
+            projectBpm: p.bpm || 120,
+            trimStart: c.trimStart,
+            trimEnd: c.trimEnd,
+            warpToProjectBpm: nextWarp,
+          });
+          return {
+            ...c,
+            detectedBpm: c.detectedBpm ?? det?.bpm,
+            bpmConfidence: c.bpmConfidence ?? det?.confidence,
+            sourceBpm: resolvedSourceBpm,
+            warpToProjectBpm: nextWarp,
+            durationBeats: nextDur,
+          };
+        });
+        return { ...t, ...buildAudioClipUpdates(nextClips) };
+      }),
+    }));
   };
 
   // Move Track up or down inside Track Controls
@@ -830,7 +1150,7 @@ export default function App() {
         1,
         Math.round((res.buffer.duration / (60 / (projectRef.current.bpm || 120))) * 4) / 4
       );
-      const clip: AudioClipData = {
+      const clip: AudioClipData = annotateClipWithDetectedBpm({
         id: `clip_${Date.now()}`,
         name: file.name,
         bufferId: res.bufferId,
@@ -839,7 +1159,7 @@ export default function App() {
         peaks: res.peaks,
         trimStart: 0,
         trimEnd: 1,
-      };
+      });
 
       const newTrack: Track = {
         id: `trk_audio_${Date.now()}`,
@@ -1070,7 +1390,7 @@ export default function App() {
       1,
       Math.round((sampleItem.durationSeconds / (60 / (projectRef.current.bpm || 120))) * 4) / 4
     );
-    const clip: AudioClipData = {
+    const clip: AudioClipData = annotateClipWithDetectedBpm({
       id: `clip_${Date.now()}`,
       name: sampleItem.name,
       bufferId: bufId,
@@ -1079,7 +1399,7 @@ export default function App() {
       peaks: realPeaks,
       trimStart: 0,
       trimEnd: 1,
-    };
+    });
 
     const nextNum = project.tracks.length + 1;
     const newTrack: Track = {
@@ -1138,7 +1458,7 @@ export default function App() {
       1,
       Math.round((smp.durationSeconds / (60 / (projectRef.current.bpm || 120))) * 4) / 4
     );
-    const clip: AudioClipData = {
+    const clip: AudioClipData = annotateClipWithDetectedBpm({
       id: `clip_${Date.now()}`,
       name: smp.name,
       bufferId: smp.bufferId,
@@ -1147,7 +1467,7 @@ export default function App() {
       peaks: smp.peaks,
       trimStart: 0,
       trimEnd: 1,
-    };
+    });
 
     const nextNum = project.tracks.length + 1;
     const newTrack: Track = {
@@ -2094,7 +2414,52 @@ export default function App() {
     });
   };
 
-  const handleSplitSelectionInPlace = (sel: TimelineSelection) => {
+  const resolveZeroCrossingSelectionRange = (
+    clip: AudioClipData,
+    startBeat: number,
+    endBeat: number,
+    zeroCrossingSnap?: boolean
+  ): { startBeat: number; endBeat: number } => {
+    if (!zeroCrossingSnap) return { startBeat, endBeat };
+    const pcm = audioEngine.getWaveformChannels(clip.bufferId);
+    if (!pcm || pcm.channels.length === 0 || pcm.channels[0].length < 4) {
+      return { startBeat, endBeat };
+    }
+    const ch = pcm.channels[0];
+    const sr = pcm.sampleRate || 44100;
+    const bpm = projectRef.current.bpm || 128;
+    const trimStart = clip.trimStart ?? 0;
+    const trimEnd = clip.trimEnd ?? 1;
+    const snappedStart = snapSplitBeatToZeroCrossing({
+      rawSplitBeat: startBeat,
+      clipStartBeat: clip.startBeat,
+      clipDurationBeats: clip.durationBeats,
+      clipTrimStart: trimStart,
+      clipTrimEnd: trimEnd,
+      bpm,
+      sampleRate: sr,
+      channelData: ch,
+    });
+    const snappedEnd = snapSplitBeatToZeroCrossing({
+      rawSplitBeat: endBeat,
+      clipStartBeat: clip.startBeat,
+      clipDurationBeats: clip.durationBeats,
+      clipTrimStart: trimStart,
+      clipTrimEnd: trimEnd,
+      bpm,
+      sampleRate: sr,
+      channelData: ch,
+    });
+    if (snappedEnd - snappedStart < 0.04) {
+      return { startBeat, endBeat };
+    }
+    return { startBeat: snappedStart, endBeat: snappedEnd };
+  };
+
+  const handleSplitSelectionInPlace = (
+    sel: TimelineSelection,
+    options?: { zeroCrossingSnap?: boolean }
+  ) => {
     pushUndoSnapshot();
     setProject((p) => {
       const src = p.tracks.find((t) => t.id === sel.trackId);
@@ -2104,7 +2469,13 @@ export default function App() {
         const srcClips = getTrackAudioClips(src);
         const clip = srcClips.find((c) => c.id === sel.clipId);
         if (!clip) return p;
-        const sliced = sliceAudioClipRange(clip, sel.startBeat, sel.endBeat);
+        const resolvedRange = resolveZeroCrossingSelectionRange(
+          clip,
+          sel.startBeat,
+          sel.endBeat,
+          options?.zeroCrossingSnap
+        );
+        const sliced = sliceAudioClipRange(clip, resolvedRange.startBeat, resolvedRange.endBeat);
         if (!sliced) return p;
         const nextClips = srcClips
           .flatMap((c) =>
@@ -2154,7 +2525,10 @@ export default function App() {
     });
   };
 
-  const handleDeleteClipSelection = (sel: TimelineSelection) => {
+  const handleDeleteClipSelection = (
+    sel: TimelineSelection,
+    options?: { zeroCrossingSnap?: boolean }
+  ) => {
     pushUndoSnapshot();
     setProject((p) => {
       const src = p.tracks.find((t) => t.id === sel.trackId);
@@ -2164,7 +2538,13 @@ export default function App() {
         const srcClips = getTrackAudioClips(src);
         const clip = srcClips.find((c) => c.id === sel.clipId);
         if (!clip) return p;
-        const sliced = sliceAudioClipRange(clip, sel.startBeat, sel.endBeat);
+        const resolvedRange = resolveZeroCrossingSelectionRange(
+          clip,
+          sel.startBeat,
+          sel.endBeat,
+          options?.zeroCrossingSnap
+        );
+        const sliced = sliceAudioClipRange(clip, resolvedRange.startBeat, resolvedRange.endBeat);
         if (!sliced) return p;
         const nextClips = srcClips.flatMap((c) =>
           c.id === sel.clipId
@@ -2511,9 +2891,56 @@ export default function App() {
         instrumentSettings?: KeyInstrumentSettings;
       };
 
-      // Dropping Simpler onto an existing track or clip renders its audio directly into Simpler
+      // Dropping Simpler onto an already-loaded audio file/clip converts it directly to Simpler ready to sample;
+      // dropping onto a synthesized MIDI track/clip bounces its audio directly into Simpler.
       if (nextInstType === 'sampler' && !droppedAny.keyInstrumentId) {
         const srcTrack = projectRef.current.tracks.find((t) => t.id === targetTrackId);
+        const srcAudioClips = srcTrack ? getTrackAudioClips(srcTrack) : [];
+        const directAudioClip =
+          targetClip?.clipKind === 'audio'
+            ? srcAudioClips.find((c) => c.id === targetClip.clipId)
+            : targetClip?.clipKind === 'midi'
+            ? undefined
+            : srcAudioClips.find(
+                (c) => dropBeat >= c.startBeat - 0.05 && dropBeat <= c.startBeat + c.durationBeats + 0.05
+              ) || srcAudioClips[0];
+
+        const hasDirectLoadedAudio =
+          Boolean(directAudioClip?.bufferId) ||
+          (srcTrack?.type === 'audio' &&
+            Boolean(srcTrack.sampleBufferId && srcTrack.sampleBufferId !== 'default_sampler')) ||
+          (srcTrack?.instrumentType === 'sampler' &&
+            Boolean(srcTrack.sampleBufferId && srcTrack.sampleBufferId !== 'default_sampler') &&
+            (srcTrack.notes?.length || 0) === 0);
+
+        let directSample: {
+          bufferId: string;
+          fileName: string;
+          peaks: number[];
+          durationSeconds: number;
+          trimStart: number;
+          trimEnd: number;
+        } | null = null;
+
+        if (hasDirectLoadedAudio && srcTrack) {
+          const bufId = directAudioClip?.bufferId || srcTrack.sampleBufferId || '';
+          const decodedBuf = bufId ? audioEngine.getAudioBuffer(bufId) : undefined;
+          const trimStartVal = directAudioClip?.trimStart ?? srcTrack.sampleTrimStart ?? 0;
+          const trimEndVal = directAudioClip?.trimEnd ?? srcTrack.sampleTrimEnd ?? 1;
+          const approxSec = directAudioClip
+            ? (directAudioClip.durationBeats * 60) / Math.max(20, currentBpm) /
+              Math.max(0.05, trimEndVal - trimStartVal)
+            : srcTrack.sampleDurationSeconds || 1.6;
+          directSample = {
+            bufferId: bufId || 'default_sampler',
+            fileName: directAudioClip?.name || srcTrack.sampleFileName || srcTrack.name,
+            peaks: directAudioClip?.peaks || srcTrack.samplePeaks || [],
+            durationSeconds: decodedBuf?.duration ?? srcTrack.sampleDurationSeconds ?? approxSec,
+            trimStart: trimStartVal,
+            trimEnd: trimEndVal,
+          };
+        }
+
         let renderedSimpler: {
           bufferId: string;
           peaks: number[];
@@ -2521,17 +2948,14 @@ export default function App() {
         } | null = null;
         let renderedSampleName: string | undefined;
 
-        if (srcTrack) {
+        if (!directSample && srcTrack) {
           renderedSimpler = await audioEngine.renderTrackToSimplerBuffer(
             srcTrack,
             currentBpm,
             targetClip
           );
           if (renderedSimpler) {
-            if (targetClip?.clipKind === 'audio') {
-              const ac = getTrackAudioClips(srcTrack).find((c) => c.id === targetClip.clipId);
-              renderedSampleName = `${ac?.name || srcTrack.name}.wav`;
-            } else if (targetClip?.clipKind === 'midi') {
+            if (targetClip?.clipKind === 'midi') {
               const mc = getTrackMidiClips(srcTrack).find((c) => c.id === targetClip.clipId);
               renderedSampleName = `${mc?.name || srcTrack.name}.wav`;
             } else {
@@ -2553,6 +2977,7 @@ export default function App() {
 
             return {
               ...t,
+              type: 'midi',
               instrumentType: 'sampler',
               keyInstrumentId: undefined,
               instrumentSettings: undefined,
@@ -2564,18 +2989,39 @@ export default function App() {
                 ...t.fx,
                 filterCutoff: inst.filterCutoff ?? t.fx.filterCutoff,
               },
-              sampleBufferId: renderedSimpler ? renderedSimpler.bufferId : fallbackBuffer,
-              sampleFileName: renderedSimpler
+              ...(directSample ? buildAudioClipUpdates([]) : {}),
+              sampleBufferId: directSample
+                ? directSample.bufferId
+                : renderedSimpler
+                ? renderedSimpler.bufferId
+                : fallbackBuffer,
+              sampleFileName: directSample
+                ? directSample.fileName
+                : renderedSimpler
                 ? renderedSampleName || `${t.name} (Rendered).wav`
                 : t.sampleFileName || 'Drop Audio or Load Sample',
-              samplePeaks: renderedSimpler ? renderedSimpler.peaks : fallbackPeaks,
-              sampleDurationSeconds: renderedSimpler
+              samplePeaks: directSample
+                ? directSample.peaks
+                : renderedSimpler
+                ? renderedSimpler.peaks
+                : fallbackPeaks,
+              sampleDurationSeconds: directSample
+                ? Math.round(directSample.durationSeconds * 1000) / 1000
+                : renderedSimpler
                 ? Math.round(renderedSimpler.durationSeconds * 1000) / 1000
                 : t.sampleDurationSeconds || 1.6,
-              sampleTrimStart: renderedSimpler ? 0 : t.sampleTrimStart ?? 0,
-              sampleTrimEnd: renderedSimpler ? 1 : t.sampleTrimEnd ?? 1,
-              sampleReverse: renderedSimpler ? false : t.sampleReverse,
-              samplePitchSemitones: renderedSimpler ? 0 : t.samplePitchSemitones ?? 0,
+              sampleTrimStart: directSample
+                ? directSample.trimStart
+                : renderedSimpler
+                ? 0
+                : t.sampleTrimStart ?? 0,
+              sampleTrimEnd: directSample
+                ? directSample.trimEnd
+                : renderedSimpler
+                ? 1
+                : t.sampleTrimEnd ?? 1,
+              sampleReverse: directSample || renderedSimpler ? false : t.sampleReverse,
+              samplePitchSemitones: directSample || renderedSimpler ? 0 : t.samplePitchSemitones ?? 0,
             };
           }),
         }));
@@ -2724,6 +3170,7 @@ export default function App() {
     }
 
     if (!newClip) return;
+    newClip = annotateClipWithDetectedBpm(newClip);
     pushUndoSnapshot();
 
     if (targetTrackId === '__new__') {
@@ -3159,12 +3606,14 @@ export default function App() {
         <ArrangementTimeline
           tracks={project.tracks}
           selectedTrackId={project.selectedTrackId}
+          selectedTrackIds={selectedTrackIds}
           isMasterSelected={isMasterSelected}
           isPlaying={isPlaying}
           isLooping={project.isLooping}
           loopStartBeat={project.loopStartBeat}
           loopEndBeat={project.loopEndBeat}
           onSelectTrack={(trkId) => {
+            setSelectedTrackIds([trkId]);
             setProject((p) => ({ ...p, selectedTrackId: trkId }));
             if (isMasterSelected && spectrumPlacement === 'dock') {
               setIsSpectrumDeckOpen(false);
@@ -3176,11 +3625,16 @@ export default function App() {
               }));
             }
           }}
+          onSelectTracks={handleSelectTracks}
           onSelectMaster={() => handleOpenSpectrumAnalyzer('master')}
           onUpdateTrack={handleUpdateTrack}
           onDeleteTrack={handleDeleteTrack}
           onDuplicateTrack={handleDuplicateTrack}
           onMoveTrack={handleMoveTrack}
+          onGroupSelectedTracks={handleGroupSelectedTracks}
+          onUngroupTrack={handleUngroupTrack}
+          onToggleGroupCollapse={handleToggleGroupCollapse}
+          onCascadeGroupColor={handleCascadeGroupColor}
           onAddMidiTrack={handleAddMidiTrack}
           onAddAudioTrack={handleAddAudioTrack}
           onOpenTutorial={() => {
@@ -3207,6 +3661,7 @@ export default function App() {
             setProject((p) => ({ ...p, loopStartBeat: startBeat, loopEndBeat: endBeat }));
           }}
           onOpenPianoRoll={(trkId, forcePianoRoll) => {
+            setSelectedTrackIds([trkId]);
             setProject((p) => ({ ...p, selectedTrackId: trkId }));
             if (isMasterSelected && spectrumPlacement === 'dock') setIsSpectrumDeckOpen(false);
             if (forcePianoRoll) {
@@ -3232,6 +3687,10 @@ export default function App() {
           onMoveSelectedClips={handleMoveSelectedClips}
           onCreateEmptyMidiClip={handleCreateEmptyMidiClip}
           onRenderClipInPlace={handleRenderClipInPlace}
+          onDetectClipBpm={handleDetectClipBpm}
+          onUpdateClipBpm={handleUpdateClipBpm}
+          onSyncProjectBpmFromClip={handleSyncProjectBpmFromClip}
+          onToggleClipWarpBpm={handleToggleClipWarpBpm}
           hasClipboardItem={Boolean(timelineClipboard)}
           clipboardLabel={timelineClipboard?.name}
           onCopyTimelineSelection={handleCopyTimelineSelection}
@@ -3391,6 +3850,7 @@ export default function App() {
       {/* Floating VST 2 & 3 Plugin Window */}
       <VstPluginWindow
         instance={activeVstModal?.instance || null}
+        trackId={activeVstModal?.trackId}
         trackName={activeVstModal?.trackName || ''}
         isOpen={Boolean(activeVstModal)}
         onClose={handleCloseVstWindow}

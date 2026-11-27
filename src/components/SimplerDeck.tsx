@@ -41,6 +41,7 @@ import {
   computeZoomViewport,
 } from '../utils/waveformGeometry';
 import { mirrorTrimRange, reversePeaksArray } from '../utils/sampleReverse';
+import { deriveTrackVisualTokens } from '../utils/trackAppearance';
 
 interface SimplerDeckProps {
   selectedTrack: Track;
@@ -970,7 +971,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
               hasDragged: false,
             });
           }}
-          className="flex-1 min-h-0 relative bg-[#111513] border-x border-b border-[#232d27] rounded-b cursor-pointer overflow-hidden select-none"
+          className="flex-1 min-h-0 relative bg-[var(--daw-well-bg)] border-x border-b border-[var(--daw-border)] rounded-b cursor-pointer overflow-hidden select-none"
           title="Click anywhere to play • Drag to select portion • Ctrl+Wheel zoom / Middle or Alt+drag pan"
         >
           {/* High-Detail Windowed Stereo/Mono CanvasWaveform */}
@@ -979,7 +980,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
               bufferId={bufferId}
               reverse={isReversed}
               peaks={peaks}
-              color="#57d99f"
+              color={deriveTrackVisualTokens(selectedTrack.color).waveformColor}
               trimStart={trimStart}
               trimEnd={trimEnd}
               viewStart={clampedViewStart}

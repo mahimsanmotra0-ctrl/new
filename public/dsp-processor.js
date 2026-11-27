@@ -206,3 +206,155 @@ class DawDspProcessor extends AudioWorkletProcessor {
 }
 
 registerProcessor('daw-dsp-processor', DawDspProcessor);
+
+// Pre-computed static 4x oversampling polyphase sinc FIR coefficients (zero audio-thread allocations)
+function besselI0(x) {
+  let sum = 1;
+  let term = 1;
+  const halfX = x * 0.5;
+  for (let k = 1; k <= 16; k++) {
+    term *= (halfX / k) * (halfX / k);
+    sum += term;
+  }
+  return sum;
+}
+
+function buildTruePeakTaps(fracOffset, beta) {
+  const taps = new Float32Array(12);
+  const denom = besselI0(beta);
+  let sum = 0;
+  for (let k = 0; k < 12; k++) {
+    const x = k - 5 - fracOffset;
+    const sinc = Math.abs(x) < 1e-8 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x);
+    const r = x / 6;
+    const win = Math.abs(r) <= 1 ? besselI0(beta * Math.sqrt(Math.max(0, 1 - r * r))) / denom : 0;
+    const val = sinc * win;
+    taps[k] = val;
+    sum += val;
+  }
+  if (Math.abs(sum) > 1e-8) {
+    for (let k = 0; k < 12; k++) taps[k] /= sum;
+  }
+  return taps;
+}
+
+const TP_COEFFS_P1 = buildTruePeakTaps(0.25, 5.0);
+const TP_COEFFS_P2 = buildTruePeakTaps(0.5, 5.0);
+const TP_COEFFS_P3 = buildTruePeakTaps(0.75, 5.0);
+
+/**
+ * Zero-allocation 4x Oversampling True Peak Tap Worklet.
+ * Pre-allocates circular history buffers in constructor() so process() allocates 0 bytes.
+ */
+class DawTruePeakProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.histL = new Float32Array(16);
+    this.histR = new Float32Array(16);
+    this.writeIdx = 0;
+    this.frameMaxPeak = 0;
+    this.blockCounter = 0;
+    this.wasActive = false;
+  }
+
+  process(inputs, outputs) {
+    const input = inputs[0];
+    const output = outputs[0];
+    if (!input || input.length === 0) return true;
+
+    const inL = input[0];
+    const inR = input[1] || inL;
+    if (!inL) return true;
+
+    const len = inL.length;
+    const outL = output && output[0];
+    const outR = output && (output[1] || output[0]);
+
+    const histL = this.histL;
+    const histR = this.histR;
+    const c1 = TP_COEFFS_P1;
+    const c2 = TP_COEFFS_P2;
+    const c3 = TP_COEFFS_P3;
+    let w = this.writeIdx;
+    let blockPeak = 0;
+
+    for (let n = 0; n < len; n++) {
+      const sL = inL[n];
+      const sR = inR[n];
+      if (outL) outL[n] = sL;
+      if (outR && outR !== outL) outR[n] = sR;
+
+      histL[w] = sL;
+      histR[w] = sR;
+
+      const rawL = Math.abs(sL);
+      const rawR = Math.abs(sR);
+      if (rawL > blockPeak) blockPeak = rawL;
+      if (rawR > blockPeak) blockPeak = rawR;
+
+      const p0L = Math.abs(histL[(w - 5) & 15]);
+      const p0R = Math.abs(histR[(w - 5) & 15]);
+      if (p0L > blockPeak) blockPeak = p0L;
+      if (p0R > blockPeak) blockPeak = p0R;
+
+      let acc1L = 0;
+      let acc2L = 0;
+      let acc3L = 0;
+      let acc1R = 0;
+      let acc2R = 0;
+      let acc3R = 0;
+
+      for (let k = 0; k < 12; k++) {
+        const idx = (w - k) & 15;
+        const xL = histL[idx];
+        const xR = histR[idx];
+        const k1 = c1[k];
+        const k2 = c2[k];
+        const k3 = c3[k];
+        acc1L += xL * k1;
+        acc2L += xL * k2;
+        acc3L += xL * k3;
+        acc1R += xR * k1;
+        acc2R += xR * k2;
+        acc3R += xR * k3;
+      }
+
+      const a1L = Math.abs(acc1L);
+      const a2L = Math.abs(acc2L);
+      const a3L = Math.abs(acc3L);
+      const a1R = Math.abs(acc1R);
+      const a2R = Math.abs(acc2R);
+      const a3R = Math.abs(acc3R);
+
+      if (a1L > blockPeak) blockPeak = a1L;
+      if (a2L > blockPeak) blockPeak = a2L;
+      if (a3L > blockPeak) blockPeak = a3L;
+      if (a1R > blockPeak) blockPeak = a1R;
+      if (a2R > blockPeak) blockPeak = a2R;
+      if (a3R > blockPeak) blockPeak = a3R;
+
+      w = (w + 1) & 15;
+    }
+
+    this.writeIdx = w;
+    if (blockPeak > this.frameMaxPeak) {
+      this.frameMaxPeak = blockPeak;
+    }
+
+    this.blockCounter = (this.blockCounter + 1) & 3;
+    if (this.blockCounter === 0) {
+      const peakLinear = this.frameMaxPeak;
+      const active = peakLinear > 0.0001;
+      if (active || this.wasActive) {
+        this.wasActive = active;
+        this.port.postMessage({ type: 'true-peak', peakLinear });
+      }
+      this.frameMaxPeak = 0;
+    }
+
+    return true;
+  }
+}
+
+registerProcessor('daw-true-peak-processor', DawTruePeakProcessor);
+

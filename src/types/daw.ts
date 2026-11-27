@@ -2,7 +2,7 @@
  * AbleMini Pi Audio OS - Simplified Mint Mocha DAW Types
  */
 
-export type TrackType = 'midi' | 'audio';
+export type TrackType = 'midi' | 'audio' | 'group';
 
 export interface MidiNote {
   id: string;
@@ -23,6 +23,10 @@ export interface AudioClipData {
   trimEnd?: number; // 0 to 1
   pitchSemitones?: number; // -24 to +24
   volume?: number;
+  detectedBpm?: number;
+  bpmConfidence?: number; // 0 to 1
+  sourceBpm?: number; // user-editable clip BPM (defaults to detectedBpm)
+  warpToProjectBpm?: boolean;
 }
 
 export type DrumPadSymbolId =
@@ -567,12 +571,52 @@ export type InstrumentSymbolId =
   | 'fx'
   | 'bus';
 
+export type ModulatorKind = 'lfo' | 'env_follower';
+export type LfoWaveform = 'sine' | 'triangle' | 'saw' | 'square';
+export type ModSyncDivision = '1/1' | '1/2' | '1/4' | '1/8' | '1/16' | '1/32';
+
+export interface ModulatorMapping {
+  id: string;
+  targetTrackId: string;
+  targetKey: string; // e.g. 'track:volume', 'track:pan', 'fx:filterCutoff', 'fx:reverbMix', 'vst:<instanceId>:<paramId>'
+  targetLabel: string;
+  min: number;
+  max: number;
+  depthPct: number; // -100 to +100
+}
+
+export interface ModulatorDevice {
+  id: string;
+  kind: ModulatorKind;
+  name: string;
+  enabled: boolean;
+  // LFO controls
+  rateHz: number; // 0.05 to 20 Hz
+  syncEnabled: boolean;
+  syncDivision: ModSyncDivision;
+  waveform: LfoWaveform;
+  depth: number; // 0 to 1 (0..100%)
+  phaseDeg: number; // 0 to 360
+  jitter: number; // 0 to 1 (0..100%)
+  // Envelope Follower controls
+  envSourceTrackId: string; // 'self' | 'master' | <trackId>
+  attackMs: number; // 1 to 200
+  releaseMs: number; // 10 to 1000
+  sensitivity: number; // 0.1 to 4.0
+  // Target mappings
+  mappings: ModulatorMapping[];
+}
+
 export interface Track {
   id: string;
   name: string;
   type: TrackType;
   color: string;
   instrumentSymbol?: InstrumentSymbolId;
+  // Grouping hierarchy
+  isGroup?: boolean;
+  groupId?: string | null;
+  isGroupCollapsed?: boolean;
   volume: number; // 0 to 1.2
   pan: number; // -1 to 1
   mute: boolean;
@@ -607,6 +651,8 @@ export interface Track {
   // Simple FX
   fx: TrackEffects;
   customKnobLabels?: Record<string, string>;
+  // Modulators (LFO & Envelope Follower)
+  modulators?: ModulatorDevice[];
   // Unified Master FX Rack Device Strip Chain
   masterFxChain?: MasterFxChainNode[];
   // VST Plugins (Inserts & Instrument)

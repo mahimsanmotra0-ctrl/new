@@ -30,6 +30,7 @@ import {
   Activity,
   Magnet,
   BookOpen,
+  Layers,
 } from 'lucide-react';
 import { RotaryKnob } from './RotaryKnob';
 import { AudioEngine } from '../audio/AudioEngine';
@@ -37,8 +38,13 @@ import { CanvasWaveform } from './CanvasWaveform';
 import { InstrumentSymbolIcon } from './InstrumentSymbolIcon';
 import { TrackAppearancePopover } from './TrackAppearancePopover';
 import { AnimatedSelectionTrace } from './AnimatedSelectionTrace';
-import { LiveMasterStereoMeter, LiveTrackStereoMeter } from './LiveEngineMeters';
+import { LiveMasterStereoMeter, LiveMasterTruePeakBadge, LiveTrackStereoMeter } from './LiveEngineMeters';
 import { deriveTrackVisualTokens, resolveTrackSymbolId } from '../utils/trackAppearance';
+import {
+  evaluateGroupAndTrackMute,
+  getVisibleArrangementTracks,
+  isGroupTrack,
+} from '../utils/trackGrouping';
 import {
   LoopDragMode,
   SelectedClipRef,
@@ -57,6 +63,7 @@ import {
   getTrackMidiClips,
   getVisibleColumnSnapStep,
   resolveUnifiedDragSelection,
+  shouldAutoExtendHorizontalBars,
   snapBeatToGrid,
 } from '../utils/timelineClips';
 import {
@@ -107,6 +114,7 @@ export interface DroppedAssetPayload {
 interface ArrangementTimelineProps {
   tracks: Track[];
   selectedTrackId: string;
+  selectedTrackIds?: string[];
   isMasterSelected?: boolean;
   currentBeat?: number;
   isPlaying?: boolean;
@@ -114,11 +122,16 @@ interface ArrangementTimelineProps {
   loopStartBeat: number;
   loopEndBeat: number;
   onSelectTrack: (trackId: string) => void;
+  onSelectTracks?: (ids: string[], toggleTrackId?: string, rangeToTrackId?: string) => void;
   onSelectMaster?: () => void;
   onUpdateTrack: (trackId: string, updates: Partial<Track>) => void;
   onDeleteTrack: (trackId: string) => void;
   onDuplicateTrack?: (trackId: string) => void;
   onMoveTrack?: (trackId: string, direction: 'up' | 'down') => void;
+  onGroupSelectedTracks?: () => void;
+  onUngroupTrack?: (groupId: string) => void;
+  onToggleGroupCollapse?: (groupId: string) => void;
+  onCascadeGroupColor?: (groupId: string, color: string) => void;
   onAddMidiTrack?: () => void;
   onAddAudioTrack?: () => void;
   onOpenTutorial?: () => void;
@@ -171,8 +184,14 @@ interface ArrangementTimelineProps {
     targetStartBeat: number,
     copyOnly?: boolean
   ) => void;
-  onSplitSelectionInPlace?: (selection: TimelineSelection) => void;
-  onDeleteClipSelection?: (selection: TimelineSelection) => void;
+  onSplitSelectionInPlace?: (
+    selection: TimelineSelection,
+    options?: { zeroCrossingSnap?: boolean }
+  ) => void;
+  onDeleteClipSelection?: (
+    selection: TimelineSelection,
+    options?: { zeroCrossingSnap?: boolean }
+  ) => void;
   onDeleteClips?: (targets: SelectedClipRef[]) => void;
   onDuplicateClips?: (targets: SelectedClipRef[]) => SelectedClipRef[];
   onMoveSelectedClips?: (
@@ -192,6 +211,10 @@ interface ArrangementTimelineProps {
     name: string;
   } | null;
   onRenderClipInPlace?: (target: RenderClipInPlaceTarget) => Promise<void> | void;
+  onDetectClipBpm?: (trackId: string, clipId: string) => void;
+  onUpdateClipBpm?: (trackId: string, clipId: string, bpm: number) => void;
+  onSyncProjectBpmFromClip?: (bpm: number) => void;
+  onToggleClipWarpBpm?: (trackId: string, clipId: string) => void;
   hasClipboardItem?: boolean;
   clipboardLabel?: string;
   onCopyTimelineSelection?: (selection: TimelineSelection) => void;
@@ -221,6 +244,7 @@ const GRID_DIVISIONS: Array<{ id: GridDivision; label: string }> = [
 const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   tracks,
   selectedTrackId,
+  selectedTrackIds,
   isMasterSelected = false,
   currentBeat: _currentBeatProp = 0,
   isPlaying = false,
@@ -228,11 +252,16 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   loopStartBeat,
   loopEndBeat,
   onSelectTrack,
+  onSelectTracks,
   onSelectMaster,
   onUpdateTrack,
   onDeleteTrack,
   onDuplicateTrack,
   onMoveTrack,
+  onGroupSelectedTracks,
+  onUngroupTrack,
+  onToggleGroupCollapse,
+  onCascadeGroupColor,
   onAddMidiTrack,
   onAddAudioTrack,
   onOpenTutorial,
@@ -257,6 +286,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   onMoveSelectedClips,
   onCreateEmptyMidiClip,
   onRenderClipInPlace,
+  onDetectClipBpm,
+  onUpdateClipBpm,
+  onSyncProjectBpmFromClip,
+  onToggleClipWarpBpm,
   hasClipboardItem = false,
   clipboardLabel,
   onCopyTimelineSelection,
@@ -310,6 +343,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     leftNorm: -1,
     widthNorm: -1,
   });
+  const autoExtendTimelineWidthRef = useRef<number>(0);
   const audioEngine = AudioEngine.getInstance();
 
   const [extraTimelineBars, setExtraTimelineBars] = useState<number>(0);
@@ -317,6 +351,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   const [windowOriginPx, setWindowOriginPx] = useState<number>(0);
   const [gridDivision, setGridDivision] = useState<GridDivision>('adaptive');
   const [isGridSnapEnabled, setIsGridSnapEnabled] = useState<boolean>(true);
+  const [zeroCrossingSnapEnabled, setZeroCrossingSnapEnabled] = useState<boolean>(true);
   const [rulerMode, setRulerMode] = useState<'both' | 'seconds' | 'bars'>('both');
   const [isTrackControlsMinimized, setIsTrackControlsMinimized] = useState<boolean>(false);
   const [scrollLeftPx, setScrollLeftPx] = useState<number>(0);
@@ -413,9 +448,29 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     [worldScrollLeftPx, viewportWidthPx, pixelsPerBeat, totalBars]
   );
 
+  const visibleArrangementTracks = useMemo(
+    () => getVisibleArrangementTracks(tracks),
+    [tracks]
+  );
+
+  const selectedTrackIdSet = useMemo(() => {
+    const ids =
+      selectedTrackIds && selectedTrackIds.length > 0
+        ? selectedTrackIds
+        : selectedTrackId
+        ? [selectedTrackId]
+        : [];
+    return new Set(ids);
+  }, [selectedTrackIds, selectedTrackId]);
+
+  const groupableSelectedCount = useMemo(
+    () => tracks.filter((t) => selectedTrackIdSet.has(t.id) && !isGroupTrack(t)).length,
+    [tracks, selectedTrackIdSet]
+  );
+
   const trackHeights = useMemo(
-    () => tracks.map((t) => t.trackHeight || globalTrackHeight),
-    [tracks, globalTrackHeight]
+    () => visibleArrangementTracks.map((t) => t.trackHeight || globalTrackHeight),
+    [visibleArrangementTracks, globalTrackHeight]
   );
 
   const visibleTrackRange = useMemo(
@@ -507,6 +562,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     name: string;
   } | null>(null);
   const [selectedClips, setSelectedClips] = useState<SelectedClipRef[]>([]);
+  const [clipBpmDraft, setClipBpmDraft] = useState<string>('');
   const [gridHighlight, setGridHighlight] = useState<UnifiedGridSelection | null>(null);
   const [marqueeDrag, setMarqueeDrag] = useState<{
     startX: number;
@@ -521,6 +577,34 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     additive: boolean;
   } | null>(null);
   const [isRenderingClip, setIsRenderingClip] = useState<boolean>(false);
+
+  const activeSelectedAudioClip = useMemo(() => {
+    if (!selectedClip || selectedClip.clipKind !== 'audio' || selectedClips.length > 1) {
+      return null;
+    }
+    const trk = tracks.find((t) => t.id === selectedClip.trackId);
+    if (!trk) return null;
+    const clip = getTrackAudioClips(trk).find((c) => c.id === selectedClip.clipId);
+    if (!clip) return null;
+    return { track: trk, clip };
+  }, [selectedClip, selectedClips.length, tracks]);
+
+  useEffect(() => {
+    if (!activeSelectedAudioClip) {
+      setClipBpmDraft('');
+      return;
+    }
+    const val =
+      activeSelectedAudioClip.clip.sourceBpm ??
+      activeSelectedAudioClip.clip.detectedBpm ??
+      bpm;
+    setClipBpmDraft(String(Number(val.toFixed(1))));
+  }, [
+    activeSelectedAudioClip?.clip.id,
+    activeSelectedAudioClip?.clip.sourceBpm,
+    activeSelectedAudioClip?.clip.detectedBpm,
+    bpm,
+  ]);
 
   const resolveActiveClipTargets = useCallback((): SelectedClipRef[] => {
     if (selectedClips.length > 0) return selectedClips;
@@ -759,11 +843,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     [pixelsPerBeat, windowOriginPx]
   );
 
-  // Pure spatial lookup from clientY across all tracks (works even for virtualized offscreen tracks)
+  // Pure spatial lookup from clientY across all visible tracks (works even for virtualized offscreen tracks)
   const findTrackAtClientY = useCallback(
     (clientY: number, fallbackIdx: number = 0): { trackIndex: number; isAbove: boolean; isBelow: boolean } => {
       const scroller = scrollContainerRef.current;
-      if (!scroller || tracks.length === 0) {
+      if (!scroller || visibleArrangementTracks.length === 0) {
         return { trackIndex: fallbackIdx, isAbove: false, isBelow: true };
       }
       const rect = scroller.getBoundingClientRect();
@@ -775,7 +859,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
         yInTracksPx,
       });
     },
-    [tracks.length, visibleTrackRange.offsets, trackHeights, globalTrackHeight]
+    [visibleArrangementTracks.length, visibleTrackRange.offsets, trackHeights, globalTrackHeight]
   );
 
   // Helper: Detect which track row (or bottom '__new__' zone) is under cursor
@@ -790,12 +874,12 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       }
       const spatial = findTrackAtClientY(clientY, -1);
       if (spatial.isBelow) return '__new__';
-      if (spatial.trackIndex >= 0 && tracks[spatial.trackIndex]) {
-        return tracks[spatial.trackIndex].id;
+      if (spatial.trackIndex >= 0 && visibleArrangementTracks[spatial.trackIndex]) {
+        return visibleArrangementTracks[spatial.trackIndex].id;
       }
       return fallbackTrackId;
     },
-    [findTrackAtClientY, tracks]
+    [findTrackAtClientY, visibleArrangementTracks]
   );
 
   const flushTimelineCrosshair = useCallback(() => {
@@ -855,7 +939,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       const xPx = Math.max(0, Math.min(timelinePixelWidth - 1, targetBeat * safePxPerBeat - windowOriginPx));
 
       const spatial = findTrackAtClientY(clientY, -1);
-      const validTrack = !spatial.isAbove && !spatial.isBelow && spatial.trackIndex >= 0 && spatial.trackIndex < tracks.length;
+      const validTrack = !spatial.isAbove && !spatial.isBelow && spatial.trackIndex >= 0 && spatial.trackIndex < visibleArrangementTracks.length;
       const rowTop = validTrack ? (visibleTrackRange.offsets[spatial.trackIndex] ?? 0) : 0;
       const rowH = validTrack ? (trackHeights[spatial.trackIndex] ?? globalTrackHeight) : 0;
 
@@ -880,7 +964,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       pixelsPerBeat,
       timelinePixelWidth,
       trackHeights,
-      tracks.length,
+      visibleArrangementTracks.length,
       findTrackAtClientY,
       visibleTrackRange.offsets,
       windowOriginPx,
@@ -1038,7 +1122,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selection) {
           e.preventDefault();
-          onDeleteClipSelection?.(selection);
+          onDeleteClipSelection?.(selection, { zeroCrossingSnap: zeroCrossingSnapEnabled });
           setSelection(null);
           return;
         }
@@ -1055,7 +1139,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
 
       if ((e.ctrlKey || e.metaKey) && (e.key === 'e' || e.key === 'E')) {
         e.preventDefault();
-        onSplitSelectionInPlace?.(selection);
+        onSplitSelectionInPlace?.(selection, { zeroCrossingSnap: zeroCrossingSnapEnabled });
         setSelection(null);
       }
     };
@@ -1069,6 +1153,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     isMasterSelected,
     tracks,
     gridStepBeats,
+    zeroCrossingSnapEnabled,
     hasClipboardItem,
     resolveActiveClipTargets,
     onCopyTimelineSelection,
@@ -1147,14 +1232,19 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
         );
       } else if (selectingRange) {
         const freeMode = !isGridSnapEnabled || e.altKey;
-        if (Math.abs(e.clientY - selectingRange.startY) >= 14) {
-          const colStep = getVisibleColumnSnapStep(gridDivision, pixelsPerBar, freeMode);
-          const rawBeat = getBeatAtClientX(e.clientX);
-          const curBeat = freeMode ? Math.max(0, Number(rawBeat.toFixed(4))) : snapBeatToGrid(rawBeat, colStep);
+        const colStep = getVisibleColumnSnapStep(gridDivision, pixelsPerBar, freeMode);
+        const rawBeat = getBeatAtClientX(e.clientX);
+        const curBeat = freeMode ? Math.max(0, Number(rawBeat.toFixed(4))) : snapBeatToGrid(rawBeat, colStep);
+        const exitedVertically = Math.abs(e.clientY - selectingRange.startY) >= 6;
+        const exitedHorizontally =
+          rawBeat < selectingRange.clipStart - 0.05 || rawBeat > selectingRange.clipEnd + 0.05;
+
+        if (exitedVertically || exitedHorizontally) {
           const spatial = findTrackAtClientY(e.clientY, selectingRange.startRowIdx);
-          const curRowIdx = Math.max(0, Math.min(tracks.length - 1, spatial.trackIndex));
+          const curRowIdx = Math.max(0, Math.min(visibleArrangementTracks.length - 1, spatial.trackIndex));
           setSelection(null);
           setSelectedClip(null);
+          setSelectedClips([]);
           setGridHighlight(null);
           setSelectingRange(null);
           setMarqueeDrag({
@@ -1172,12 +1262,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           return;
         }
 
-        const selStep = getVisibleColumnSnapStep(gridDivision, pixelsPerBar, freeMode);
-        const rawBeat = getBeatAtClientX(e.clientX);
-        const currentBeatVal = freeMode ? Math.max(0, Number(rawBeat.toFixed(4))) : snapBeatToGrid(rawBeat, selStep);
         const clampedCurrent = Math.max(
           selectingRange.clipStart,
-          Math.min(selectingRange.clipEnd, currentBeatVal)
+          Math.min(selectingRange.clipEnd, curBeat)
         );
         const rawStart = Math.min(selectingRange.anchorBeat, clampedCurrent);
         const rawEnd = Math.max(selectingRange.anchorBeat, clampedCurrent);
@@ -1186,8 +1273,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
 
         setSelectingRange((prev) => (prev ? { ...prev, hasMoved: movedEnough } : null));
 
-        if (movedEnough && rawEnd - rawStart >= Math.min(0.05, selStep * 0.5)) {
+        if (movedEnough && rawEnd - rawStart >= Math.min(0.05, colStep * 0.5)) {
           setGridHighlight(null);
+          setSelectedClips([]);
+          setSelectedClip(null);
           setSelection({
             trackId: selectingRange.trackId,
             clipId: selectingRange.clipId,
@@ -1202,7 +1291,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
         const rawBeat = getBeatAtClientX(e.clientX);
         const curBeat = freeMode ? Math.max(0, Number(rawBeat.toFixed(4))) : snapBeatToGrid(rawBeat, colStep);
         const spatial = findTrackAtClientY(e.clientY, marqueeDrag.currentRowIdx);
-        const curRowIdx = Math.max(0, Math.min(tracks.length - 1, spatial.trackIndex));
+        const curRowIdx = Math.max(0, Math.min(visibleArrangementTracks.length - 1, spatial.trackIndex));
         const movedEnough =
           marqueeDrag.hasMoved ||
           Math.abs(e.clientX - marqueeDrag.startX) >= 4 ||
@@ -1222,21 +1311,12 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
         );
 
         if (movedEnough) {
-          const resolved = resolveUnifiedDragSelection({
-            tracks,
-            startRowIdx: marqueeDrag.startRowIdx,
-            currentRowIdx: curRowIdx,
-            startBeat: marqueeDrag.startBeat,
-            currentBeat: curBeat,
-            snapStepBeats: colStep,
-            hasMoved: true,
-            additive: marqueeDrag.additive,
-            existingSelectedClips: selectedClips,
-          });
           setGridHighlight(null);
           setSelection(null);
-          setSelectedClip(null);
-          setSelectedClips(resolved.selectedClips);
+          if (!marqueeDrag.additive) {
+            setSelectedClip(null);
+            setSelectedClips([]);
+          }
         }
       } else if (resizingClip) {
         const deltaX = e.clientX - resizingClip.startX;
@@ -1474,7 +1554,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       if (marqueeDrag) {
         const colStep = getVisibleColumnSnapStep(gridDivision, pixelsPerBar, !isGridSnapEnabled);
         const resolved = resolveUnifiedDragSelection({
-          tracks,
+          tracks: visibleArrangementTracks,
           startRowIdx: marqueeDrag.startRowIdx,
           currentRowIdx: marqueeDrag.hasMoved ? marqueeDrag.currentRowIdx : marqueeDrag.startRowIdx,
           startBeat: marqueeDrag.startBeat,
@@ -1542,6 +1622,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     onScrubTimeline,
     isPlaying,
     tracks,
+    visibleArrangementTracks,
   ]);
 
   // Track Vertical Height Resizing
@@ -1629,6 +1710,19 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       setViewportHeightPx(visibleHeight);
     }
 
+    if (
+      shouldAutoExtendHorizontalBars({
+        worldScrollLeftPx: worldScroll,
+        viewportWidthPx: visibleWidth,
+        worldTotalWidthPx: worldTimelineWidth,
+        thresholdPx: Math.max(96, pixelsPerBar * 3),
+      }) &&
+      autoExtendTimelineWidthRef.current !== worldTimelineWidth
+    ) {
+      autoExtendTimelineWidthRef.current = worldTimelineWidth;
+      setExtraTimelineBars((b) => b + 32);
+    }
+
     const leftNorm = Math.max(0, Math.min(1, worldScroll / Math.max(1, worldTimelineWidth)));
     const widthNorm = Math.max(0.015, Math.min(1, visibleWidth / Math.max(1, worldTimelineWidth)));
     if (
@@ -1639,7 +1733,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       lastSyncRef.current.widthNorm = widthNorm;
       setViewportLens({ leftNorm, widthNorm });
     }
-  }, [worldTimelineWidth, windowOriginPx, isTrackControlsMinimized]);
+  }, [worldTimelineWidth, windowOriginPx, isTrackControlsMinimized, pixelsPerBar]);
 
   const updateViewportLens = useCallback(() => {
     if (scrollRafRef.current !== null) return;
@@ -1865,8 +1959,6 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       pendingScrollLeftRef.current = win.localScrollLeft;
       setWindowOriginPx(win.windowOriginPx);
       scrollContainerRef.current.scrollLeft = win.localScrollLeft;
-      const targetBeat = clickNorm * totalBars * 4;
-      onScrubTimeline(targetBeat);
       setIsDraggingLens(true);
       setLensDragStartX(e.clientX);
       setLensInitialLeftNorm(targetLeftNorm);
@@ -2457,7 +2549,6 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           </span>
         </div>
 
-        {/* Ruler Mode */}
         <div className="hidden md:flex items-center bg-[var(--daw-well-bg)] p-0.5 rounded border border-[var(--daw-border)] text-[8px] font-mono shrink-0">
           {(['both', 'seconds', 'bars'] as const).map((m) => (
             <button
@@ -2474,12 +2565,36 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           ))}
         </div>
 
+        {/* Zero-Crossing Cut Snap Toggle */}
         <button
-          onClick={() => setExtraTimelineBars((b) => b + 32)}
-          className="px-1.5 py-0.5 rounded bg-[var(--daw-control-bg)] hover:bg-[var(--daw-control-hover-bg)] border border-[var(--daw-control-border)] text-[var(--daw-accent)] text-[8px] font-mono font-bold shrink-0 cursor-pointer"
+          type="button"
+          data-testid="zero-crossing-snap-toggle"
+          aria-pressed={zeroCrossingSnapEnabled}
+          onClick={() => setZeroCrossingSnapEnabled((v) => !v)}
+          className={`px-1.5 py-0.5 rounded border text-[8.5px] font-mono font-bold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+            zeroCrossingSnapEnabled
+              ? 'bg-[var(--daw-accent)] border-[var(--daw-accent)] text-[var(--daw-accent-ink)]'
+              : 'bg-[var(--daw-well-bg)] border-[var(--daw-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+          }`}
+          title="Zero-Crossing Cut Snap — aligns audio clip split/slice cuts to nearest zero-crossing sample (micro-fades remain active)"
         >
-          +32 Bars
+          ZC
         </button>
+
+        {/* Track Grouping Button (Ctrl+G) */}
+        {onGroupSelectedTracks && (
+          <button
+            type="button"
+            data-testid="group-tracks-btn"
+            disabled={groupableSelectedCount === 0}
+            onClick={onGroupSelectedTracks}
+            className="px-2 py-0.5 rounded border border-[var(--daw-border)] bg-[var(--daw-well-bg)] hover:border-[var(--daw-accent)] hover:text-[var(--daw-accent)] text-[var(--daw-text-muted)] text-[8.5px] font-mono font-bold flex items-center gap-1 shrink-0 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap"
+            title="Group selected track(s) into a shared Bus Track (Ctrl+G / Cmd+G • Ctrl+Click headers to multi-select)"
+          >
+            <Layers className="w-2.5 h-2.5 text-[var(--daw-accent)]" />
+            <span>{groupableSelectedCount > 1 ? `Group (${groupableSelectedCount})` : 'Group'}</span>
+          </button>
+        )}
 
         {hasClipboardItem && (
           <button
@@ -2685,10 +2800,151 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
               </button>
             )}
 
+            {/* Automatic BPM Matcher Controls for Selected Audio Clip */}
+            {activeSelectedAudioClip && (
+              <div
+                data-testid="clip-bpm-matcher-controls"
+                className="flex items-center gap-1 bg-[var(--daw-well-bg)] border border-[var(--daw-border)] rounded px-1.5 py-0.5 shrink-0"
+              >
+                <button
+                  type="button"
+                  data-testid="detect-clip-bpm-btn"
+                  onClick={() =>
+                    onDetectClipBpm?.(
+                      activeSelectedAudioClip.track.id,
+                      activeSelectedAudioClip.clip.id
+                    )
+                  }
+                  className="px-1.5 py-0 rounded bg-[var(--daw-control-bg)] hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-accent)] border border-[var(--daw-control-border)] text-[9px] font-bold cursor-pointer whitespace-nowrap"
+                  title="Analyze onset periodicity to detect clip tempo"
+                >
+                  Detect BPM
+                </button>
+                <input
+                  type="number"
+                  data-testid="clip-bpm-input"
+                  aria-label="Clip Source BPM"
+                  min={40}
+                  max={240}
+                  step={0.1}
+                  value={clipBpmDraft}
+                  onChange={(e) => setClipBpmDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') {
+                      const val = parseFloat(clipBpmDraft);
+                      if (Number.isFinite(val) && val > 0) {
+                        onUpdateClipBpm?.(
+                          activeSelectedAudioClip.track.id,
+                          activeSelectedAudioClip.clip.id,
+                          Math.max(40, Math.min(240, val))
+                        );
+                      }
+                      (e.target as HTMLInputElement).blur();
+                    }
+                  }}
+                  onBlur={() => {
+                    const val = parseFloat(clipBpmDraft);
+                    if (Number.isFinite(val) && val > 0) {
+                      onUpdateClipBpm?.(
+                        activeSelectedAudioClip.track.id,
+                        activeSelectedAudioClip.clip.id,
+                        Math.max(40, Math.min(240, val))
+                      );
+                    }
+                  }}
+                  className="w-12 px-1 py-0 rounded bg-black/45 border border-[var(--daw-border-strong)] text-[9.5px] font-mono text-[var(--daw-text)] text-right tabular-nums focus:outline-none focus:border-[var(--daw-accent)]"
+                  title="Detected or manually entered clip tempo (BPM)"
+                />
+                {typeof activeSelectedAudioClip.clip.bpmConfidence === 'number' && (
+                  <span
+                    data-testid="clip-bpm-confidence"
+                    className="text-[8px] font-mono text-[var(--daw-text-subtle)] tabular-nums"
+                    title="BPM Detection Confidence"
+                  >
+                    {Math.round(activeSelectedAudioClip.clip.bpmConfidence * 100)}%
+                  </span>
+                )}
+                <button
+                  type="button"
+                  data-testid="clip-bpm-half-btn"
+                  onClick={() => {
+                    const base =
+                      activeSelectedAudioClip.clip.sourceBpm ??
+                      activeSelectedAudioClip.clip.detectedBpm ??
+                      bpm;
+                    onUpdateClipBpm?.(
+                      activeSelectedAudioClip.track.id,
+                      activeSelectedAudioClip.clip.id,
+                      Math.max(40, Number((base * 0.5).toFixed(1)))
+                    );
+                  }}
+                  className="px-1 py-0 rounded bg-[var(--daw-control-bg)] hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-text-muted)] hover:text-white text-[8px] font-bold cursor-pointer"
+                  title="Halve Clip BPM (0.5x)"
+                >
+                  ½×
+                </button>
+                <button
+                  type="button"
+                  data-testid="clip-bpm-double-btn"
+                  onClick={() => {
+                    const base =
+                      activeSelectedAudioClip.clip.sourceBpm ??
+                      activeSelectedAudioClip.clip.detectedBpm ??
+                      bpm;
+                    onUpdateClipBpm?.(
+                      activeSelectedAudioClip.track.id,
+                      activeSelectedAudioClip.clip.id,
+                      Math.min(240, Number((base * 2).toFixed(1)))
+                    );
+                  }}
+                  className="px-1 py-0 rounded bg-[var(--daw-control-bg)] hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-text-muted)] hover:text-white text-[8px] font-bold cursor-pointer"
+                  title="Double Clip BPM (2x)"
+                >
+                  2×
+                </button>
+                <button
+                  type="button"
+                  data-testid="sync-project-bpm-btn"
+                  onClick={() => {
+                    const val =
+                      parseFloat(clipBpmDraft) ||
+                      activeSelectedAudioClip.clip.sourceBpm ||
+                      activeSelectedAudioClip.clip.detectedBpm ||
+                      bpm;
+                    onSyncProjectBpmFromClip?.(Math.max(40, Math.min(240, val)));
+                  }}
+                  className="px-1.5 py-0 rounded bg-[var(--daw-control-bg)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] text-[var(--daw-text)] border border-[var(--daw-control-border)] text-[8.5px] font-bold cursor-pointer whitespace-nowrap"
+                  title="Set Project Master BPM to match this clip's detected tempo"
+                >
+                  Sync Project
+                </button>
+                <button
+                  type="button"
+                  data-testid="warp-clip-bpm-btn"
+                  aria-pressed={Boolean(activeSelectedAudioClip.clip.warpToProjectBpm)}
+                  onClick={() =>
+                    onToggleClipWarpBpm?.(
+                      activeSelectedAudioClip.track.id,
+                      activeSelectedAudioClip.clip.id
+                    )
+                  }
+                  className={`px-1.5 py-0 rounded border text-[8.5px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                    activeSelectedAudioClip.clip.warpToProjectBpm
+                      ? 'bg-[var(--daw-accent)] border-[var(--daw-accent)] text-[var(--daw-accent-ink)]'
+                      : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                  }`}
+                  title="Time-stretch clip playback rate automatically to match the Project BPM"
+                >
+                  Match BPM
+                </button>
+              </div>
+            )}
+
             {selection && (
               <button
                 onClick={() => {
-                  onSplitSelectionInPlace?.(selection);
+                  onSplitSelectionInPlace?.(selection, { zeroCrossingSnap: zeroCrossingSnapEnabled });
                   setSelection(null);
                 }}
                 className="px-2 py-0.5 rounded bg-[var(--daw-control-bg)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] text-[var(--daw-accent)] border border-[var(--daw-control-border)] font-bold flex items-center gap-1 transition-colors cursor-pointer"
@@ -2705,7 +2961,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 data-testid="delete-clips-btn"
                 onClick={() => {
                   if (selection) {
-                    onDeleteClipSelection?.(selection);
+                    onDeleteClipSelection?.(selection, { zeroCrossingSnap: zeroCrossingSnapEnabled });
                     setSelection(null);
                   } else {
                     const targets = resolveActiveClipTargets();
@@ -2801,7 +3057,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         initialEndBeat: loopEndBeat,
                       });
                     }}
-                    className="absolute top-0 bottom-0 bg-[var(--daw-accent)] rounded-xs z-20 flex items-center justify-between cursor-grab active:cursor-grabbing select-none overflow-hidden"
+                    className="absolute top-0 bottom-0 bg-[var(--daw-accent)] rounded-xs z-20 flex items-stretch justify-between cursor-grab active:cursor-grabbing select-none overflow-hidden"
                     style={{ left: `${loopStartX}px`, width: `${loopWidth}px` }}
                     title="Drag center to move loop • Drag [ or ] edges to resize"
                   >
@@ -2817,14 +3073,18 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           initialEndBeat: loopEndBeat,
                         });
                       }}
-                      className="h-full w-2.5 px-0.5 flex items-center justify-start cursor-ew-resize hover:bg-black/15 shrink-0"
+                      className={`h-full ${loopWidth < 36 ? 'w-1' : 'w-1.5'} flex items-center justify-start cursor-ew-resize hover:bg-black/20 shrink-0 z-10`}
                       title="Drag to resize loop start"
                     >
-                      <span className="text-[8px] font-bold text-[var(--daw-accent-ink)] font-mono pointer-events-none">[</span>
+                      <span className="text-[7.5px] font-bold text-[var(--daw-accent-ink)] font-mono pointer-events-none leading-none">[</span>
                     </div>
-                    <span className="text-[8px] font-bold text-[var(--daw-accent-ink)] font-mono uppercase pointer-events-none truncate px-0.5">
-                      LOOP
-                    </span>
+                    <div
+                      className="flex-1 h-full flex items-center justify-center min-w-0 cursor-grab active:cursor-grabbing"
+                    >
+                      <span className="text-[8px] font-bold text-[var(--daw-accent-ink)] font-mono uppercase pointer-events-none truncate px-0.5">
+                        LOOP
+                      </span>
+                    </div>
                     <div
                       data-testid="timeline-loop-resize-right"
                       onMouseDown={(e) => {
@@ -2837,10 +3097,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           initialEndBeat: loopEndBeat,
                         });
                       }}
-                      className="h-full w-2.5 px-0.5 flex items-center justify-end cursor-ew-resize hover:bg-black/15 shrink-0"
+                      className={`h-full ${loopWidth < 36 ? 'w-1' : 'w-1.5'} flex items-center justify-end cursor-ew-resize hover:bg-black/20 shrink-0 z-10`}
                       title="Drag to resize loop end"
                     >
-                      <span className="text-[8px] font-bold text-[var(--daw-accent-ink)] font-mono pointer-events-none">]</span>
+                      <span className="text-[7.5px] font-bold text-[var(--daw-accent-ink)] font-mono pointer-events-none leading-none">]</span>
                     </div>
                   </div>
                 )}
@@ -2903,16 +3163,16 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     return (
                       <div
                         key={`sub-${tIdx}-${tick.timeSec.toFixed(6)}`}
-                        className="absolute top-3 bottom-0 border-l border-[#2c3a32] pl-1 flex flex-col justify-end pb-0.5 font-mono pointer-events-none"
-                        style={{ left: `${leftPx}px` }}
+                        className="absolute top-3 bottom-0 border-l pl-1 flex flex-col justify-end pb-0.5 font-mono pointer-events-none"
+                        style={{ left: `${leftPx}px`, borderColor: 'var(--daw-grid-bar-line)' }}
                       >
                         {(rulerMode === 'both' || rulerMode === 'bars') && (
-                          <span className="text-[7.5px] text-[#8e9e95]">
+                          <span className="text-[7.5px] text-[var(--daw-text-subtle)]">
                             {barIdx}.{beatInBar.toFixed(2)}
                           </span>
                         )}
                         {(rulerMode === 'both' || rulerMode === 'seconds') && (
-                          <span className="text-[7px] text-[#57d99f] font-bold leading-none">
+                          <span className="text-[7px] text-[var(--daw-accent)] font-bold leading-none">
                             {tick.label}
                           </span>
                         )}
@@ -3122,11 +3382,17 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             />
           )}
           {visibleTrackIndices.map((trackIdx) => {
-            const track = tracks[trackIdx];
+            const track = visibleArrangementTracks[trackIdx];
             if (!track) return null;
-            const isSelected = !isMasterSelected && track.id === selectedTrackId;
+            const fullTrackIdx = tracks.findIndex((t) => t.id === track.id);
+            const isSelected = !isMasterSelected && (track.id === selectedTrackId || selectedTrackIdSet.has(track.id));
+            const isTrackGroup = isGroupTrack(track);
+            const parentGroupTrack = track.groupId
+              ? tracks.find((t) => t.id === track.groupId && isGroupTrack(t))
+              : undefined;
+            const isGroupedChild = Boolean(parentGroupTrack);
             const trackH = track.trackHeight || globalTrackHeight;
-            const isCompact = trackH < 66;
+            const isCompact = trackH < 82;
             const audioClips: AudioClipData[] = getTrackAudioClips(track);
             const midiClips: MidiClipData[] = getTrackMidiClips(track);
             const hasBothKinds = audioClips.length > 0 && midiClips.length > 0;
@@ -3139,6 +3405,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
               <div
                 key={track.id}
                 data-track-row-id={track.id}
+                data-is-group={isTrackGroup ? 'true' : 'false'}
+                data-group-id={track.groupId || undefined}
                 onClick={() => {
                   onSelectTrack(track.id);
                 }}
@@ -3225,18 +3493,21 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       <div
                         data-testid={`grid-highlight-${track.id}`}
                         data-point-line="true"
-                        className="absolute top-0 bottom-0 z-25 pointer-events-none"
+                        className="absolute top-0 bottom-0 z-25 pointer-events-none rounded-none"
                         style={{
                           left: `${Math.max(0, gridHighlight.startBeat * pixelsPerBeat - windowOriginPx - 1)}px`,
                           width: '2px',
-                          backgroundColor: 'var(--daw-accent)',
-                          boxShadow: '0 0 8px var(--daw-accent)',
+                          background:
+                            'linear-gradient(180deg, color-mix(in srgb, var(--daw-accent) 45%, white) 0%, var(--daw-accent) 100%)',
+                          boxShadow: '0 0 6px var(--daw-accent)',
                         }}
                       />
                     ) : (
                       (() => {
-                        const firstIdx = tracks.findIndex((t) => gridHighlight.trackIds.includes(t.id));
-                        const lastIdx = tracks.reduce(
+                        const firstIdx = visibleArrangementTracks.findIndex((t) =>
+                          gridHighlight.trackIds.includes(t.id)
+                        );
+                        const lastIdx = visibleArrangementTracks.reduce(
                           (acc, t, idx) => (gridHighlight.trackIds.includes(t.id) ? idx : acc),
                           -1
                         );
@@ -3275,7 +3546,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       return (
                         <div
                           data-testid={trackIdx === marqueeDrag.startRowIdx ? 'timeline-marquee-box' : undefined}
-                          className="absolute top-0 bottom-0 z-30 pointer-events-none"
+                          className="absolute top-0 bottom-0 z-30 pointer-events-none rounded-none"
                           style={{
                             left: `${
                               Math.min(marqueeDrag.startBeat, marqueeDrag.currentBeat) * pixelsPerBeat -
@@ -3298,7 +3569,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                   {/* Ghost preview when dragging a clip or selection onto this lane */}
                   {draggingClip?.hasMoved && draggingClip.targetTrackId === track.id && (
                     <div
-                      className={`absolute rounded border-2 border-dashed border-[#57d99f] bg-[#57d99f]/20 pointer-events-none z-30 flex items-center px-2 text-[9px] font-bold text-[#57d99f] ${
+                      className={`absolute rounded border-2 border-dashed border-[var(--daw-accent)] bg-[var(--daw-accent)]/20 pointer-events-none z-30 flex items-center px-2 text-[9px] font-bold text-[var(--daw-accent)] ${
                         hasBothKinds
                           ? draggingClip.clipKind === 'audio'
                             ? 'top-1 h-[calc(50%-3px)]'
@@ -3316,7 +3587,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
 
                   {draggingSelection?.hasMoved && draggingSelection.targetTrackId === track.id && (
                     <div
-                      className={`absolute rounded border-2 border-dashed border-[#57d99f] bg-[#57d99f]/25 pointer-events-none z-30 flex items-center px-2 text-[9px] font-bold text-white ${
+                      className={`absolute rounded border-2 border-dashed border-[var(--daw-accent)] bg-[var(--daw-accent)]/25 pointer-events-none z-30 flex items-center px-2 text-[9px] font-bold text-white ${
                         hasBothKinds
                           ? draggingSelection.selection.clipKind === 'audio'
                             ? 'top-1 h-[calc(50%-3px)]'
@@ -3378,10 +3649,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       (sc) => sc.trackId === track.id && sc.clipId === clip.id && sc.clipKind === 'audio'
                     );
                     const isWholeClipSelected =
-                      isMultiClipSelected ||
-                      (selectedClip?.trackId === track.id &&
-                        selectedClip?.clipId === clip.id &&
-                        selectedClip?.clipKind === 'audio');
+                      !marqueeDrag?.hasMoved &&
+                      (isMultiClipSelected ||
+                        (selectedClip?.trackId === track.id &&
+                          selectedClip?.clipId === clip.id &&
+                          selectedClip?.clipKind === 'audio'));
 
                     const selLeftPx = isClipSelected
                       ? Math.max(0, selection!.startBeat - clip.startBeat) * pixelsPerBeat - renderStartInClip
@@ -3607,11 +3879,28 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                     endBeat: (clip.startBeat || 0) + clipDur,
                                   });
                                 }}
-                                className="px-1 py-0.2 rounded bg-[#57d99f] text-stone-950 font-mono text-[7.5px] font-bold hover:bg-[#72e4b0]"
+                                className="px-1 py-0.2 rounded bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-mono text-[7.5px] font-bold hover:brightness-110"
                                 title="Render clip in place as fresh audio"
                               >
                                 Render
                               </button>
+                            )}
+                            {(clip.sourceBpm || clip.detectedBpm) && (
+                              <span
+                                data-testid={`clip-bpm-pill-${clip.id}`}
+                                className={`text-[7.5px] font-mono px-1 rounded-[3px] tabular-nums ${
+                                  clip.warpToProjectBpm
+                                    ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
+                                    : 'bg-black/35 text-[#a9bab1]'
+                                }`}
+                                title={
+                                  clip.warpToProjectBpm
+                                    ? `Synced ${clip.sourceBpm ?? clip.detectedBpm} BPM → ${bpm} BPM`
+                                    : `Detected ${clip.sourceBpm ?? clip.detectedBpm} BPM`
+                                }
+                              >
+                                {Math.round(clip.sourceBpm ?? clip.detectedBpm ?? bpm)} BPM
+                              </span>
                             )}
                             <span className="text-[7.5px] font-mono text-[#7e8f86]">
                               {clipDur.toFixed(1)}b
@@ -3883,10 +4172,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       (sc) => sc.trackId === track.id && sc.clipId === clip.id && sc.clipKind === 'midi'
                     );
                     const isWholeMidiClipSelected =
-                      isMultiMidiClipSelected ||
-                      (selectedClip?.trackId === track.id &&
-                        selectedClip?.clipId === clip.id &&
-                        selectedClip?.clipKind === 'midi');
+                      !marqueeDrag?.hasMoved &&
+                      (isMultiMidiClipSelected ||
+                        (selectedClip?.trackId === track.id &&
+                          selectedClip?.clipId === clip.id &&
+                          selectedClip?.clipKind === 'midi'));
                     const midiClipDisplayName = clip.name || track.name;
 
                     const midiTokens = deriveTrackVisualTokens(
@@ -4093,7 +4383,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                     endBeat: clip.startBeat + clipDur,
                                   });
                                 }}
-                                className="px-1 py-0.2 rounded bg-[#57d99f] text-stone-950 font-mono text-[7.5px] font-bold hover:bg-[#72e4b0]"
+                                className="px-1 py-0.2 rounded bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-mono text-[7.5px] font-bold hover:brightness-110"
                                 title="Render clip in place as stereo audio"
                               >
                                 Render
@@ -4308,8 +4598,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
 
                 {/* STICKY RIGHTMOST TRACK CONTROLS */}
                 {(() => {
-                  const hasSoloTrack = tracks.some((t) => t.solo);
-                  const isEffectivelyMuted = track.mute || (hasSoloTrack && !track.solo);
+                  const isEffectivelyMuted = evaluateGroupAndTrackMute(track, tracks);
                   const panRoutingText = describePanAudioRouting(
                     track.pan,
                     { left: 0, right: 0 },
@@ -4317,6 +4606,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                   );
                   const ctrlTokens = deriveTrackVisualTokens(track.color, isSelected);
                   const symbolId = resolveTrackSymbolId(track);
+                  const groupColorBar = parentGroupTrack?.color;
 
                   if (isTrackControlsMinimized) {
                     return (
@@ -4325,14 +4615,21 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         data-track-controls="true"
                         data-selected={isSelected ? 'true' : 'false'}
                         data-timeline-cursor-allow="true"
-                        onMouseDown={() => {
-                          onSelectTrack(track.id);
+                        onMouseDown={(e) => {
+                          if ((e.ctrlKey || e.metaKey) && onSelectTracks) {
+                            onSelectTracks([], track.id);
+                          } else if (e.shiftKey && onSelectTracks) {
+                            onSelectTracks([], undefined, track.id);
+                          } else {
+                            onSelectTrack(track.id);
+                          }
                           setSelection(null);
                           setSelectedClip(null);
                           setSelectedClips([]);
                         }}
                         className="sticky right-0 w-9 border-l border-[var(--daw-lane-divider)] py-1 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 shadow-[-1px_0_0_var(--daw-lane-divider)] overflow-hidden"
                         style={{
+                          borderLeft: groupColorBar ? `3px solid ${groupColorBar}` : undefined,
                           borderRight: `3px solid ${ctrlTokens.outlineColor}`,
                           outline: isSelected
                             ? '1px solid color-mix(in srgb, var(--daw-accent) 44%, transparent)'
@@ -4376,7 +4673,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             <div className="flex items-center gap-0.5">
                               <button
                                 type="button"
-                                disabled={trackIdx === 0}
+                                disabled={fullTrackIdx <= 0}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onMoveTrack(track.id, 'up');
@@ -4388,7 +4685,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               </button>
                               <button
                                 type="button"
-                                disabled={trackIdx === tracks.length - 1}
+                                disabled={fullTrackIdx === tracks.length - 1}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onMoveTrack(track.id, 'down');
@@ -4437,14 +4734,23 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       data-track-controls="true"
                       data-selected={isSelected ? 'true' : 'false'}
                       data-timeline-cursor-allow="true"
-                      onMouseDown={() => {
-                        onSelectTrack(track.id);
+                      onMouseDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && onSelectTracks) {
+                          onSelectTracks([], track.id);
+                        } else if (e.shiftKey && onSelectTracks) {
+                          onSelectTracks([], undefined, track.id);
+                        } else {
+                          onSelectTrack(track.id);
+                        }
                         setSelection(null);
                         setSelectedClip(null);
                         setSelectedClips([]);
                       }}
-                      className="sticky right-0 w-64 border-l border-[var(--daw-lane-divider)] px-2 py-1 flex flex-col justify-between shrink-0 liquid-glass-track-controls z-30 shadow-[-1px_0_0_var(--daw-lane-divider)] overflow-hidden"
+                      className={`sticky right-0 w-64 border-l border-[var(--daw-lane-divider)] py-1 flex flex-col justify-between shrink-0 liquid-glass-track-controls z-30 shadow-[-1px_0_0_var(--daw-lane-divider)] overflow-hidden ${
+                        isGroupedChild ? 'pl-3.5 pr-2' : 'px-2'
+                      }`}
                       style={{
+                        borderLeft: groupColorBar ? `4px solid ${groupColorBar}` : undefined,
                         borderRight: `3px solid ${ctrlTokens.outlineColor}`,
                         outline: isSelected
                           ? '1px solid color-mix(in srgb, var(--daw-accent) 44%, transparent)'
@@ -4454,6 +4760,29 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     >
                       <div className="flex items-center justify-between gap-1">
                         <div className="flex items-center gap-1.5 overflow-hidden">
+                          {isTrackGroup && onToggleGroupCollapse && (
+                            <button
+                              type="button"
+                              data-testid={`group-collapse-btn-${track.id}`}
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleGroupCollapse(track.id);
+                              }}
+                              className="w-4 h-4 rounded-[3px] flex items-center justify-center bg-white/[0.08] hover:bg-white/[0.18] text-[var(--daw-accent)] shrink-0 cursor-pointer"
+                              title={
+                                track.isGroupCollapsed
+                                  ? 'Expand Group Tracks'
+                                  : 'Collapse Group Tracks'
+                              }
+                            >
+                              {track.isGroupCollapsed ? (
+                                <ChevronRight className="w-3 h-3" />
+                              ) : (
+                                <ChevronDown className="w-3 h-3" />
+                              )}
+                            </button>
+                          )}
                           <span
                             role="button"
                             tabIndex={0}
@@ -4520,7 +4849,16 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className={`flex items-center shrink-0 ${isTrackGroup ? 'gap-0.5' : 'gap-1'}`}>
+                          {isTrackGroup && (
+                            <span
+                              data-testid={`group-bus-badge-${track.id}`}
+                              className="text-[7.5px] font-mono font-bold uppercase px-1 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)]"
+                              title="Group Bus Track — sums all child tracks before Master"
+                            >
+                              BUS
+                            </span>
+                          )}
                           <span
                             data-testid={`track-pan-routing-${track.id}`}
                             className={`text-[8px] font-mono px-1 py-0.5 rounded-[4px] border whitespace-nowrap transition-colors ${
@@ -4541,15 +4879,32 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               FX {track.masterFxChain!.length}
                             </span>
                           )}
-                          <span className="text-[9px] font-mono uppercase bg-white/[0.04] border border-white/[0.06] px-1 py-0.5 rounded-[4px] text-[#7d8e85]">
-                            {track.instrumentType || track.type}
-                          </span>
+                          {!isTrackGroup && (
+                            <span className="text-[9px] font-mono uppercase bg-white/[0.04] border border-white/[0.06] px-1 py-0.5 rounded-[4px] text-[#7d8e85]">
+                              {track.instrumentType || track.type}
+                            </span>
+                          )}
+                          {isTrackGroup && onUngroupTrack && (
+                            <button
+                              type="button"
+                              data-testid={`ungroup-track-btn-${track.id}`}
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onUngroupTrack(track.id);
+                              }}
+                              className="px-1 py-0.5 rounded-[4px] text-[7.5px] font-mono font-bold bg-white/[0.06] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] text-[#a5b5ad] cursor-pointer"
+                              title="Ungroup child tracks"
+                            >
+                              Ungrp
+                            </button>
+                          )}
                           {onMoveTrack && (
                             <div className="flex items-center">
                               <button
                                 type="button"
                                 data-testid={`move-track-up-btn-${track.id}`}
-                                disabled={trackIdx === 0}
+                                disabled={fullTrackIdx <= 0}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onMoveTrack(track.id, 'up');
@@ -4562,7 +4917,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               <button
                                 type="button"
                                 data-testid={`move-track-down-btn-${track.id}`}
-                                disabled={trackIdx === tracks.length - 1}
+                                disabled={fullTrackIdx === tracks.length - 1}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onMoveTrack(track.id, 'down');
@@ -4574,7 +4929,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               </button>
                             </div>
                           )}
-                          {onDuplicateTrack && (
+                          {onDuplicateTrack && !isTrackGroup && (
                             <button
                               type="button"
                               data-testid={`duplicate-track-btn-${track.id}`}
@@ -4625,6 +4980,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           className={`px-2 py-0.5 text-[10px] font-bold rounded-[4px] border liquid-glass-interactive cursor-pointer ${
                             track.mute
                               ? 'bg-red-500 border-red-400 text-white'
+                              : parentGroupTrack?.mute
+                              ? 'bg-red-500/40 border-red-400/50 text-red-100'
                               : 'bg-white/[0.05] border-white/[0.08] text-[#a5b5ad] hover:text-white hover:bg-white/[0.1]'
                           }`}
                         >
@@ -4653,6 +5010,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           defaultValue={0}
                           size={trackH > 108 ? 26 : 18}
                           color="#57d99f"
+                          modTrackId={track.id}
+                          modTargetKey="track:pan"
                           formatValue={(v) => {
                             if (Math.abs(v) < 0.04) return 'C';
                             return v < 0 ? `${Math.round(-v * 50)}L` : `${Math.round(v * 50)}R`;
@@ -4669,6 +5028,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           defaultValue={0}
                           size={trackH > 108 ? 26 : 18}
                           color="#9be28f"
+                          modTrackId={track.id}
+                          modTargetKey="fx:reverbMix"
                           formatValue={(v) => `${Math.round(v * 100)}%`}
                           onChange={(newRev) =>
                             onUpdateTrack(track.id, { fx: { ...track.fx, reverbMix: newRev } })
@@ -4803,6 +5164,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 >
                   M
                 </button>
+                <LiveMasterTruePeakBadge compact />
                 <LiveMasterStereoMeter
                   masterVolume={masterVolume}
                   onMasterVolumeChange={onMasterVolumeChange}
@@ -4841,6 +5203,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
+                    <LiveMasterTruePeakBadge />
                     <button
                       type="button"
                       data-testid="master-spectrum-btn"
@@ -4859,9 +5222,6 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       <Activity className="w-2.5 h-2.5" />
                       <span>Spec</span>
                     </button>
-                    <span className="text-[9px] font-mono uppercase bg-[var(--daw-control-bg)] border border-[var(--daw-control-border)] px-1.5 py-0.5 rounded-[4px] text-[var(--daw-text-muted)]">
-                      Out 1/2
-                    </span>
                   </div>
                 </div>
 
@@ -4926,7 +5286,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             }
             onChangeColor={(hex) => {
               if (activePopTrack) {
-                onUpdateTrack(activePopTrack.id, { color: hex });
+                if (isGroupTrack(activePopTrack) && onCascadeGroupColor) {
+                  onCascadeGroupColor(activePopTrack.id, hex);
+                } else {
+                  onUpdateTrack(activePopTrack.id, { color: hex });
+                }
               }
             }}
             onChangeSymbol={(symId) => {

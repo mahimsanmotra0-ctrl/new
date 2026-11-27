@@ -33,6 +33,7 @@ import {
   computeUpdatedLoopRange,
   resolveUnifiedDragSelection,
   reorderTracksInList,
+  shouldAutoExtendHorizontalBars,
 } from './timelineClips';
 import { AudioClipData, MidiClipData, MidiNote, Track } from '../types/daw';
 
@@ -651,8 +652,8 @@ test('buildTimelineRulerTicksBackground locks horizontally to buildTimelineGridB
   assert.equal(ruler.backgroundPositionX, grid.backgroundPositionX);
   assert.equal(ruler.effectiveStepBeats, grid.effectiveStepBeats);
   assert.ok(ruler.backgroundSize.includes('120px 100%'));
-  assert.ok(ruler.backgroundSize.includes('30px 55%'));
-  assert.ok(ruler.backgroundSize.includes('15px 32%'));
+  assert.ok(ruler.backgroundSize.includes('30px 62%'));
+  assert.ok(ruler.backgroundSize.includes('15px 38%'));
   assert.ok(ruler.backgroundRepeat.includes('repeat-x'));
 });
 
@@ -736,6 +737,43 @@ test('reorderTracksInList moves tracks up, down, clamps boundaries, and preserve
   // Explicit target index
   const jump = reorderTracksInList(list, 't3', 0);
   assert.deepEqual(jump.map((t) => t.id), ['t3', 't1', 't2']);
+});
+
+test('shouldAutoExtendHorizontalBars detects horizontal scroll near right edge cleanly', () => {
+  assert.equal(
+    shouldAutoExtendHorizontalBars({
+      worldScrollLeftPx: 0,
+      viewportWidthPx: 1000,
+      worldTotalWidthPx: 5000,
+    }),
+    false
+  );
+  assert.equal(
+    shouldAutoExtendHorizontalBars({
+      worldScrollLeftPx: 2500,
+      viewportWidthPx: 1000,
+      worldTotalWidthPx: 5000,
+    }),
+    false
+  );
+  assert.equal(
+    shouldAutoExtendHorizontalBars({
+      worldScrollLeftPx: 3820,
+      viewportWidthPx: 1000,
+      worldTotalWidthPx: 5000,
+      thresholdPx: 220,
+    }),
+    true
+  );
+  // Does not extend when total content already fits inside viewport
+  assert.equal(
+    shouldAutoExtendHorizontalBars({
+      worldScrollLeftPx: 20,
+      viewportWidthPx: 1000,
+      worldTotalWidthPx: 1000,
+    }),
+    false
+  );
 });
 
 

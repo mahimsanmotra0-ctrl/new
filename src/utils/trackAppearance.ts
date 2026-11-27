@@ -6,20 +6,20 @@ export interface DarkPaletteSwatch {
 }
 
 /**
- * Curated dark, non-neon default track & clip color palette.
- * Restrained saturation and deep tonal values keep timeline clips sharp and calm.
+ * Curated studio track & clip color palette.
+ * Restrained non-neon saturation with crisp, minimally brighter tonal clarity.
  */
 export const DARK_TRACK_PALETTE: ReadonlyArray<DarkPaletteSwatch> = [
-  { name: 'Muted Pine', hex: '#283832' },
-  { name: 'Slate Mist', hex: '#26353c' },
-  { name: 'Deep Indigo', hex: '#2c3242' },
-  { name: 'Smoked Plum', hex: '#382c3d' },
-  { name: 'Espresso Bronze', hex: '#3f3429' },
-  { name: 'Oxide Slate', hex: '#3f2b2f' },
-  { name: 'Mineral Moss', hex: '#2f3a2e' },
-  { name: 'Carbon Steel', hex: '#2c3339' },
-  { name: 'Raw Umber', hex: '#3c2f28' },
-  { name: 'Harbor Navy', hex: '#243140' },
+  { name: 'Sage Pine', hex: '#43705e' },
+  { name: 'Fjord Slate', hex: '#42667a' },
+  { name: 'Indigo Dusk', hex: '#525f85' },
+  { name: 'Plum Berry', hex: '#70507d' },
+  { name: 'Ochre Amber', hex: '#856542' },
+  { name: 'Rosewood', hex: '#824d58' },
+  { name: 'Olive Moss', hex: '#58704a' },
+  { name: 'Teal Mist', hex: '#3e6e6e' },
+  { name: 'Terracotta Clay', hex: '#875743' },
+  { name: 'Cobalt Harbor', hex: '#435b82' },
 ];
 
 export interface InstrumentSymbolMeta {
@@ -57,24 +57,24 @@ export const MAJOR_INSTRUMENT_SYMBOLS: ReadonlyArray<InstrumentSymbolMeta> = [
 ];
 
 const INSTRUMENT_FAMILY_COLOR_MAP: Partial<Record<Track['instrumentType'], string>> = {
-  piano: '#3f3429',
-  rhodes: '#2c3339',
-  harpsichord: '#3c2f28',
-  organ: '#3f3429',
-  keys: '#3f3429',
-  synth: '#26353c',
-  lead: '#2c3242',
-  pad: '#382c3d',
-  bass: '#243140',
-  guitar: '#3c2f28',
-  strings: '#3f2b2f',
-  brass: '#3f3429',
-  pluck: '#283832',
-  drums: '#3f2b2f',
-  vocal: '#382c3d',
-  sampler: '#283832',
-  empty: '#2c3339',
-  none: '#2c3339',
+  piano: '#856542',
+  rhodes: '#3e6e6e',
+  harpsichord: '#875743',
+  organ: '#856542',
+  keys: '#856542',
+  synth: '#42667a',
+  lead: '#525f85',
+  pad: '#70507d',
+  bass: '#435b82',
+  guitar: '#875743',
+  strings: '#824d58',
+  brass: '#856542',
+  pluck: '#43705e',
+  drums: '#824d58',
+  vocal: '#70507d',
+  sampler: '#43705e',
+  empty: '#3e6e6e',
+  none: '#3e6e6e',
 };
 
 export function getDefaultDarkTrackColor(
@@ -265,36 +265,38 @@ export function deriveTrackVisualTokens(baseHex: string, isSelected: boolean = f
   const base = normalizeHexColor(baseHex, '#284a40');
   const lum = getRelativeLuminance(base);
 
+  const { h: baseHue, s: baseSat, v: baseVal } = hexToHsv(base);
+
   // Ensure dark base colors still show a razor-sharp outline on #111513 timeline canvas
   const outlineColor =
-    lum < 0.07
-      ? mixHexColors(base, '#9bb3a8', 0.28)
-      : lum < 0.16
-      ? mixHexColors(base, '#b8cbc1', 0.16)
+    lum < 0.08
+      ? hsvToHex(baseHue, Math.max(12, baseSat * 0.85), Math.max(58, baseVal + 20))
+      : lum < 0.19
+      ? hsvToHex(baseHue, Math.max(12, baseSat * 0.92), Math.max(66, baseVal + 14))
       : base;
 
-  const selectedOutlineColor = mixHexColors(outlineColor, '#e2ece7', isSelected ? 0.38 : 0.26);
+  const selectedOutlineColor = mixHexColors(outlineColor, '#eef5f1', isSelected ? 0.36 : 0.24);
 
-  // Keep clip header text & waveform crisp and WCAG-readable regardless of how dark baseHex is
+  // Keep clip header text & waveform crisp and hue-faithful regardless of track color depth
   const headerInkColor =
-    lum < 0.14
-      ? mixHexColors(base, '#eef5f1', 0.68)
-      : lum < 0.28
-      ? mixHexColors(base, '#f2f7f4', 0.45)
+    lum < 0.16
+      ? mixHexColors(base, '#f3f7f5', 0.62)
+      : lum < 0.30
+      ? mixHexColors(base, '#f5f9f7', 0.42)
       : base;
 
   const waveformColor =
-    lum < 0.14
-      ? mixHexColors(base, '#dce8e1', 0.48)
-      : lum < 0.26
-      ? mixHexColors(base, '#e4eee9', 0.28)
+    baseSat < 8
+      ? mixHexColors(base, '#e4ece8', 0.45)
+      : lum < 0.28
+      ? hsvToHex(baseHue, Math.min(68, Math.max(24, baseSat * 1.04)), Math.max(78, baseVal + 28))
       : base;
 
   const noteColor =
-    lum < 0.14
-      ? mixHexColors(base, '#e5efe9', 0.52)
-      : lum < 0.28
-      ? mixHexColors(base, '#ebf2ee', 0.3)
+    baseSat < 8
+      ? mixHexColors(base, '#eaf1ed', 0.50)
+      : lum < 0.30
+      ? hsvToHex(baseHue, Math.min(64, Math.max(22, baseSat * 0.98)), Math.max(82, baseVal + 30))
       : base;
 
   const badgeIconColor =
@@ -308,8 +310,8 @@ export function deriveTrackVisualTokens(baseHex: string, isSelected: boolean = f
     baseColor: base,
     outlineColor,
     selectedOutlineColor,
-    headerBg: hexToRgba(base, 0.26),
-    bodyBg: hexToRgba(base, 0.08),
+    headerBg: hexToRgba(base, 0.28),
+    bodyBg: hexToRgba(base, 0.09),
     headerInkColor,
     waveformColor,
     noteColor,

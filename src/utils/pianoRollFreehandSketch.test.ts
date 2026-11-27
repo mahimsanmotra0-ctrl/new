@@ -5,12 +5,15 @@ import {
   buildFreehandTrailSvgPath,
   buildShiftRampSamples,
   compileFreehandSketchNotes,
+  computeFoldedChromaticPitches,
+  constrainPitchForPianoRoll,
   findNotesHitByEraseSegment,
   formatMidiPitchName,
   isPitchInMusicalScale,
   mergeSketchStrokeNotes,
   sampleFreehandPathSegment,
   snapPitchToMusicalScale,
+  stepPitchInScale,
 } from './pianoRollFreehandSketch';
 
 test('sampleFreehandPathSegment interpolates fast sweeps across every intermediate step slot', () => {
@@ -209,3 +212,66 @@ test('mergeSketchStrokeNotes replaces current stroke notes and preserves unrelat
   ]);
   assert.equal(svgPath, 'M 10.0 80.0 L 40.0 50.0 L 75.0 20.0');
 });
+
+test('computeFoldedChromaticPitches hides zero-note rows when Fold is enabled and restores full grid when disabled', () => {
+  const allPitches = [];
+  for (let p = 96; p >= 24; p--) {
+    allPitches.push({ pitch: p, name: formatMidiPitchName(p), isBlack: formatMidiPitchName(p).includes('#') });
+  }
+  const notes: MidiNote[] = [
+    { id: 'a', pitch: 60, startBeat: 0, durationBeats: 0.5, velocity: 100 },
+    { id: 'b', pitch: 64, startBeat: 0.5, durationBeats: 0.5, velocity: 100 },
+    { id: 'c', pitch: 67, startBeat: 1.0, durationBeats: 0.5, velocity: 100 },
+  ];
+
+  const unfolded = computeFoldedChromaticPitches({ allPitches, notes, foldEnabled: false });
+  assert.equal(unfolded.length, 73);
+
+  const folded = computeFoldedChromaticPitches({ allPitches, notes, foldEnabled: true });
+  assert.deepEqual(
+    folded.map((r) => r.pitch),
+    [67, 64, 60]
+  );
+
+  // Empty clip fallback keeps root / C4 visible so grid isn't empty
+  const emptyFolded = computeFoldedChromaticPitches({
+    allPitches,
+    notes: [],
+    foldEnabled: true,
+    rootSemitone: 2, // D
+  });
+  assert.deepEqual(
+    emptyFolded.map((r) => r.pitch),
+    [62, 60]
+  );
+});
+
+test('constrainPitchForPianoRoll & stepPitchInScale lock pitches cleanly onto Dorian and Pentatonic scales', () => {
+  // D Dorian: D(62), E(64), F(65), G(67), A(69), B(71), C(72)
+  const locked = constrainPitchForPianoRoll({
+    rawPitch: 63, // D# -> snaps to D(62) or E(64) in D Dorian
+    scaleLockEnabled: true,
+    rootSemitone: 2,
+    scaleId: 'dorian',
+  });
+  assert.equal(isPitchInMusicalScale(locked, 2, 'dorian'), true);
+
+  // Stepping up from D4(62) in C Major skips C#/D#? No, in D Dorian D(62) -> E(64) -> F(65)
+  const step1 = stepPitchInScale({
+    currentPitch: 62,
+    direction: 1,
+    scaleLockEnabled: true,
+    rootSemitone: 2,
+    scaleId: 'dorian',
+  });
+  assert.equal(step1, 64);
+  const step2 = stepPitchInScale({
+    currentPitch: 64,
+    direction: 1,
+    scaleLockEnabled: true,
+    rootSemitone: 2,
+    scaleId: 'dorian',
+  });
+  assert.equal(step2, 65);
+});
+

@@ -1743,15 +1743,21 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                 />
               </div>
 
-              {/* Pitch Transpose (-24 to +24 semitones, Double-click to reset to 0) */}
+              {/* Pitch Transpose (-24 to +24 semitones, Double-click or Ctrl+Click to reset to 0) */}
               <div className="w-28 space-y-1">
                 <div
                   className="flex justify-between text-[10px] text-[#8e9e95] cursor-pointer"
                   onDoubleClick={() => updateCurrentPad({ pitchSemitones: 0 })}
-                  title="Double-click to reset Pitch to 0 st"
+                  onClick={(e) => {
+                    if (e.ctrlKey || e.metaKey) {
+                      e.preventDefault();
+                      updateCurrentPad({ pitchSemitones: 0 });
+                    }
+                  }}
+                  title="Double-click or Ctrl+Click to reset Pitch to 0 st"
                 >
                   <span>Pitch</span>
-                  <span className="text-[#57d99f]">
+                  <span className="text-[#57d99f] tabular-nums">
                     {currentPad.pitchSemitones > 0 ? `+${currentPad.pitchSemitones}` : currentPad.pitchSemitones} st
                   </span>
                 </div>
@@ -1762,22 +1768,34 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                   max="24"
                   step="1"
                   value={currentPad.pitchSemitones || 0}
+                  onMouseDown={(e) => {
+                    if (e.ctrlKey || e.metaKey) {
+                      e.preventDefault();
+                      updateCurrentPad({ pitchSemitones: 0 });
+                    }
+                  }}
                   onDoubleClick={() => updateCurrentPad({ pitchSemitones: 0 })}
                   onChange={(e) => updateCurrentPad({ pitchSemitones: Number(e.target.value) })}
                   className="w-full accent-[#57d99f] h-1 bg-[#252c28] rounded cursor-pointer"
-                  title="Double-click to reset Pitch to 0 st"
+                  title="Double-click or Ctrl+Click to reset Pitch to 0 st"
                 />
               </div>
 
-              {/* Volume Slider (Double-click to reset to 100%) */}
+              {/* Volume Slider (Double-click or Ctrl+Click to reset to 100%) */}
               <div className="w-28 space-y-1">
                 <div
                   className="flex justify-between text-[10px] text-[#8e9e95] cursor-pointer"
                   onDoubleClick={() => updateCurrentPad({ volume: 1.0 })}
-                  title="Double-click to reset Volume to 100%"
+                  onClick={(e) => {
+                    if (e.ctrlKey || e.metaKey) {
+                      e.preventDefault();
+                      updateCurrentPad({ volume: 1.0 });
+                    }
+                  }}
+                  title="Double-click or Ctrl+Click to reset Volume to 100%"
                 >
                   <span>Volume</span>
-                  <span className="text-[#57d99f]">
+                  <span className="text-[#57d99f] tabular-nums">
                     {Math.round((currentPad.volume ?? 1.0) * 100)}%
                   </span>
                 </div>
@@ -1788,10 +1806,16 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                   max="1.5"
                   step="0.01"
                   value={currentPad.volume ?? 1.0}
+                  onMouseDown={(e) => {
+                    if (e.ctrlKey || e.metaKey) {
+                      e.preventDefault();
+                      updateCurrentPad({ volume: 1.0 });
+                    }
+                  }}
                   onDoubleClick={() => updateCurrentPad({ volume: 1.0 })}
                   onChange={(e) => updateCurrentPad({ volume: Number(e.target.value) })}
                   className="w-full accent-[#57d99f] h-1 bg-[#252c28] rounded cursor-pointer"
-                  title="Double-click to reset Volume to 100%"
+                  title="Double-click or Ctrl+Click to reset Volume to 100%"
                 />
               </div>
 

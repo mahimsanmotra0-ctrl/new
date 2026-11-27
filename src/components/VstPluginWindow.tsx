@@ -16,10 +16,13 @@ import {
   Check,
 } from 'lucide-react';
 import { VstPluginDefinition, VstPluginInstance } from '../types/daw';
+import { ModulationEngine } from '../audio/ModulationEngine';
 import { getVstDefinition } from '../utils/vstPlugins';
+import { RotaryKnob } from './RotaryKnob';
 
 interface VstPluginWindowProps {
   instance: VstPluginInstance | null;
+  trackId?: string;
   trackName: string;
   isOpen: boolean;
   onClose: () => void;
@@ -29,6 +32,7 @@ interface VstPluginWindowProps {
 
 export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
   instance,
+  trackId,
   trackName,
   isOpen,
   onClose,
@@ -171,43 +175,38 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
             {definition.parameters.map((param) => {
               const currentVal = instance.parameters[param.id] ?? param.defaultValue;
               const step = param.step || (param.max - param.min > 10 ? 1 : 0.01);
+              const formatParam = (v: number) =>
+                param.unit === 'Hz'
+                  ? `${Math.round(v)} Hz`
+                  : param.unit === 'dB'
+                  ? `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`
+                  : param.unit === 's'
+                  ? `${v.toFixed(3)}s`
+                  : v.toFixed(param.step ? 0 : 2);
 
               return (
                 <div
                   key={param.id}
-                  className="p-2.5 rounded liquid-glass-card flex flex-col justify-between transition-colors"
+                  className="p-2.5 rounded liquid-glass-card flex flex-col items-center justify-between gap-2 transition-colors"
                 >
-                  <div className="flex items-center justify-between text-[11px] mb-1.5">
-                    <span className="text-[#c7d3cd] font-medium truncate pr-1">
-                      {param.name}
-                    </span>
-                    <span className="font-mono text-[10px] text-[#57d99f] font-bold">
-                      {typeof currentVal === 'number'
-                        ? param.unit === 'Hz'
-                          ? `${Math.round(currentVal)} Hz`
-                          : param.unit === 'dB'
-                          ? `${currentVal > 0 ? '+' : ''}${currentVal.toFixed(1)} dB`
-                          : param.unit === 's'
-                          ? `${currentVal.toFixed(3)}s`
-                          : currentVal.toFixed(param.step ? 0 : 2)
-                        : currentVal}
-                    </span>
-                  </div>
-
-                  <input
-                    type="range"
+                  <RotaryKnob
+                    label={param.name}
+                    value={currentVal}
                     min={param.min}
                     max={param.max}
                     step={step}
-                    value={currentVal}
-                    onChange={(e) => handleParamChange(param.id, Number(e.target.value))}
-                    className="w-full accent-[#57d99f] bg-[#242c27] h-1.5 rounded cursor-pointer"
+                    defaultValue={param.defaultValue}
+                    size={36}
+                    color={definition.color}
+                    formatValue={formatParam}
+                    testId={`vst-param-${param.id}`}
+                    modTrackId={trackId}
+                    modTargetKey={`vst:${instance.instanceId}:${param.id}`}
+                    onChange={(v) => handleParamChange(param.id, v)}
                   />
-
-                  <div className="flex items-center justify-between text-[9px] font-mono text-[#63746c] mt-1.5">
-                    <span>{param.min}</span>
-                    <span>{param.max}</span>
-                  </div>
+                  {trackId && ModulationEngine.getInstance().getLearnSource() && (
+                    <span className="text-[8px] font-mono text-[#34d399]">Click dial to map</span>
+                  )}
                 </div>
               );
             })}

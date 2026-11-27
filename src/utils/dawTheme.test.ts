@@ -199,9 +199,9 @@ test('dawTheme catalog, Light/Dark modes, Display Settings & Apple Liquid Glass'
     const lightBright = computeAppleLiquidGlassVars(theme, 0.25, true, 0.5, 'light', 1.8);
     assert.ok(extractAlpha(lightBright['--daw-grid-major-bar']) > 0.7);
 
-    // Piano roll glass is noticeably less translucent (higher opacity) & more blurred than general dock
+    // Piano roll glass is noticeably frosted yet slightly translucent over the timeline behind
     const pianoAlphaMatch = /rgba\([^,]+,[^,]+,[^,]+,\s*([0-9.]+)\)/.exec(defaultGrid['--glass-piano-roll-bg']);
-    assert.ok(pianoAlphaMatch && parseFloat(pianoAlphaMatch[1]) >= 0.78);
+    assert.ok(pianoAlphaMatch && parseFloat(pianoAlphaMatch[1]) >= 0.65 && parseFloat(pianoAlphaMatch[1]) <= 0.76);
     assert.ok(
       parseInt(defaultGrid['--glass-blur-piano-roll'], 10) >
         parseInt(defaultGrid['--glass-blur-surface'], 10)

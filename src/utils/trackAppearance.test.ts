@@ -14,27 +14,27 @@ import {
 } from './trackAppearance';
 
 describe('trackAppearance dark palette & infinite color math', () => {
-  it('provides restrained dark non-neon default swatches', () => {
+  it('provides restrained, minimally brighter tasteful studio swatches', () => {
     assert.ok(DARK_TRACK_PALETTE.length >= 8);
     for (const swatch of DARK_TRACK_PALETTE) {
       assert.match(swatch.hex, /^#[0-9a-f]{6}$/);
       const lum = getRelativeLuminance(swatch.hex);
-      assert.ok(lum < 0.12, `Expected dark non-neon luminance for ${swatch.name}, got ${lum}`);
+      assert.ok(lum >= 0.08 && lum <= 0.22, `Expected balanced studio luminance for ${swatch.name}, got ${lum}`);
       const { s, v } = hexToHsv(swatch.hex);
-      assert.ok(s <= 65, `Expected muted non-neon saturation for ${swatch.name}, got ${s}`);
-      assert.ok(v <= 42, `Expected dark value for ${swatch.name}, got ${v}`);
+      assert.ok(s <= 60, `Expected non-neon saturation for ${swatch.name}, got ${s}`);
+      assert.ok(v >= 40 && v <= 58, `Expected tasteful studio value for ${swatch.name}, got ${v}`);
     }
   });
 
-  it('cycles dark default colors cleanly for new tracks', () => {
+  it('cycles tasteful studio colors cleanly for new tracks', () => {
     const c0 = getDefaultDarkTrackColor(0, 'empty');
     const c1 = getDefaultDarkTrackColor(1, 'synth');
     const c2 = getDefaultDarkTrackColor(2, 'drums');
     assert.match(c0, /^#[0-9a-f]{6}$/);
     assert.match(c1, /^#[0-9a-f]{6}$/);
     assert.match(c2, /^#[0-9a-f]{6}$/);
-    assert.ok(getRelativeLuminance(c0) < 0.12);
-    assert.ok(getRelativeLuminance(c1) < 0.12);
+    assert.ok(getRelativeLuminance(c0) >= 0.08 && getRelativeLuminance(c0) <= 0.22);
+    assert.ok(getRelativeLuminance(c1) >= 0.08 && getRelativeLuminance(c1) <= 0.22);
   });
 
   it('round-trips HSV and Hex conversions accurately for infinite color selection', () => {
@@ -101,12 +101,15 @@ describe('trackAppearance dark palette & infinite color math', () => {
     );
   });
 
-  it('assigns varied randomized dark colors for new tracks and avoids repeating the previous swatch', () => {
+  it('assigns varied randomized studio colors for new tracks and avoids repeating the previous swatch', () => {
     const first = DARK_TRACK_PALETTE[0].hex;
     for (let i = 0; i < 20; i++) {
       const picked = getRandomDarkTrackColor(first, () => (i + 0.5) / 20);
       assert.notEqual(picked.toLowerCase(), first.toLowerCase());
-      assert.ok(getRelativeLuminance(picked) < 0.12);
+      const lum = getRelativeLuminance(picked);
+      assert.ok(lum >= 0.08 && lum <= 0.22);
+      const tokens = deriveTrackVisualTokens(picked, false);
+      assert.ok(getRelativeLuminance(tokens.waveformColor) > 0.18);
     }
   });
 });

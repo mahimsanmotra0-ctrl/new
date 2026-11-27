@@ -2,13 +2,21 @@
  * AbleMini Pi Audio OS - Ableton Style Precision Rotary Knob
  * Features:
  * - 270° rotary sweep with circular SVG track and mint indicator needle
- * - Click and drag up/down for precise value control (Shift key for ultra-fine precision)
- * - Live formatted value tooltip on rotating/hover (no sliding bars)
- * - Double-click to reset to default
+ * - Pointer Lock + Pointer Capture drag (Shift = 0.15x ultra-fine control)
+ * - Double-click dial or Ctrl/Cmd+Click to reset to defaultValue
+ * - Double-click numeric readout or press Enter on focused dial for direct value entry
+ * - Modulator Map Learn Mode target binding + zero-overhead live modulation indicator dot
  */
 
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { Pencil } from 'lucide-react';
+import {
+  computeKnobPointerDeltaValue,
+  isResetModifierClick,
+  parseAndClampParameterInput,
+  quantizeAndClampValue,
+} from '../utils/parameterControl';
+import { ModulationEngine } from '../audio/ModulationEngine';
 
 interface RotaryKnobProps {
   label: string;
@@ -28,6 +36,9 @@ interface RotaryKnobProps {
   labelEditable?: boolean;
   onRenameLabel?: (nextLabel: string) => void;
   onChange: (val: number) => void;
+  // Optional modulation binding metadata
+  modTrackId?: string;
+  modTargetKey?: string;
 }
 
 export const RotaryKnob: React.FC<RotaryKnobProps> = ({
@@ -48,16 +59,23 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   labelEditable = false,
   onRenameLabel,
   onChange,
+  modTrackId,
+  modTargetKey,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
+  const modIndicatorRef = useRef<HTMLDivElement | null>(null);
+
   const [isDragging, setIsDragging] = useState<boolean>(false);
-  const [dragStartY, setDragStartY] = useState<number>(0);
-  const [startVal, setStartVal] = useState<number>(value);
   const [isHovered, setIsHovered] = useState<boolean>(false);
   const [isEditingLabel, setIsEditingLabel] = useState<boolean>(false);
   const [labelDraft, setLabelDraft] = useState<string>(label);
+  const [isEditingValue, setIsEditingValue] = useState<boolean>(false);
+  const [valueDraft, setValueDraft] = useState<string>('');
+  const [isModLearnActive, setIsModLearnActive] = useState<boolean>(false);
+
   const lastClientYRef = useRef<number>(0);
+  const activePointerIdRef = useRef<number | null>(null);
   const liveValueRef = useRef<number>(value);
   const latestOnChangeRef = useRef(onChange);
 
@@ -75,36 +93,106 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
     }
   }, [label, isEditingLabel]);
 
-  const quantizeAndClamp = useCallback(
-    (rawVal: number) => {
-      let nextVal = Math.max(min, Math.min(max, rawVal));
-      if (step && step > 0) {
-        nextVal = Math.round(nextVal / step) * step;
+  // Subscribe to global Modulation Learn state & live 30Hz indicator updates (direct DOM transform, zero re-renders)
+  useEffect(() => {
+    if (!modTrackId || !modTargetKey) return;
+    const modEngine = ModulationEngine.getInstance();
+    const unsubLearn = modEngine.subscribeLearnMode((src) => {
+      setIsModLearnActive(Boolean(src));
+    });
+    const uiId = ModulationEngine.makeUiTargetId(modTrackId, modTargetKey);
+    const unsubUi = modEngine.subscribeTargetUi(uiId, (normPos) => {
+      const el = modIndicatorRef.current;
+      if (!el) return;
+      if (normPos === null) {
+        el.style.display = 'none';
+      } else {
+        const modAngle = -135 + Math.max(0, Math.min(1, normPos)) * 270;
+        el.style.display = 'flex';
+        el.style.transform = `rotate(${modAngle.toFixed(1)}deg)`;
       }
-      nextVal = Math.max(min, Math.min(max, nextVal));
-      return Number(nextVal.toFixed(4));
-    },
+    });
+    return () => {
+      unsubLearn();
+      unsubUi();
+    };
+  }, [modTrackId, modTargetKey]);
+
+  const quantizeAndClamp = useCallback(
+    (rawVal: number) => quantizeAndClampValue(rawVal, min, max, step),
     [min, max, step]
   );
 
   // Normalize 0 to 1
   const norm = Math.max(0, Math.min(1, (value - min) / Math.max(1e-6, max - min)));
-
-  // 270 degree rotation: -135deg (min) to +135deg (max)
   const angle = -135 + norm * 270;
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  const displayString = formatValue
+    ? formatValue(value)
+    : Number.isInteger(step)
+    ? value.toString()
+    : value.toFixed(2);
+
+  const openValueEditor = useCallback(() => {
+    setValueDraft(Number.isInteger(step) ? String(Math.round(value)) : String(Number(value.toFixed(3))));
+    setIsEditingValue(true);
+  }, [value, step]);
+
+  const commitValueEdit = () => {
+    const isPct = displayString.trim().endsWith('%') && max <= 2.0 && min >= 0;
+    const parsed = parseAndClampParameterInput(valueDraft, min, max, step, {
+      isPercentDisplay: isPct,
+    });
+    if (parsed !== null) {
+      liveValueRef.current = parsed;
+      onChange(parsed);
+    }
+    setIsEditingValue(false);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    setIsDragging(true);
-    setDragStartY(e.clientY);
+
+    // Modulator Map learn mode intercepts click cleanly to assign target
+    if (modTrackId && modTargetKey && ModulationEngine.getInstance().getLearnSource()) {
+      ModulationEngine.getInstance().tryBindTarget({
+        targetTrackId: modTrackId,
+        targetKey: modTargetKey,
+        targetLabel: label,
+        min,
+        max,
+      });
+      return;
+    }
+
+    // Ctrl/Cmd + Click resets immediately to defaultValue
+    if (isResetModifierClick(e)) {
+      const resetVal = quantizeAndClamp(defaultValue);
+      liveValueRef.current = resetVal;
+      onChange(resetVal);
+      return;
+    }
+
+    activePointerIdRef.current = e.pointerId;
     lastClientYRef.current = e.clientY;
     liveValueRef.current = value;
-    setStartVal(value);
+    setIsDragging(true);
+
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore synthetic events
+    }
+    try {
+      e.currentTarget.requestPointerLock?.();
+    } catch {
+      // fallback gracefully when pointer lock is unavailable
+    }
   };
 
-  const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleDialDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     const resetVal = quantizeAndClamp(defaultValue);
@@ -112,13 +200,13 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
     onChange(resetVal);
   };
 
-  // Hover-only non-passive mouse wheel control (never bubbles to timeline zoom / page scroll)
+  // Hover-only non-passive mouse wheel control
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     const handleNativeWheel = (e: WheelEvent) => {
-      if (isEditingLabel) return;
+      if (isEditingLabel || isEditingValue) return;
       if (Math.abs(e.deltaY) < 0.01 && Math.abs(e.deltaX) < 0.01) return;
       e.preventDefault();
       e.stopPropagation();
@@ -134,7 +222,6 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
       if (e.shiftKey) {
         deltaVal = Math.max(step || range * 0.002, range * 0.004 * magnitudeRatio);
       } else if (step && step >= range * 0.02) {
-        // Discrete stepped knobs (e.g. semitone pitch -24..+24 step 1) step cleanly by whole increments
         deltaVal = step * Math.max(1, Math.round(magnitudeRatio));
       } else {
         deltaVal = Math.max(step || 0.001, range * 0.025 * magnitudeRatio);
@@ -150,36 +237,79 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
     return () => {
       el.removeEventListener('wheel', handleNativeWheel);
     };
-  }, [min, max, step, isEditingLabel, quantizeAndClamp]);
+  }, [min, max, step, isEditingLabel, isEditingValue, quantizeAndClamp]);
 
   useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
-      if (!isDragging) return;
-      const stepDeltaY = lastClientYRef.current - e.clientY;
+    if (!isDragging) return;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const isLocked =
+        typeof document !== 'undefined' &&
+        knobRef.current !== null &&
+        document.pointerLockElement === knobRef.current;
+
+      const movementY = isLocked ? e.movementY : e.clientY - lastClientYRef.current;
       lastClientYRef.current = e.clientY;
-      // Normal speed: 0.005 per px; Shift fine-tune: exact 0.1x speed (0.0005 per px)
-      const sensitivity = e.shiftKey ? 0.0005 : 0.005;
-      const range = max - min;
-      const unquantized = Math.max(min, Math.min(max, liveValueRef.current + stepDeltaY * sensitivity * range));
-      liveValueRef.current = unquantized;
-      const nextVal = quantizeAndClamp(unquantized);
-      latestOnChangeRef.current(nextVal);
+      if (movementY === 0) return;
+
+      const { nextUnquantized, nextQuantized } = computeKnobPointerDeltaValue({
+        currentValue: liveValueRef.current,
+        movementY,
+        min,
+        max,
+        step,
+        shiftKey: e.shiftKey,
+      });
+      liveValueRef.current = nextUnquantized;
+      latestOnChangeRef.current(nextQuantized);
     };
 
-    const handleMouseUp = () => {
-      if (isDragging) setIsDragging(false);
+    const endDrag = () => {
+      setIsDragging(false);
+      if (
+        typeof document !== 'undefined' &&
+        knobRef.current !== null &&
+        document.pointerLockElement === knobRef.current
+      ) {
+        try {
+          document.exitPointerLock?.();
+        } catch {
+          // ignore
+        }
+      }
+      if (activePointerIdRef.current !== null && knobRef.current) {
+        try {
+          if (knobRef.current.hasPointerCapture?.(activePointerIdRef.current)) {
+            knobRef.current.releasePointerCapture?.(activePointerIdRef.current);
+          }
+        } catch {
+          // ignore
+        }
+        activePointerIdRef.current = null;
+      }
     };
 
-    if (isDragging) {
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
-    }
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
 
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', endDrag);
+      window.removeEventListener('pointercancel', endDrag);
+      if (
+        typeof document !== 'undefined' &&
+        knobRef.current !== null &&
+        document.pointerLockElement === knobRef.current
+      ) {
+        try {
+          document.exitPointerLock?.();
+        } catch {
+          // ignore
+        }
+      }
     };
-  }, [isDragging, dragStartY, startVal, min, max, step, quantizeAndClamp]);
+  }, [isDragging, min, max, step]);
 
   const commitLabelRename = () => {
     const trimmed = labelDraft.trim();
@@ -189,12 +319,6 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
     setIsEditingLabel(false);
   };
 
-  const displayString = formatValue
-    ? formatValue(value)
-    : Number.isInteger(step)
-    ? value.toString()
-    : value.toFixed(2);
-
   const resolvedColor =
     color === '#57d99f'
       ? 'var(--daw-accent)'
@@ -202,7 +326,6 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
       ? 'var(--daw-accent-2)'
       : color;
 
-  // SVG Arc calculation for 270 deg
   const radius = (size - 6) / 2;
   const center = size / 2;
   const circumference = 2 * Math.PI * radius;
@@ -213,18 +336,54 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
     <div
       ref={containerRef}
       data-knob-container="true"
-      className="flex flex-col items-center select-none group relative cursor-ns-resize"
+      className={`flex flex-col items-center select-none group relative ${
+        isModLearnActive ? 'cursor-crosshair' : 'cursor-ns-resize'
+      }`}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      title={`${label}: ${displayString} (Drag up/down or Scroll wheel to adjust • Shift for 0.1x fine-tune • Double-click to reset${labelEditable ? ' • Double-click label to rename' : ''})`}
+      title={
+        isModLearnActive
+          ? `Click to map modulator to ${label}`
+          : `${label}: ${displayString} (Drag/Wheel • Shift 0.15x • Dbl-Click/Ctrl+Click Reset • Enter/Dbl-Click Value to Type${
+              labelEditable ? ' • Dbl-Click Label to Rename' : ''
+            })`
+      }
     >
       {/* Knob Dial */}
       <div
         ref={knobRef}
+        tabIndex={0}
+        role="slider"
+        aria-label={label}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuenow={value}
         data-testid={testId}
-        onMouseDown={handleMouseDown}
-        onDoubleClick={handleDoubleClick}
-        className="relative flex items-center justify-center"
+        data-mod-target={modTrackId && modTargetKey ? `${modTrackId}:${modTargetKey}` : undefined}
+        onPointerDown={handlePointerDown}
+        onDoubleClick={handleDialDoubleClick}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            e.stopPropagation();
+            openValueEditor();
+          } else if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            const delta = step || (max - min) * 0.02;
+            const next = quantizeAndClamp(value + (e.shiftKey ? delta * 0.15 : delta));
+            liveValueRef.current = next;
+            onChange(next);
+          } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
+            e.preventDefault();
+            const delta = step || (max - min) * 0.02;
+            const next = quantizeAndClamp(value - (e.shiftKey ? delta * 0.15 : delta));
+            liveValueRef.current = next;
+            onChange(next);
+          }
+        }}
+        className={`relative flex items-center justify-center rounded-full focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--daw-accent)] ${
+          isModLearnActive ? 'ring-1 ring-[#34d399] ring-dashed animate-pulse' : ''
+        }`}
         style={{ width: `${size}px`, height: `${size}px` }}
       >
         {/* Background Dial Body */}
@@ -247,7 +406,6 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
           height={size}
           className="absolute inset-0 -rotate-90 pointer-events-none"
         >
-          {/* Track */}
           <circle
             cx={center}
             cy={center}
@@ -259,7 +417,6 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
             strokeDashoffset={-circumference * 0.125}
             strokeLinecap="round"
           />
-          {/* Active Arc */}
           <circle
             cx={center}
             cy={center}
@@ -272,6 +429,18 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
             strokeLinecap="round"
           />
         </svg>
+
+        {/* Live 30Hz Modulated Position Indicator Dot (updated directly via DOM ref) */}
+        <div
+          ref={modIndicatorRef}
+          style={{ display: 'none' }}
+          className="absolute w-full h-full items-center justify-center pointer-events-none z-20"
+        >
+          <div
+            className="w-1.5 h-1.5 rounded-full bg-[#38bdf8] border border-stone-950 shadow"
+            style={{ marginTop: `-${size * 0.72}px` }}
+          />
+        </div>
 
         {/* Rotary Pointer Needle */}
         <div
@@ -290,12 +459,10 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
         </div>
 
         {/* Center Pivot Dot */}
-        <div
-          className="w-1.5 h-1.5 rounded-full bg-[var(--daw-border-strong)] pointer-events-none z-10"
-        />
+        <div className="w-1.5 h-1.5 rounded-full bg-[var(--daw-border-strong)] pointer-events-none z-10" />
 
         {/* Rotating Live Tooltip */}
-        {(isDragging || isHovered) && !isEditingLabel && (
+        {(isDragging || isHovered) && !isEditingLabel && !isEditingValue && (
           <div className="absolute -top-6 left-1/2 -translate-x-1/2 bg-[var(--daw-bg)] text-[var(--daw-accent)] border border-[var(--daw-border-strong)] font-mono text-[9px] px-1 py-0.2 rounded shadow-lg pointer-events-none z-50 whitespace-nowrap">
             {displayString}
           </div>
@@ -368,17 +535,48 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
               )}
             </div>
           )}
-          <span
-            data-testid={testId ? `${testId}-value` : undefined}
-            onMouseDown={(e) => e.stopPropagation()}
-            onDoubleClick={handleDoubleClick}
-            className={`${compact ? 'text-[7.5px] mt-0 leading-[8.5px]' : 'text-[8.5px] mt-0.5 leading-none'} font-mono tabular-nums cursor-pointer ${
-              valueClassName || 'text-[var(--daw-accent)]'
-            }`}
-            title="Double-click to reset to default"
-          >
-            {displayString}
-          </span>
+
+          {isEditingValue ? (
+            <input
+              type="text"
+              data-testid={testId ? `${testId}-value-input` : undefined}
+              autoFocus
+              value={valueDraft}
+              onChange={(e) => setValueDraft(e.target.value)}
+              onFocus={(e) => e.currentTarget.select()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitValueEdit();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setIsEditingValue(false);
+                }
+              }}
+              onBlur={commitValueEdit}
+              className="mt-0.5 w-[50px] px-0.5 py-0 rounded bg-black/80 border border-[var(--daw-accent)] text-[8.5px] font-mono text-white text-center focus:outline-none cursor-text tabular-nums"
+            />
+          ) : (
+            <span
+              data-testid={testId ? `${testId}-value` : undefined}
+              onMouseDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openValueEditor();
+              }}
+              className={`${compact ? 'text-[7.5px] mt-0 leading-[8.5px]' : 'text-[8.5px] mt-0.5 leading-none'} font-mono tabular-nums cursor-text hover:text-white ${
+                valueClassName || 'text-[var(--daw-accent)]'
+              }`}
+              title="Double-click value to type exact number"
+            >
+              {displayString}
+            </span>
+          )}
         </>
       )}
     </div>

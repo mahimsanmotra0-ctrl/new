@@ -530,15 +530,15 @@ export function computeAppleLiquidGlassVars(
   const blurPopoverPx = Math.round(lerp(28, 18, blend));
   const saturatePct = Math.round(lerp(185, 125, blend));
 
-  // Dedicated Piano Roll frost tokens: less translucent & heavier frosting so timeline behind doesn't distract
+  // Dedicated Piano Roll frost tokens: slightly higher frosted translucency while remaining legible
   const pianoRollTopAlpha = Number(
-    Math.min(0.96, lerp(isLight ? 0.80 : 0.78, isLight ? 0.95 : 0.94, blend) + hcOpacityLift * 0.5).toFixed(3)
+    Math.min(0.95, lerp(isLight ? 0.67 : 0.63, isLight ? 0.91 : 0.90, blend) + hcOpacityLift * 0.45).toFixed(3)
   );
   const pianoRollBotAlpha = Number(
-    Math.min(0.98, lerp(isLight ? 0.88 : 0.86, isLight ? 0.98 : 0.97, blend) + hcOpacityLift * 0.5).toFixed(3)
+    Math.min(0.97, lerp(isLight ? 0.77 : 0.73, isLight ? 0.95 : 0.94, blend) + hcOpacityLift * 0.45).toFixed(3)
   );
-  const blurPianoRollPx = Math.round(lerp(36, 20, blend));
-  const pianoRollSaturatePct = Math.round(lerp(150, 115, blend));
+  const blurPianoRollPx = Math.round(lerp(30, 18, blend));
+  const pianoRollSaturatePct = Math.round(lerp(165, 120, blend));
 
   const hcEdgeDamp = isLight ? 1 : 1 - 0.42 * hcAmount;
   const specularAlpha = Number(

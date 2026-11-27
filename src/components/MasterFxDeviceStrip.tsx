@@ -975,8 +975,16 @@ const MasterFxCard: React.FC<{
                       max={18}
                       step={0.5}
                       value={gainBoost}
+                      onMouseDown={(e) => {
+                        if (e.ctrlKey || e.metaKey) {
+                          e.preventDefault();
+                          onUpdateCard(updateMasterFxParam(card, 'gainBoost', 4.5));
+                        }
+                      }}
+                      onDoubleClick={() => onUpdateCard(updateMasterFxParam(card, 'gainBoost', 4.5))}
                       onChange={(e) => onUpdateCard(updateMasterFxParam(card, 'gainBoost', parseFloat(e.target.value)))}
                       className="w-full h-1.5 accent-[#57d99f] cursor-pointer"
+                      title="Double-click or Ctrl+Click to reset"
                     />
                   </label>
                   <RotaryKnob compact label="CEIL" value={ceiling} min={-6} max={0} step={0.1} defaultValue={-0.1} size={20} color="#ef4444" formatValue={(v) => `${v.toFixed(1)}`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'ceiling', v))} />
@@ -1047,8 +1055,16 @@ const MasterFxCard: React.FC<{
                         max={12}
                         step={0.5}
                         value={tilt}
+                        onMouseDown={(e) => {
+                          if (e.ctrlKey || e.metaKey) {
+                            e.preventDefault();
+                            onUpdateCard(updateMasterFxParam(card, 'tilt', 2));
+                          }
+                        }}
+                        onDoubleClick={() => onUpdateCard(updateMasterFxParam(card, 'tilt', 2))}
                         onChange={(e) => onUpdateCard(updateMasterFxParam(card, 'tilt', parseFloat(e.target.value)))}
                         className="w-full h-1 accent-[#f59e0b] cursor-pointer"
+                        title="Double-click or Ctrl+Click to reset"
                       />
                     </label>
                   </div>
@@ -1466,8 +1482,16 @@ const MasterFxCard: React.FC<{
                       max={250}
                       step={5}
                       value={bassMonoHz}
+                      onMouseDown={(e) => {
+                        if (e.ctrlKey || e.metaKey) {
+                          e.preventDefault();
+                          onUpdateCard(updateMasterFxParam(card, 'bassMonoHz', 120));
+                        }
+                      }}
+                      onDoubleClick={() => onUpdateCard(updateMasterFxParam(card, 'bassMonoHz', 120))}
                       onChange={(e) => onUpdateCard(updateMasterFxParam(card, 'bassMonoHz', parseInt(e.target.value, 10)))}
                       className="w-full h-1 accent-[#57d99f] cursor-pointer"
+                      title="Double-click or Ctrl+Click to reset"
                     />
                   </label>
                 </div>
@@ -1662,8 +1686,16 @@ const MasterFxMacroRackView: React.FC<{
             max={100}
             step={1}
             value={rack.parallelMix}
+            onMouseDown={(e) => {
+              if (e.ctrlKey || e.metaKey) {
+                e.preventDefault();
+                onUpdateRack({ ...rack, parallelMix: 100 });
+              }
+            }}
+            onDoubleClick={() => onUpdateRack({ ...rack, parallelMix: 100 })}
             onChange={(e) => onUpdateRack({ ...rack, parallelMix: parseInt(e.target.value, 10) })}
             className="w-full h-1 accent-[#57d99f] cursor-pointer"
+            title="Double-click or Ctrl+Click to reset"
           />
         </label>
       </div>

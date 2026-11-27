@@ -3,6 +3,8 @@ import { Volume2 } from 'lucide-react';
 import { AudioEngine } from '../audio/AudioEngine';
 import { Track } from '../types/daw';
 import { StereoLevels, stepMeterBallistics } from '../utils/trackMetering';
+import { formatDbTP } from '../utils/truePeak';
+import { isResetModifierClick, parseAndClampParameterInput } from '../utils/parameterControl';
 
 /**
  * Isolated Transport Position Counter (Bar . Beat . 16th) subscribed directly to AudioEngine
@@ -50,6 +52,13 @@ export const LiveTransportCounter: React.FC<{
 
 // Shared singleton meter telemetry hub — samples ONLY currently mounted track meters
 type MeterSubscriber = (levels: StereoLevels) => void;
+export interface MasterTruePeakStatus {
+  currentDbtp: number;
+  maxDbtp: number;
+  clipped: boolean;
+  ceilingDbtp: number;
+}
+type TruePeakSubscriber = (status: MasterTruePeakStatus) => void;
 
 class LiveMeterHub {
   private static instance: LiveMeterHub;
@@ -57,6 +66,13 @@ class LiveMeterHub {
   private trackStates = new Map<string, StereoLevels>();
   private masterSubs = new Set<MeterSubscriber>();
   private masterState: StereoLevels = { left: 0, right: 0 };
+  private truePeakSubs = new Set<TruePeakSubscriber>();
+  private truePeakState: MasterTruePeakStatus = {
+    currentDbtp: -96,
+    maxDbtp: -96,
+    clipped: false,
+    ceilingDbtp: 0.0,
+  };
   private timerId: number | null = null;
 
   public static getInstance(): LiveMeterHub {
@@ -74,7 +90,12 @@ class LiveMeterHub {
   }
 
   private stopIfIdle() {
-    if (this.masterSubs.size === 0 && this.trackEntries.size === 0 && this.timerId !== null) {
+    if (
+      this.masterSubs.size === 0 &&
+      this.trackEntries.size === 0 &&
+      this.truePeakSubs.size === 0 &&
+      this.timerId !== null
+    ) {
       clearInterval(this.timerId);
       this.timerId = null;
     }
@@ -90,6 +111,19 @@ class LiveMeterHub {
       if (nextMaster.left !== this.masterState.left || nextMaster.right !== this.masterState.right) {
         this.masterState = nextMaster;
         this.masterSubs.forEach((cb) => cb(nextMaster));
+      }
+    }
+
+    if (this.truePeakSubs.size > 0) {
+      const nextTp = engine.getMasterTruePeakStatus();
+      if (
+        Math.abs(nextTp.currentDbtp - this.truePeakState.currentDbtp) >= 0.05 ||
+        Math.abs(nextTp.maxDbtp - this.truePeakState.maxDbtp) >= 0.05 ||
+        nextTp.clipped !== this.truePeakState.clipped ||
+        nextTp.ceilingDbtp !== this.truePeakState.ceilingDbtp
+      ) {
+        this.truePeakState = nextTp;
+        this.truePeakSubs.forEach((cb) => cb(nextTp));
       }
     }
 
@@ -150,6 +184,22 @@ class LiveMeterHub {
       this.masterSubs.delete(cb);
       this.stopIfIdle();
     };
+  }
+
+  public subscribeTruePeak(cb: TruePeakSubscriber): () => void {
+    this.truePeakSubs.add(cb);
+    this.truePeakState = AudioEngine.getInstance().getMasterTruePeakStatus();
+    cb(this.truePeakState);
+    this.ensureRunning();
+    return () => {
+      this.truePeakSubs.delete(cb);
+      this.stopIfIdle();
+    };
+  }
+
+  public syncTruePeakNow() {
+    this.truePeakState = AudioEngine.getInstance().getMasterTruePeakStatus();
+    this.truePeakSubs.forEach((cb) => cb(this.truePeakState));
   }
 }
 
@@ -251,6 +301,23 @@ export const LiveTrackStereoMeter: React.FC<{
   }
 
   const volumeFaderPct = Math.max(0, Math.min(100, (track.volume / 1.2) * 100));
+  const [isEditingVol, setIsEditingVol] = useState(false);
+  const [volDraft, setVolDraft] = useState('');
+
+  const openVolInput = () => {
+    setVolDraft(String(Math.round(track.volume * 100)));
+    setIsEditingVol(true);
+  };
+
+  const commitVolInput = () => {
+    const parsed = parseAndClampParameterInput(volDraft, 0, 1.2, 0.01, {
+      isPercentDisplay: true,
+    });
+    if (parsed !== null) {
+      onUpdateTrack(track.id, { volume: parsed });
+    }
+    setIsEditingVol(false);
+  };
 
   return (
     <div className="flex-1 flex items-center gap-1 ml-1" onClick={(e) => e.stopPropagation()}>
@@ -299,23 +366,71 @@ export const LiveTrackStereoMeter: React.FC<{
         {/* Accessible Transparent Range Input */}
         <input
           type="range"
+          data-testid={`track-volume-slider-${track.id}`}
           aria-label={`${track.name} Volume`}
           min={0}
           max={1.2}
           step={0.01}
           value={track.volume}
+          onPointerDown={(e) => {
+            if (isResetModifierClick(e)) {
+              e.preventDefault();
+              e.stopPropagation();
+              onUpdateTrack(track.id, { volume: 0.85 });
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              e.stopPropagation();
+              openVolInput();
+            }
+          }}
           onChange={(e) => onUpdateTrack(track.id, { volume: parseFloat(e.target.value) })}
           onDoubleClick={(e) => {
             e.stopPropagation();
             onUpdateTrack(track.id, { volume: 0.85 });
           }}
-          title="Drag to adjust track volume • Double-click to reset to 85%"
+          title="Drag to adjust track volume • Double-click or Ctrl+Click to reset to 85% • Enter to type %"
           className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-10"
         />
       </div>
-      <span className="text-[9px] font-mono text-[#8e9e95] w-7 text-right tabular-nums">
-        {Math.round(track.volume * 100)}%
-      </span>
+      {isEditingVol ? (
+        <input
+          type="text"
+          data-testid={`track-volume-input-${track.id}`}
+          autoFocus
+          value={volDraft}
+          onChange={(e) => setVolDraft(e.target.value)}
+          onFocus={(e) => e.currentTarget.select()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitVolInput();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              setIsEditingVol(false);
+            }
+          }}
+          onBlur={commitVolInput}
+          className="w-8 px-0.5 py-0 rounded bg-black/75 border border-[var(--daw-accent)] text-[9px] font-mono text-[var(--daw-text)] text-right focus:outline-none tabular-nums"
+        />
+      ) : (
+        <span
+          data-testid={`track-volume-value-${track.id}`}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            openVolInput();
+          }}
+          className="text-[9px] font-mono text-[#8e9e95] hover:text-white w-7 text-right tabular-nums cursor-text"
+          title="Double-click to type volume %"
+        >
+          {Math.round(track.volume * 100)}%
+        </span>
+      )}
     </div>
   );
 });
@@ -377,6 +492,24 @@ export const LiveMasterStereoMeter: React.FC<{
     );
   }
 
+  const [isEditingMasterVol, setIsEditingMasterVol] = useState(false);
+  const [masterVolDraft, setMasterVolDraft] = useState('');
+
+  const openMasterVolInput = () => {
+    setMasterVolDraft(String(Math.round(masterVolume * 100)));
+    setIsEditingMasterVol(true);
+  };
+
+  const commitMasterVolInput = () => {
+    const parsed = parseAndClampParameterInput(masterVolDraft, 0, 1.5, 0.01, {
+      isPercentDisplay: true,
+    });
+    if (parsed !== null) {
+      onMasterVolumeChange(parsed);
+    }
+    setIsEditingMasterVol(false);
+  };
+
   return (
     <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
       <Volume2 className="w-3 h-3 shrink-0 text-[var(--daw-accent)]" />
@@ -414,23 +547,160 @@ export const LiveMasterStereoMeter: React.FC<{
 
         <input
           type="range"
+          data-testid="master-volume-slider"
           aria-label="Master Volume"
           min={0}
           max={1.5}
           step={0.01}
           value={masterVolume}
+          onPointerDown={(e) => {
+            if (isResetModifierClick(e)) {
+              e.preventDefault();
+              e.stopPropagation();
+              onMasterVolumeChange(0.85);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              e.stopPropagation();
+              openMasterVolInput();
+            }
+          }}
           onChange={(e) => onMasterVolumeChange(parseFloat(e.target.value))}
           onDoubleClick={(e) => {
             e.stopPropagation();
             onMasterVolumeChange(0.85);
           }}
-          title="Drag to adjust Master Volume • Double-click to reset to 85%"
+          title="Drag to adjust Master Volume • Double-click or Ctrl+Click to reset to 85% • Enter to type %"
           className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-10"
         />
       </div>
-      <span className="text-[9px] font-mono text-[var(--daw-text-muted)] w-8 text-right tabular-nums">
-        {Math.round(masterVolume * 100)}%
-      </span>
+      {isEditingMasterVol ? (
+        <input
+          type="text"
+          data-testid="master-volume-input"
+          autoFocus
+          value={masterVolDraft}
+          onChange={(e) => setMasterVolDraft(e.target.value)}
+          onFocus={(e) => e.currentTarget.select()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitMasterVolInput();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              setIsEditingMasterVol(false);
+            }
+          }}
+          onBlur={commitMasterVolInput}
+          className="w-8 px-0.5 py-0 rounded bg-black/75 border border-[var(--daw-accent)] text-[9px] font-mono text-[var(--daw-text)] text-right focus:outline-none tabular-nums"
+        />
+      ) : (
+        <span
+          data-testid="master-volume-value"
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            openMasterVolInput();
+          }}
+          className="text-[9px] font-mono text-[var(--daw-text-muted)] hover:text-white w-8 text-right tabular-nums cursor-text"
+          title="Double-click to type Master Volume %"
+        >
+          {Math.round(masterVolume * 100)}%
+        </span>
+      )}
+    </div>
+  );
+});
+
+/**
+ * Isolated Master 4x True Peak (dBTP) Latch Warning Indicator & Ceiling Toggle
+ */
+export const LiveMasterTruePeakBadge: React.FC<{
+  compact?: boolean;
+}> = React.memo(({ compact = false }) => {
+  const [tp, setTp] = useState<MasterTruePeakStatus>(() =>
+    AudioEngine.getInstance().getMasterTruePeakStatus()
+  );
+
+  useEffect(() => {
+    return LiveMeterHub.getInstance().subscribeTruePeak((status) => {
+      setTp(status);
+    });
+  }, []);
+
+  const handleResetClip = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    AudioEngine.getInstance().resetMasterTruePeakClip();
+    LiveMeterHub.getInstance().syncTruePeakNow();
+  };
+
+  const handleToggleCeiling = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const nextCeil = tp.ceilingDbtp <= -0.5 ? 0.0 : -1.0;
+    AudioEngine.getInstance().setMasterTruePeakCeiling(nextCeil);
+    LiveMeterHub.getInstance().syncTruePeakNow();
+  };
+
+  if (compact) {
+    return (
+      <button
+        type="button"
+        data-testid="master-true-peak-badge"
+        data-clipped={tp.clipped ? 'true' : 'false'}
+        onClick={handleResetClip}
+        className={`w-6 h-3.5 text-[7px] font-mono font-bold rounded-[3px] border flex items-center justify-center cursor-pointer tabular-nums ${
+          tp.clipped
+            ? 'bg-red-600 border-red-400 text-white'
+            : 'bg-white/[0.05] border-white/[0.08] text-[#8e9e95]'
+        }`}
+        title={
+          tp.clipped
+            ? `True Peak CLIP (${formatDbTP(tp.maxDbtp)}) • Click to reset latch`
+            : `Master True Peak (Max ${formatDbTP(tp.maxDbtp)} • Ceiling ${tp.ceilingDbtp.toFixed(1)} dBTP)`
+        }
+      >
+        {tp.clipped ? 'TP!' : 'TP'}
+      </button>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        data-testid="master-true-peak-badge"
+        data-clipped={tp.clipped ? 'true' : 'false'}
+        onClick={handleResetClip}
+        className={`text-[8.5px] font-mono px-1.5 py-0.5 rounded-[4px] border transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
+          tp.clipped
+            ? 'bg-red-600 border-red-400 text-white font-bold'
+            : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+        }`}
+        title={
+          tp.clipped
+            ? `4x True Peak Clipped (${formatDbTP(tp.maxDbtp)} > ${tp.ceilingDbtp.toFixed(1)} dBTP) • Click to reset`
+            : `4x Oversampled Master True Peak: ${formatDbTP(tp.currentDbtp)} (Max ${formatDbTP(tp.maxDbtp)})`
+        }
+      >
+        {tp.clipped
+          ? `CLIP ${tp.maxDbtp >= 0 ? `+${tp.maxDbtp.toFixed(1)}` : tp.maxDbtp.toFixed(1)}`
+          : tp.maxDbtp > -90
+          ? `${tp.maxDbtp.toFixed(1)}TP`
+          : '-∞TP'}
+      </button>
+      <button
+        type="button"
+        data-testid="master-true-peak-ceiling-btn"
+        onClick={handleToggleCeiling}
+        className="text-[8px] font-mono px-1 py-0.5 rounded-[4px] border bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-subtle)] hover:text-[var(--daw-accent)] cursor-pointer tabular-nums"
+        title={`True Peak Clip Ceiling (${tp.ceilingDbtp.toFixed(1)} dBTP) • Click to switch between 0.0 and -1.0 dBTP`}
+      >
+        {tp.ceilingDbtp.toFixed(0)}dB
+      </button>
     </div>
   );
 });
