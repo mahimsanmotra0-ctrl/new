@@ -28,6 +28,9 @@ import {
   Bookmark,
   FolderOpen,
   Power,
+  Activity,
+  ShieldCheck,
+  Grid,
 } from 'lucide-react';
 import {
   KeyInstrumentId,
@@ -37,6 +40,7 @@ import {
   MasterFxChainNode,
   MasterFxId,
   Track,
+  UltimateSequencerState,
 } from '../types/daw';
 import { RotaryKnob } from './RotaryKnob';
 import { CustomSamplerPreset } from '../utils/presets';
@@ -66,6 +70,8 @@ import {
   PIANO_KEYS_SET_1,
   buildTrackPresetForPianoSkin,
 } from '../utils/pianoKeysStage';
+import { MY_VST_PLUGINS } from '../utils/vstPlugins';
+import { createDefaultUltimateSequencer } from '../utils/ultimateSequencer';
 
 interface SideDashboardProps {
   selectedTrack?: Track;
@@ -88,8 +94,13 @@ interface SideDashboardProps {
     release?: number;
     filterCutoff?: number;
     samplerPreset?: CustomSamplerPreset;
+    isSequencerTrack?: boolean;
+    sequencer?: UltimateSequencerState;
   }) => void;
   onAddMasterFxEffect?: (effectId: MasterFxId) => void;
+  onAddModulator?: (kind: 'lfo' | 'env_follower') => void;
+  onAddVstPlugin?: (pluginId: string) => void;
+  onOpenMasterLimiter?: () => void;
   onInspectTrackFx?: (trackId: string, fxInstanceId: string) => void;
   onDeleteSelectedTrack: (trackId: string) => void;
   onUpdateTrack: (trackId: string, updates: Partial<Track>) => void;
@@ -148,6 +159,9 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   onAddUserSampleTrack,
   onAddInstrumentTrack,
   onAddMasterFxEffect,
+  onAddModulator,
+  onAddVstPlugin,
+  onOpenMasterLimiter,
   onInspectTrackFx,
   onDeleteSelectedTrack,
   onUpdateTrack,
@@ -565,6 +579,44 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   </button>
 
                   <button
+                    data-testid="add-sequencer-track-btn"
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(
+                        'application/json',
+                        JSON.stringify({
+                          dragKind: 'instrument',
+                          name: 'Ultimate Sequencer',
+                          type: 'midi',
+                          instrumentType: 'drums',
+                          color: '#34614d',
+                          isSequencerTrack: true,
+                          sequencer: createDefaultUltimateSequencer(),
+                        })
+                      );
+                      e.dataTransfer.setData('text/plain', 'Ultimate Sequencer');
+                    }}
+                    onClick={() =>
+                      onAddInstrumentTrack?.({
+                        name: 'Ultimate Sequencer',
+                        type: 'midi',
+                        instrumentType: 'drums',
+                        color: '#34614d',
+                        isSequencerTrack: true,
+                        sequencer: createDefaultUltimateSequencer(),
+                      })
+                    }
+                    className="p-2 rounded-[5px] liquid-glass-item text-[#8fd0b3] hover:text-white font-semibold flex items-center justify-between cursor-grab active:cursor-grabbing"
+                    title="Click or drag Ultimate Sequencer onto any timeline track"
+                  >
+                    <div className="flex items-center gap-1.5 truncate">
+                      <Grid className="w-3 h-3 shrink-0 text-[#57d99f]" />
+                      <span className="truncate">+ Sequencer</span>
+                    </div>
+                    <Plus className="w-3 h-3 shrink-0" />
+                  </button>
+
+                  <button
                     data-testid="add-aether-wave-btn"
                     draggable
                     onDragStart={(e) => {
@@ -822,6 +874,164 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   </div>
                 );
               })}
+
+              {/* Section D: Master Dynamics & Safety Limiting */}
+              <div className="p-2 rounded-[6px] liquid-glass-card space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[9px] font-bold text-[#e6ece9] tracking-wide">
+                    D. Master Bus Limiter & Clipper
+                  </span>
+                  <span className="text-[8px] font-mono text-[#7a8b82]">1</span>
+                </div>
+                <div
+                  draggable
+                  data-testid="fx-browser-item-master-dynamics"
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData(
+                      'application/json',
+                      JSON.stringify({
+                        dragKind: 'masterDynamics',
+                        name: 'Master Limiter & Soft Clipper',
+                      })
+                    );
+                    e.dataTransfer.setData('text/plain', 'Master Limiter & Soft Clipper');
+                  }}
+                  onClick={() => onOpenMasterLimiter?.()}
+                  className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
+                  title="Click to open Master Limiter & Soft Clipper or drag onto Master track"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <ShieldCheck className="w-3 h-3 text-[#57d99f] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-[9px] font-semibold text-[#e6ece9] truncate">
+                        Master Limiter & Soft Clipper
+                      </div>
+                      <div className="text-[7.5px] font-mono text-[#7a8b82] truncate">
+                        Dual-Stage True-Peak Brickwall
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenMasterLimiter?.();
+                    }}
+                    className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] cursor-pointer"
+                  >
+                    Open
+                  </button>
+                </div>
+              </div>
+
+              {/* Section E: Track Modulators (LFO & Env Follower) */}
+              <div className="p-2 rounded-[6px] liquid-glass-card space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[9px] font-bold text-[#e6ece9] tracking-wide">
+                    E. Studio Modulators
+                  </span>
+                  <span className="text-[8px] font-mono text-[#7a8b82]">2</span>
+                </div>
+                <div className="space-y-1">
+                  {([
+                    { kind: 'lfo' as const, name: 'LFO Modulator', sub: 'BPM-Synced Multi-Shape LFO', color: '#38bdf8' },
+                    { kind: 'env_follower' as const, name: 'Envelope Follower', sub: 'Audio-Driven Dynamic Mapper', color: '#f59e0b' },
+                  ]).map((mod) => (
+                    <div
+                      key={mod.kind}
+                      draggable
+                      data-testid={`fx-browser-item-mod-${mod.kind}`}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(
+                          'application/json',
+                          JSON.stringify({
+                            dragKind: 'modulator',
+                            modulatorKind: mod.kind,
+                            name: mod.name,
+                          })
+                        );
+                        e.dataTransfer.setData('text/plain', mod.name);
+                      }}
+                      className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
+                      title={`Drag ${mod.name} onto any track lane`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Activity className="w-3 h-3 shrink-0" style={{ color: mod.color }} />
+                        <div className="min-w-0">
+                          <div className="text-[9px] font-semibold text-[#e6ece9] truncate">{mod.name}</div>
+                          <div className="text-[7.5px] font-mono text-[#7a8b82] truncate">{mod.sub}</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onAddModulator?.(mod.kind)}
+                        className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <Plus className="w-2.5 h-2.5" />
+                        <span>Add</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Section F: VST3 Audio Effects (Draggable onto Clips, Tracks & Master) */}
+              <div className="p-2 rounded-[6px] liquid-glass-card space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[9px] font-bold text-[#e6ece9] tracking-wide">
+                    F. VST3 & Pro Effects
+                  </span>
+                  <span className="text-[8px] font-mono text-[#7a8b82]">
+                    {MY_VST_PLUGINS.filter((p) => p.type === 'effect').length}
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {MY_VST_PLUGINS.filter((p) => p.type === 'effect').map((vst) => (
+                    <div
+                      key={vst.id}
+                      draggable
+                      data-testid={`fx-browser-item-vst-${vst.id}`}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(
+                          'application/json',
+                          JSON.stringify({
+                            dragKind: 'vst',
+                            pluginId: vst.id,
+                            vstId: vst.id,
+                            name: vst.name,
+                          })
+                        );
+                        e.dataTransfer.setData('text/plain', vst.name);
+                      }}
+                      className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
+                      title={`Drag ${vst.name} onto any Clip, Track, or Master`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="w-2 h-2 rounded-[2px] shrink-0"
+                          style={{ backgroundColor: vst.color }}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-[9px] font-semibold text-[#e6ece9] truncate">
+                            {vst.name}
+                          </div>
+                          <div className="text-[7.5px] font-mono text-[#7a8b82] truncate">
+                            {vst.format} • {vst.category}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onAddVstPlugin?.(vst.id)}
+                        className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <Plus className="w-2.5 h-2.5" />
+                        <span>Add</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 

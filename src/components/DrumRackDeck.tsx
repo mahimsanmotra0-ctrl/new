@@ -25,10 +25,19 @@ import {
   X,
   Pencil,
 } from 'lucide-react';
-import { DrumPad, DrumPadSymbolId, Track } from '../types/daw';
+import { DrumPad, DrumPadSymbolId, MidiNote, Track } from '../types/daw';
 import { AudioEngine } from '../audio/AudioEngine';
 import { CanvasWaveform } from './CanvasWaveform';
 import { DrumPadSymbolIcon } from './DrumPadSymbolIcon';
+import { DrumSlicerPanel } from './DrumSlicerPanel';
+import {
+  applySlicesToDrumPads,
+  buildSlicesFromMarkers,
+  createDefaultSlicerConfig,
+  createMidiPatternFromSlices,
+  detectTransientMarkers,
+  estimateMusicalKeyLabel,
+} from '../utils/drumSlicer';
 import {
   DRUM_PAD_SYMBOLS,
   applyDrumPadSymbolChoice,
@@ -67,6 +76,9 @@ interface DrumRackDeckProps {
   onLiveRecordHit?: (pad: DrumPad) => void;
   onSwitchKit?: (kitName: '808' | '909' | 'acoustic' | 'lofi' | 'empty' | string, customPads?: DrumPad[]) => void;
   currentKitName?: '808' | '909' | 'acoustic' | 'lofi' | 'empty' | string;
+  projectBpm?: number;
+  projectKeyRoot?: number;
+  onCreateMidiPatternClip?: (notes: MidiNote[], clipName: string) => void;
 }
 
 export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
@@ -79,6 +91,9 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
   onLiveRecordHit,
   onSwitchKit,
   currentKitName = '808',
+  projectBpm = 120,
+  projectKeyRoot = 0,
+  onCreateMidiPatternClip,
 }) => {
   const [selectedPadId, setSelectedPadId] = useState<number>(0);
   const [gridSize, setGridSize] = useState<'4x4' | '6x6'>('4x4');
@@ -202,11 +217,11 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
   // Number of pads to display (16 for 4x4, 36 for 6x6)
   const displayPads = gridSize === '4x4' ? drumPads.slice(0, 16) : drumPads;
 
-  // Keyboard shortcut listener for drum pad triggers
+  // Keyboard shortcut listener for drum pad triggers & gate release
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't trigger if user is typing in an input field
-      if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return;
+      if (e.repeat) return;
 
       const key = e.key.toUpperCase();
       const pad = drumPads.find((p) => p.keyTrigger.toUpperCase() === key);
@@ -215,8 +230,21 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
       }
     };
 
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return;
+      const key = e.key.toUpperCase();
+      const pad = drumPads.find((p) => p.keyTrigger.toUpperCase() === key);
+      if (pad && selectedTrack) {
+        releasePad(pad);
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
   }, [drumPads, selectedTrack]);
 
   // Trigger drum pad playback with visual pop
@@ -231,6 +259,71 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
     if (isRecording && onLiveRecordHit) {
       onLiveRecordHit(pad);
     }
+  };
+
+  const releasePad = (pad: DrumPad) => {
+    if (!selectedTrack) return;
+    if (pad.triggerBehavior === 'gate' || pad.triggerBehavior === 'thru') {
+      audioEngine.releaseDrumPad(pad.id, selectedTrack.id, pad.release);
+    }
+  };
+
+  const initializeSlicerFromPad = useCallback(
+    (sourcePad: DrumPad, activate: boolean = true) => {
+      if (!selectedTrack || !onUpdateTrack) return;
+      const existingPeaks =
+        sourcePad.peaks && sourcePad.peaks.length >= 16
+          ? sourcePad.peaks
+          : Array.from({ length: 256 }, (_, idx) => {
+              const phase = (idx % 32) / 32;
+              const env = Math.exp(-phase * 5.2) * (idx % 64 === 0 ? 0.95 : idx % 16 === 0 ? 0.72 : 0.42);
+              return Math.max(-0.98, Math.min(0.98, Math.sin(idx * 0.65) * env + (idx % 32 === 0 ? 0.45 : 0)));
+            });
+      const durSec = Math.max(0.25, sourcePad.durationSeconds || (sourcePad.bufferId ? 2.0 : 1.6));
+      const detBpm = sourcePad.bufferId ? audioEngine.analyzeBufferBpm(sourcePad.bufferId)?.bpm : undefined;
+      const detectedBpm = detBpm && detBpm >= 45 && detBpm <= 220 ? Math.round(detBpm) : projectBpm;
+      const detectedKey = estimateMusicalKeyLabel(existingPeaks, sourcePad.name || selectedTrack.name);
+      const markers = detectTransientMarkers({
+        peaks: existingPeaks,
+        durationSec: durSec,
+        sensitivity: 62,
+        minSliceMs: 70,
+        preAttackMs: 4,
+        zeroCrossingSnap: true,
+        maxSlices: 64,
+      });
+      const slices = buildSlicesFromMarkers(markers, []);
+      const slicerConfig = createDefaultSlicerConfig({
+        active: activate,
+        sourceBufferId: sourcePad.bufferId,
+        sourceName: sourcePad.sampleFileName || sourcePad.name || 'Chopped Sample',
+        sourcePeaks: existingPeaks,
+        sourceDurationSec: durSec,
+        detectedBpm,
+        detectedKey,
+        slices,
+      });
+      const syncedPads = applySlicesToDrumPads(drumPads, slicerConfig.slices, slicerConfig);
+      onUpdateTrack(selectedTrack.id, {
+        slicer: slicerConfig,
+        drumPads: syncedPads,
+      });
+    },
+    [selectedTrack, onUpdateTrack, audioEngine, projectBpm, projectKeyRoot, drumPads]
+  );
+
+  const handleToggleSlicerMode = () => {
+    if (!selectedTrack || !onUpdateTrack) return;
+    if (selectedTrack.slicer && selectedTrack.slicer.slices.length > 0) {
+      onUpdateTrack(selectedTrack.id, {
+        slicer: { ...selectedTrack.slicer, active: !selectedTrack.slicer.active },
+      });
+      return;
+    }
+    const candidatePad =
+      (!currentPad.isEmpty || currentPad.bufferId ? currentPad : drumPads.find((p) => !p.isEmpty || p.bufferId)) ||
+      currentPad;
+    initializeSlicerFromPad(candidatePad, true);
   };
 
   // Handle local audio file drop onto a specific pad
@@ -269,6 +362,37 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
       });
       onUpdateDrumPads(updated);
       setSelectedPadId(padId);
+      if (selectedTrack?.slicer?.active || res.buffer.duration >= 2.2) {
+        const droppedPad = updated.find((p) => p.id === padId);
+        if (droppedPad && onUpdateTrack && selectedTrack) {
+          const detBpm = audioEngine.analyzeBufferBpm(res.bufferId)?.bpm;
+          const markers = detectTransientMarkers({
+            peaks: res.peaks,
+            durationSec: res.buffer.duration,
+            sensitivity: selectedTrack.slicer?.sensitivity ?? 62,
+            minSliceMs: selectedTrack.slicer?.minSliceMs ?? 70,
+            preAttackMs: selectedTrack.slicer?.preAttackMs ?? 4,
+            zeroCrossingSnap: selectedTrack.slicer?.zeroCrossingSnap ?? true,
+            maxSlices: 64,
+          });
+          const slices = buildSlicesFromMarkers(markers, []);
+          const nextSlicer = createDefaultSlicerConfig({
+            ...selectedTrack.slicer,
+            active: true,
+            sourceBufferId: res.bufferId,
+            sourceName: file.name,
+            sourcePeaks: res.peaks,
+            sourceDurationSec: Math.round(res.buffer.duration * 100) / 100,
+            detectedBpm: detBpm && detBpm >= 45 && detBpm <= 220 ? Math.round(detBpm) : projectBpm,
+            detectedKey: estimateMusicalKeyLabel(res.peaks, cleanName),
+            slices,
+          });
+          onUpdateTrack(selectedTrack.id, {
+            slicer: nextSlicer,
+            drumPads: applySlicesToDrumPads(updated, nextSlicer.slices, nextSlicer),
+          });
+        }
+      }
     } catch (err) {
       console.error('Failed to decode dropped drum sample', err);
     }
@@ -862,6 +986,24 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          {selectedTrack && onUpdateTrack && (
+            <button
+              type="button"
+              data-testid="drum-slicer-mode-btn"
+              aria-pressed={Boolean(selectedTrack.slicer?.active)}
+              onClick={handleToggleSlicerMode}
+              className={`flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border transition-all cursor-pointer ${
+                selectedTrack.slicer?.active
+                  ? 'bg-[#57d99f] text-stone-950 border-[#8ff0c3] shadow'
+                  : 'bg-[#1f2522] text-[#e6ece9] hover:text-[#57d99f] border-[#2e3e34]'
+              }`}
+              title="Toggle Drum Rack Slicer / Chopper engine (Transient, Beat Division, Equal Regions & Live Tap)"
+            >
+              <Scissors className="w-3 h-3" />
+              <span>{selectedTrack.slicer?.active ? 'Slicer / Chopper (ON)' : 'Slicer / Chopper'}</span>
+            </button>
+          )}
+
           {onOpenDrumRoll && (
             <button
               onClick={onOpenDrumRoll}
@@ -1135,12 +1277,14 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                       e.dataTransfer.setData('text/plain', pad.id.toString());
                       e.dataTransfer.effectAllowed = 'move';
                     }}
-                    onClick={() => {
+                    onMouseDown={() => {
                       setSelectedPadId(pad.id);
                       if (editingPadId !== pad.id) {
                         triggerPad(pad);
                       }
                     }}
+                    onMouseUp={() => releasePad(pad)}
+                    onMouseLeave={() => releasePad(pad)}
                     onDoubleClick={(e) => openPadSymbolPicker(pad, e.currentTarget, e)}
                     onDragOver={(e) => {
                       e.preventDefault();
@@ -1262,7 +1406,39 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
           </div>
         )}
 
-        {/* Right: Pad Detailed PCM Waveform Editor */}
+        {/* Right: Drum Slicer / Chopper Mode OR Detailed PCM Waveform Editor */}
+        {selectedTrack?.slicer?.active && onUpdateTrack ? (
+          <div className="flex-1 flex flex-col bg-transparent overflow-hidden p-1.5">
+            <DrumSlicerPanel
+              track={selectedTrack}
+              selectedPadId={selectedPadId}
+              projectBpm={projectBpm}
+              projectKeyRoot={projectKeyRoot}
+              onSelectPad={setSelectedPadId}
+              onTriggerPad={triggerPad}
+              onReleasePad={releasePad}
+              onUpdateTrack={(updatedTrack) => onUpdateTrack(selectedTrack.id, updatedTrack)}
+              onDropMidiPatternToTimeline={(notes, clipName) => {
+                if (onCreateMidiPatternClip) {
+                  onCreateMidiPatternClip(notes, clipName);
+                  return;
+                }
+                const existingClips = selectedTrack.midiClips || [];
+                const nextClip = {
+                  id: `mclip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  name: clipName,
+                  startBeat: 0,
+                  durationBeats: Math.max(4, Math.ceil((notes[notes.length - 1]?.startBeat || 0) + 1)),
+                  color: selectedTrack.color,
+                };
+                onUpdateTrack(selectedTrack.id, {
+                  notes: [...(selectedTrack.notes || []), ...notes],
+                  midiClips: [...existingClips, nextClip],
+                });
+              }}
+            />
+          </div>
+        ) : (
         <div className="flex-1 flex flex-col bg-transparent overflow-hidden">
           {/* Header Strip with Pad Symbol Button, Name, Rename Control & File Drop Prompt */}
           <div className="h-7 bg-white/[0.03] border-b border-white/[0.07] px-3 flex items-center justify-between text-xs">
@@ -1325,8 +1501,21 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
               </span>
             </div>
 
-            {/* Pad Action Buttons: Crop, Reverse, Swap Pad, Load File */}
+            {/* Pad Action Buttons: Chop Sample, Crop, Reverse, Swap Pad, Load File */}
             <div className="flex items-center gap-1.5">
+              {selectedTrack && onUpdateTrack && (
+                <button
+                  type="button"
+                  data-testid="drum-chop-sample-btn"
+                  onClick={() => initializeSlicerFromPad(currentPad, true)}
+                  className="flex items-center gap-1 text-[10px] text-[#57d99f] hover:text-stone-950 hover:bg-[#57d99f] px-2 py-0.5 rounded bg-[#1a2620] border border-[#2d4a3a] transition-colors cursor-pointer font-semibold"
+                  title="Chop this sample into interactive Drum Rack slices"
+                >
+                  <Scissors className="w-3 h-3" />
+                  <span>Chop Sample</span>
+                </button>
+              )}
+
               {currentPad.bufferId && (
                 <button
                   onClick={handleCropCurrentPad}
@@ -1838,6 +2027,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
             </div>
           </div>
         </div>
+        )}
       </div>
     </div>
   );

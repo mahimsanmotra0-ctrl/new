@@ -912,6 +912,8 @@ export interface Track {
   customKnobLabels?: Record<string, string>;
   // Modulators (LFO & Envelope Follower)
   modulators?: ModulatorDevice[];
+  // Per-track inline automation lanes (synced to audio engine)
+  automationLanes?: AutomationLane[];
   // Unified Master FX Rack Device Strip Chain
   masterFxChain?: MasterFxChainNode[];
   // VST Plugins (Inserts & Instrument)

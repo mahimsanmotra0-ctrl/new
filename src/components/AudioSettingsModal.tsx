@@ -28,11 +28,14 @@ import {
   AudioDriverType,
   AudioDeviceOption,
   AudioSettingsState,
+  AutoWarpMode,
+  DEFAULT_WARPING_SETTINGS,
   DRIVER_PRESETS,
   SUPPORTED_SAMPLE_RATES,
   SUPPORTED_BUFFER_SIZES,
   calculateLatencyStats,
 } from '../utils/audioDriverSettings';
+import type { WarpAlgorithm } from '../types/daw';
 import { AudioEngine } from '../audio/AudioEngine';
 
 interface AudioSettingsModalProps {
@@ -582,6 +585,88 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+          </div>
+
+          {/* User-Controlled Warping & BPM Sync Behavior */}
+          <div
+            data-testid="audio-settings-warping-section"
+            className="p-3.5 rounded bg-[#181e1a] border border-[#27382d] space-y-2.5"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-[#57d99f]" />
+                <span className="text-xs font-bold text-[#e6ece9]">
+                  Warping & BPM Sync Behavior
+                </span>
+              </div>
+              <span className="text-[10px] font-mono text-[#7d8f85]">
+                Auto-Warp on Audio Drop
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <span className="text-[10px] uppercase tracking-wider font-mono text-[#7d8f85]">
+                  Auto-Warp Long Samples
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([
+                    { id: 'on' as AutoWarpMode, label: 'Auto On' },
+                    { id: 'smart' as AutoWarpMode, label: 'Smart Ask' },
+                    { id: 'off' as AutoWarpMode, label: 'Keep Raw' },
+                  ]).map((opt) => {
+                    const active = (settings.warping?.autoWarpMode ?? DEFAULT_WARPING_SETTINGS.autoWarpMode) === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`warp-mode-${opt.id}`}
+                        onClick={() =>
+                          onUpdateSettings({
+                            warping: {
+                              ...(settings.warping || DEFAULT_WARPING_SETTINGS),
+                              autoWarpMode: opt.id,
+                            },
+                          })
+                        }
+                        className={`py-1.5 px-2 rounded text-[11px] font-bold border transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#57d99f] border-[#57d99f] text-stone-950'
+                            : 'bg-[#141815] hover:bg-[#202722] border-[#25322a] text-[#a7b8ae]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] uppercase tracking-wider font-mono text-[#7d8f85] block">
+                  Default Stretch Algorithm
+                </label>
+                <select
+                  aria-label="Default Warp Algorithm"
+                  data-testid="default-warp-algorithm-select"
+                  value={settings.warping?.defaultWarpAlgorithm ?? DEFAULT_WARPING_SETTINGS.defaultWarpAlgorithm}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      warping: {
+                        ...(settings.warping || DEFAULT_WARPING_SETTINGS),
+                        defaultWarpAlgorithm: e.target.value as WarpAlgorithm,
+                      },
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 rounded bg-[#141815] border border-[#27332c] text-xs font-mono text-[#e6ece9] focus:outline-none focus:border-[#57d99f] cursor-pointer"
+                >
+                  <option value="transient">Transient / Beats (Drums)</option>
+                  <option value="tonal">Tonal (Vocals & Bass)</option>
+                  <option value="complex">Complex Pro (Full Mix)</option>
+                  <option value="repitch">Repitch (Vinyl Turntable)</option>
+                </select>
+              </div>
             </div>
           </div>
 

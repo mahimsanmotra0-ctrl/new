@@ -22,6 +22,9 @@ import {
   Pause,
   Square,
   Keyboard,
+  Wand2,
+  RotateCcw,
+  Cpu,
 } from 'lucide-react';
 import { DrumPad, MasterFxChainNode, MidiNote, Track } from '../types/daw';
 import { StereoLevels } from '../utils/trackMetering';
@@ -39,6 +42,9 @@ import { MasterFxDeviceStrip } from './MasterFxDeviceStrip';
 import { ModulatorsStrip } from './ModulatorsStrip';
 import { RotaryKnob } from './RotaryKnob';
 import { LetsPlayPianoStage } from './LetsPlayPianoStage';
+import { UltimateSequencerDeck } from './UltimateSequencerDeck';
+import { MidiTransformPanel } from './MidiTransformPanel';
+import { retrogradeNotes } from '../utils/midiTransforms';
 import { useLiveTrackSignalLevel } from './LiveEngineMeters';
 import { getKeyInstrumentCatalogItem } from '../utils/keyInstruments';
 import { isPianoKeysSet1Track } from '../utils/pianoKeysStage';
@@ -119,7 +125,9 @@ interface PianoRollDeckProps {
   onStop?: () => void;
   trackLevels?: Record<string, StereoLevels>;
   bpm?: number;
-  openSignal?: { trackId: string; openTab?: 'piano' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'modulators' | 'spectrum'; fxInstanceId?: string; seq: number };
+  projectKeyRoot?: number;
+  projectScaleMode?: string;
+  openSignal?: { trackId: string; openTab?: 'piano' | 'sequencer' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'modulators' | 'spectrum'; fxInstanceId?: string; seq: number };
   onOverlayHeightChange?: (heightPx: number) => void;
   isSpectrumOpen?: boolean;
   spectrumTargetSource?: 'master' | 'all' | string;
@@ -154,6 +162,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   onStop,
   trackLevels: _trackLevels,
   bpm = 120,
+  projectKeyRoot = 0,
+  projectScaleMode = 'Minor',
   openSignal,
   onOverlayHeightChange,
   isSpectrumOpen = false,
@@ -168,7 +178,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 }) => {
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'piano' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'modulators' | 'spectrum'>('piano');
+  const [activeTab, setActiveTab] = useState<'piano' | 'sequencer' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'modulators' | 'spectrum'>('piano');
+  const [isTransformPanelOpen, setIsTransformPanelOpen] = useState<boolean>(false);
   const fxLiveSignalLevel = useLiveTrackSignalLevel(
     selectedTrack,
     Boolean(isPlaying && selectedTrack && activeTab === 'fx')
@@ -628,7 +639,9 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       if (isSpectrumOpen && spectrumPlacement === 'dock') setActiveTab('spectrum');
       return;
     }
-    if (isSimplerTrack) {
+    if (selectedTrack.isSequencerTrack) {
+      setActiveTab('sequencer');
+    } else if (isSimplerTrack) {
       setActiveTab('simpler');
     } else if (isDrumTrack) {
       setActiveTab('drumlanes');
@@ -639,13 +652,14 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     } else {
       setActiveTab('piano');
     }
-  }, [selectedTrack?.id, selectedTrack?.instrumentType, selectedTrack?.keyInstrumentId, selectedTrack?.soundfontInstrumentId, isSimplerTrack, isDrumTrack, isKeyInstrumentTrack, isSpectrumOpen, spectrumPlacement]);
+  }, [selectedTrack?.id, selectedTrack?.isSequencerTrack, selectedTrack?.instrumentType, selectedTrack?.keyInstrumentId, selectedTrack?.soundfontInstrumentId, isSimplerTrack, isDrumTrack, isKeyInstrumentTrack, isSpectrumOpen, spectrumPlacement]);
 
   // Exclusivity guard: when Spectrum is open outside dock (e.g., top-ceiling), never keep dock stuck on 'spectrum'
   useEffect(() => {
     if (isSpectrumOpen && spectrumPlacement !== 'dock' && activeTab === 'spectrum') {
       if (selectedTrack) {
-        if (isSimplerTrack) setActiveTab('simpler');
+        if (selectedTrack.isSequencerTrack) setActiveTab('sequencer');
+        else if (isSimplerTrack) setActiveTab('simpler');
         else if (isDrumTrack) setActiveTab('drumlanes');
         else if (isPianoKeysSet1Track(selectedTrack)) setActiveTab('letsplay');
         else if (isKeyInstrumentTrack) setActiveTab('instrument');
@@ -2464,6 +2478,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <span>Let's Play</span>
               </button>
               <button
+                data-testid="tab-drumrack"
                 onClick={() => {
                   setActiveTab('drumrack');
                   if (spectrumPlacement === 'dock') onCloseSpectrum?.();
@@ -2477,6 +2492,22 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               >
                 <Layers className="w-3 h-3 shrink-0" />
                 <span>Pad</span>
+              </button>
+              <button
+                data-testid="tab-sequencer"
+                onClick={() => {
+                  setActiveTab('sequencer');
+                  if (spectrumPlacement === 'dock') onCloseSpectrum?.();
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded whitespace-nowrap transition-colors ${
+                  activeTab === 'sequencer'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#8e9e95] hover:text-white'
+                }`}
+                title="Ultimate Polymetric Step Sequencer"
+              >
+                <Cpu className="w-3 h-3 shrink-0" />
+                <span>Sequencer</span>
               </button>
               <button
                 data-testid="tab-fx-rack"
@@ -2635,9 +2666,25 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             </div>
           )}
 
-          {/* 4. STANDARD SYNTH / EMPTY / AUDIO TRACK: Piano Roll, Let's Play, FX Rack, Mods, Spectrum */}
+          {/* 4. STANDARD SYNTH / SEQUENCER / EMPTY / AUDIO TRACK: Sequencer, Piano Roll, Let's Play, FX Rack, Mods, Spectrum */}
           {selectedTrack && !isSimplerTrack && !isDrumTrack && !isKeyInstrumentTrack && (
             <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shrink-0 shadow-inner">
+              <button
+                data-testid="tab-sequencer"
+                onClick={() => {
+                  setActiveTab('sequencer');
+                  if (spectrumPlacement === 'dock') onCloseSpectrum?.();
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
+                  activeTab === 'sequencer'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#8e9e95] hover:text-white'
+                }`}
+                title="Ultimate Polymetric Sequencer (Euclidean, Probability, Ratchets & P-Locks)"
+              >
+                <Cpu className="w-3 h-3 shrink-0" />
+                <span>Sequencer</span>
+              </button>
               <button
                 data-testid="tab-piano-roll-keys"
                 onClick={() => {
@@ -3137,6 +3184,40 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               >
                 Quantize
               </button>
+
+              {/* Reverse MIDI Notes (Retrograde / R shortcut) */}
+              <button
+                type="button"
+                data-testid="piano-roll-reverse-btn"
+                disabled={!selectedTrack || selectedTrack.notes.length === 0}
+                onClick={() => {
+                  if (!selectedTrack || !onUpdateTrack) return;
+                  onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                  onUpdateTrack(selectedTrack.id, { notes: retrogradeNotes(selectedTrack.notes) });
+                }}
+                className="ml-0.5 px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.1] text-[#d6ded9] hover:text-white font-semibold border border-white/[0.1] transition-colors flex items-center gap-1 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                title="Reverse MIDI Notes / Retrograde timing (R)"
+              >
+                <RotateCcw className="w-3 h-3 text-[#57d99f]" />
+                <span>Rev</span>
+              </button>
+
+              {/* Built-In MIDI Transform Sidebar Toggle */}
+              <button
+                type="button"
+                data-testid="piano-roll-transform-toggle"
+                aria-pressed={isTransformPanelOpen}
+                onClick={() => setIsTransformPanelOpen((v) => !v)}
+                className={`ml-0.5 px-2 py-0.5 rounded border font-bold transition-colors flex items-center gap-1 cursor-pointer ${
+                  isTransformPanelOpen
+                    ? 'bg-[#57d99f] text-stone-950 border-[#8cf5c7]'
+                    : 'bg-white/[0.04] text-[#d6ded9] hover:text-white border-white/[0.1]'
+                }`}
+                title="Toggle Built-In MIDI Transform Sidebar (Strum, Humanize, Arp, Chords, Retrograde, Mirror & Time Warp)"
+              >
+                <Wand2 className="w-3 h-3" />
+                <span>Transform</span>
+              </button>
             </div>
           )}
 
@@ -3507,6 +3588,40 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               onLiveRecordHit={(pad) => onLiveRecordNote?.(36 + pad.id, 0.25)}
               onSwitchKit={onSwitchKit}
               currentKitName={selectedTrack.drumKitName || '808'}
+              projectBpm={bpm}
+              projectKeyRoot={projectKeyRoot}
+            />
+          ) : activeTab === 'sequencer' ? (
+            <UltimateSequencerDeck
+              track={selectedTrack}
+              currentBeat={_currentBeatProp}
+              isPlaying={isPlaying}
+              onUpdateTrack={(updated) => onUpdateTrack?.(selectedTrack.id, updated)}
+              onPushToTimelineMidi={(compiledNotes) => {
+                if (!onUpdateTrack) return;
+                onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                const maxEnd = compiledNotes.reduce(
+                  (m, n) => Math.max(m, n.startBeat + n.durationBeats),
+                  4
+                );
+                const nextClip = {
+                  id: `mclip_seq_${Date.now()}`,
+                  name: `${selectedTrack.name} Pattern`,
+                  startBeat: 0,
+                  durationBeats: Math.max(4, Math.ceil(maxEnd)),
+                  color: selectedTrack.color,
+                };
+                onUpdateTrack(selectedTrack.id, {
+                  notes: compiledNotes,
+                  midiClips:
+                    selectedTrack.midiClips && selectedTrack.midiClips.length > 0
+                      ? selectedTrack.midiClips.map((c, idx) =>
+                          idx === 0 ? { ...c, durationBeats: Math.max(c.durationBeats, nextClip.durationBeats) } : c
+                        )
+                      : [nextClip],
+                });
+                setActiveTab('piano');
+              }}
             />
           ) : activeTab === 'fx' ? (
             <MasterFxDeviceStrip
@@ -3665,7 +3780,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               </div>
             </div>
           ) : (
-            /* Endless Step Sequencer Grid (Drum Lanes OR Chromatic Piano Roll) */
+            <div className="flex-1 flex overflow-hidden min-h-0">
+            {/* Endless Step Sequencer Grid (Drum Lanes OR Chromatic Piano Roll) */}
             <div
               ref={scrollRef}
               onScroll={handleScrollViewportEvent}
@@ -4698,6 +4814,21 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                   </div>
                 )}
               </div>
+            </div>
+            {isTransformPanelOpen && (
+              <MidiTransformPanel
+                notes={selectedTrack.notes}
+                selectedNoteIds={selectedNoteId ? new Set([selectedNoteId]) : new Set()}
+                bpm={bpm}
+                scaleRoot={projectKeyRoot}
+                scaleMode={projectScaleMode}
+                onApplyNotes={(nextNotes) => {
+                  onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                  onUpdateTrack?.(selectedTrack.id, { notes: nextNotes });
+                }}
+                onClose={() => setIsTransformPanelOpen(false)}
+              />
+            )}
             </div>
           )}
         </div>

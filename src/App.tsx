@@ -14,21 +14,33 @@ import { AudioEngine } from './audio/AudioEngine';
 import { ModulationEngine } from './audio/ModulationEngine';
 import {
   AudioClipData,
+  AutomationLane,
+  AutomationRecordMode,
   DrumPad,
   KeyInstrumentId,
   KeyInstrumentSettings,
   MasterFxCardNode,
   MasterFxChainNode,
   MasterFxId,
+  MasterLimiterClipperState,
   MidiClipData,
   MidiNote,
   ModulatorMapping,
   ProjectState,
   Track,
+  UltimateSequencerState,
+  UniversalMacroKnob,
   VstPluginDefinition,
   VstPluginInstance,
 } from './types/daw';
-import { createDefaultDrumPads, createDefaultProject } from './utils/defaults';
+import {
+  RETURN_SLOT_LETTERS,
+  createDefaultDrumPads,
+  createDefaultMasterDynamics,
+  createDefaultProject,
+  createDefaultUniversalKnobs,
+  createReturnTrack,
+} from './utils/defaults';
 import { getRandomDarkTrackColor } from './utils/trackAppearance';
 import { createMasterFxCard } from './utils/masterFxRack';
 import { TopBar } from './components/TopBar';
@@ -40,6 +52,8 @@ import {
   TimelineSelection,
 } from './components/ArrangementTimeline';
 import { PianoRollDeck } from './components/PianoRollDeck';
+import { UniversalKnobsPanel } from './components/UniversalKnobsPanel';
+import { MasterDynamicsModal } from './components/MasterDynamicsModal';
 import { SpectrumPlacementMode } from './components/SpectrumAnalyzerPanel';
 import {
   BottomRightSpectrumDims,
@@ -49,7 +63,7 @@ import {
 import { AudioExporter } from './components/AudioExporter';
 import { MidiSettingsModal } from './components/MidiSettingsModal';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
-import { AudioSettingsState } from './utils/audioDriverSettings';
+import { AudioSettingsState, DEFAULT_WARPING_SETTINGS } from './utils/audioDriverSettings';
 import { isPianoKeysSet1Track } from './utils/pianoKeysStage';
 import { VstPluginWindow } from './components/VstPluginWindow';
 import { SpecularCursorGlow } from './components/SpecularCursorGlow';
@@ -108,9 +122,22 @@ import {
   saveDawAppearanceState,
 } from './utils/dawTheme';
 import { computeWarpedClipDurationBeats } from './utils/bpmDetector';
+import { evaluateAutoWarpDecision } from './utils/clipWarping';
+import { createDefaultUltimateSequencer } from './utils/ultimateSequencer';
+import { upsertAutomationPoint } from './utils/automationEngine';
+import {
+  applyFxCardToClipInTrack,
+  createModulatorDevice,
+  normalizeLoadedProjectState,
+  resolveVstOrStockToMasterFxId,
+  reverseAudioClip,
+  reverseDrumPad,
+  reverseMidiClipNotesOnTrack,
+} from './utils/fxDropRouting';
 import {
   cascadeGroupColorToChildren,
   isGroupTrack,
+  isReturnTrack,
   ungroupTracks,
   wrapTracksInGroup,
 } from './utils/trackGrouping';
@@ -120,7 +147,7 @@ export default function App() {
     const saved = localStorage.getItem('ablemini_mint_mocha_state');
     if (saved) {
       try {
-        return JSON.parse(saved);
+        return normalizeLoadedProjectState(JSON.parse(saved));
       } catch {
         // fallback
       }
@@ -182,7 +209,28 @@ export default function App() {
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [isMetronomeOn, setIsMetronomeOn] = useState<boolean>(false);
   const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
-  const [isWelcomeOpen, setIsWelcomeOpen] = useState<boolean>(() => project.tracks.length === 0);
+  const [isUniversalKnobsOpen, setIsUniversalKnobsOpen] = useState<boolean>(false);
+  const [isMasterLimiterOpen, setIsMasterLimiterOpen] = useState<boolean>(false);
+  const [smartWarpPrompt, setSmartWarpPrompt] = useState<{
+    trackId: string;
+    clipId: string;
+    clipName: string;
+    detectedBpm: number;
+  } | null>(null);
+  const [selectedTimelineClip, setSelectedTimelineClip] = useState<{
+    trackId: string;
+    clipId: string;
+    clipKind: 'audio' | 'midi';
+  } | null>(null);
+  const selectedTimelineClipRef = useRef(selectedTimelineClip);
+  selectedTimelineClipRef.current = selectedTimelineClip;
+
+  const [isWelcomeOpen, setIsWelcomeOpen] = useState<boolean>(() => {
+    const isAutostart =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('autostart') === '1';
+    return !isAutostart && project.tracks.length === 0;
+  });
   const [isTutorialOpen, setIsTutorialOpen] = useState<boolean>(false);
   const [tutorialInitialMode, setTutorialInitialMode] = useState<'flashcards' | 'first-song'>('flashcards');
   const [welcomeQuoteIndex, setWelcomeQuoteIndex] = useState<number>(() =>
@@ -193,7 +241,7 @@ export default function App() {
   );
   const [openPianoRollSignal, setOpenPianoRollSignal] = useState<{
     trackId: string;
-    openTab?: 'piano' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'modulators' | 'spectrum';
+    openTab?: 'piano' | 'sequencer' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'modulators' | 'spectrum';
     fxInstanceId?: string;
     seq: number;
   }>({ trackId: '', openTab: 'piano', seq: 0 });
@@ -219,8 +267,9 @@ export default function App() {
   });
   const isMasterSelected = isSpectrumDeckOpen && spectrumTargetSource === 'master';
 
-  const getDefaultTabForTrack = (trk?: Track): 'piano' | 'letsplay' | 'instrument' | 'simpler' | 'drumlanes' => {
+  const getDefaultTabForTrack = (trk?: Track): 'piano' | 'sequencer' | 'letsplay' | 'instrument' | 'simpler' | 'drumlanes' => {
     if (!trk) return 'piano';
+    if (trk.isSequencerTrack) return 'sequencer';
     if (trk.instrumentType === 'sampler' || Boolean(trk.sampleBufferId)) return 'simpler';
     if (trk.instrumentType === 'drums') return 'drumlanes';
     if (isPianoKeysSet1Track(trk)) return 'letsplay';
@@ -290,19 +339,45 @@ export default function App() {
   const [midiDevices, setMidiDevices] = useState<WebMidiDevice[]>([]);
   const [isMidiModalOpen, setIsMidiModalOpen] = useState<boolean>(false);
   const [isAudioSettingsModalOpen, setIsAudioSettingsModalOpen] = useState<boolean>(false);
-  const [audioSettings, setAudioSettings] = useState<AudioSettingsState>({
-    driver: 'asio4all',
-    sampleRate: 48000,
-    bufferSize: 128,
-    inputDeviceId: 'default',
-    outputDeviceId: 'default',
-    asio4allConfig: {
-      alwaysResample44k: true,
-      hardwareBufferOffset: 0,
-      forceWdmKernelMode: true,
-      exclusiveLock: true,
-    },
+  const [audioSettings, setAudioSettings] = useState<AudioSettingsState>(() => {
+    const defaults: AudioSettingsState = {
+      driver: 'asio4all',
+      sampleRate: 48000,
+      bufferSize: 128,
+      inputDeviceId: 'default',
+      outputDeviceId: 'default',
+      asio4allConfig: {
+        alwaysResample44k: true,
+        hardwareBufferOffset: 0,
+        forceWdmKernelMode: true,
+        exclusiveLock: true,
+      },
+      warping: { ...DEFAULT_WARPING_SETTINGS },
+    };
+    try {
+      const saved = localStorage.getItem('ablemini_audio_settings');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          ...defaults,
+          ...parsed,
+          asio4allConfig: { ...defaults.asio4allConfig, ...(parsed.asio4allConfig || {}) },
+          warping: { ...DEFAULT_WARPING_SETTINGS, ...(parsed.warping || {}) },
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return defaults;
   });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ablemini_audio_settings', JSON.stringify(audioSettings));
+    } catch {
+      // ignore
+    }
+  }, [audioSettings]);
   const [isMidiLearning, setIsMidiLearning] = useState<boolean>(false);
   const [learningTarget, setLearningTarget] = useState<MidiTargetAction | null>(null);
   const [lastMidiActivity, setLastMidiActivity] = useState<MidiActivityEvent | null>(null);
@@ -442,7 +517,7 @@ export default function App() {
       const parsed = JSON.parse(text);
       if (parsed && Array.isArray(parsed.tracks)) {
         pushUndoSnapshot();
-        setProject(parsed);
+        setProject(normalizeLoadedProjectState(parsed));
       } else {
         alert('Invalid project file format.');
       }
@@ -512,6 +587,31 @@ export default function App() {
   }, [project.masterVolume, audioEngine]);
 
   useEffect(() => {
+    audioEngine.applyLiveMasterBusState(project.masterFxChain, project.masterDynamics);
+  }, [project.masterFxChain, project.masterDynamics, audioEngine]);
+
+  useEffect(() => {
+    audioEngine.applyLiveAutomationAndUniversalKnobs(
+      project,
+      audioEngine.getExactContinuousBeat()
+    );
+  }, [project, audioEngine]);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    const chase = () => {
+      audioEngine.applyLiveAutomationAndUniversalKnobs(
+        projectRef.current,
+        audioEngine.getExactContinuousBeat()
+      );
+      rafId = requestAnimationFrame(chase);
+    };
+    rafId = requestAnimationFrame(chase);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying, audioEngine]);
+
+  useEffect(() => {
     audioEngine.setBpm(project.bpm);
     audioEngine.setLoop(project.loopStartBeat, project.loopEndBeat, project.isLooping);
   }, [project.bpm, project.loopStartBeat, project.loopEndBeat, project.isLooping, audioEngine]);
@@ -523,7 +623,14 @@ export default function App() {
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) {
+        return;
+      }
 
       audioEngine.initContext();
 
@@ -560,8 +667,16 @@ export default function App() {
         e.preventDefault();
         if (e.repeat) return;
         void handleTogglePlayRef.current();
+      } else if ((e.key === 'a' || e.key === 'A') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setProject((p) => ({ ...p, automationVisible: !p.automationVisible }));
       } else if (e.key === 'r' || e.key === 'R') {
-        setIsRecording((rec) => !rec);
+        if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
+          setIsRecording((rec) => !rec);
+        } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          handleReverseSelectedClipOrTargetRef.current();
+        }
       } else if (e.key === 'm' || e.key === 'M') {
         handleToggleMetronome();
       }
@@ -1139,6 +1254,165 @@ export default function App() {
     }));
   };
 
+  // Add Ultimate Step Sequencer primary instrument track
+  const handleAddSequencerTrack = () => {
+    pushUndoSnapshot();
+    audioEngine.initContext();
+    const seqNum = projectRef.current.tracks.filter((t) => !isReturnTrack(t)).length + 1;
+    const newTrackId = `trk_seq_${Date.now()}`;
+    const newTrack: Track = {
+      id: newTrackId,
+      name: `${seqNum} Ultimate Sequencer`,
+      type: 'midi',
+      color: getRandomDarkTrackColor(projectRef.current.tracks[projectRef.current.tracks.length - 1]?.color),
+      instrumentSymbol: 'drums',
+      volume: 0.9,
+      pan: 0,
+      mute: false,
+      solo: false,
+      instrumentType: 'drums',
+      drumKitName: '808',
+      drumPads: createDefaultDrumPads('808'),
+      isSequencerTrack: true,
+      sequencer: createDefaultUltimateSequencer(),
+      waveform: 'sine',
+      attack: 0.005,
+      release: 0.25,
+      fx: {
+        reverbMix: 0.12,
+        filterCutoff: 16000,
+        pitchSemitones: 0,
+      },
+      notes: [],
+      clipStartBeat: 0,
+      clipDurationBeats: 16,
+    };
+    setProject((p) => ({
+      ...p,
+      tracks: [...p.tracks, newTrack],
+      selectedTrackId: newTrackId,
+    }));
+    setOpenPianoRollSignal((prev) => ({
+      trackId: newTrackId,
+      openTab: 'sequencer',
+      seq: prev.seq + 1,
+    }));
+  };
+
+  // Add Return / Aux Bus Track (Slots A through L)
+  const handleAddReturnTrack = () => {
+    const usedSlots = new Set(
+      projectRef.current.tracks
+        .filter((t) => isReturnTrack(t))
+        .map((t) => t.returnSlot)
+    );
+    const nextSlot = RETURN_SLOT_LETTERS.find((slot) => !usedSlots.has(slot));
+    if (!nextSlot) return;
+    pushUndoSnapshot();
+    const retTrack = createReturnTrack(nextSlot);
+    setProject((p) => ({
+      ...p,
+      tracks: [...p.tracks, retTrack],
+      selectedTrackId: retTrack.id,
+    }));
+  };
+
+  // Universal Reverse across Selected Clip, Notes, or Drum Pads (R hotkey & button)
+  const handleReverseSelectedClipOrTarget = (explicitTarget?: {
+    trackId: string;
+    clipId: string;
+    clipKind: 'audio' | 'midi';
+  }) => {
+    const target = explicitTarget || selectedTimelineClipRef.current;
+    if (target) {
+      const trk = projectRef.current.tracks.find((t) => t.id === target.trackId);
+      if (trk) {
+        pushUndoSnapshot();
+        if (target.clipKind === 'audio') {
+          const updatedClips = getTrackAudioClips(trk).map((c) =>
+            c.id === target.clipId ? reverseAudioClip(c) : c
+          );
+          handleUpdateTrack(trk.id, buildAudioClipUpdates(updatedClips));
+        } else {
+          const mc = getTrackMidiClips(trk).find((c) => c.id === target.clipId);
+          if (mc) {
+            handleUpdateTrack(trk.id, reverseMidiClipNotesOnTrack(trk, mc));
+          }
+        }
+        return;
+      }
+    }
+
+    const active = projectRef.current.tracks.find((t) => t.id === projectRef.current.selectedTrackId);
+    if (!active) return;
+    const audioClips = getTrackAudioClips(active);
+    if (audioClips.length > 0) {
+      pushUndoSnapshot();
+      const firstId = audioClips[0].id;
+      handleUpdateTrack(
+        active.id,
+        buildAudioClipUpdates(audioClips.map((c) => (c.id === firstId ? reverseAudioClip(c) : c)))
+      );
+      return;
+    }
+    const midiClips = getTrackMidiClips(active);
+    if (midiClips.length > 0 && active.notes.length > 0) {
+      pushUndoSnapshot();
+      handleUpdateTrack(active.id, reverseMidiClipNotesOnTrack(active, midiClips[0]));
+      return;
+    }
+    if (active.drumPads && active.drumPads.length > 0) {
+      pushUndoSnapshot();
+      handleUpdateTrack(active.id, {
+        drumPads: active.drumPads.map((pad, idx) => (idx === 0 ? reverseDrumPad(pad) : pad)),
+      });
+    }
+  };
+  const handleReverseSelectedClipOrTargetRef = useRef(handleReverseSelectedClipOrTarget);
+  handleReverseSelectedClipOrTargetRef.current = handleReverseSelectedClipOrTarget;
+
+  // Add Modulator (LFO / Env Follower) onto target or active track
+  const handleAddModulatorToTrack = (kind: 'lfo' | 'env_follower', targetTrackId?: string) => {
+    pushUndoSnapshot();
+    const current = projectRef.current;
+    const target =
+      (targetTrackId && current.tracks.find((t) => t.id === targetTrackId)) ||
+      current.tracks.find((t) => t.id === current.selectedTrackId) ||
+      current.tracks.find((t) => !isReturnTrack(t));
+
+    if (!target) {
+      const newTrackId = `trk_mod_${Date.now()}`;
+      const mod = createModulatorDevice(kind, 0);
+      const newTrack: Track = {
+        id: newTrackId,
+        name: `${current.tracks.length + 1} Synth`,
+        type: 'midi',
+        color: getRandomDarkTrackColor(current.tracks[current.tracks.length - 1]?.color),
+        volume: 0.85,
+        pan: 0,
+        mute: false,
+        solo: false,
+        instrumentType: 'synth',
+        waveform: 'sawtooth',
+        attack: 0.01,
+        release: 0.3,
+        fx: { reverbMix: 0.15, filterCutoff: 12000 },
+        modulators: [mod],
+        notes: [],
+        clipStartBeat: 0,
+        clipDurationBeats: 16,
+      };
+      setProject((p) => ({ ...p, tracks: [...p.tracks, newTrack], selectedTrackId: newTrackId }));
+      setOpenPianoRollSignal((prev) => ({ trackId: newTrackId, openTab: 'modulators', seq: prev.seq + 1 }));
+      return;
+    }
+
+    const mod = createModulatorDevice(kind, (target.modulators || []).length);
+    handleUpdateTrack(target.id, { modulators: [...(target.modulators || []), mod] });
+    setProject((p) => ({ ...p, selectedTrackId: target.id }));
+    setOpenPianoRollSignal((prev) => ({ trackId: target.id, openTab: 'modulators', seq: prev.seq + 1 }));
+  };
+
   // Add Audio Sample File as a track (All formats supported: MP3, WAV, OGG, FLAC, M4A, AAC)
   const handleAddAudioSampleFile = async (file: File) => {
     try {
@@ -1214,10 +1488,17 @@ export default function App() {
     filterCutoff?: number;
     samplerPreset?: import('./utils/presets').CustomSamplerPreset;
     activeVstInstrument?: VstPluginInstance;
+    isSequencerTrack?: boolean;
+    sequencer?: UltimateSequencerState;
   }) => {
     pushUndoSnapshot();
     audioEngine.initContext();
     const nextNum = project.tracks.length + 1;
+
+    if (preset.isSequencerTrack) {
+      handleAddSequencerTrack();
+      return;
+    }
 
     if (preset.instrumentType === 'sampler' && !preset.keyInstrumentId) {
       const samplerPreset = preset.samplerPreset;
@@ -2880,6 +3161,20 @@ export default function App() {
     // 1. Dropped Instrument Preset onto ANY lane or clip (or new track)
     if (payload.kind === 'instrument' && payload.instrumentPreset) {
       const inst = payload.instrumentPreset;
+      if (inst.isSequencerTrack) {
+        if (targetTrackId === '__new__' || targetTrackId === 'master') {
+          handleAddSequencerTrack();
+        } else {
+          pushUndoSnapshot();
+          handleUpdateTrack(targetTrackId, {
+            isSequencerTrack: true,
+            sequencer: createDefaultUltimateSequencer(),
+          });
+          setProject((p) => ({ ...p, selectedTrackId: targetTrackId }));
+          setOpenPianoRollSignal((prev) => ({ trackId: targetTrackId, openTab: 'sequencer', seq: prev.seq + 1 }));
+        }
+        return;
+      }
       if (targetTrackId === '__new__') {
         handleAddInstrumentTrack(inst);
         return;
@@ -3090,13 +3385,79 @@ export default function App() {
       return;
     }
 
-    // 2. Dropped VST effect or Master FX card
+    // 2. Dropped Master Dynamics / Modulator / Master FX card / VST effect (Clip, Track, or Master)
+    if (payload.kind === 'masterDynamics') {
+      setIsMasterLimiterOpen(true);
+      return;
+    }
+
+    if (payload.kind === 'modulator' && payload.modulatorType) {
+      const normKind: 'lfo' | 'env_follower' =
+        payload.modulatorType === 'lfo' ? 'lfo' : 'env_follower';
+      handleAddModulatorToTrack(
+        normKind,
+        targetTrackId === '__new__' || targetTrackId === 'master' ? undefined : targetTrackId
+      );
+      return;
+    }
+
     if (payload.kind === 'masterFx' && payload.masterFxId) {
+      if (targetClip && targetTrackId !== '__new__' && targetTrackId !== 'master') {
+        pushUndoSnapshot();
+        const card = createMasterFxCard(payload.masterFxId);
+        setProject((p) => ({
+          ...p,
+          selectedTrackId: targetTrackId,
+          tracks: p.tracks.map((t) =>
+            t.id === targetTrackId
+              ? applyFxCardToClipInTrack(t, targetClip.clipId, targetClip.clipKind, card)
+              : t
+          ),
+        }));
+        return;
+      }
+      if (targetTrackId === 'master') {
+        pushUndoSnapshot();
+        const card = createMasterFxCard(payload.masterFxId);
+        setProject((p) => ({
+          ...p,
+          masterFxChain: [...(p.masterFxChain || []), card],
+        }));
+        return;
+      }
       handleAddMasterFxEffect(payload.masterFxId, targetTrackId, { openDeck: false });
       return;
     }
 
-    if (payload.kind === 'vst' && payload.vstPluginId && targetTrackId !== '__new__') {
+    if (payload.kind === 'vst' && payload.vstPluginId) {
+      if (targetClip && targetTrackId !== '__new__' && targetTrackId !== 'master') {
+        pushUndoSnapshot();
+        const card = createMasterFxCard(resolveVstOrStockToMasterFxId(payload.vstPluginId));
+        setProject((p) => ({
+          ...p,
+          selectedTrackId: targetTrackId,
+          tracks: p.tracks.map((t) =>
+            t.id === targetTrackId
+              ? applyFxCardToClipInTrack(t, targetClip.clipId, targetClip.clipKind, card)
+              : t
+          ),
+        }));
+        return;
+      }
+      if (targetTrackId === 'master') {
+        pushUndoSnapshot();
+        const card = createMasterFxCard(resolveVstOrStockToMasterFxId(payload.vstPluginId));
+        setProject((p) => ({
+          ...p,
+          masterFxChain: [...(p.masterFxChain || []), card],
+        }));
+        return;
+      }
+      if (targetTrackId === '__new__') {
+        const def = BUILTIN_VST_PLUGINS.find((p) => p.id === payload.vstPluginId);
+        if (def) handleAddVstEffectToTrack('new_track', def);
+        return;
+      }
       handleDropVstEffect(targetTrackId, payload.vstPluginId);
       return;
     }
@@ -3171,12 +3532,41 @@ export default function App() {
 
     if (!newClip) return;
     newClip = annotateClipWithDetectedBpm(newClip);
+
+    const warpMode = audioSettings.warping?.autoWarpMode ?? 'smart';
+    const defaultAlgo = audioSettings.warping?.defaultWarpAlgorithm ?? 'transient';
+    const warpDecision = evaluateAutoWarpDecision({
+      autoWarpMode: warpMode,
+      durationSeconds: durationSec,
+      detectedBpm: newClip.detectedBpm || currentBpm,
+      confidence: newClip.bpmConfidence ?? 0.85,
+    });
+
+    if (warpDecision.shouldWarpImmediately) {
+      const sourceBpm = newClip.sourceBpm ?? newClip.detectedBpm ?? currentBpm;
+      newClip = {
+        ...newClip,
+        sourceBpm,
+        warpToProjectBpm: true,
+        warpAlgorithm: defaultAlgo,
+        durationBeats: computeWarpedClipDurationBeats({
+          rawDurationSeconds: durationSec,
+          trimStart: newClip.trimStart,
+          trimEnd: newClip.trimEnd,
+          sourceBpm,
+          projectBpm: currentBpm,
+          warpToProjectBpm: true,
+        }),
+      };
+    }
+
     pushUndoSnapshot();
 
     if (targetTrackId === '__new__') {
+      const createdTrackId = `trk_audio_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
       setProject((p) => {
         const newTrack: Track = {
-          id: `trk_audio_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          id: createdTrackId,
           name: `${p.tracks.length + 1} ${newClip!.name.replace(/\.[^/.]+$/, '')}`,
           type: 'audio',
           color: getRandomDarkTrackColor(p.tracks[p.tracks.length - 1]?.color),
@@ -3202,6 +3592,14 @@ export default function App() {
           selectedTrackId: newTrack.id,
         };
       });
+      if (warpDecision.shouldPromptToast) {
+        setSmartWarpPrompt({
+          trackId: createdTrackId,
+          clipId: newClip.id,
+          clipName: newClip.name,
+          detectedBpm: newClip.detectedBpm || currentBpm,
+        });
+      }
       return;
     }
 
@@ -3222,6 +3620,14 @@ export default function App() {
         };
       }),
     }));
+    if (warpDecision.shouldPromptToast) {
+      setSmartWarpPrompt({
+        trackId: targetTrackId,
+        clipId: newClip.id,
+        clipName: newClip.name,
+        detectedBpm: newClip.detectedBpm || currentBpm,
+      });
+    }
   };
 
   // Switch drum kit (808, 909, acoustic, lofi)
@@ -3245,7 +3651,9 @@ export default function App() {
     }));
   };
 
-  const activeTrack = project.tracks.find((t) => t.id === project.selectedTrackId) || project.tracks[0];
+  const activeTrack =
+    project.tracks.find((t) => t.id === project.selectedTrackId) ||
+    project.tracks.find((t) => !isReturnTrack(t));
   const activeTrackRef = useRef(activeTrack);
   const isRecordingRef = useRef(isRecording);
   const resolvedSpectrumSourceId: 'master' | 'all' | string =
@@ -3551,6 +3959,18 @@ export default function App() {
         onChangeDisplaySettings={setDisplaySettings}
         isSpectrumOpen={isSpectrumDeckOpen}
         onOpenSpectrumAnalyzer={handleOpenSpectrumAnalyzer}
+        automationVisible={Boolean(project.automationVisible)}
+        onToggleAutomation={() =>
+          setProject((p) => ({ ...p, automationVisible: !p.automationVisible }))
+        }
+        automationRecordMode={project.automationRecordMode || 'off'}
+        onChangeAutomationRecordMode={(mode: AutomationRecordMode) =>
+          setProject((p) => ({ ...p, automationRecordMode: mode }))
+        }
+        isUniversalKnobsOpen={isUniversalKnobsOpen}
+        onToggleUniversalKnobs={() => setIsUniversalKnobsOpen((v) => !v)}
+        onOpenMasterLimiter={() => setIsMasterLimiterOpen(true)}
+        onAddSequencerTrack={handleAddSequencerTrack}
         onOpenTutorial={() => {
           setIsWelcomeOpen(false);
           setTutorialInitialMode('flashcards');
@@ -3561,6 +3981,81 @@ export default function App() {
           setIsWelcomeOpen(true);
         }}
       />
+
+      {/* Collapsible Universal Knobs Macro & Character Bay */}
+      {isUniversalKnobsOpen && (
+        <UniversalKnobsPanel
+          knobs={project.universalKnobs || createDefaultUniversalKnobs()}
+          tracks={project.tracks}
+          onChangeKnobs={(nextKnobs: UniversalMacroKnob[]) => {
+            setProject((p) => {
+              let nextLanes = p.automationLanes || [];
+              if (
+                isPlaying &&
+                p.automationRecordMode &&
+                p.automationRecordMode !== 'off'
+              ) {
+                const beat = audioEngine.getExactContinuousBeat();
+                const prevKnobs = p.universalKnobs || [];
+                nextKnobs.forEach((knob) => {
+                  const prevK = prevKnobs.find((pk) => pk.id === knob.id);
+                  if (prevK && Math.abs(prevK.value - knob.value) > 1e-4) {
+                    const existingLane = nextLanes.find(
+                      (l) => l.paramId === `uknob:${knob.id}`
+                    );
+                    if (existingLane) {
+                      nextLanes = nextLanes.map((l) =>
+                        l.id === existingLane.id
+                          ? {
+                              ...l,
+                              points: upsertAutomationPoint(l.points, {
+                                id: `ukpt_${Math.round(beat * 1000)}`,
+                                beat,
+                                value: knob.value,
+                                curve: 'linear',
+                                tension: 0,
+                              }),
+                            }
+                          : l
+                      );
+                    } else {
+                      nextLanes = [
+                        ...nextLanes,
+                        {
+                          id: `autolane_uk_${knob.id}`,
+                          trackId: 'master',
+                          paramId: `uknob:${knob.id}`,
+                          paramLabel: knob.label,
+                          min: 0,
+                          max: 1,
+                          expanded: true,
+                          bypassed: false,
+                          color: knob.color,
+                          points: [
+                            {
+                              id: `ukpt_${Math.round(beat * 1000)}`,
+                              beat,
+                              value: knob.value,
+                              curve: 'linear',
+                              tension: 0,
+                            },
+                          ],
+                        },
+                      ];
+                    }
+                  }
+                });
+              }
+              return {
+                ...p,
+                universalKnobs: nextKnobs,
+                automationLanes: nextLanes,
+              };
+            });
+          }}
+          onClose={() => setIsUniversalKnobsOpen(false)}
+        />
+      )}
 
       {/* Optional Topmost Ceiling Spectrum Analyzer Dock */}
       {isSpectrumDeckOpen && spectrumPlacement === 'top-ceiling' && (
@@ -3594,6 +4089,14 @@ export default function App() {
           onAddUserSampleTrack={handleAddUserSampleTrack}
           onAddInstrumentTrack={handleAddInstrumentTrack}
           onAddMasterFxEffect={(fxId) => handleAddMasterFxEffect(fxId)}
+          onAddModulator={(kind) => handleAddModulatorToTrack(kind)}
+          onAddVstPlugin={(pluginId) => {
+            const def = BUILTIN_VST_PLUGINS.find((p) => p.id === pluginId);
+            if (def) {
+              handleAddVstEffectToTrack(activeTrack?.id || 'new_track', def);
+            }
+          }}
+          onOpenMasterLimiter={() => setIsMasterLimiterOpen(true)}
           onInspectTrackFx={handleInspectTrackFx}
           onDeleteSelectedTrack={handleDeleteTrack}
           onUpdateTrack={handleUpdateTrack}
@@ -3705,9 +4208,27 @@ export default function App() {
           )}
           bpm={project.bpm}
           onOpenSpectrumAnalyzer={handleOpenSpectrumAnalyzer}
+          automationVisible={Boolean(project.automationVisible)}
+          masterAutomationLanes={project.automationLanes || []}
+          onUpdateMasterAutomationLane={(lane: AutomationLane) => {
+            setProject((p) => {
+              const existing = p.automationLanes || [];
+              const found = existing.some((l) => l.id === lane.id);
+              return {
+                ...p,
+                automationLanes: found
+                  ? existing.map((l) => (l.id === lane.id ? lane : l))
+                  : [...existing, lane],
+              };
+            });
+          }}
+          onAddReturnTrack={handleAddReturnTrack}
+          onOpenMasterLimiter={() => setIsMasterLimiterOpen(true)}
+          onReverseSelectedClip={handleReverseSelectedClipOrTarget}
+          onSelectedClipChange={setSelectedTimelineClip}
         />
 
-        {/* Floating Frosted Bottom Dock: Piano Roll, Instruments, Drum Rack, FX Strip, Docked Spectrum */}
+        {/* Floating Frosted Bottom Dock: Piano Roll, Sequencer, Instruments, Drum Rack, FX Strip, Docked Spectrum */}
         <PianoRollDeck
           selectedTrack={activeTrack}
           allTracks={project.tracks}
@@ -3731,6 +4252,8 @@ export default function App() {
           onPause={handlePause}
           onStop={handleStop}
           bpm={project.bpm}
+          projectKeyRoot={project.musicalKey?.root ?? 0}
+          projectScaleMode={project.musicalKey?.scale || 'Natural Minor'}
           openSignal={openPianoRollSignal}
           onOverlayHeightChange={setDockOverlayPx}
           isSpectrumOpen={isSpectrumDeckOpen}
@@ -3893,6 +4416,77 @@ export default function App() {
         onClose={() => setIsTutorialOpen(false)}
         onStartCreating={() => setIsWelcomeOpen(false)}
       />
+
+      {/* Built-in Dual-Stage Master Limiter & Soft Clipper Modal */}
+      {isMasterLimiterOpen && (
+        <MasterDynamicsModal
+          dynamics={project.masterDynamics || createDefaultMasterDynamics()}
+          onChange={(nextDynamics: MasterLimiterClipperState) =>
+            setProject((p) => ({ ...p, masterDynamics: nextDynamics }))
+          }
+          onClose={() => setIsMasterLimiterOpen(false)}
+        />
+      )}
+
+      {/* Non-Blocking Smart-Warp Prompt Toast when a loop is dropped */}
+      {smartWarpPrompt && (
+        <div
+          data-testid="smart-warp-toast"
+          className="fixed bottom-4 right-4 z-[90] flex items-center gap-2.5 px-3 py-2 rounded-lg bg-[#111915]/95 border border-[#57d99f]/50 shadow-2xl text-[11px] text-[#e6ece9] backdrop-blur-md"
+        >
+          <div>
+            <div className="font-bold text-[#57d99f]">
+              Loop Detected ({Math.round(smartWarpPrompt.detectedBpm)} BPM)
+            </div>
+            <div className="text-[10px] text-[#9eb0a6] max-w-[240px] truncate">
+              {smartWarpPrompt.clipName}
+            </div>
+          </div>
+          <button
+            type="button"
+            data-testid="smart-warp-confirm-btn"
+            onClick={() => {
+              const target = smartWarpPrompt;
+              const defaultAlgo = audioSettings.warping?.defaultWarpAlgorithm ?? 'transient';
+              const trk = projectRef.current.tracks.find((t) => t.id === target.trackId);
+              if (trk) {
+                const updated = getTrackAudioClips(trk).map((c) => {
+                  if (c.id !== target.clipId) return c;
+                  const srcBpm = c.sourceBpm ?? c.detectedBpm ?? target.detectedBpm;
+                  const sec = trk.sampleDurationSeconds || 4;
+                  return {
+                    ...c,
+                    sourceBpm: srcBpm,
+                    warpToProjectBpm: true,
+                    warpAlgorithm: defaultAlgo,
+                    durationBeats: computeWarpedClipDurationBeats({
+                      rawDurationSeconds: sec,
+                      trimStart: c.trimStart,
+                      trimEnd: c.trimEnd,
+                      sourceBpm: srcBpm,
+                      projectBpm: projectRef.current.bpm,
+                      warpToProjectBpm: true,
+                    }),
+                  };
+                });
+                handleUpdateTrack(trk.id, buildAudioClipUpdates(updated));
+              }
+              setSmartWarpPrompt(null);
+            }}
+            className="px-2.5 py-1 rounded bg-[#57d99f] hover:bg-[#6ae4ae] text-[#09120e] font-bold text-[10px] cursor-pointer"
+          >
+            Warp & Sync ({Math.round(project.bpm)} BPM)
+          </button>
+          <button
+            type="button"
+            data-testid="smart-warp-dismiss-btn"
+            onClick={() => setSmartWarpPrompt(null)}
+            className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-[#9eb0a6] text-[10px] cursor-pointer"
+          >
+            Keep Raw
+          </button>
+        </div>
+      )}
     </div>
   );
 }

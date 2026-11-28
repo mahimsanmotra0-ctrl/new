@@ -349,3 +349,41 @@ export function evaluateAllUniversalKnobTargets(
   }
   return results;
 }
+
+/**
+ * Creates a ready-to-edit AutomationLane for inline track/master envelopes.
+ */
+export function createDefaultAutomationLane(
+  trackId: string,
+  paramId: string,
+  paramLabel: string,
+  color: string,
+  min: number,
+  max: number,
+  initialDomainValue?: number
+): AutomationLane {
+  const safeVal =
+    initialDomainValue !== undefined
+      ? normalizeAutomationValue({ min, max }, initialDomainValue)
+      : 0.5;
+  return {
+    id: `autolane_${trackId}_${paramId}_${Date.now().toString(36)}`,
+    trackId,
+    paramId,
+    paramLabel,
+    min,
+    max,
+    expanded: true,
+    bypassed: false,
+    color,
+    points: [
+      {
+        id: `pt_init_${Date.now().toString(36)}`,
+        beat: 0,
+        value: clamp01(safeVal),
+        curve: 'linear',
+        tension: 0,
+      },
+    ],
+  };
+}

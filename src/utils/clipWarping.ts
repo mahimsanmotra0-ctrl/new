@@ -12,6 +12,13 @@ import type {
 } from '../types/daw';
 import type { AutoWarpMode } from './audioDriverSettings';
 
+export const WARP_ALGORITHMS: ReadonlyArray<{ id: WarpAlgorithm; label: string }> = [
+  { id: 'transient', label: 'Transient (Drums)' },
+  { id: 'tonal', label: 'Tonal (Vocals)' },
+  { id: 'complex', label: 'Complex Pro' },
+  { id: 'repitch', label: 'Repitch (Vinyl)' },
+];
+
 export function evaluateAutoWarpDecision(params: {
   autoWarpMode: AutoWarpMode;
   durationSeconds: number;

@@ -77,6 +77,7 @@ import {
   expandStepToTriggerEvents,
   resolveStepIndexForDirection,
 } from '../utils/ultimateSequencer';
+import { ClipFxDspSummary, summarizeClipFxForDsp } from '../utils/fxDropRouting';
 
 const SET1_SOUNDFONT_BY_KEY_ID = new Map<string, string>(
   PIANO_KEYS_SET_1.map((preset) => [preset.keyInstrumentId, preset.soundfontInstrumentId])
@@ -3000,17 +3001,17 @@ export class AudioEngine {
   /**
    * Release handler for Drum Rack Gate / Thru slice pads
    */
-  public releaseDrumPad(padId: number, trackId: string) {
+  public releaseDrumPad(padId: number, trackId: string, releaseSec?: number) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    const fadeSec = 0.015;
+    const fadeSec = Math.max(0.015, Math.min(2.5, releaseSec ?? 0.025));
     this.activeDrumPadVoices.forEach((voice, key) => {
       if (voice.trackId === trackId && voice.padId === padId && (voice.triggerBehavior === 'gate' || voice.triggerBehavior === 'thru')) {
         try {
           voice.gain.gain.cancelScheduledValues(now);
-          voice.gain.gain.setValueAtTime(voice.gain.gain.value, now);
+          voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), now);
           voice.gain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
-          voice.source.stop(now + fadeSec + 0.004);
+          voice.source.stop(now + fadeSec + 0.01);
         } catch {
           // ignore
         }
@@ -3326,7 +3327,8 @@ export class AudioEngine {
     trackPitchSemitones: number = 0,
     warpRate: number = 1,
     reverse: boolean = false,
-    detuneCents: number = 0
+    detuneCents: number = 0,
+    clipFxSummary?: ClipFxDspSummary | null
   ): AudioBufferSourceNode | undefined {
     if (!this.ctx || !this.audioBuffers.has(bufferId)) return;
     if (this.ctx.state === 'suspended') {
@@ -3368,11 +3370,57 @@ export class AudioEngine {
     }
 
     const clipGain = this.ctx.createGain();
-    clipGain.gain.setValueAtTime(Math.max(0, Math.min(1.5, clipVolume)), startAt);
+    const fxGainMul = clipFxSummary ? Math.max(0.15, Math.min(2.5, clipFxSummary.gainMul)) : 1;
+    clipGain.gain.setValueAtTime(Math.max(0, Math.min(1.5, clipVolume * fxGainMul)), startAt);
 
     source.connect(fadeGain);
     fadeGain.connect(clipGain);
-    clipGain.connect(dest);
+
+    let tailNode: AudioNode = clipGain;
+    if (clipFxSummary) {
+      if (clipFxSummary.highpassHz > 25) {
+        const hp = this.ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(Math.max(20, Math.min(12000, clipFxSummary.highpassHz)), startAt);
+        tailNode.connect(hp);
+        tailNode = hp;
+      }
+      if (Math.abs(clipFxSummary.lowShelfDb) > 0.2) {
+        const ls = this.ctx.createBiquadFilter();
+        ls.type = 'lowshelf';
+        ls.frequency.setValueAtTime(140, startAt);
+        ls.gain.setValueAtTime(Math.max(-18, Math.min(18, clipFxSummary.lowShelfDb)), startAt);
+        tailNode.connect(ls);
+        tailNode = ls;
+      }
+      if (Math.abs(clipFxSummary.highShelfDb) > 0.2) {
+        const hs = this.ctx.createBiquadFilter();
+        hs.type = 'highshelf';
+        hs.frequency.setValueAtTime(4200, startAt);
+        hs.gain.setValueAtTime(Math.max(-18, Math.min(18, clipFxSummary.highShelfDb)), startAt);
+        tailNode.connect(hs);
+        tailNode = hs;
+      }
+      if (clipFxSummary.cutoffHz < 19500) {
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(Math.max(60, Math.min(20000, clipFxSummary.cutoffHz)), startAt);
+        tailNode.connect(lp);
+        tailNode = lp;
+      }
+      if (clipFxSummary.driveAmount > 0.02) {
+        const shaper = this.ctx.createWaveShaper();
+        shaper.curve = buildSoftClipperCurve({
+          knee: 'soft_analog',
+          thresholdDb: -4,
+          driveDb: clipFxSummary.driveAmount * 14,
+          harmonicsPct: 45,
+        }) as Float32Array<ArrayBuffer>;
+        tailNode.connect(shaper);
+        tailNode = shaper;
+      }
+    }
+    tailNode.connect(dest);
 
     source.start(startAt, safeOffset, playDur);
     this.activeBufferSources.push(source);
@@ -4070,7 +4118,8 @@ export class AudioEngine {
             trackPitch,
             warpRate,
             Boolean(clip.reverse),
-            warpParams.detuneCents - ((clip.pitchSemitones ?? 0) * 100)
+            warpParams.detuneCents - ((clip.pitchSemitones ?? 0) * 100),
+            summarizeClipFxForDsp(clip.fxChain)
           );
         }
       });
@@ -4222,7 +4271,8 @@ export class AudioEngine {
                     trackPitch,
                     warpRate,
                     Boolean(clip.reverse),
-                    warpParams.detuneCents - ((clip.pitchSemitones ?? 0) * 100)
+                    warpParams.detuneCents - ((clip.pitchSemitones ?? 0) * 100),
+                    summarizeClipFxForDsp(clip.fxChain)
                   );
                 }
               }
@@ -4283,20 +4333,24 @@ export class AudioEngine {
       }
     }
 
-    // 2. Auto-Chase active un-bypassed Automation Lanes
-    if (project.automationLanes && project.automationLanes.length > 0) {
-      for (const lane of project.automationLanes) {
-        if (lane.bypassed) continue;
-        const normVal = evaluateAutomationAtBeat(lane, beat);
-        if (normVal === null) continue;
-        const domainVal = denormalizeAutomationValue(lane, normVal);
-        if (lane.trackId === 'master') {
-          if (lane.paramId === 'master:volume') {
-            this.masterGain?.gain.setTargetAtTime(Math.max(0, Math.min(1.5, domainVal)), now, tc);
-          }
-        } else {
-          this.applyModulatedTrackParam(lane.trackId, lane.paramId, domainVal);
+    // 2. Auto-Chase active un-bypassed Automation Lanes (Master/Project + Per-Track)
+    const allLanes: import('../types/daw').AutomationLane[] = [
+      ...(project.automationLanes || []),
+      ...project.tracks.flatMap((t) => t.automationLanes || []),
+    ];
+    for (const lane of allLanes) {
+      if (lane.bypassed) continue;
+      const normVal = evaluateAutomationAtBeat(lane, beat);
+      if (normVal === null) continue;
+      const domainVal = denormalizeAutomationValue(lane, normVal);
+      if (lane.trackId === 'master') {
+        if (lane.paramId === 'master:volume') {
+          this.masterGain?.gain.setTargetAtTime(Math.max(0, Math.min(1.5, domainVal)), now, tc);
+        } else if (lane.paramId === 'master:filterCutoff') {
+          this.masterFilter?.frequency.setTargetAtTime(Math.max(40, Math.min(20000, domainVal)), now, tc);
         }
+      } else {
+        this.applyModulatedTrackParam(lane.trackId, lane.paramId, domainVal);
       }
     }
   }

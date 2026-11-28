@@ -23,7 +23,10 @@ import {
   Palette,
   Activity,
   BookOpen,
+  ShieldCheck,
+  Sliders,
 } from 'lucide-react';
+import type { AutomationRecordMode } from '../types/daw';
 import { WebMidiDevice, MidiActivityEvent } from '../utils/midiManager';
 import {
   DawColorMode,
@@ -91,9 +94,17 @@ interface TopBarProps {
   onChangeHighContrastLevel?: (level: number) => void;
   displaySettings?: DawDisplaySettings;
   onChangeDisplaySettings?: (next: DawDisplaySettings) => void;
-  // Built-in Spectrum Analyzer
+  // Built-in Spectrum Analyzer & Automation / Universal Macros / Master Limiter
   isSpectrumOpen?: boolean;
   onOpenSpectrumAnalyzer?: (target?: 'master' | string) => void;
+  automationVisible?: boolean;
+  onToggleAutomation?: () => void;
+  automationRecordMode?: AutomationRecordMode;
+  onChangeAutomationRecordMode?: (mode: AutomationRecordMode) => void;
+  isUniversalKnobsOpen?: boolean;
+  onToggleUniversalKnobs?: () => void;
+  onOpenMasterLimiter?: () => void;
+  onAddSequencerTrack?: () => void;
   // Studio Welcome & 36-Card Flashcard Guide
   onOpenTutorial?: () => void;
   onOpenWelcome?: () => void;
@@ -149,6 +160,14 @@ export const TopBar: React.FC<TopBarProps> = ({
   onChangeDisplaySettings,
   isSpectrumOpen = false,
   onOpenSpectrumAnalyzer,
+  automationVisible = false,
+  onToggleAutomation,
+  automationRecordMode = 'off',
+  onChangeAutomationRecordMode,
+  isUniversalKnobsOpen = false,
+  onToggleUniversalKnobs,
+  onOpenMasterLimiter,
+  onAddSequencerTrack,
   onOpenTutorial,
   onOpenWelcome,
 }) => {
@@ -294,6 +313,15 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <Plus className="w-3 h-3" />
                   <span>Insert Audio Track</span>
                 </button>
+                {onAddSequencerTrack && (
+                  <button
+                    onClick={onAddSequencerTrack}
+                    className="px-2 py-1 text-left text-[11px] hover:bg-[#57d99f] hover:text-stone-950 flex items-center gap-1.5 text-[#57d99f]"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Insert Sequencer Track</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -561,8 +589,76 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
 
-        {/* Right Section: Spectrum Analyzer, Whole-DAW Theme Button, Hardware MIDI & Audio */}
+        {/* Right Section: Automation, Macros, Limiter, SPAN, Theme, MIDI & Audio */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Automation Lane Toggle (Shortcut: A) + Mode */}
+          {onToggleAutomation && (
+            <div className="flex items-center rounded-[5px] border border-white/[0.08] overflow-hidden bg-white/[0.04]">
+              <button
+                type="button"
+                data-testid="top-bar-automation-btn"
+                onClick={onToggleAutomation}
+                className={`flex items-center gap-1 px-2 h-7 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  automationVisible
+                    ? 'bg-[var(--daw-accent)] text-[#0a130f]'
+                    : 'text-[var(--daw-text-muted)] hover:text-white hover:bg-white/[0.08]'
+                }`}
+                title="Toggle Automation Lanes (Shortcut: A)"
+              >
+                <Activity className="w-3 h-3" />
+                <span>Auto</span>
+              </button>
+              {onChangeAutomationRecordMode && (
+                <select
+                  aria-label="Automation record mode"
+                  data-testid="automation-record-mode-select"
+                  value={automationRecordMode}
+                  onChange={(e) =>
+                    onChangeAutomationRecordMode(e.target.value as AutomationRecordMode)
+                  }
+                  className="h-7 bg-black/40 border-l border-white/[0.08] px-1 text-[10px] font-mono text-[var(--daw-text-muted)] focus:outline-none cursor-pointer"
+                >
+                  <option value="off">Off</option>
+                  <option value="touch">Touch</option>
+                  <option value="latch">Latch</option>
+                  <option value="write">Write</option>
+                </select>
+              )}
+            </div>
+          )}
+
+          {/* Universal Knobs Bay Toggle */}
+          {onToggleUniversalKnobs && (
+            <button
+              type="button"
+              data-testid="top-bar-macros-btn"
+              onClick={onToggleUniversalKnobs}
+              className={`flex items-center gap-1 px-2 h-7 rounded-[5px] border text-[11px] font-semibold transition-colors cursor-pointer liquid-glass-interactive ${
+                isUniversalKnobsOpen
+                  ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
+                  : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
+              }`}
+              title="Toggle Universal Macro & Mix Character Knobs"
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Macros</span>
+            </button>
+          )}
+
+          {/* Built-In Master Bus Limiter & Soft Clipper */}
+          {onOpenMasterLimiter && (
+            <button
+              type="button"
+              data-testid="top-bar-limiter-btn"
+              onClick={onOpenMasterLimiter}
+              className="flex items-center gap-1 px-2 h-7 rounded-[5px] border border-white/[0.08] bg-white/[0.05] hover:bg-white/[0.12] text-[11px] font-semibold text-[var(--daw-text-muted)] hover:text-[#57d99f] transition-colors cursor-pointer liquid-glass-interactive"
+              title="Open Master Bus Soft Clipper & Brickwall Limiter"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-[#57d99f]" />
+              <span className="hidden xl:inline">Limiter</span>
+            </button>
+          )}
+
           {/* Built-in Spectrum Analyzer (Click for Master, or Drag & Drop onto any Track / Master) */}
           <button
             type="button"

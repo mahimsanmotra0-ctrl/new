@@ -11,7 +11,7 @@
  */
 
 import React, { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
-import { AudioClipData, GridDivision, InstrumentSymbolId, MasterFxId, MidiClipData, Track } from '../types/daw';
+import { AudioClipData, AutomationLane, GridDivision, InstrumentSymbolId, MasterFxId, MidiClipData, Track, WarpAlgorithm } from '../types/daw';
 import {
   Trash2,
   MoveHorizontal,
@@ -31,6 +31,9 @@ import {
   Magnet,
   BookOpen,
   Layers,
+  RotateCcw,
+  Shield,
+  Sliders,
 } from 'lucide-react';
 import { RotaryKnob } from './RotaryKnob';
 import { AudioEngine } from '../audio/AudioEngine';
@@ -38,17 +41,30 @@ import { CanvasWaveform } from './CanvasWaveform';
 import { InstrumentSymbolIcon } from './InstrumentSymbolIcon';
 import { TrackAppearancePopover } from './TrackAppearancePopover';
 import { AnimatedSelectionTrace } from './AnimatedSelectionTrace';
+import { AutomationLanesOverlay } from './AutomationLanesOverlay';
 import { LiveMasterStereoMeter, LiveMasterTruePeakBadge, LiveTrackStereoMeter } from './LiveEngineMeters';
 import { deriveTrackVisualTokens, resolveTrackSymbolId } from '../utils/trackAppearance';
+import { createDefaultAutomationLane } from '../utils/automationEngine';
+import { scaleClipTempoMultiplier, WARP_ALGORITHMS } from '../utils/clipWarping';
+import { getMasterFxCatalogItem } from '../utils/masterFxRack';
+import {
+  removeClipFxCard,
+  reverseAudioClip,
+  reverseMidiClipNotesOnTrack,
+  toggleClipFxCardEnabled,
+  updateAudioClipProperties,
+} from '../utils/fxDropRouting';
 import {
   evaluateGroupAndTrackMute,
   getVisibleArrangementTracks,
   isGroupTrack,
+  isReturnTrack,
 } from '../utils/trackGrouping';
 import {
   LoopDragMode,
   SelectedClipRef,
   UnifiedGridSelection,
+  buildAudioClipUpdates,
   buildTimelineGridBackground,
   buildTimelineRulerTicksBackground,
   clampClipResizeBounds,
@@ -58,9 +74,9 @@ import {
   getGridStepBeats,
   getGridSubdivisionsPerBar,
   getNotesInClip,
-  getSelectionBeatStep,
   getTrackAudioClips,
   getTrackMidiClips,
+  getSelectionBeatStep,
   getVisibleColumnSnapStep,
   resolveUnifiedDragSelection,
   shouldAutoExtendHorizontalBars,
@@ -102,13 +118,15 @@ export interface RenderClipInPlaceTarget {
 }
 
 export interface DroppedAssetPayload {
-  kind: 'file' | 'sample' | 'userSample' | 'instrument' | 'vst' | 'masterFx';
+  kind: 'file' | 'sample' | 'userSample' | 'instrument' | 'vst' | 'masterFx' | 'modulator' | 'masterDynamics';
   file?: File;
   sampleItem?: any;
   userSample?: any;
   instrumentPreset?: any;
   vstPluginId?: string;
+  vstPluginName?: string;
   masterFxId?: MasterFxId;
+  modulatorType?: 'lfo' | 'env_follower' | 'envelope_follower';
 }
 
 interface ArrangementTimelineProps {
@@ -229,6 +247,13 @@ interface ArrangementTimelineProps {
   bottomClearancePx?: number;
   bpm?: number;
   onOpenSpectrumAnalyzer?: (target: 'master' | string) => void;
+  automationVisible?: boolean;
+  masterAutomationLanes?: AutomationLane[];
+  onUpdateMasterAutomationLane?: (lane: AutomationLane) => void;
+  onAddReturnTrack?: () => void;
+  onOpenMasterLimiter?: () => void;
+  onReverseSelectedClip?: (target: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' }) => void;
+  onSelectedClipChange?: (target: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' } | null) => void;
 }
 
 const GRID_DIVISIONS: Array<{ id: GridDivision; label: string }> = [
@@ -299,6 +324,13 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   bottomClearancePx = 0,
   bpm = 120,
   onOpenSpectrumAnalyzer,
+  automationVisible = false,
+  masterAutomationLanes: _masterAutomationLanes = [],
+  onUpdateMasterAutomationLane: _onUpdateMasterAutomationLane,
+  onAddReturnTrack,
+  onOpenMasterLimiter,
+  onReverseSelectedClip,
+  onSelectedClipChange,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const timelineCanvasRef = useRef<HTMLDivElement | null>(null);
@@ -448,10 +480,15 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     [worldScrollLeftPx, viewportWidthPx, pixelsPerBeat, totalBars]
   );
 
-  const visibleArrangementTracks = useMemo(
-    () => getVisibleArrangementTracks(tracks),
-    [tracks]
-  );
+  const visibleArrangementTracks = useMemo(() => {
+    const regular = getVisibleArrangementTracks(tracks, false);
+    const returns = tracks.filter((t) => isReturnTrack(t));
+    const showReturns =
+      regular.length > 0 ||
+      returns.length > 2 ||
+      returns.some((r) => r.id === selectedTrackId);
+    return showReturns ? [...regular, ...returns] : regular;
+  }, [tracks, selectedTrackId]);
 
   const selectedTrackIdSet = useMemo(() => {
     const ids =
@@ -468,9 +505,25 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     [tracks, selectedTrackIdSet]
   );
 
+  const returnTracks = useMemo(
+    () => tracks.filter((t) => isReturnTrack(t)),
+    [tracks]
+  );
+
   const trackHeights = useMemo(
-    () => visibleArrangementTracks.map((t) => t.trackHeight || globalTrackHeight),
-    [visibleArrangementTracks, globalTrackHeight]
+    () =>
+      visibleArrangementTracks.map((t) => {
+        const base = isReturnTrack(t)
+          ? Math.max(58, t.trackHeight || 58)
+          : t.trackHeight || globalTrackHeight;
+        if (!automationVisible || !t.automationLanes?.length) return base;
+        const autoH = t.automationLanes.reduce(
+          (acc, l) => acc + (l.expanded ? 92 : 52) + 4,
+          0
+        );
+        return base + autoH;
+      }),
+    [visibleArrangementTracks, globalTrackHeight, automationVisible]
   );
 
   const visibleTrackRange = useMemo(
@@ -605,6 +658,19 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     activeSelectedAudioClip?.clip.detectedBpm,
     bpm,
   ]);
+
+  useEffect(() => {
+    if (!onSelectedClipChange) return;
+    if (!selectedClip) {
+      onSelectedClipChange(null);
+      return;
+    }
+    onSelectedClipChange({
+      trackId: selectedClip.trackId,
+      clipId: selectedClip.clipId,
+      clipKind: selectedClip.clipKind,
+    });
+  }, [selectedClip, onSelectedClipChange]);
 
   const resolveActiveClipTargets = useCallback((): SelectedClipRef[] => {
     if (selectedClips.length > 0) return selectedClips;
@@ -2247,6 +2313,42 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           );
           return;
         }
+        const resolvedModKind = parsed?.modulatorType || parsed?.modulatorKind;
+        if (parsed?.dragKind === 'modulator' && resolvedModKind) {
+          await onDropAssetOnTrack?.(
+            targetTrackId,
+            dropBeat,
+            {
+              kind: 'modulator',
+              modulatorType: resolvedModKind,
+            },
+            targetClip
+          );
+          return;
+        }
+        if (parsed?.dragKind === 'masterDynamics') {
+          await onDropAssetOnTrack?.(
+            'master',
+            dropBeat,
+            { kind: 'masterDynamics' },
+            targetClip
+          );
+          return;
+        }
+        const resolvedVstId = parsed?.vstPluginId || parsed?.pluginId || parsed?.vstId;
+        if (parsed?.dragKind === 'vst' && resolvedVstId) {
+          await onDropAssetOnTrack?.(
+            targetTrackId,
+            dropBeat,
+            {
+              kind: 'vst',
+              vstPluginId: resolvedVstId,
+              vstPluginName: parsed.name,
+            },
+            targetClip
+          );
+          return;
+        }
         if (parsed && parsed.name) {
           await onDropAssetOnTrack?.(
             targetTrackId,
@@ -2282,8 +2384,12 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       );
       return;
     }
-    if (vstId && onDropVstEffect && targetTrackId !== '__new__') {
-      onDropVstEffect(targetTrackId, vstId);
+    if (vstId) {
+      if (onDropAssetOnTrack) {
+        await onDropAssetOnTrack(targetTrackId, dropBeat, { kind: 'vst', vstPluginId: vstId }, targetClip);
+      } else if (onDropVstEffect && targetTrackId !== '__new__') {
+        onDropVstEffect(targetTrackId, vstId);
+      }
     }
   };
 
@@ -2593,6 +2699,20 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           >
             <Layers className="w-2.5 h-2.5 text-[var(--daw-accent)]" />
             <span>{groupableSelectedCount > 1 ? `Group (${groupableSelectedCount})` : 'Group'}</span>
+          </button>
+        )}
+
+        {/* Add Return / Aux Bus Track (A-L) */}
+        {onAddReturnTrack && (
+          <button
+            type="button"
+            data-testid="add-return-track-btn"
+            onClick={onAddReturnTrack}
+            className="px-2 py-0.5 rounded border border-[var(--daw-border)] bg-[var(--daw-well-bg)] hover:border-[var(--daw-accent)] hover:text-[var(--daw-accent)] text-[var(--daw-text-muted)] text-[8.5px] font-mono font-bold flex items-center gap-1 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
+            title="Create Return / Aux Bus Track (Slots A–L)"
+          >
+            <Sliders className="w-2.5 h-2.5 text-[var(--daw-accent)]" />
+            <span>+ Return</span>
           </button>
         )}
 
@@ -2919,25 +3039,203 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 >
                   Sync Project
                 </button>
-                <button
-                  type="button"
-                  data-testid="warp-clip-bpm-btn"
-                  aria-pressed={Boolean(activeSelectedAudioClip.clip.warpToProjectBpm)}
-                  onClick={() =>
-                    onToggleClipWarpBpm?.(
-                      activeSelectedAudioClip.track.id,
-                      activeSelectedAudioClip.clip.id
-                    )
+                  <button
+                    type="button"
+                    data-testid="warp-clip-bpm-btn"
+                    aria-pressed={Boolean(activeSelectedAudioClip.clip.warpToProjectBpm)}
+                    onClick={() =>
+                      onToggleClipWarpBpm?.(
+                        activeSelectedAudioClip.track.id,
+                        activeSelectedAudioClip.clip.id
+                      )
+                    }
+                    className={`px-1.5 py-0 rounded border text-[8.5px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                      activeSelectedAudioClip.clip.warpToProjectBpm
+                        ? 'bg-[var(--daw-accent)] border-[var(--daw-accent)] text-[var(--daw-accent-ink)]'
+                        : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                    }`}
+                    title="Time-stretch clip playback rate automatically to match the Project BPM"
+                  >
+                    Match BPM
+                  </button>
+
+                  {/* Warp Algorithm Picker + Half/Double Time Stretch + Pitch */}
+                  <select
+                    aria-label="Clip Warp Algorithm"
+                    data-testid="clip-warp-algorithm-select"
+                    value={activeSelectedAudioClip.clip.warpAlgorithm || 'complex'}
+                    onChange={(e) => {
+                      const nextTrack = updateAudioClipProperties(
+                        activeSelectedAudioClip.track,
+                        activeSelectedAudioClip.clip.id,
+                        { warpAlgorithm: e.target.value as WarpAlgorithm, warpToProjectBpm: true }
+                      );
+                      onUpdateTrack(activeSelectedAudioClip.track.id, { audioClips: nextTrack.audioClips });
+                    }}
+                    className="bg-black/45 border border-[var(--daw-border-strong)] rounded px-1 py-0 text-[8.5px] text-[var(--daw-text)] focus:outline-none cursor-pointer"
+                    title="Time-Stretch / Warp Algorithm"
+                  >
+                    {WARP_ALGORITHMS.map((alg) => (
+                      <option key={alg.id} value={alg.id}>
+                        {alg.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    data-testid="clip-warp-half-btn"
+                    onClick={() => {
+                      const scaled = scaleClipTempoMultiplier(activeSelectedAudioClip.clip, 0.5);
+                      const nextTrack = updateAudioClipProperties(
+                        activeSelectedAudioClip.track,
+                        activeSelectedAudioClip.clip.id,
+                        scaled
+                      );
+                      onUpdateTrack(activeSelectedAudioClip.track.id, { audioClips: nextTrack.audioClips });
+                    }}
+                    className="px-1 py-0 rounded bg-[var(--daw-control-bg)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] text-[var(--daw-text-muted)] text-[8px] font-bold cursor-pointer"
+                    title="Halve clip speed / double length (÷2)"
+                  >
+                    ÷2
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="clip-warp-double-btn"
+                    onClick={() => {
+                      const scaled = scaleClipTempoMultiplier(activeSelectedAudioClip.clip, 2);
+                      const nextTrack = updateAudioClipProperties(
+                        activeSelectedAudioClip.track,
+                        activeSelectedAudioClip.clip.id,
+                        scaled
+                      );
+                      onUpdateTrack(activeSelectedAudioClip.track.id, { audioClips: nextTrack.audioClips });
+                    }}
+                    className="px-1 py-0 rounded bg-[var(--daw-control-bg)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] text-[var(--daw-text-muted)] text-[8px] font-bold cursor-pointer"
+                    title="Double clip speed / halve length (×2)"
+                  >
+                    ×2
+                  </button>
+
+                  <label className="flex items-center gap-0.5 text-[8.5px] text-[var(--daw-text-muted)] pl-0.5">
+                    <span>st</span>
+                    <input
+                      type="number"
+                      aria-label="Clip Pitch Semitones"
+                      data-testid="clip-pitch-input"
+                      min={-24}
+                      max={24}
+                      step={1}
+                      value={activeSelectedAudioClip.clip.pitchSemitones ?? 0}
+                      onChange={(e) => {
+                        const st = Math.max(-24, Math.min(24, Math.round(Number(e.target.value) || 0)));
+                        const nextTrack = updateAudioClipProperties(
+                          activeSelectedAudioClip.track,
+                          activeSelectedAudioClip.clip.id,
+                          { pitchSemitones: st }
+                        );
+                        onUpdateTrack(activeSelectedAudioClip.track.id, { audioClips: nextTrack.audioClips });
+                      }}
+                      className="w-9 px-1 py-0 rounded bg-black/45 border border-[var(--daw-border-strong)] text-[8.5px] text-[var(--daw-accent)] text-right tabular-nums"
+                    />
+                  </label>
+              </div>
+            )}
+
+            {/* Universal Reverse Button for Selected Audio or MIDI Clip (R shortcut) */}
+            {selectedClip && (
+              <button
+                type="button"
+                data-testid="clip-reverse-btn"
+                onClick={() => {
+                  if (onReverseSelectedClip) {
+                    onReverseSelectedClip({
+                      trackId: selectedClip.trackId,
+                      clipId: selectedClip.clipId,
+                      clipKind: selectedClip.clipKind,
+                    });
+                    return;
                   }
-                  className={`px-1.5 py-0 rounded border text-[8.5px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
-                    activeSelectedAudioClip.clip.warpToProjectBpm
-                      ? 'bg-[var(--daw-accent)] border-[var(--daw-accent)] text-[var(--daw-accent-ink)]'
-                      : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
-                  }`}
-                  title="Time-stretch clip playback rate automatically to match the Project BPM"
-                >
-                  Match BPM
-                </button>
+                  const trk = tracks.find((t) => t.id === selectedClip.trackId);
+                  if (!trk) return;
+                  if (selectedClip.clipKind === 'audio') {
+                    const updatedClips = getTrackAudioClips(trk).map((c) =>
+                      c.id === selectedClip.clipId ? reverseAudioClip(c) : c
+                    );
+                    onUpdateTrack(trk.id, buildAudioClipUpdates(updatedClips));
+                  } else {
+                    const mc = getTrackMidiClips(trk).find((c) => c.id === selectedClip.clipId);
+                    if (mc) {
+                      onUpdateTrack(trk.id, reverseMidiClipNotesOnTrack(trk, mc));
+                    }
+                  }
+                }}
+                className={`px-2 py-0.5 rounded border text-[9px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                  activeSelectedAudioClip?.clip.reverse
+                    ? 'bg-[var(--daw-accent)] border-[var(--daw-accent)] text-[var(--daw-accent-ink)]'
+                    : 'bg-[var(--daw-control-bg)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] text-[var(--daw-text)] border-[var(--daw-control-border)]'
+                }`}
+                title="Reverse selected Audio clip or MIDI clip notes (Shortcut: R)"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Rev (R)</span>
+              </button>
+            )}
+
+            {/* Clip-Level Applied FX Chips (Toggle Bypass / Remove) */}
+            {activeSelectedAudioClip && activeSelectedAudioClip.clip.fxChain && activeSelectedAudioClip.clip.fxChain.length > 0 && (
+              <div
+                data-testid="selected-clip-fx-chips"
+                className="flex items-center gap-1 bg-[var(--daw-well-bg)] border border-[var(--daw-border)] rounded px-1 py-0.2 shrink-0"
+              >
+                <span className="text-[8px] font-bold text-[var(--daw-accent)]">FX:</span>
+                {activeSelectedAudioClip.clip.fxChain.map((fx) => {
+                  if (fx.kind !== 'effect') return null;
+                  const fxLabel = getMasterFxCatalogItem(fx.effectId)?.name || fx.effectId;
+                  return (
+                    <span
+                      key={fx.instanceId}
+                      className={`inline-flex items-center gap-0.5 px-1 rounded text-[8px] border ${
+                        fx.enabled
+                          ? 'bg-[#1a2c23] border-[#57d99f]/50 text-[#57d99f]'
+                          : 'bg-black/30 border-white/10 text-[#6c7d74] line-through'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const updated = toggleClipFxCardEnabled(
+                            activeSelectedAudioClip.track,
+                            activeSelectedAudioClip.clip.id,
+                            'audio',
+                            fx.instanceId
+                          );
+                          onUpdateTrack(activeSelectedAudioClip.track.id, updated);
+                        }}
+                        className="cursor-pointer hover:underline"
+                        title={`Click to ${fx.enabled ? 'bypass' : 'enable'} ${fxLabel} on this clip`}
+                      >
+                        {fxLabel}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${fxLabel} from clip`}
+                        onClick={() => {
+                          const updated = removeClipFxCard(
+                            activeSelectedAudioClip.track,
+                            activeSelectedAudioClip.clip.id,
+                            'audio',
+                            fx.instanceId
+                          );
+                          onUpdateTrack(activeSelectedAudioClip.track.id, updated);
+                        }}
+                        className="text-red-400 hover:text-red-300 cursor-pointer ml-0.5"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  );
+                })}
               </div>
             )}
 
@@ -3391,7 +3689,17 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
               ? tracks.find((t) => t.id === track.groupId && isGroupTrack(t))
               : undefined;
             const isGroupedChild = Boolean(parentGroupTrack);
-            const trackH = track.trackHeight || globalTrackHeight;
+            const trackH = isReturnTrack(track)
+              ? Math.max(58, track.trackHeight || 58)
+              : track.trackHeight || globalTrackHeight;
+            const visibleAutoLanes = automationVisible
+              ? track.automationLanes || []
+              : [];
+            const autoLanesHeight = visibleAutoLanes.reduce(
+              (acc, l) => acc + (l.expanded ? 92 : 52) + 4,
+              0
+            );
+            const rowTotalH = trackH + autoLanesHeight;
             const isCompact = trackH < 82;
             const audioClips: AudioClipData[] = getTrackAudioClips(track);
             const midiClips: MidiClipData[] = getTrackMidiClips(track);
@@ -3437,7 +3745,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     : 'bg-transparent hover:bg-[var(--daw-surface-alt)]/30'
                 }`}
                 style={{
-                  height: `${trackH}px`,
+                  height: `${rowTotalH}px`,
                   borderBottomColor:
                     isExternalDropHover || isInternalDragTarget
                       ? 'var(--daw-accent)'
@@ -3448,7 +3756,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       : undefined,
                 }}
               >
-                {/* Track Timeline Lane */}
+                {/* Track Timeline Lane + Optional Inline Automation Lanes */}
+                <div className="flex flex-col shrink-0" style={{ width: `${timelinePixelWidth}px` }}>
                 <div
                   data-timeline-surface="true"
                   data-timeline-lane={track.id}
@@ -3482,9 +3791,26 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       additive,
                     });
                   }}
-                  className="relative h-full shrink-0 overflow-hidden"
-                  style={{ width: `${timelinePixelWidth}px` }}
+                  className="relative shrink-0 overflow-hidden"
+                  style={{ width: `${timelinePixelWidth}px`, height: `${trackH}px` }}
                 >
+                  {isReturnTrack(track) && (
+                    <div className="sticky left-4 top-1/2 -translate-y-1/2 z-[6] inline-flex w-max pointer-events-none items-center gap-2 px-2.5 py-0.5 rounded bg-amber-500/[0.06] border border-amber-400/20 text-[9px] font-mono text-amber-200/75 ml-4 mt-4">
+                      <span className="font-bold text-amber-300">AUX RETURN {track.returnSlot || 'A'}</span>
+                      <span>·</span>
+                      <span>
+                        {track.masterFxChain && track.masterFxChain.length > 0
+                          ? track.masterFxChain
+                              .map((f) =>
+                                f.kind === 'effect'
+                                  ? getMasterFxCatalogItem(f.effectId)?.name || f.effectId
+                                  : f.name
+                              )
+                              .join(' → ')
+                          : 'Drop FX effects here · Route via track Send sliders'}
+                      </span>
+                    </div>
+                  )}
                   {/* Sleek Bright Column Line (point click) OR Unified Grid Range Highlight */}
                   {gridHighlight &&
                     !marqueeDrag?.hasMoved &&
@@ -3885,6 +4211,30 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 Render
                               </button>
                             )}
+                            {clip.reverse && (
+                              <span
+                                data-testid={`clip-rev-pill-${clip.id}`}
+                                className="text-[7px] font-mono font-bold px-1 rounded-[3px] bg-[#57d99f]/25 text-[#57d99f]"
+                                title="Clip reversed"
+                              >
+                                REV
+                              </span>
+                            )}
+                            {clip.fxChain && clip.fxChain.length > 0 && (
+                              <span
+                                data-testid={`clip-fx-badge-${clip.id}`}
+                                className="text-[7px] font-mono font-bold px-1 rounded-[3px] bg-amber-500/20 border border-amber-400/40 text-amber-300"
+                                title={clip.fxChain
+                                  .map((f) =>
+                                    f.kind === 'effect'
+                                      ? getMasterFxCatalogItem(f.effectId)?.name || f.effectId
+                                      : f.name
+                                  )
+                                  .join(', ')}
+                              >
+                                FX {clip.fxChain.length}
+                              </span>
+                            )}
                             {(clip.sourceBpm || clip.detectedBpm) && (
                               <span
                                 data-testid={`clip-bpm-pill-${clip.id}`}
@@ -4021,6 +4371,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               <CanvasWaveform
                                 peaks={clip.peaks || []}
                                 bufferId={clip.bufferId}
+                                reverse={Boolean(clip.reverse)}
                                 color={audioTokens.waveformColor}
                                 trimStart={trimA}
                                 trimEnd={trimB}
@@ -4286,7 +4637,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               hasMoved: false,
                             });
                           }}
-                          className="relative z-[14] flex items-center justify-between px-1.5 py-0.5 border-b border-white/[0.08] text-[9px] font-semibold truncate shrink-0 cursor-move"
+                          className="relative z-[14] flex items-center justify-between gap-1.5 px-1.5 py-0.5 border-b border-white/[0.08] text-[9px] font-semibold truncate shrink-0 cursor-move"
                           style={{
                             color: midiTokens.headerInkColor,
                             backgroundColor: `color-mix(in srgb, ${midiTokens.baseColor} 38%, transparent)`,
@@ -4388,6 +4739,21 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               >
                                 Render
                               </button>
+                            )}
+                            {clip.fxChain && clip.fxChain.length > 0 && (
+                              <span
+                                data-testid={`clip-fx-badge-${clip.id}`}
+                                className="text-[7px] font-mono font-bold px-1 rounded-[3px] bg-amber-500/20 border border-amber-400/40 text-amber-300"
+                                title={clip.fxChain
+                                  .map((f) =>
+                                    f.kind === 'effect'
+                                      ? getMasterFxCatalogItem(f.effectId)?.name || f.effectId
+                                      : f.name
+                                  )
+                                  .join(', ')}
+                              >
+                                FX {clip.fxChain.length}
+                              </span>
                             )}
                             <span className="text-[7.5px] font-mono text-[#7e8f86]">
                               {clipDur.toFixed(1)}b
@@ -4594,6 +4960,24 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       </div>
                     );
                   })}
+                </div>
+                {automationVisible && visibleAutoLanes.length > 0 && (
+                  <AutomationLanesOverlay
+                    lanes={visibleAutoLanes}
+                    totalBeats={totalBars * 4}
+                    pixelsPerBeat={pixelsPerBeat}
+                    onUpdateLane={(updatedLane) => {
+                      const nextLanes = (track.automationLanes || []).map((l) =>
+                        l.id === updatedLane.id ? updatedLane : l
+                      );
+                      onUpdateTrack(track.id, { automationLanes: nextLanes });
+                    }}
+                    onRemoveLane={(laneId) => {
+                      const nextLanes = (track.automationLanes || []).filter((l) => l.id !== laneId);
+                      onUpdateTrack(track.id, { automationLanes: nextLanes });
+                    }}
+                  />
+                )}
                 </div>
 
                 {/* STICKY RIGHTMOST TRACK CONTROLS */}
@@ -4859,6 +5243,15 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               BUS
                             </span>
                           )}
+                          {isReturnTrack(track) && (
+                            <span
+                              data-testid={`return-bus-badge-${track.id}`}
+                              className="text-[7.5px] font-mono font-bold uppercase px-1 py-0.5 rounded-[4px] bg-amber-500/20 border border-amber-400/50 text-amber-300"
+                              title={`Return / Aux Bus ${track.returnSlot || 'A'}`}
+                            >
+                              RET {track.returnSlot || 'A'}
+                            </span>
+                          )}
                           <span
                             data-testid={`track-pan-routing-${track.id}`}
                             className={`text-[8px] font-mono px-1 py-0.5 rounded-[4px] border whitespace-nowrap transition-colors ${
@@ -4879,7 +5272,42 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               FX {track.masterFxChain!.length}
                             </span>
                           )}
-                          {!isTrackGroup && (
+                          {automationVisible && (
+                            <button
+                              type="button"
+                              data-testid={`add-auto-lane-btn-${track.id}`}
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const existing = track.automationLanes || [];
+                                const candidateTargets = [
+                                  { id: 'track:volume', label: 'Volume', min: 0, max: 1.2, defaultValue: track.volume ?? 0.85 },
+                                  { id: 'fx:filterCutoff', label: 'Filter Cutoff', min: 80, max: 18000, defaultValue: track.fx.filterCutoff ?? 16000 },
+                                  { id: 'track:pan', label: 'Pan', min: -1, max: 1, defaultValue: track.pan ?? 0 },
+                                  { id: 'fx:reverbMix', label: 'Reverb Mix', min: 0, max: 1, defaultValue: track.fx.reverbMix ?? 0 },
+                                  { id: 'fx:drive', label: 'Drive', min: 0, max: 1, defaultValue: track.fx.drive ?? 0 },
+                                ];
+                                const nextTarget =
+                                  candidateTargets.find((ct) => !existing.some((l) => l.paramId === ct.id)) ||
+                                  candidateTargets[0];
+                                const newLane = createDefaultAutomationLane(
+                                  track.id,
+                                  nextTarget.id,
+                                  nextTarget.label,
+                                  track.color || '#57d99f',
+                                  nextTarget.min,
+                                  nextTarget.max,
+                                  nextTarget.defaultValue
+                                );
+                                onUpdateTrack(track.id, { automationLanes: [...existing, newLane] });
+                              }}
+                              className="px-1 py-0.2 rounded-[4px] text-[7.5px] font-mono font-bold bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] cursor-pointer"
+                              title="Add inline Automation Lane to this track"
+                            >
+                              +A
+                            </button>
+                          )}
+                          {!isTrackGroup && !isReturnTrack(track) && (
                             <span className="text-[9px] font-mono uppercase bg-white/[0.04] border border-white/[0.06] px-1 py-0.5 rounded-[4px] text-[#7d8e85]">
                               {track.instrumentType || track.type}
                             </span>
@@ -5035,6 +5463,46 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             onUpdateTrack(track.id, { fx: { ...track.fx, reverbMix: newRev } })
                           }
                         />
+
+                        {returnTracks.length > 0 && !isReturnTrack(track) && (
+                          <div className="flex flex-col gap-0.5 min-w-[66px] text-[7.5px] font-mono">
+                            {returnTracks.slice(0, 3).map((ret) => {
+                              const slot = ret.returnSlot || 'A';
+                              const sendCfg = track.sends?.[ret.id] || track.sends?.[slot];
+                              const amt = typeof sendCfg === 'number' ? sendCfg : (sendCfg?.level ?? 0);
+                              return (
+                                <label
+                                  key={ret.id}
+                                  className="flex items-center gap-1 text-[#a5b5ad]"
+                                  title={`Send ${slot} → ${ret.name} (${Math.round(amt * 100)}%)`}
+                                >
+                                  <span className="w-3 font-bold text-amber-300">{slot}</span>
+                                  <input
+                                    type="range"
+                                    aria-label={`Send ${slot} for ${track.name}`}
+                                    data-testid={`track-send-${track.id}-${slot}`}
+                                    min={0}
+                                    max={1}
+                                    step={0.02}
+                                    value={amt}
+                                    onChange={(e) => {
+                                      onUpdateTrack(track.id, {
+                                        sends: {
+                                          ...(track.sends || {}),
+                                          [ret.id]: {
+                                            level: Number(e.target.value),
+                                            preFader: typeof sendCfg === 'object' ? sendCfg.preFader : false,
+                                          },
+                                        },
+                                      });
+                                    }}
+                                    className="w-12 h-1 accent-amber-400 cursor-pointer"
+                                  />
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -5093,16 +5561,34 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
               setDragOverTarget(null);
               const isSpec = e.dataTransfer.getData('spectrum-analyzer') === '1';
               const jsonStr = e.dataTransfer.getData('application/json');
-              let isSpecJson = false;
+              let parsed: any = null;
               if (jsonStr) {
                 try {
-                  isSpecJson = JSON.parse(jsonStr)?.dragKind === 'spectrumAnalyzer';
+                  parsed = JSON.parse(jsonStr);
                 } catch {
-                  isSpecJson = false;
+                  parsed = null;
                 }
               }
-              if (isSpec || isSpecJson) {
+              if (isSpec || parsed?.dragKind === 'spectrumAnalyzer') {
                 onOpenSpectrumAnalyzer?.('master');
+                return;
+              }
+              if (parsed?.dragKind === 'masterDynamics') {
+                onDropAssetOnTrack?.('master', 0, { kind: 'masterDynamics' });
+                return;
+              }
+              if (parsed?.dragKind === 'masterFx' && parsed.effectId) {
+                onDropAssetOnTrack?.('master', 0, { kind: 'masterFx', masterFxId: parsed.effectId });
+                return;
+              }
+              const masterVstId = parsed?.vstPluginId || parsed?.pluginId || parsed?.vstId;
+              if (parsed?.dragKind === 'vst' && masterVstId) {
+                onDropAssetOnTrack?.('master', 0, { kind: 'vst', vstPluginId: masterVstId, vstPluginName: parsed.name });
+                return;
+              }
+              const vstId = e.dataTransfer.getData('vst-id') || e.dataTransfer.getData('text/plain');
+              if (vstId) {
+                onDropAssetOnTrack?.('master', 0, { kind: 'vst', vstPluginId: vstId });
               }
             }}
             className={`border-b flex items-stretch relative select-none shrink-0 transition-colors cursor-pointer ${
@@ -5187,23 +5673,38 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 }}
               >
                 <div className="flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="flex items-center gap-1 shrink-0">
                     <span
-                      className="w-5 h-5 rounded-[4px] border shrink-0 flex items-center justify-center"
+                      className="w-4 h-4 rounded-[4px] border shrink-0 flex items-center justify-center"
                       style={{
                         backgroundColor: 'var(--daw-accent-soft)',
                         borderColor: 'var(--daw-accent-ring)',
                         color: 'var(--daw-accent)',
                       }}
                     >
-                      <Volume2 className="w-3 h-3" />
+                      <Volume2 className="w-2.5 h-2.5" />
                     </span>
-                    <span className="text-xs font-bold text-[var(--daw-text)] truncate">
+                    <span className="text-[11px] font-bold text-[var(--daw-text)] whitespace-nowrap">
                       Master
                     </span>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-0.5 shrink-0">
                     <LiveMasterTruePeakBadge />
+                    {onOpenMasterLimiter && (
+                      <button
+                        type="button"
+                        data-testid="master-row-limiter-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenMasterLimiter();
+                        }}
+                        className="flex items-center gap-0.5 text-[8px] font-mono uppercase px-1 py-0.5 rounded-[4px] border bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[#e6ece9] hover:border-[var(--daw-accent)] hover:text-[var(--daw-accent)] transition-colors cursor-pointer"
+                        title="Open Master Soft Clipper & Brickwall Limiter"
+                      >
+                        <Shield className="w-2.5 h-2.5 text-[var(--daw-accent)]" />
+                        <span>Lim</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       data-testid="master-spectrum-btn"
@@ -5212,7 +5713,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         if (onSelectMaster) onSelectMaster();
                         else onOpenSpectrumAnalyzer?.('master');
                       }}
-                      className={`flex items-center gap-1 text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-[4px] border transition-colors cursor-pointer ${
+                      className={`flex items-center gap-0.5 text-[8px] font-mono uppercase px-1 py-0.5 rounded-[4px] border transition-colors cursor-pointer ${
                         isMasterSelected
                           ? 'bg-[var(--daw-accent)] border-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
                           : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-accent)] hover:bg-[var(--daw-control-hover-bg)]'
