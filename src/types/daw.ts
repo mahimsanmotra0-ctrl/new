@@ -2,7 +2,15 @@
  * AbleMini Pi Audio OS - Simplified Mint Mocha DAW Types
  */
 
-export type TrackType = 'midi' | 'audio' | 'group';
+export type TrackType = 'midi' | 'audio' | 'group' | 'return';
+
+export type WarpAlgorithm = 'transient' | 'tonal' | 'complex' | 'repitch';
+
+export interface WarpMarker {
+  id: string;
+  sourceSec: number;
+  targetBeat: number;
+}
 
 export interface MidiNote {
   id: string;
@@ -22,11 +30,18 @@ export interface AudioClipData {
   trimStart?: number; // 0 to 1
   trimEnd?: number; // 0 to 1
   pitchSemitones?: number; // -24 to +24
+  fineTuneCents?: number; // -100 to +100
   volume?: number;
   detectedBpm?: number;
   bpmConfidence?: number; // 0 to 1
   sourceBpm?: number; // user-editable clip BPM (defaults to detectedBpm)
   warpToProjectBpm?: boolean;
+  warpAlgorithm?: WarpAlgorithm;
+  transientPreserveMode?: 'off' | 'forward' | 'loop';
+  transientGrainDecay?: number; // 0 to 100
+  warpMarkers?: WarpMarker[];
+  reverse?: boolean;
+  fxChain?: MasterFxChainNode[];
 }
 
 export type DrumPadSymbolId =
@@ -46,6 +61,74 @@ export type DrumPadSymbolId =
   | 'fx'
   | 'empty';
 
+export type SlicerEngineMode = 'transient' | 'beat' | 'equal' | 'manual';
+export type SlicerBeatDivision =
+  | '1/1'
+  | '1/2'
+  | '1/4'
+  | '1/8'
+  | '1/16'
+  | '1/32'
+  | '1/4T'
+  | '1/8T'
+  | '1/16T'
+  | '1/4D'
+  | '1/8D'
+  | '1/16D';
+export type SlicerTriggerBehavior = 'trigger' | 'gate' | 'thru';
+export type SlicerChokeGroup = '' | 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H';
+export type SlicerFilterType = 'lowpass' | 'highpass' | 'bandpass';
+
+export interface TrackSendConfig {
+  level: number; // 0 to 1
+  preFader: boolean;
+}
+
+export interface DrumSliceItem {
+  id: string;
+  padIndex: number;
+  startNorm: number; // 0..1
+  endNorm: number; // 0..1
+  pitchSemitones: number; // -24..+24
+  fineTuneCents: number; // -100..+100
+  timeStretchPct: number; // 25..200
+  filterType: SlicerFilterType;
+  filterCutoff: number; // 40..18000
+  filterResonance: number; // 0.5..12
+  attack: number; // 0.001..2
+  decay: number; // 0.01..3
+  sustain: number; // 0..1
+  release: number; // 0.005..3
+  drive: number; // 0..1
+  pan: number; // -1..1
+  reverse: boolean;
+  normalizeGain: number; // 0.2..3
+  triggerBehavior: SlicerTriggerBehavior;
+  chokeGroup: SlicerChokeGroup;
+  polyMode: 'mono' | 'poly';
+}
+
+export interface DrumSlicerConfig {
+  active: boolean;
+  sourceBufferId?: string;
+  sourceName?: string;
+  sourcePeaks: number[];
+  sourceDurationSec: number;
+  engineMode: SlicerEngineMode;
+  sensitivity: number; // 0..100
+  minSliceMs: number; // 20..500
+  preAttackMs: number; // 0..20
+  beatDivision: SlicerBeatDivision;
+  equalCount: 2 | 4 | 8 | 16 | 32 | 64;
+  editAllSlices: boolean;
+  zeroCrossingSnap: boolean;
+  microFadeMs: number; // 2..5
+  detectedBpm?: number;
+  detectedKey?: string;
+  liveTapNextPad: number;
+  slices: DrumSliceItem[];
+}
+
 export interface DrumPad {
   id: number;
   name: string;
@@ -61,10 +144,23 @@ export interface DrumPad {
   trimEnd: number; // 0 to 1
   volume: number; // 0 to 1.5
   pitchSemitones: number; // -24 to +24
+  fineTuneCents?: number; // -100 to +100
   pan: number; // -1 to 1
   isLoop: boolean;
   reverse?: boolean;
   color?: string;
+  triggerBehavior?: SlicerTriggerBehavior;
+  chokeGroup?: SlicerChokeGroup;
+  polyMode?: 'mono' | 'poly';
+  filterType?: SlicerFilterType;
+  filterCutoff?: number;
+  filterResonance?: number;
+  attack?: number;
+  decay?: number;
+  sustain?: number;
+  release?: number;
+  drive?: number;
+  sends?: Record<string, TrackSendConfig>;
 }
 
 export interface TrackEffects {
@@ -138,6 +234,7 @@ export interface MidiClipData {
   startBeat: number;
   durationBeats: number;
   color?: string;
+  fxChain?: MasterFxChainNode[];
 }
 
 export type KeyInstrumentId =
@@ -607,16 +704,174 @@ export interface ModulatorDevice {
   mappings: ModulatorMapping[];
 }
 
+// Universal Knobs & Full-Detail Automation Types
+export type UniversalKnobPolarity = 'unipolar' | 'bipolar';
+
+export interface UniversalKnobTarget {
+  id: string;
+  targetTrackId: string; // track id or 'master'
+  paramPath: string; // e.g. 'track:volume', 'track:pan', 'fx:filterCutoff', 'fx:reverbMix', 'fx:drive', 'send:A', 'vst:<inst>:<param>'
+  label: string;
+  min: number; // 0..1 normalized or domain min
+  max: number;
+  polarity: UniversalKnobPolarity;
+}
+
+export interface UniversalMacroKnob {
+  id: string;
+  label: string;
+  color: string;
+  value: number; // 0..1
+  defaultValue: number; // 0..1
+  kind: 'macro' | 'character';
+  characterKey?: 'filter' | 'tone' | 'drive' | 'space' | 'width' | 'punch';
+  targets: UniversalKnobTarget[];
+}
+
+export type AutomationCurveType = 'linear' | 'scurve' | 'exp' | 'step';
+export type AutomationRecordMode = 'off' | 'touch' | 'latch' | 'write';
+
+export interface AutomationPoint {
+  id: string;
+  beat: number;
+  value: number; // normalized 0..1
+  curve: AutomationCurveType;
+  tension: number; // -1..+1
+}
+
+export interface AutomationLane {
+  id: string;
+  trackId: string; // track id or 'master' or 'universal'
+  paramId: string; // e.g. 'track:volume', 'track:pan', 'track:mute', 'fx:filterCutoff', 'send:A', 'uknob:<id>', 'vst:<inst>:<param>'
+  paramLabel: string;
+  min: number;
+  max: number;
+  unit?: string;
+  expanded: boolean;
+  bypassed: boolean;
+  color?: string;
+  points: AutomationPoint[];
+}
+
+// Ultimate Sequencer Types
+export type SeqClockDivider =
+  | '1/4'
+  | '1/8'
+  | '1/16'
+  | '1/32'
+  | '1/64'
+  | '1/8T'
+  | '1/16T'
+  | '1/8D'
+  | '1/16D'
+  | '5:4'
+  | '7:8'
+  | '3:4';
+
+export type SeqDirection = 'forward' | 'reverse' | 'pingpong' | 'random';
+export type SeqSourceMode = 'drum_pad' | 'slice' | 'synth' | 'soundfont';
+export type SeqCondition = 'always' | '1:2' | '2:2' | '1:4' | '2:4' | '3:4' | '4:4' | 'fill' | '!fill' | 'first';
+export type SeqPatternSlotId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H';
+export type SeqSubLaneType = 'velocity' | 'probability' | 'ratchet' | 'micro' | 'gate' | 'pitch' | 'plock';
+
+export interface SeqStepPLocks {
+  cutoffHz?: number;
+  decaySec?: number;
+  pan?: number;
+  drive?: number;
+  reverbSend?: number;
+}
+
+export interface SeqStep {
+  active: boolean;
+  velocity: number; // 1..127
+  probability: number; // 0..100
+  ratchet: number; // 1..8
+  ratchetPitchRamp: number; // -12..+12 st across sub-hits
+  ratchetVelRamp: number; // -100..+100 %
+  microTiming: number; // -50..+50 % of step
+  gatePct: number; // 1..400 %
+  pitchSt: number; // -24..+24 st
+  condition: SeqCondition;
+  pLocks: SeqStepPLocks;
+}
+
+export interface SeqLane {
+  id: string;
+  name: string;
+  color: string;
+  sourceMode: SeqSourceMode;
+  padIndex?: number;
+  sliceIndex?: number;
+  midiNote: number; // 36..84
+  mute: boolean;
+  solo: boolean;
+  volume: number; // 0..1.2
+  pan: number; // -1..1
+  pitchOffset: number; // -24..+24
+  filterCutoff: number; // 60..18000
+  swingPct: number; // 0..100
+  stepCount: number; // 1..64
+  clockDivider: SeqClockDivider;
+  direction: SeqDirection;
+  euclideanPulses: number;
+  euclideanRotation: number;
+  steps: SeqStep[];
+}
+
+export interface SeqPatternSlot {
+  name: string;
+  lanes: SeqLane[];
+}
+
+export interface UltimateSequencerState {
+  enabled: boolean;
+  activePattern: SeqPatternSlotId;
+  patternChain: SeqPatternSlotId[];
+  globalSwingPct: number; // 0..100
+  fillActive: boolean;
+  lockToScale: boolean;
+  scaleRoot: number; // 0..11
+  scaleMode: string;
+  activeSubLane: SeqSubLaneType;
+  patterns: Record<SeqPatternSlotId, SeqPatternSlot>;
+}
+
+// Master Dual-Stage Soft Clipper & True-Peak Brickwall Limiter
+export type SoftClipperKnee = 'soft_analog' | 'medium_punch' | 'hard_clip';
+
+export interface MasterLimiterClipperState {
+  softClipEnabled: boolean;
+  softClipKnee: SoftClipperKnee;
+  softClipThresholdDb: number; // -18..0
+  softClipDriveDb: number; // 0..+18
+  softClipHarmonics: number; // 0..100
+  limiterEnabled: boolean;
+  limiterDriveDb: number; // 0..+24
+  limiterCeilingDb: number; // -6..0 (e.g. -0.3 or -1.0)
+  limiterLookaheadMs: number; // 0..5
+  limiterReleaseMs: number; // 5..400
+  limiterAutoRelease: boolean;
+  limiterStereoLinkPct: number; // 0..100
+  autoSafetyClamp: boolean;
+}
+
+export type ReturnSlotLetter = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L';
+
 export interface Track {
   id: string;
   name: string;
   type: TrackType;
   color: string;
   instrumentSymbol?: InstrumentSymbolId;
-  // Grouping hierarchy
+  // Grouping hierarchy (supports nested groups)
   isGroup?: boolean;
   groupId?: string | null;
   isGroupCollapsed?: boolean;
+  // Return bus slot (when type === 'return')
+  returnSlot?: ReturnSlotLetter;
+  // Send levels to Return A..L (keyed by return track id)
+  sends?: Record<string, TrackSendConfig>;
   volume: number; // 0 to 1.2
   pan: number; // -1 to 1
   mute: boolean;
@@ -643,9 +898,13 @@ export interface Track {
   samplePitchSemitones?: number; // -24 to +24
   samplePlaybackMode?: 'classic' | 'oneshot';
   sampleReverse?: boolean;
-  // Drum Rack pads & Kit
+  // Drum Rack pads, Kit & Slicer
   drumPads?: DrumPad[];
   drumKitName?: '808' | '909' | 'acoustic' | 'lofi' | 'empty' | string;
+  slicer?: DrumSlicerConfig;
+  // Ultimate Sequencer flagship state
+  isSequencerTrack?: boolean;
+  sequencer?: UltimateSequencerState;
   // UI Display Height
   trackHeight?: number;
   // Simple FX
@@ -678,4 +937,11 @@ export interface ProjectState {
   isLooping: boolean;
   loopStartBeat: number;
   loopEndBeat: number;
+  automationVisible?: boolean;
+  automationRecordMode?: AutomationRecordMode;
+  automationLanes?: AutomationLane[];
+  universalKnobs?: UniversalMacroKnob[];
+  masterFxChain?: MasterFxChainNode[];
+  masterDynamics?: MasterLimiterClipperState;
+  musicalKey?: { root: number; scale: string };
 }

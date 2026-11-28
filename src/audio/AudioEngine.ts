@@ -3,7 +3,15 @@
  * Supports polyphonic synthesis, audio sample playback, simple effects, and WAV rendering
  */
 
-import { AudioClipData, DrumPad, ProjectState, Track } from '../types/daw';
+import {
+  AudioClipData,
+  DrumPad,
+  MasterFxCardNode,
+  MasterFxChainNode,
+  MasterLimiterClipperState,
+  ProjectState,
+  Track,
+} from '../types/daw';
 import { SoundfontManager } from './SoundfontManager';
 import { EffectNodeChain, MODULAR_EFFECTS_REGISTRY } from './ModularEffectsRack';
 import { getTrackAudioClips, getTrackMidiClips } from '../utils/timelineClips';
@@ -45,12 +53,30 @@ import {
   resolveSet1VoicingProfile,
   selectAudioRuntimeMode,
 } from './pianoKeysVoicing';
-import { evaluateGroupAndTrackMute } from '../utils/trackGrouping';
+import { evaluateGroupAndTrackMute, isReturnTrack } from '../utils/trackGrouping';
 import {
   BpmDetectionResult,
   computeClipWarpPlaybackRate,
   detectBpmFromPcmChannels,
 } from '../utils/bpmDetector';
+import {
+  buildSoftClipperCurve,
+  computeClipPlaybackParams,
+  dbToLinear,
+  evaluateMasterDynamicsSnapshot,
+} from '../utils/clipWarping';
+import { createDefaultMasterDynamics } from '../utils/defaults';
+import {
+  denormalizeAutomationValue,
+  evaluateAllUniversalKnobTargets,
+  evaluateAutomationAtBeat,
+} from '../utils/automationEngine';
+import {
+  SEQ_CLOCK_STEP_BEATS,
+  evaluateSeqCondition,
+  expandStepToTriggerEvents,
+  resolveStepIndexForDirection,
+} from '../utils/ultimateSequencer';
 
 const SET1_SOUNDFONT_BY_KEY_ID = new Map<string, string>(
   PIANO_KEYS_SET_1.map((preset) => [preset.keyInstrumentId, preset.soundfontInstrumentId])
@@ -62,7 +88,22 @@ export class AudioEngine {
   private initPromise: Promise<AudioContext> | null = null;
   private workletNode: AudioWorkletNode | null = null;
   private masterGain: GainNode | null = null;
+  // Live Master Bus FX + Stage 1 Soft Clipper + Stage 2 Brickwall Limiter
+  private masterEqFilters: [BiquadFilterNode, BiquadFilterNode, BiquadFilterNode, BiquadFilterNode] | null = null;
+  private masterFilter: BiquadFilterNode | null = null;
+  private masterSoftClipGain: GainNode | null = null;
+  private masterSoftClipper: WaveShaperNode | null = null;
+  private masterSoftClipDry: GainNode | null = null;
+  private masterSoftClipWet: GainNode | null = null;
+  private masterLookaheadDelay: DelayNode | null = null;
+  private masterLimiterDrive: GainNode | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
+  private masterSafetyClamp: WaveShaperNode | null = null;
+  private masterDynamicsState: MasterLimiterClipperState = createDefaultMasterDynamics();
+  private masterFxChainState: MasterFxChainNode[] = [];
+  private masterIntegratedLufsSum: number = 0;
+  private masterIntegratedLufsCount: number = 0;
+
   private masterSplitter: ChannelSplitterNode | null = null;
   private masterAnalyserL: AnalyserNode | null = null;
   private masterAnalyserR: AnalyserNode | null = null;
@@ -91,7 +132,7 @@ export class AudioEngine {
   private masterTruePeakDbtp: number = -96.0;
   private masterTruePeakMaxDbtp: number = -96.0;
   private masterTruePeakClipped: boolean = false;
-  private masterTruePeakCeilingDbtp: number = 0.0;
+  private masterTruePeakCeilingDbtp: number = -0.3;
   private unitCosineInCurve: Float32Array<ArrayBuffer> = buildCosineFadeCurve(64, 'in');
   private unitCosineOutCurve: Float32Array<ArrayBuffer> = buildCosineFadeCurve(64, 'out');
   private playbackStartTime: number = 0;
@@ -125,6 +166,20 @@ export class AudioEngine {
       widthDryGain: GainNode;
       widthWetGain: GainNode;
       destinationGroupId: string | null;
+      sendTaps: Map<string, { gain: GainNode; preFader: boolean }>;
+    }
+  > = new Map();
+
+  // Active drum pad / slice voices for Trigger/Gate/Thru & Choke Group control
+  private activeDrumPadVoices: Map<
+    string,
+    {
+      source: AudioBufferSourceNode;
+      gain: GainNode;
+      trackId: string;
+      padId: number;
+      chokeGroup: string;
+      triggerBehavior: string;
     }
   > = new Map();
 
@@ -470,13 +525,60 @@ export class AudioEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.setValueAtTime(this.lastMasterVolume, this.ctx.currentTime);
 
-      // Studio Brickwall Limiter: prevents DAC clipping and digital cracking on chords
+      // Master Parametric 4-band EQ + Sweep Filter (live hot-swappable during playback)
+      this.masterEqFilters = [
+        this.ctx.createBiquadFilter(),
+        this.ctx.createBiquadFilter(),
+        this.ctx.createBiquadFilter(),
+        this.ctx.createBiquadFilter(),
+      ];
+      for (const eqf of this.masterEqFilters) {
+        eqf.type = 'peaking';
+        eqf.frequency.value = 1000;
+        eqf.Q.value = 1.4;
+        eqf.gain.value = 0;
+      }
+
+      this.masterFilter = this.ctx.createBiquadFilter();
+      this.masterFilter.type = 'lowpass';
+      this.masterFilter.frequency.setValueAtTime(20000, this.ctx.currentTime);
+      this.masterFilter.Q.setValueAtTime(0.7, this.ctx.currentTime);
+
+      // Stage 1: Analog Soft Clipper (Dry/Wet bypassable waveshaper)
+      this.masterSoftClipGain = this.ctx.createGain();
+      this.masterSoftClipGain.gain.setValueAtTime(1, this.ctx.currentTime);
+      this.masterSoftClipDry = this.ctx.createGain();
+      this.masterSoftClipWet = this.ctx.createGain();
+      this.masterSoftClipper = this.ctx.createWaveShaper();
+      this.masterSoftClipper.oversample = '4x';
+      this.masterSoftClipper.curve = buildSoftClipperCurve({
+        knee: this.masterDynamicsState.softClipKnee,
+        thresholdDb: this.masterDynamicsState.softClipThresholdDb,
+        driveDb: this.masterDynamicsState.softClipDriveDb,
+        harmonicsPct: this.masterDynamicsState.softClipHarmonics,
+      }) as Float32Array<ArrayBuffer>;
+
+      // Stage 2: Lookahead + Drive + Brickwall Limiter + Auto-Safety Clamp
+      this.masterLookaheadDelay = this.ctx.createDelay(0.05);
+      this.masterLookaheadDelay.delayTime.setValueAtTime(0.002, this.ctx.currentTime);
+      this.masterLimiterDrive = this.ctx.createGain();
+      this.masterLimiterDrive.gain.setValueAtTime(dbToLinear(this.masterDynamicsState.limiterDriveDb), this.ctx.currentTime);
+
       this.masterLimiter = this.ctx.createDynamicsCompressor();
-      this.masterLimiter.threshold.setValueAtTime(-1.0, this.ctx.currentTime);
-      this.masterLimiter.knee.setValueAtTime(3.0, this.ctx.currentTime);
-      this.masterLimiter.ratio.setValueAtTime(16.0, this.ctx.currentTime);
-      this.masterLimiter.attack.setValueAtTime(0.002, this.ctx.currentTime);
-      this.masterLimiter.release.setValueAtTime(0.08, this.ctx.currentTime);
+      this.masterLimiter.threshold.setValueAtTime(this.masterDynamicsState.limiterCeilingDb, this.ctx.currentTime);
+      this.masterLimiter.knee.setValueAtTime(0.5, this.ctx.currentTime);
+      this.masterLimiter.ratio.setValueAtTime(20.0, this.ctx.currentTime);
+      this.masterLimiter.attack.setValueAtTime(0.0005, this.ctx.currentTime);
+      this.masterLimiter.release.setValueAtTime(0.085, this.ctx.currentTime);
+
+      this.masterSafetyClamp = this.ctx.createWaveShaper();
+      this.masterSafetyClamp.oversample = '4x';
+      this.masterSafetyClamp.curve = buildSoftClipperCurve({
+        knee: 'hard_clip',
+        thresholdDb: -0.1,
+        driveDb: 0,
+        harmonicsPct: 0,
+      }) as Float32Array<ArrayBuffer>;
 
       this.masterSplitter = this.ctx.createChannelSplitter(2);
       this.masterAnalyserL = this.ctx.createAnalyser();
@@ -500,18 +602,38 @@ export class AudioEngine {
       this.masterSweepWetGain = this.ctx.createGain();
       this.masterSweepWetGain.gain.setValueAtTime(0, this.ctx.currentTime);
 
-      this.masterGain.connect(this.masterLimiter);
-      this.masterLimiter.connect(this.masterDryGain);
+      // Master graph: masterGain -> Eq0..3 -> masterFilter -> [SoftClip Wet | Dry] -> Lookahead -> Drive -> Limiter -> SafetyClamp -> Out/Analysers
+      this.masterGain.connect(this.masterEqFilters[0]);
+      this.masterEqFilters[0].connect(this.masterEqFilters[1]);
+      this.masterEqFilters[1].connect(this.masterEqFilters[2]);
+      this.masterEqFilters[2].connect(this.masterEqFilters[3]);
+      this.masterEqFilters[3].connect(this.masterFilter);
+
+      this.masterFilter.connect(this.masterSoftClipGain);
+      this.masterSoftClipGain.connect(this.masterSoftClipper);
+      this.masterSoftClipper.connect(this.masterSoftClipWet);
+      this.masterSoftClipWet.connect(this.masterLookaheadDelay);
+
+      this.masterSoftClipGain.connect(this.masterSoftClipDry);
+      this.masterSoftClipDry.connect(this.masterLookaheadDelay);
+
+      this.masterLookaheadDelay.connect(this.masterLimiterDrive);
+      this.masterLimiterDrive.connect(this.masterLimiter);
+      this.masterLimiter.connect(this.masterSafetyClamp);
+
+      this.masterSafetyClamp.connect(this.masterDryGain);
       this.masterDryGain.connect(this.ctx.destination);
 
-      this.masterLimiter.connect(this.masterSweepFilter);
+      this.masterSafetyClamp.connect(this.masterSweepFilter);
       this.masterSweepFilter.connect(this.masterSweepMakeUp);
       this.masterSweepMakeUp.connect(this.masterSweepWetGain);
       this.masterSweepWetGain.connect(this.ctx.destination);
 
-      this.masterLimiter.connect(this.masterSplitter);
+      this.masterSafetyClamp.connect(this.masterSplitter);
       this.masterSplitter.connect(this.masterAnalyserL, 0);
       this.masterSplitter.connect(this.masterAnalyserR, 1);
+
+      this.applyLiveMasterBusState(this.masterFxChainState, this.masterDynamicsState);
 
       this.initNoiseBuffer();
       this.initReverbImpulse();
@@ -1136,6 +1258,159 @@ export class AudioEngine {
     return maxVal;
   }
 
+  public applyLiveMasterBusState(
+    masterFxChain?: MasterFxChainNode[],
+    dynamics?: MasterLimiterClipperState
+  ) {
+    if (masterFxChain) this.masterFxChainState = masterFxChain;
+    if (dynamics) this.masterDynamicsState = dynamics;
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const tc = 0.012;
+
+    // 1. Live Master EQ + FX Chain hot-swappable during active playback
+    const bands = getActiveParametricEqBands(this.masterFxChainState);
+    if (this.masterEqFilters) {
+      for (let i = 0; i < 4; i++) {
+        const node = this.masterEqFilters[i];
+        const b = bands?.[i];
+        if (b && b.enabled) {
+          if (node.type !== b.type) node.type = b.type;
+          node.frequency.setTargetAtTime(Math.max(20, Math.min(20000, b.freqHz)), now, tc);
+          node.Q.setTargetAtTime(Math.max(0.25, Math.min(18, b.q)), now, tc);
+          node.gain.setTargetAtTime(Math.max(-18, Math.min(18, b.gainDb)), now, tc);
+        } else {
+          node.gain.setTargetAtTime(0, now, tc);
+        }
+      }
+    }
+
+    // Check if masterFxChain has a brickwall_limiter card overriding dynamics
+    const findCards = (nodes: MasterFxChainNode[]): MasterFxCardNode[] =>
+      nodes.flatMap((n) => (n.kind === 'effect' ? [n] : findCards(n.children)));
+    const allMasterCards = findCards(this.masterFxChainState).filter((c) => c.enabled);
+    const limiterCard = allMasterCards.find((c) => c.effectId === 'brickwall_limiter');
+    const dyn = this.masterDynamicsState;
+
+    // 2. Stage 1 Analog Soft Clipper
+    if (this.masterSoftClipper && this.masterSoftClipWet && this.masterSoftClipDry) {
+      if (dyn.softClipEnabled) {
+        this.masterSoftClipper.curve = buildSoftClipperCurve({
+          knee: dyn.softClipKnee,
+          thresholdDb: dyn.softClipThresholdDb,
+          driveDb: dyn.softClipDriveDb,
+          harmonicsPct: dyn.softClipHarmonics,
+        }) as Float32Array<ArrayBuffer>;
+        this.masterSoftClipWet.gain.setTargetAtTime(1, now, tc);
+        this.masterSoftClipDry.gain.setTargetAtTime(0, now, tc);
+      } else {
+        this.masterSoftClipWet.gain.setTargetAtTime(0, now, tc);
+        this.masterSoftClipDry.gain.setTargetAtTime(1, now, tc);
+      }
+    }
+
+    // 3. Stage 2 True-Peak Brickwall Limiter
+    const limActive = dyn.limiterEnabled || Boolean(limiterCard);
+    const limDriveDb = limiterCard
+      ? Number((limiterCard.activeSlot === 'A' ? limiterCard.paramsA : limiterCard.paramsB).gainBoost ?? dyn.limiterDriveDb)
+      : dyn.limiterDriveDb;
+    const limCeilingDb = limiterCard
+      ? Number((limiterCard.activeSlot === 'A' ? limiterCard.paramsA : limiterCard.paramsB).ceiling ?? dyn.limiterCeilingDb)
+      : dyn.limiterCeilingDb;
+    const limReleaseMs = dyn.limiterAutoRelease
+      ? 65
+      : limiterCard
+        ? Number((limiterCard.activeSlot === 'A' ? limiterCard.paramsA : limiterCard.paramsB).release ?? dyn.limiterReleaseMs)
+        : dyn.limiterReleaseMs;
+
+    if (this.masterLookaheadDelay) {
+      this.masterLookaheadDelay.delayTime.setTargetAtTime(
+        limActive ? Math.max(0, Math.min(0.01, dyn.limiterLookaheadMs / 1000)) : 0,
+        now,
+        tc
+      );
+    }
+    if (this.masterLimiterDrive) {
+      this.masterLimiterDrive.gain.setTargetAtTime(
+        limActive ? dbToLinear(Math.max(0, Math.min(24, limDriveDb))) : 1,
+        now,
+        tc
+      );
+    }
+    if (this.masterLimiter) {
+      this.masterLimiter.threshold.setTargetAtTime(
+        limActive ? Math.max(-24, Math.min(0, limCeilingDb)) : 0,
+        now,
+        tc
+      );
+      this.masterLimiter.ratio.setTargetAtTime(limActive ? 20 : 1, now, tc);
+      this.masterLimiter.release.setTargetAtTime(
+        Math.max(0.005, Math.min(0.5, limReleaseMs / 1000)),
+        now,
+        tc
+      );
+    }
+    if (this.masterSafetyClamp) {
+      const clampCeiling = dyn.autoSafetyClamp ? Math.min(-0.1, limCeilingDb) : 0;
+      this.masterSafetyClamp.curve = buildSoftClipperCurve({
+        knee: 'hard_clip',
+        thresholdDb: clampCeiling,
+        driveDb: 0,
+        harmonicsPct: 0,
+      }) as Float32Array<ArrayBuffer>;
+    }
+    this.masterTruePeakCeilingDbtp = limCeilingDb;
+  }
+
+  public getMasterDynamicsTelemetry(): {
+    gainReductionDb: number;
+    shortTermLufs: number;
+    integratedLufs: number;
+    outputPeakDbTP: number;
+    safetyClamped: boolean;
+  } {
+    let peakLin = 0;
+    let rmsLin = 0;
+    if (this.masterAnalyserL && this.masterAnalyserR) {
+      this.masterAnalyserL.getFloatTimeDomainData(this.masterPeakBufL);
+      this.masterAnalyserR.getFloatTimeDomainData(this.masterPeakBufR);
+      let sumSq = 0;
+      const n = this.masterPeakBufL.length;
+      for (let i = 0; i < n; i++) {
+        const sL = this.masterPeakBufL[i];
+        const sR = this.masterPeakBufR[i];
+        peakLin = Math.max(peakLin, Math.abs(sL), Math.abs(sR));
+        sumSq += 0.5 * (sL * sL + sR * sR);
+      }
+      rmsLin = Math.sqrt(sumSq / Math.max(1, n));
+    }
+
+    const snap = evaluateMasterDynamicsSnapshot({
+      inputPeakLinear: peakLin,
+      inputRmsLinear: rmsLin,
+      dynamics: this.masterDynamicsState,
+    });
+    const nodeGr = this.masterLimiter ? Math.max(0, -(this.masterLimiter.reduction || 0)) : 0;
+    const grDb = Number(Math.max(nodeGr, snap.gainReductionDb).toFixed(1));
+
+    if (rmsLin > 0.0005) {
+      this.masterIntegratedLufsSum += snap.shortTermLufs;
+      this.masterIntegratedLufsCount += 1;
+    }
+    const integratedLufs =
+      this.masterIntegratedLufsCount > 0
+        ? Number((this.masterIntegratedLufsSum / this.masterIntegratedLufsCount).toFixed(1))
+        : snap.shortTermLufs;
+
+    return {
+      gainReductionDb: grDb,
+      shortTermLufs: snap.shortTermLufs,
+      integratedLufs,
+      outputPeakDbTP: snap.outputPeakDbTP,
+      safetyClamped: snap.safetyClamped,
+    };
+  }
+
   public getMasterPeakLevels(): StereoLevels {
     if (!this.masterAnalyserL || !this.masterAnalyserR) return { left: 0, right: 0 };
     const peakL = this.readAnalyserPeak(this.masterAnalyserL, this.masterSampleBuf);
@@ -1473,6 +1748,7 @@ export class AudioEngine {
         widthDryGain,
         widthWetGain,
         destinationGroupId: null,
+        sendTaps: new Map(),
       };
       this.trackNodes.set(track.id, nodes);
     }
@@ -1490,11 +1766,69 @@ export class AudioEngine {
       const groupTarget = desiredGroupId ? this.trackNodes.get(desiredGroupId)?.input : null;
       nodes.panner.connect(groupTarget || this.masterGain);
       nodes.panner.connect(nodes.splitter);
+      // Reconnect post-fader sends cleanly after panner disconnect
+      nodes.sendTaps.forEach((tap, retId) => {
+        if (!tap.preFader) {
+          const retNode = this.trackNodes.get(retId);
+          if (retNode) {
+            try {
+              nodes!.panner.connect(tap.gain);
+            } catch {
+              // ignore
+            }
+          }
+        }
+      });
       const specTap = this.trackSpecTaps.get(track.id);
       if (specTap) {
         nodes.panner.connect(specTap.splitter);
       }
       nodes.destinationGroupId = desiredGroupId;
+    }
+
+    // Dynamic Send -> Return (Aux A..L) Bus Routing (Pre-Fader & Post-Fader)
+    if (!isReturnTrack(track)) {
+      const desiredSends = track.sends || {};
+      const allReturnIds = new Set(Object.keys(desiredSends));
+      nodes.sendTaps.forEach((_, existingRetId) => {
+        if (!allReturnIds.has(existingRetId)) {
+          allReturnIds.add(existingRetId);
+        }
+      });
+      allReturnIds.forEach((retId) => {
+        const retNodes = this.trackNodes.get(retId);
+        const cfg = desiredSends[retId];
+        let tap = nodes!.sendTaps.get(retId);
+
+        if (!retNodes || !cfg || cfg.level <= 0.001) {
+          if (tap) {
+            tap.gain.gain.setTargetAtTime(0, this.ctx!.currentTime, 0.01);
+          }
+          return;
+        }
+
+        if (!tap || tap.preFader !== Boolean(cfg.preFader)) {
+          if (tap) {
+            try {
+              tap.gain.disconnect();
+            } catch {
+              // ignore
+            }
+          }
+          const sendGain = this.ctx!.createGain();
+          sendGain.gain.setValueAtTime(Math.max(0, Math.min(1, cfg.level)), this.ctx!.currentTime);
+          if (cfg.preFader) {
+            nodes!.filter.connect(sendGain);
+          } else {
+            nodes!.panner.connect(sendGain);
+          }
+          sendGain.connect(retNodes.input);
+          tap = { gain: sendGain, preFader: Boolean(cfg.preFader) };
+          nodes!.sendTaps.set(retId, tap);
+        } else {
+          tap.gain.gain.setTargetAtTime(Math.max(0, Math.min(1, cfg.level)), this.ctx!.currentTime, 0.01);
+        }
+      });
     }
 
     // Also refresh any child tracks waiting for this group track to register
@@ -1549,22 +1883,53 @@ export class AudioEngine {
       }
     }
 
+    // Aggregate FX Strip cards from track.masterFxChain cleanly onto WebAudio DSP nodes
+    let fxReverbMix = track.fx.reverbMix || 0;
+    let fxDelayMix = track.fx.delayMix || 0;
+    let fxDelayTime = track.fx.delayTime || 0.28;
+    let fxDelayFb = track.fx.delayFeedback ?? 0.38;
+    let fxDrive = track.fx.drive || 0;
+    let fxWidth = track.fx.chorus ?? 0;
+    let fxComp = track.fx.compression ?? 0;
+
+    if (track.masterFxChain && track.masterFxChain.length > 0) {
+      const flatten = (ns: MasterFxChainNode[]): MasterFxCardNode[] =>
+        ns.flatMap((n) => (n.kind === 'effect' ? [n] : n.enabled ? flatten(n.children) : []));
+      for (const card of flatten(track.masterFxChain)) {
+        if (!card.enabled) continue;
+        const p = card.activeSlot === 'A' ? card.paramsA : card.paramsB;
+        const wet = Math.max(0, Math.min(1, (card.mix ?? 100) / 100));
+        if (card.effectId === 'algorithmic_reverb') {
+          fxReverbMix = Math.max(fxReverbMix, wet);
+        } else if (card.effectId === 'pingpong_delay') {
+          fxDelayMix = Math.max(fxDelayMix, wet * 0.85);
+          fxDelayTime = Math.max(0.04, Math.min(1.2, Number(p.leftMs ?? 375) / 1000));
+          fxDelayFb = Math.max(0, Math.min(0.85, Number(p.feedback ?? 48) / 100));
+        } else if (card.effectId === 'multimode_distortion' || card.effectId === 'tape_saturator') {
+          const dVal = Number(p.drive ?? p.saturation ?? 45) / 100;
+          fxDrive = Math.max(fxDrive, dVal * wet);
+        } else if (card.effectId === 'dynamic_compressor' || card.effectId === 'multiband_dynamics') {
+          fxComp = Math.max(fxComp, 0.55 * wet);
+        } else if (card.effectId === 'stereo_imager' || card.effectId === 'chorus_phaser' || card.effectId === 'hyper_dimension') {
+          fxWidth = Math.max(fxWidth, 0.65 * wet);
+        }
+      }
+    }
+
     nodes.filter.frequency.setTargetAtTime(track.fx.filterCutoff || 16000, now, tc);
     nodes.filter.Q.setTargetAtTime(track.fx.resonance ?? 1, now, tc);
-    nodes.reverbGain.gain.setTargetAtTime(track.fx.reverbMix || 0, now, tc);
-    nodes.delayGain.gain.setTargetAtTime(track.fx.delayMix || 0, now, tc);
-    nodes.delay.delayTime.setTargetAtTime(Math.max(0.02, Math.min(1.5, track.fx.delayTime || 0.28)), now, tc);
-    nodes.delayFeedback.gain.setTargetAtTime(Math.max(0, Math.min(0.88, track.fx.delayFeedback ?? 0.38)), now, tc);
-    nodes.driveGain.gain.setTargetAtTime((track.fx.drive || 0) * 1.35, now, tc);
+    nodes.reverbGain.gain.setTargetAtTime(fxReverbMix, now, tc);
+    nodes.delayGain.gain.setTargetAtTime(fxDelayMix, now, tc);
+    nodes.delay.delayTime.setTargetAtTime(Math.max(0.02, Math.min(1.5, fxDelayTime)), now, tc);
+    nodes.delayFeedback.gain.setTargetAtTime(Math.max(0, Math.min(0.88, fxDelayFb)), now, tc);
+    nodes.driveGain.gain.setTargetAtTime(fxDrive * 1.35, now, tc);
 
-    const widthAmt = Math.max(0, Math.min(1, track.fx.chorus ?? 0));
+    const widthAmt = Math.max(0, Math.min(1, fxWidth));
     nodes.widthWetGain.gain.setTargetAtTime(widthAmt * 0.65, now, tc);
     nodes.widthDryGain.gain.setTargetAtTime(1 - widthAmt * 0.25, now, tc);
 
-    if (track.fx.compression !== undefined) {
-      nodes.compressor.threshold.setTargetAtTime(-8 - (track.fx.compression * 28), now, tc);
-      nodes.compressor.ratio.setTargetAtTime(1 + (track.fx.compression * 12), now, tc);
-    }
+    nodes.compressor.threshold.setTargetAtTime(-8 - (fxComp * 28), now, tc);
+    nodes.compressor.ratio.setTargetAtTime(1 + (fxComp * 12), now, tc);
 
     // Real-time modulation on actively sounding synth voices, sample voices, and playing audio clips!
     const totalPitchOffset = (track.fx.pitchSemitones ?? 0) + ((track.fx.fineTuneCents ?? 0) / 100);
@@ -2633,7 +2998,29 @@ export class AudioEngine {
   }
 
   /**
-   * Drum synthesis & Drum Pad triggering for Drum Rack
+   * Release handler for Drum Rack Gate / Thru slice pads
+   */
+  public releaseDrumPad(padId: number, trackId: string) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const fadeSec = 0.015;
+    this.activeDrumPadVoices.forEach((voice, key) => {
+      if (voice.trackId === trackId && voice.padId === padId && (voice.triggerBehavior === 'gate' || voice.triggerBehavior === 'thru')) {
+        try {
+          voice.gain.gain.cancelScheduledValues(now);
+          voice.gain.gain.setValueAtTime(voice.gain.gain.value, now);
+          voice.gain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+          voice.source.stop(now + fadeSec + 0.004);
+        } catch {
+          // ignore
+        }
+        this.activeDrumPadVoices.delete(key);
+      }
+    });
+  }
+
+  /**
+   * Drum synthesis & Drum Pad triggering for Drum Rack (supports Trigger / Gate / Thru, Choke Groups A-H, Micro-Fade, Filter & Reverse)
    */
   public triggerDrumPad(pad: DrumPad, trackId: string, time: number = 0, velocity: number = 127) {
     if (!this.ctx || (time === 0 && this.ctx.state === 'suspended')) {
@@ -2658,6 +3045,27 @@ export class AudioEngine {
       return;
     }
 
+    // Choke Group (A-H) or Mono self-choke: smoothly fade active overlapping hits
+    const chokeGrp = pad.chokeGroup || '';
+    const isMonoSelf = (pad.polyMode || 'mono') === 'mono';
+    this.activeDrumPadVoices.forEach((voice, key) => {
+      if (voice.trackId !== trackId) return;
+      const shouldChoke =
+        (isMonoSelf && voice.padId === pad.id) ||
+        (chokeGrp !== '' && voice.chokeGroup === chokeGrp);
+      if (shouldChoke) {
+        try {
+          voice.gain.gain.cancelScheduledValues(now);
+          voice.gain.gain.setValueAtTime(voice.gain.gain.value, now);
+          voice.gain.gain.linearRampToValueAtTime(0.0001, now + 0.004);
+          voice.source.stop(now + 0.006);
+        } catch {
+          // ignore
+        }
+        this.activeDrumPadVoices.delete(key);
+      }
+    });
+
     const velMul = Math.max(1, Math.min(127, velocity)) / 127;
 
     const hasTrim = (pad.trimStart || 0) > 0.001 || (pad.trimEnd ?? 1) < 0.999;
@@ -2667,27 +3075,59 @@ export class AudioEngine {
         const { buffer, pitchBakedIn } = resolved;
         const source = this.ctx.createBufferSource();
         source.buffer = buffer;
-        const pitchRatio = pitchBakedIn ? 1 : Math.pow(2, (pad.pitchSemitones || 0) / 12);
+        const semi = (pad.pitchSemitones || 0) + ((pad.fineTuneCents || 0) / 100);
+        const pitchRatio = pitchBakedIn ? Math.pow(2, (pad.fineTuneCents || 0) / 1200) : Math.pow(2, semi / 12);
         source.playbackRate.setValueAtTime(pitchRatio, now);
 
+        const padFilter = this.ctx.createBiquadFilter();
+        padFilter.type = pad.filterType || 'lowpass';
+        padFilter.frequency.setValueAtTime(pad.filterCutoff ?? 18000, now);
+        padFilter.Q.setValueAtTime(pad.filterResonance ?? 0.8, now);
+
+        const safeTrimStart = Math.max(0, Math.min(0.9999, pad.trimStart || 0));
+        const trigMode = pad.triggerBehavior || 'trigger';
+        const effectiveEnd = trigMode === 'thru' ? 1 : (pad.trimEnd ?? 1);
+        const safeTrimEnd = Math.max(safeTrimStart + 0.0001, Math.min(1, effectiveEnd));
+        const trimStartSec = safeTrimStart * buffer.duration;
+        const trimEndSec = safeTrimEnd * buffer.duration;
+        const durSec = Math.max(0.01, trimEndSec - trimStartSec);
+        const realDur = durSec / Math.max(0.1, pitchRatio);
+
+        const targetVol = Math.max(0.001, Math.min(1.5, (pad.volume ?? 1.0) * velMul));
+        const atk = Math.max(0.002, pad.attack ?? 0.003);
+        const fadeOut = Math.min(realDur * 0.4, Math.max(0.003, pad.release ?? 0.004));
+
         const gain = this.ctx.createGain();
-        gain.gain.setValueAtTime(Math.max(0, Math.min(1.5, (pad.volume ?? 1.0) * velMul)), now);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(targetVol, now + atk);
+        if (realDur > atk + fadeOut + 0.002) {
+          gain.gain.setValueAtTime(targetVol, now + realDur - fadeOut);
+          gain.gain.linearRampToValueAtTime(0.0001, now + realDur);
+        }
 
         const panner = this.ctx.createStereoPanner();
         panner.pan.setValueAtTime(pad.pan || 0, now);
 
-        source.connect(gain);
+        source.connect(padFilter);
+        padFilter.connect(gain);
         gain.connect(panner);
         panner.connect(dest);
 
-        const safeTrimStart = Math.max(0, Math.min(0.9999, pad.trimStart || 0));
-        const safeTrimEnd = Math.max(safeTrimStart + 0.0001, Math.min(1, pad.trimEnd ?? 1));
-        const trimStartSec = safeTrimStart * buffer.duration;
-        const trimEndSec = safeTrimEnd * buffer.duration;
-        const durSec = Math.max(0.01, trimEndSec - trimStartSec);
-
         source.start(now, trimStartSec, durSec);
         this.activeBufferSources.push(source);
+
+        const voiceKey = `${trackId}_${pad.id}_${now.toFixed(4)}_${Math.random().toString(36).slice(2, 5)}`;
+        this.activeDrumPadVoices.set(voiceKey, {
+          source,
+          gain,
+          trackId,
+          padId: pad.id,
+          chokeGroup: chokeGrp,
+          triggerBehavior: trigMode,
+        });
+        source.onended = () => {
+          this.activeDrumPadVoices.delete(voiceKey);
+        };
         return;
       }
     }
@@ -2884,13 +3324,17 @@ export class AudioEngine {
     pitchSemitones: number = 0,
     clipVolume: number = 1.0,
     trackPitchSemitones: number = 0,
-    warpRate: number = 1
+    warpRate: number = 1,
+    reverse: boolean = false,
+    detuneCents: number = 0
   ): AudioBufferSourceNode | undefined {
     if (!this.ctx || !this.audioBuffers.has(bufferId)) return;
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
-    const buffer = this.audioBuffers.get(bufferId)!;
+    const buffer = reverse
+      ? this.getReversedAudioBuffer(bufferId) || this.audioBuffers.get(bufferId)!
+      : this.audioBuffers.get(bufferId)!;
     const dest = this.getTrackInput(trackId) || this.masterGain;
     if (!dest) return;
 
@@ -2903,6 +3347,9 @@ export class AudioEngine {
     source.buffer = buffer;
     if (Math.abs(rate - 1) > 1e-4) {
       source.playbackRate.setValueAtTime(rate, startAt);
+    }
+    if (Math.abs(detuneCents) > 0.5) {
+      source.detune.setValueAtTime(Math.max(-2400, Math.min(2400, detuneCents)), startAt);
     }
 
     const safeOffset = Math.max(0, Math.min(buffer.duration - 0.005, offsetSec));
@@ -3611,6 +4058,7 @@ export class AudioEngine {
 
         if (win.shouldPlay) {
           resumedMidClipIds.add(clip.id);
+          const warpParams = computeClipPlaybackParams({ clip, projectBpm: this.bpm });
           this.playAudioBuffer(
             clip.bufferId,
             track.id,
@@ -3620,7 +4068,9 @@ export class AudioEngine {
             clip.pitchSemitones ?? 0,
             clip.volume ?? 1,
             trackPitch,
-            warpRate
+            warpRate,
+            Boolean(clip.reverse),
+            warpParams.detuneCents - ((clip.pitchSemitones ?? 0) * 100)
           );
         }
       });
@@ -3667,7 +4117,7 @@ export class AudioEngine {
           if (evaluateGroupAndTrackMute(track, tracks)) return;
           const trackPitch = (track.fx?.pitchSemitones ?? 0) + ((track.fx?.fineTuneCents ?? 0) / 100);
 
-          // 1. Sequenced Notes across ALL track types (supports continuous sub-step timing, accelerando curves & legato phrasing)
+          // 1. Sequenced Notes across ALL track types
           if (track.notes && track.notes.length > 0) {
             track.notes.forEach((note) => {
               if (note.startBeat >= beatPosition - 1e-5 && note.startBeat < stepBeatEnd - 1e-5) {
@@ -3678,6 +4128,59 @@ export class AudioEngine {
                 this.noteOff(note.pitch, track.id, noteOnTime + noteDurSec, track.release);
               }
             });
+          }
+
+          // 1b. Ultimate Sequencer real-time polymetric scheduling
+          if (track.sequencer?.enabled) {
+            const seq = track.sequencer;
+            const chain = seq.patternChain.length > 0 ? seq.patternChain : [seq.activePattern];
+            const patternSlot = chain[Math.floor(beatPosition / 4) % chain.length] || seq.activePattern;
+            const pat = seq.patterns[patternSlot];
+            if (pat) {
+              const hasSeqSolo = pat.lanes.some((l) => l.solo);
+              for (const lane of pat.lanes) {
+                if (lane.mute || (hasSeqSolo && !lane.solo)) continue;
+                const laneStepBeats = SEQ_CLOCK_STEP_BEATS[lane.clockDivider] || 0.25;
+                const startTick = Math.ceil((beatPosition - 1e-5) / laneStepBeats);
+                const endTick = Math.floor((stepBeatEnd - 1e-5) / laneStepBeats);
+                for (let t = startTick; t <= endTick; t++) {
+                  if (t < 0) continue;
+                  const stepBeat = t * laneStepBeats;
+                  if (stepBeat < beatPosition - 1e-5 || stepBeat >= stepBeatEnd - 1e-5) continue;
+                  const cycleIdx = Math.floor(t / Math.max(1, lane.stepCount));
+                  const stepIdx = resolveStepIndexForDirection(t, lane.stepCount, lane.direction, t + 11);
+                  const step = lane.steps[stepIdx];
+                  if (!step || !step.active) continue;
+                  if (!evaluateSeqCondition(step.condition, cycleIdx, seq.fillActive)) continue;
+                  if (step.probability < 100 && Math.random() * 100 > step.probability) continue;
+
+                  const subEvents = expandStepToTriggerEvents({
+                    lane,
+                    step,
+                    stepSlotIndex: t,
+                    stepBeat,
+                    stepDurationBeats: laneStepBeats,
+                    globalSwingPct: seq.globalSwingPct,
+                    lockToScale: seq.lockToScale,
+                    scaleRoot: seq.scaleRoot,
+                    scaleMode: seq.scaleMode,
+                  });
+                  for (const ev of subEvents) {
+                    const evTime = nextStepTime + Math.max(0, (ev.startBeat - beatPosition) * secPerBeat);
+                    const evDur = Math.max(0.03, ev.durationBeats * secPerBeat);
+                    if ((lane.sourceMode === 'drum_pad' || lane.sourceMode === 'slice') && track.drumPads && lane.padIndex !== undefined) {
+                      const pad = track.drumPads[lane.padIndex];
+                      if (pad) {
+                        this.triggerDrumPad({ ...pad, pan: ev.pan }, track.id, evTime, ev.velocity);
+                        continue;
+                      }
+                    }
+                    this.noteOn(ev.midiNote, ev.velocity, track, evTime);
+                    this.noteOff(ev.midiNote, track.id, evTime + evDur, track.release);
+                  }
+                }
+              }
+            }
           }
 
           // 2. Audio Clips (capped at loopEndBeat when looping so audio never bleeds across loop wrap)
@@ -3694,6 +4197,7 @@ export class AudioEngine {
                   return;
                 }
                 const warpRate = computeClipWarpPlaybackRate(clip.sourceBpm ?? clip.detectedBpm, this.bpm, clip.warpToProjectBpm);
+                const warpParams = computeClipPlaybackParams({ clip, projectBpm: this.bpm });
                 const playDur = computeScheduledClipDurationSec({
                   clipStartBeat: clip.startBeat || 0,
                   clipDurationBeats: clip.durationBeats || 4,
@@ -3716,7 +4220,9 @@ export class AudioEngine {
                     clip.pitchSemitones ?? 0,
                     clip.volume ?? 1,
                     trackPitch,
-                    warpRate
+                    warpRate,
+                    Boolean(clip.reverse),
+                    warpParams.detuneCents - ((clip.pitchSemitones ?? 0) * 100)
                   );
                 }
               }
@@ -3751,6 +4257,48 @@ export class AudioEngine {
     };
 
     schedule();
+  }
+
+  /**
+   * Automation Auto-Chase + Universal Knobs Zero-Zipper DSP update
+   */
+  public applyLiveAutomationAndUniversalKnobs(project: ProjectState, beat: number) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const tc = 0.014;
+
+    // 1. Apply Universal Knobs mapped targets smoothly
+    if (project.universalKnobs && project.universalKnobs.length > 0) {
+      const overrides = evaluateAllUniversalKnobTargets(project.universalKnobs);
+      for (const ov of overrides) {
+        if (ov.targetTrackId === 'master') {
+          if (ov.paramPath === 'master:volume') {
+            this.masterGain?.gain.setTargetAtTime(Math.max(0, Math.min(1.5, ov.value)), now, tc);
+          } else if (ov.paramPath === 'master:filterCutoff') {
+            this.masterFilter?.frequency.setTargetAtTime(Math.max(40, Math.min(20000, ov.value)), now, tc);
+          }
+        } else {
+          this.applyModulatedTrackParam(ov.targetTrackId, ov.paramPath, ov.value);
+        }
+      }
+    }
+
+    // 2. Auto-Chase active un-bypassed Automation Lanes
+    if (project.automationLanes && project.automationLanes.length > 0) {
+      for (const lane of project.automationLanes) {
+        if (lane.bypassed) continue;
+        const normVal = evaluateAutomationAtBeat(lane, beat);
+        if (normVal === null) continue;
+        const domainVal = denormalizeAutomationValue(lane, normVal);
+        if (lane.trackId === 'master') {
+          if (lane.paramId === 'master:volume') {
+            this.masterGain?.gain.setTargetAtTime(Math.max(0, Math.min(1.5, domainVal)), now, tc);
+          }
+        } else {
+          this.applyModulatedTrackParam(lane.trackId, lane.paramId, domainVal);
+        }
+      }
+    }
   }
 
   public stopPlayback() {

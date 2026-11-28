@@ -3,7 +3,15 @@
  * Mint Mocha Theme Colors from Reference Image
  */
 
-import { DrumPad, ProjectState, Track } from '../types/daw';
+import {
+  DrumPad,
+  MasterLimiterClipperState,
+  ProjectState,
+  ReturnSlotLetter,
+  Track,
+  UniversalMacroKnob,
+} from '../types/daw';
+import { createMasterFxCard } from './masterFxRack';
 
 export const MINT_MOCHA_COLORS = {
   mint: '#57d99f',
@@ -12,6 +20,110 @@ export const MINT_MOCHA_COLORS = {
   purple: '#c0a9cc',
   amber: '#f59e0b',
 };
+
+export const RETURN_SLOT_LETTERS: ReturnSlotLetter[] = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'];
+
+export function createReturnTrack(slot: ReturnSlotLetter, opts?: { name?: string; effectId?: 'algorithmic_reverb' | 'pingpong_delay'; color?: string }): Track {
+  const isDelay = opts?.effectId === 'pingpong_delay' || (slot === 'B' && !opts?.effectId);
+  const effectId = opts?.effectId || (isDelay ? 'pingpong_delay' : 'algorithmic_reverb');
+  const card = createMasterFxCard(effectId);
+  if (card) {
+    card.mix = 100; // 100% wet on Aux return bus
+  }
+  return {
+    id: `return_${slot.toLowerCase()}_${slot === 'A' || slot === 'B' ? 'default' : Date.now().toString(36)}`,
+    name: opts?.name || (slot === 'A' ? 'Return A: Hall Reverb' : slot === 'B' ? 'Return B: Stereo Ping-Pong Delay' : `Return ${slot}: Aux Bus`),
+    type: 'return',
+    returnSlot: slot,
+    color: opts?.color || (slot === 'A' ? '#57d99f' : slot === 'B' ? '#9be28f' : '#c0a9cc'),
+    instrumentSymbol: 'fx',
+    volume: 0.85,
+    pan: 0,
+    mute: false,
+    solo: false,
+    instrumentType: 'none',
+    waveform: 'sine',
+    attack: 0.01,
+    release: 0.2,
+    trackHeight: 46,
+    fx: {
+      filterCutoff: 18000,
+      reverbMix: effectId === 'algorithmic_reverb' ? 1 : 0,
+      delayMix: effectId === 'pingpong_delay' ? 1 : 0,
+      delayTime: 0.375,
+      delayFeedback: 0.48,
+      resonance: 0.8,
+      highpassHz: 80,
+      lowShelfGainDb: 0,
+      highShelfGainDb: 0,
+      drive: 0,
+      compression: 0,
+      chorus: 0,
+    },
+    masterFxChain: card ? [card] : [],
+    notes: [],
+  };
+}
+
+export function createDefaultReturnTracks(): Track[] {
+  return [
+    createReturnTrack('A', { name: 'Return A: Hall Reverb', effectId: 'algorithmic_reverb', color: '#57d99f' }),
+    createReturnTrack('B', { name: 'Return B: Stereo Ping-Pong Delay', effectId: 'pingpong_delay', color: '#9be28f' }),
+  ];
+}
+
+export function createDefaultUniversalKnobs(): UniversalMacroKnob[] {
+  const macroColors = ['#57d99f', '#9be28f', '#c0a9cc', '#f59e0b', '#38bdf8', '#f472b6', '#a78bfa', '#34d399'];
+  const characterDefs: Array<{ id: string; label: string; color: string; characterKey: UniversalMacroKnob['characterKey']; defaultValue: number }> = [
+    { id: 'char_filter', label: 'Filter', color: '#57d99f', characterKey: 'filter', defaultValue: 1 },
+    { id: 'char_tone', label: 'Tone / Tilt', color: '#9be28f', characterKey: 'tone', defaultValue: 0.5 },
+    { id: 'char_drive', label: 'Drive', color: '#f97316', characterKey: 'drive', defaultValue: 0 },
+    { id: 'char_space', label: 'Space', color: '#38bdf8', characterKey: 'space', defaultValue: 0.15 },
+    { id: 'char_width', label: 'Stereo Width', color: '#c0a9cc', characterKey: 'width', defaultValue: 0.5 },
+    { id: 'char_punch', label: 'Punch', color: '#f59e0b', characterKey: 'punch', defaultValue: 0.2 },
+  ];
+
+  const macros: UniversalMacroKnob[] = Array.from({ length: 8 }, (_, idx) => ({
+    id: `uknob_m${idx + 1}`,
+    label: `Macro ${idx + 1}`,
+    color: macroColors[idx % macroColors.length],
+    value: 0,
+    defaultValue: 0,
+    kind: 'macro',
+    targets: [],
+  }));
+
+  const characters: UniversalMacroKnob[] = characterDefs.map((c) => ({
+    id: `uknob_${c.id}`,
+    label: c.label,
+    color: c.color,
+    value: c.defaultValue,
+    defaultValue: c.defaultValue,
+    kind: 'character',
+    characterKey: c.characterKey,
+    targets: [],
+  }));
+
+  return [...macros, ...characters];
+}
+
+export function createDefaultMasterDynamics(): MasterLimiterClipperState {
+  return {
+    softClipEnabled: true,
+    softClipKnee: 'soft_analog',
+    softClipThresholdDb: -2.0,
+    softClipDriveDb: 1.5,
+    softClipHarmonics: 28,
+    limiterEnabled: true,
+    limiterDriveDb: 2.0,
+    limiterCeilingDb: -0.3,
+    limiterLookaheadMs: 2.0,
+    limiterReleaseMs: 85,
+    limiterAutoRelease: true,
+    limiterStereoLinkPct: 100,
+    autoSafetyClamp: true,
+  };
+}
 
 // Generate realistic default waveform peaks for procedural sounds
 function generateSamplePeaks(type: string): number[] {
@@ -170,12 +282,19 @@ export function createDefaultProject(): ProjectState {
     name: 'Untitled Project',
     bpm: 128.0,
     timeSignature: [4, 4],
-    tracks: [], // Blank Project Boot: zero preloaded dummy tracks!
+    tracks: createDefaultReturnTracks(),
     selectedTrackId: '',
     masterVolume: 0.88,
     isLooping: true,
     loopStartBeat: 0,
     loopEndBeat: 32, // 8 bars
+    automationVisible: false,
+    automationRecordMode: 'off',
+    automationLanes: [],
+    universalKnobs: createDefaultUniversalKnobs(),
+    masterFxChain: [],
+    masterDynamics: createDefaultMasterDynamics(),
+    musicalKey: { root: 0, scale: 'Natural Minor' },
   };
 }
 

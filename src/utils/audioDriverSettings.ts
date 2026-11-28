@@ -16,6 +16,15 @@ export interface AudioDeviceOption {
   groupId?: string;
 }
 
+import type { WarpAlgorithm } from '../types/daw';
+
+export type AutoWarpMode = 'on' | 'smart' | 'off';
+
+export interface AudioWarpingSettings {
+  autoWarpMode: AutoWarpMode;
+  defaultWarpAlgorithm: WarpAlgorithm;
+}
+
 export interface AudioSettingsState {
   driver: AudioDriverType;
   sampleRate: number; // 44100, 48000, 88200, 96000, 192000
@@ -28,7 +37,13 @@ export interface AudioSettingsState {
     forceWdmKernelMode: boolean;
     exclusiveLock: boolean;
   };
+  warping?: AudioWarpingSettings;
 }
+
+export const DEFAULT_WARPING_SETTINGS: AudioWarpingSettings = {
+  autoWarpMode: 'smart',
+  defaultWarpAlgorithm: 'transient',
+};
 
 export const DRIVER_PRESETS: {
   id: AudioDriverType;

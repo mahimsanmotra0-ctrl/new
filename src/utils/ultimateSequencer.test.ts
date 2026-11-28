@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  compileSequencerToMidiNotes,
+  createDefaultSeqStep,
+  createDefaultUltimateSequencer,
+  evaluateSeqCondition,
+  expandStepToTriggerEvents,
+  generateEuclideanPattern,
+  lockNoteToScale,
+  nudgeLaneSteps,
+  resolveStepIndexForDirection,
+} from './ultimateSequencer';
+
+test('generateEuclideanPattern builds balanced Euclidean distribution & rotation', () => {
+  const tresillo = generateEuclideanPattern(8, 3, 0);
+  assert.equal(tresillo.length, 8);
+  assert.equal(tresillo.filter(Boolean).length, 3);
+  assert.deepEqual(tresillo, [true, false, false, true, false, false, true, false]);
+
+  const rotated = generateEuclideanPattern(8, 3, 1);
+  assert.deepEqual(rotated, [false, true, false, false, true, false, false, true]);
+});
+
+test('resolveStepIndexForDirection supports forward, reverse, pingpong, and random walk', () => {
+  assert.deepEqual(
+    [0, 1, 2, 3, 4].map((t) => resolveStepIndexForDirection(t, 4, 'forward')),
+    [0, 1, 2, 3, 0]
+  );
+  assert.deepEqual(
+    [0, 1, 2, 3].map((t) => resolveStepIndexForDirection(t, 4, 'reverse')),
+    [3, 2, 1, 0]
+  );
+  assert.deepEqual(
+    [0, 1, 2, 3, 4, 5, 6].map((t) => resolveStepIndexForDirection(t, 4, 'pingpong')),
+    [0, 1, 2, 3, 2, 1, 0]
+  );
+});
+
+test('evaluateSeqCondition honors loop cycles and Fill gating', () => {
+  assert.equal(evaluateSeqCondition('1:2', 0, false), true);
+  assert.equal(evaluateSeqCondition('1:2', 1, false), false);
+  assert.equal(evaluateSeqCondition('2:2', 1, false), true);
+  assert.equal(evaluateSeqCondition('fill', 0, false), false);
+  assert.equal(evaluateSeqCondition('fill', 0, true), true);
+  assert.equal(evaluateSeqCondition('!fill', 0, true), false);
+  assert.equal(evaluateSeqCondition('first', 0, false), true);
+  assert.equal(evaluateSeqCondition('first', 1, false), false);
+});
+
+test('expandStepToTriggerEvents handles ratchets, pitch/velocity ramps, and scale lock', () => {
+  const seq = createDefaultUltimateSequencer();
+  const synthLane = seq.patterns.A.lanes[3]; // C3 synth lane
+  const step = createDefaultSeqStep(true, 100);
+  step.ratchet = 4;
+  step.ratchetPitchRamp = 12;
+  step.ratchetVelRamp = -50;
+  step.microTiming = 10;
+
+  const events = expandStepToTriggerEvents({
+    lane: synthLane,
+    step,
+    stepSlotIndex: 0,
+    stepBeat: 1.0,
+    stepDurationBeats: 0.25,
+    globalSwingPct: 0,
+    lockToScale: true,
+    scaleRoot: 0,
+    scaleMode: 'Major',
+  });
+
+  assert.equal(events.length, 4);
+  assert.ok(events[0].startBeat > 1.0); // microTiming +10%
+  assert.ok(events[3].velocity < events[0].velocity); // negative velocity ramp
+  assert.ok(events[3].midiNote > events[0].midiNote); // +12 st pitch ramp
+  // C# (61 % 12 === 1) does not exist in C Major — confirm scale lock snapped it cleanly
+  assert.equal(lockNoteToScale(61, 0, 'Major', true), 60);
+});
+
+test('compileSequencerToMidiNotes exports polymetric lanes & pattern chains cleanly', () => {
+  const seq = createDefaultUltimateSequencer();
+  seq.patternChain = ['A', 'A'];
+  const notes = compileSequencerToMidiNotes(seq, 8, 0);
+  assert.ok(notes.length >= 16);
+});
+
+test('nudgeLaneSteps wraps steps cleanly inside active stepCount', () => {
+  const seq = createDefaultUltimateSequencer();
+  const kick = seq.patterns.A.lanes[0];
+  const nudged = nudgeLaneSteps(kick, 1);
+  assert.equal(nudged.steps[1].active, true);
+  assert.equal(nudged.steps[0].active, false);
+});
