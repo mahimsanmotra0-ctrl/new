@@ -469,3 +469,104 @@ export function nudgeLaneSteps(lane: SeqLane, delta: -1 | 1): SeqLane {
   const rotated = head.map((_, i) => head[(i - delta + n) % n]);
   return { ...lane, steps: [...rotated, ...tail] };
 }
+
+/**
+ * Fills every Nth step within active `stepCount` (FL-style Fill each 2 / 4 / 8 steps).
+ */
+export function fillLaneEveryNSteps(
+  lane: SeqLane,
+  everyN: number,
+  offset: number = 0
+): SeqLane {
+  const interval = Math.max(1, Math.round(everyN));
+  const safeOffset = Math.max(0, Math.round(offset));
+  return {
+    ...lane,
+    steps: lane.steps.map((s, idx) =>
+      idx < lane.stepCount
+        ? { ...s, active: idx >= safeOffset && (idx - safeOffset) % interval === 0 }
+        : s
+    ),
+  };
+}
+
+/**
+ * Clears all active steps within a lane while preserving velocity/P-lock defaults cleanly.
+ */
+export function clearLaneSteps(lane: SeqLane): SeqLane {
+  return {
+    ...lane,
+    steps: lane.steps.map((s) => ({ ...s, active: false })),
+  };
+}
+
+/**
+ * Paints or erases a step directly (supports click-drag step painting & right-click erasing).
+ */
+export function paintLaneStep(
+  lane: SeqLane,
+  stepIdx: number,
+  active: boolean,
+  velocity?: number
+): SeqLane {
+  if (stepIdx < 0 || stepIdx >= lane.steps.length) return lane;
+  return {
+    ...lane,
+    steps: lane.steps.map((s, idx) =>
+      idx === stepIdx
+        ? {
+            ...s,
+            active,
+            velocity:
+              velocity !== undefined
+                ? Math.max(1, Math.min(127, Math.round(velocity)))
+                : s.velocity,
+          }
+        : s
+    ),
+  };
+}
+
+/**
+ * Deep-clones all lanes & steps from one pattern slot (A-H) into another slot and switches to it.
+ */
+export function duplicatePatternToSlot(
+  seq: UltimateSequencerState,
+  fromSlot: SeqPatternSlotId,
+  toSlot: SeqPatternSlotId
+): UltimateSequencerState {
+  const src = seq.patterns[fromSlot];
+  if (!src) return seq;
+  const clonedLanes: SeqLane[] = src.lanes.map((lane) => ({
+    ...lane,
+    steps: lane.steps.map((step) => ({
+      ...step,
+      pLocks: { ...step.pLocks },
+    })),
+  }));
+  return {
+    ...seq,
+    activePattern: toSlot,
+    patterns: {
+      ...seq.patterns,
+      [toSlot]: {
+        name: `Pattern ${toSlot}`,
+        lanes: clonedLanes,
+      },
+    },
+  };
+}
+
+export function toggleLaneSoloInList(
+  lanes: ReadonlyArray<SeqLane>,
+  laneId: string,
+  exclusive: boolean = false
+): SeqLane[] {
+  const target = lanes.find((l) => l.id === laneId);
+  if (!target) return [...lanes];
+  const nextSolo = !target.solo;
+  return lanes.map((l) => {
+    if (l.id === laneId) return { ...l, solo: nextSolo };
+    return exclusive && nextSolo ? { ...l, solo: false } : l;
+  });
+}

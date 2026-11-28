@@ -39,6 +39,11 @@ interface RotaryKnobProps {
   // Optional modulation binding metadata
   modTrackId?: string;
   modTargetKey?: string;
+  // Optional automation lane focus & touch callbacks
+  onInteractStart?: () => void;
+  onInteractEnd?: () => void;
+  isAutomationActive?: boolean;
+  hasAutomationLane?: boolean;
 }
 
 export const RotaryKnob: React.FC<RotaryKnobProps> = ({
@@ -61,6 +66,10 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   onChange,
   modTrackId,
   modTargetKey,
+  onInteractStart,
+  onInteractEnd,
+  isAutomationActive = false,
+  hasAutomationLane = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
@@ -78,8 +87,12 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   const activePointerIdRef = useRef<number | null>(null);
   const liveValueRef = useRef<number>(value);
   const latestOnChangeRef = useRef(onChange);
+  const latestOnInteractStartRef = useRef(onInteractStart);
+  const latestOnInteractEndRef = useRef(onInteractEnd);
 
   latestOnChangeRef.current = onChange;
+  latestOnInteractStartRef.current = onInteractStart;
+  latestOnInteractEndRef.current = onInteractEnd;
 
   useEffect(() => {
     if (!isDragging) {
@@ -169,12 +182,15 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
 
     // Ctrl/Cmd + Click resets immediately to defaultValue
     if (isResetModifierClick(e)) {
+      latestOnInteractStartRef.current?.();
       const resetVal = quantizeAndClamp(defaultValue);
       liveValueRef.current = resetVal;
       onChange(resetVal);
+      latestOnInteractEndRef.current?.();
       return;
     }
 
+    latestOnInteractStartRef.current?.();
     activePointerIdRef.current = e.pointerId;
     lastClientYRef.current = e.clientY;
     liveValueRef.current = value;
@@ -230,6 +246,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
       const rawNext = liveValueRef.current + direction * deltaVal;
       const nextVal = quantizeAndClamp(rawNext);
       liveValueRef.current = nextVal;
+      latestOnInteractStartRef.current?.();
       latestOnChangeRef.current(nextVal);
     };
 
@@ -266,6 +283,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
 
     const endDrag = () => {
       setIsDragging(false);
+      latestOnInteractEndRef.current?.();
       if (
         typeof document !== 'undefined' &&
         knobRef.current !== null &&
@@ -382,14 +400,18 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
           }
         }}
         className={`relative flex items-center justify-center rounded-full focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--daw-accent)] ${
-          isModLearnActive ? 'ring-1 ring-[#34d399] ring-dashed animate-pulse' : ''
+          isModLearnActive
+            ? 'ring-1 ring-[#34d399] ring-dashed animate-pulse'
+            : isAutomationActive
+            ? 'ring-1 ring-[var(--daw-accent)] shadow-[0_0_8px_color-mix(in_srgb,var(--daw-accent)_35%,transparent)]'
+            : ''
         }`}
         style={{ width: `${size}px`, height: `${size}px` }}
       >
         {/* Background Dial Body */}
         <div
           className={`absolute rounded-full border transition-all duration-75 ${
-            isDragging
+            isDragging || isAutomationActive
               ? 'border-[var(--daw-accent)]'
               : 'border-[var(--daw-border-strong)] bg-[var(--daw-surface)] group-hover:border-white/25'
           }`}
@@ -399,6 +421,12 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
             background: 'radial-gradient(circle, var(--daw-surface-elevated) 0%, var(--daw-surface-alt) 100%)',
           }}
         />
+        {hasAutomationLane && (
+          <span
+            className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-[var(--daw-accent)] border border-[#0a110e] z-20 pointer-events-none"
+            title="Automation active on this parameter"
+          />
+        )}
 
         {/* Circular Gauge Arc */}
         <svg

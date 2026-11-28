@@ -26,12 +26,13 @@ import {
   RotateCcw,
   Cpu,
 } from 'lucide-react';
-import { DrumPad, MasterFxChainNode, MidiNote, Track } from '../types/daw';
+import { DrumPad, MasterFxChainNode, MidiNote, Track, UniversalMacroKnob } from '../types/daw';
 import { StereoLevels } from '../utils/trackMetering';
 import { AudioEngine } from '../audio/AudioEngine';
 import { DrumRackDeck } from './DrumRackDeck';
 import { DrumPadSymbolIcon } from './DrumPadSymbolIcon';
 import { SimplerDeck } from './SimplerDeck';
+import { ClipEnvelopesDrawer, useClipEnvelopeDrawerState } from './ClipEnvelopesDrawer';
 import { SpectrumAnalyzerPanel, SpectrumPlacementMode } from './SpectrumAnalyzerPanel';
 import { KeyInstrumentFaceplate, NoteActivityPing } from './KeyInstrumentFaceplate';
 import { SynthInstrumentFaceplate } from './SynthInstrumentFaceplate';
@@ -138,6 +139,9 @@ interface PianoRollDeckProps {
   onChangeSpectrumPlacement?: (mode: SpectrumPlacementMode) => void;
   onToggleSideSpectrum?: () => void;
   onCloseSpectrum?: () => void;
+  isSequencerFloating?: boolean;
+  onToggleSequencerFloating?: () => void;
+  universalKnobs?: UniversalMacroKnob[];
 }
 
 export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
@@ -155,6 +159,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   isRecording = false,
   onLiveRecordNote,
   onSwitchKit,
+  universalKnobs,
   currentBeat: _currentBeatProp = 0,
   isPlaying = false,
   onTogglePlay,
@@ -175,6 +180,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   onChangeSpectrumPlacement,
   onToggleSideSpectrum,
   onCloseSpectrum,
+  isSequencerFloating = false,
+  onToggleSequencerFloating,
 }) => {
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
@@ -218,14 +225,13 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   const [showGhostMenu, setShowGhostMenu] = useState<boolean>(false);
   const [ghostTrackFilter, setGhostTrackFilter] = useState<'all' | string[]>('all');
 
-  // Velocity Lane State
+  // Clip Envelopes & Velocity/Chance Drawer State
   const [showVelocityLane, setShowVelocityLane] = useState<boolean>(true);
-  const [velocityLaneHeight, setVelocityLaneHeight] = useState<number>(78);
+  const [velocityLaneHeight, setVelocityLaneHeight] = useState<number>(128);
   const [isResizingVelocityLane, setIsResizingVelocityLane] = useState<boolean>(false);
   const [velResizeStartY, setVelResizeStartY] = useState<number>(0);
-  const [velStartHeight, setVelStartHeight] = useState<number>(74);
+  const [velStartHeight, setVelStartHeight] = useState<number>(128);
   const [defaultDrawVelocity, setDefaultDrawVelocity] = useState<number>(110);
-  const [velocityPaintState, setVelocityPaintState] = useState<{ activeNoteId: string | null } | null>(null);
 
   // Single unified cursor interaction: Click to draw, double-click to delete, drag edge to resize, hold to move!
   const [isGridSnapEnabled, setIsGridSnapEnabled] = useState<boolean>(true);
@@ -275,7 +281,6 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const rowsContainerRef = useRef<HTMLDivElement | null>(null);
-  const velocityCanvasRef = useRef<HTMLDivElement | null>(null);
   const pianoPlayheadRef = useRef<HTMLDivElement | null>(null);
   const audioEngine = AudioEngine.getInstance();
 
@@ -330,6 +335,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     selectedTrack?.type !== 'audio' &&
     selectedTrack?.instrumentType === 'sampler' &&
     !selectedTrack?.keyInstrumentId;
+  const isAudioClipTrack = selectedTrack?.type === 'audio';
+  const hasWaveformEditorTab = isSimplerTrack || isAudioClipTrack;
   const isDrumTrack =
     selectedTrack?.type !== 'audio' &&
     !selectedTrack?.keyInstrumentId &&
@@ -342,6 +349,26 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     Boolean(selectedTrack?.keyInstrumentId);
   const keyInstrumentInfo = getKeyInstrumentCatalogItem(selectedTrack?.keyInstrumentId);
   const isDrumLanesActive = Boolean(isDrumTrack && activeTab === 'drumlanes');
+
+  const resolvedClipDurationBeats = Math.max(
+    4,
+    selectedTrack?.midiClips?.[0]?.durationBeats ||
+      selectedTrack?.audioClips?.[0]?.durationBeats ||
+      selectedTrack?.audioClip?.durationBeats ||
+      selectedTrack?.clipDurationBeats ||
+      16
+  );
+
+  const {
+    clipEnvelopes,
+    editorState: clipEnvelopeEditorState,
+    setClipEnvelopes,
+    setEditorState: setClipEnvelopeEditorState,
+  } = useClipEnvelopeDrawerState({
+    track: selectedTrack,
+    onUpdateTrack,
+    clipDurationBeats: resolvedClipDurationBeats,
+  });
 
   // Viewport scroll state coalesced via rAF for row & horizontal culling
   const [scrollLeftPx, setScrollLeftPx] = useState<number>(0);
@@ -641,7 +668,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     }
     if (selectedTrack.isSequencerTrack) {
       setActiveTab('sequencer');
-    } else if (isSimplerTrack) {
+    } else if (hasWaveformEditorTab) {
       setActiveTab('simpler');
     } else if (isDrumTrack) {
       setActiveTab('drumlanes');
@@ -652,14 +679,14 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     } else {
       setActiveTab('piano');
     }
-  }, [selectedTrack?.id, selectedTrack?.isSequencerTrack, selectedTrack?.instrumentType, selectedTrack?.keyInstrumentId, selectedTrack?.soundfontInstrumentId, isSimplerTrack, isDrumTrack, isKeyInstrumentTrack, isSpectrumOpen, spectrumPlacement]);
+  }, [selectedTrack?.id, selectedTrack?.isSequencerTrack, selectedTrack?.instrumentType, selectedTrack?.keyInstrumentId, selectedTrack?.soundfontInstrumentId, hasWaveformEditorTab, isDrumTrack, isKeyInstrumentTrack, isSpectrumOpen, spectrumPlacement]);
 
   // Exclusivity guard: when Spectrum is open outside dock (e.g., top-ceiling), never keep dock stuck on 'spectrum'
   useEffect(() => {
     if (isSpectrumOpen && spectrumPlacement !== 'dock' && activeTab === 'spectrum') {
       if (selectedTrack) {
         if (selectedTrack.isSequencerTrack) setActiveTab('sequencer');
-        else if (isSimplerTrack) setActiveTab('simpler');
+        else if (hasWaveformEditorTab) setActiveTab('simpler');
         else if (isDrumTrack) setActiveTab('drumlanes');
         else if (isPianoKeysSet1Track(selectedTrack)) setActiveTab('letsplay');
         else if (isKeyInstrumentTrack) setActiveTab('instrument');
@@ -668,7 +695,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
         setActiveTab('piano');
       }
     }
-  }, [isSpectrumOpen, spectrumPlacement, activeTab, selectedTrack, isSimplerTrack, isDrumTrack, isKeyInstrumentTrack]);
+  }, [isSpectrumOpen, spectrumPlacement, activeTab, selectedTrack, hasWaveformEditorTab, isDrumTrack, isKeyInstrumentTrack]);
 
   // Explicit double-click on any track/clip or click on Applied FX / Spectrum opens target tab & focuses card
   useEffect(() => {
@@ -1488,12 +1515,12 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     stopDragPreviewNote,
   ]);
 
-  // Velocity Lane Vertical Resize Handler
+  // Clip Envelopes Drawer Vertical Resize Handler
   useEffect(() => {
     if (!isResizingVelocityLane) return;
     const onMove = (e: MouseEvent) => {
       const deltaY = velResizeStartY - e.clientY;
-      setVelocityLaneHeight(Math.max(48, Math.min(148, Math.round(velStartHeight + deltaY))));
+      setVelocityLaneHeight(Math.max(76, Math.min(240, Math.round(velStartHeight + deltaY))));
     };
     const onUp = () => setIsResizingVelocityLane(false);
     window.addEventListener('mousemove', onMove);
@@ -1503,54 +1530,6 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       window.removeEventListener('mouseup', onUp);
     };
   }, [isResizingVelocityLane, velResizeStartY, velStartHeight]);
-
-  // Velocity Lane Stem Drag / Sweep Sculpting Handler
-  useEffect(() => {
-    if (!velocityPaintState || !selectedTrack || !onUpdateTrack) return;
-
-    const applyVelocityAtPoint = (clientX: number, clientY: number) => {
-      const rect = velocityCanvasRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const normY = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / Math.max(20, rect.height - 8)));
-      const nextVel = clampVelocity(Math.round(normY * 127));
-      const beatAtX = Math.max(0, (clientX - rect.left) / (stepPixelWidth * 4));
-
-      if (velocityPaintState.activeNoteId) {
-        onUpdateTrack(selectedTrack.id, {
-          notes: selectedTrack.notes.map((n) =>
-            n.id === velocityPaintState.activeNoteId ? { ...n, velocity: nextVel } : n
-          ),
-        });
-        setDefaultDrawVelocity(nextVel);
-        return;
-      }
-
-      // Sweep paint: update any note near the cursor's beat column
-      let hitNoteId: string | null = null;
-      const updated = selectedTrack.notes.map((n) => {
-        if (Math.abs(n.startBeat - beatAtX) <= 0.16) {
-          hitNoteId = n.id;
-          return { ...n, velocity: nextVel };
-        }
-        return n;
-      });
-      if (hitNoteId) {
-        setSelectedNoteId(hitNoteId);
-        setDefaultDrawVelocity(nextVel);
-        onUpdateTrack(selectedTrack.id, { notes: updated });
-      }
-    };
-
-    const onMove = (e: MouseEvent) => applyVelocityAtPoint(e.clientX, e.clientY);
-    const onUp = () => setVelocityPaintState(null);
-
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-  }, [velocityPaintState, selectedTrack, onUpdateTrack, stepPixelWidth]);
 
   // Live Freehand Sketch Stroke Ref & Real-Time Application Helper (paint + Shift straight ramps + right-click swipe erase)
   const activeSketchStrokeRef = useRef<{
@@ -2326,10 +2305,11 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             </div>
           )}
 
-          {/* 1. SIMPLER TRACK: Simpler, Piano Roll Keys, FX Rack, Spectrum */}
-          {selectedTrack && isSimplerTrack && (
+          {/* 1. SIMPLER / AUDIO CLIP WAVEFORM TRACK: Simpler / Clip Waveform, Piano Roll Keys, FX Rack, Spectrum */}
+          {selectedTrack && hasWaveformEditorTab && (
             <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shadow-inner">
               <button
+                data-testid="tab-simpler-waveform"
                 onClick={() => {
                   setActiveTab('simpler');
                   if (spectrumPlacement === 'dock') onCloseSpectrum?.();
@@ -2339,10 +2319,10 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                     ? 'bg-[#57d99f] text-stone-950 font-bold'
                     : 'text-[#8e9e95] hover:text-white'
                 }`}
-                title="Simpler with high-detail waveform, zoom & slice controls"
+                title="Waveform, Zoom, Slice & Clip Envelopes Editor"
               >
                 <Sparkles className="w-3 h-3" />
-                <span>Simpler</span>
+                <span>{isAudioClipTrack ? 'Clip Waveform' : 'Simpler'}</span>
               </button>
               <button
                 onClick={() => {
@@ -2666,8 +2646,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             </div>
           )}
 
-          {/* 4. STANDARD SYNTH / SEQUENCER / EMPTY / AUDIO TRACK: Sequencer, Piano Roll, Let's Play, FX Rack, Mods, Spectrum */}
-          {selectedTrack && !isSimplerTrack && !isDrumTrack && !isKeyInstrumentTrack && (
+          {/* 4. STANDARD SYNTH / SEQUENCER / EMPTY TRACK: Sequencer, Piano Roll, Let's Play, FX Rack, Mods, Spectrum */}
+          {selectedTrack && !hasWaveformEditorTab && !isDrumTrack && !isKeyInstrumentTrack && (
             <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shrink-0 shadow-inner">
               <button
                 data-testid="tab-sequencer"
@@ -2968,7 +2948,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             </div>
           )}
 
-          {/* Velocity Lane Toggle */}
+          {/* Clip Envelopes / Velocity Drawer Toggle */}
           {(activeTab === 'piano' || activeTab === 'drumlanes') && (
             <button
               data-testid="velocity-lane-toggle"
@@ -2978,10 +2958,10 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                   ? 'bg-[#57d99f] text-stone-950 font-bold border-[#57d99f]'
                   : 'bg-white/[0.04] text-[#8e9e95] hover:text-white border-white/[0.09]'
               }`}
-              title="Toggle Custom Velocity Editing Lane"
+              title="Expand or Collapse Clip Envelopes, Velocity/Chance & MPE Drawer"
             >
               <SlidersHorizontal className="w-3 h-3 shrink-0" />
-              <span>Vel</span>
+              <span>Envelopes</span>
             </button>
           )}
 
@@ -3571,9 +3551,11 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 lastNoteEvent={lastNoteActivity}
               />
             )
-          ) : activeTab === 'simpler' && isSimplerTrack ? (
+          ) : activeTab === 'simpler' && hasWaveformEditorTab ? (
             <SimplerDeck
               selectedTrack={selectedTrack}
+              universalKnobs={universalKnobs}
+              clipDurationBeats={resolvedClipDurationBeats}
               onUpdateTrack={(trackId, updates) => onUpdateTrack?.(trackId, updates)}
               onOpenPianoRoll={() => setActiveTab('piano')}
             />
@@ -3592,37 +3574,66 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               projectKeyRoot={projectKeyRoot}
             />
           ) : activeTab === 'sequencer' ? (
-            <UltimateSequencerDeck
-              track={selectedTrack}
-              currentBeat={_currentBeatProp}
-              isPlaying={isPlaying}
-              onUpdateTrack={(updated) => onUpdateTrack?.(selectedTrack.id, updated)}
-              onPushToTimelineMidi={(compiledNotes) => {
-                if (!onUpdateTrack) return;
-                onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
-                const maxEnd = compiledNotes.reduce(
-                  (m, n) => Math.max(m, n.startBeat + n.durationBeats),
-                  4
-                );
-                const nextClip = {
-                  id: `mclip_seq_${Date.now()}`,
-                  name: `${selectedTrack.name} Pattern`,
-                  startBeat: 0,
-                  durationBeats: Math.max(4, Math.ceil(maxEnd)),
-                  color: selectedTrack.color,
-                };
-                onUpdateTrack(selectedTrack.id, {
-                  notes: compiledNotes,
-                  midiClips:
-                    selectedTrack.midiClips && selectedTrack.midiClips.length > 0
-                      ? selectedTrack.midiClips.map((c, idx) =>
-                          idx === 0 ? { ...c, durationBeats: Math.max(c.durationBeats, nextClip.durationBeats) } : c
-                        )
-                      : [nextClip],
-                });
-                setActiveTab('piano');
-              }}
-            />
+            isSequencerFloating ? (
+              <div
+                data-testid="sequencer-floated-placeholder"
+                className="flex-1 flex flex-col items-center justify-center gap-2.5 bg-[#0b100e] p-4 text-center"
+              >
+                <div className="w-10 h-10 rounded-xl bg-[#57d99f]/15 border border-[#57d99f]/35 flex items-center justify-center text-[#57d99f]">
+                  <Cpu className="w-5 h-5" />
+                </div>
+                <div className="text-xs font-bold text-[#e6ece9]">
+                  Channel Rack · Step Sequencer is Open in a Floating Window
+                </div>
+                <div className="text-[10px] font-mono text-[#889b91] max-w-md">
+                  Move or resize the floating Channel Rack freely above your timeline, or click below to dock it back into this bottom panel.
+                </div>
+                {onToggleSequencerFloating && (
+                  <button
+                    type="button"
+                    data-testid="sequencer-placeholder-dock-btn"
+                    onClick={onToggleSequencerFloating}
+                    className="px-3 py-1 rounded-[6px] bg-[#57d99f] hover:brightness-110 text-[#08130e] font-mono font-bold text-[10.5px] cursor-pointer"
+                  >
+                    Dock Sequencer Here
+                  </button>
+                )}
+              </div>
+            ) : (
+              <UltimateSequencerDeck
+                track={selectedTrack}
+                currentBeat={_currentBeatProp}
+                isPlaying={isPlaying}
+                onUpdateTrack={(updated) => onUpdateTrack?.(selectedTrack.id, updated)}
+                isFloating={false}
+                onToggleFloating={onToggleSequencerFloating}
+                onPushToTimelineMidi={(compiledNotes) => {
+                  if (!onUpdateTrack) return;
+                  onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                  const maxEnd = compiledNotes.reduce(
+                    (m, n) => Math.max(m, n.startBeat + n.durationBeats),
+                    4
+                  );
+                  const nextClip = {
+                    id: `mclip_seq_${Date.now()}`,
+                    name: `${selectedTrack.name} Pattern`,
+                    startBeat: 0,
+                    durationBeats: Math.max(4, Math.ceil(maxEnd)),
+                    color: selectedTrack.color,
+                  };
+                  onUpdateTrack(selectedTrack.id, {
+                    notes: compiledNotes,
+                    midiClips:
+                      selectedTrack.midiClips && selectedTrack.midiClips.length > 0
+                        ? selectedTrack.midiClips.map((c, idx) =>
+                            idx === 0 ? { ...c, durationBeats: Math.max(c.durationBeats, nextClip.durationBeats) } : c
+                          )
+                        : [nextClip],
+                  });
+                  setActiveTab('piano');
+                }}
+              />
+            )
           ) : activeTab === 'fx' ? (
             <MasterFxDeviceStrip
               chain={selectedTrack.masterFxChain || []}
@@ -4653,166 +4664,41 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                   </>
                 )}
 
-                {/* STICKY BOTTOM CUSTOM VELOCITY LANE (aligned 1:1 horizontally with notes & beats) */}
-                {showVelocityLane && (
-                  <div
-                    data-testid="velocity-lane"
-                    className="sticky bottom-0 z-30 flex flex-col border-t-2 border-white/[0.14] shrink-0 shadow-[0_-4px_12px_rgba(0,0,0,0.35)]"
-                    style={{
-                      height: `${velocityLaneHeight}px`,
-                      width: `${64 + totalBeats * 4 * stepPixelWidth}px`,
-                      backgroundColor: 'color-mix(in srgb, var(--daw-surface) 86%, transparent)',
-                    }}
-                  >
-                    {/* Resizable Top Border */}
-                    <div
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setIsResizingVelocityLane(true);
-                        setVelResizeStartY(e.clientY);
-                        setVelStartHeight(velocityLaneHeight);
-                      }}
-                      className="h-1.5 w-full bg-white/[0.04] hover:bg-[var(--daw-accent)] cursor-row-resize shrink-0 transition-colors"
-                      title="Drag up or down to resize Velocity Lane height"
-                    />
-
-                    <div className="flex-1 flex min-h-0">
-                      {/* Sticky Left Velocity Readout & Direct Slider */}
-                      {(() => {
-                        const selNote = selectedTrack.notes.find((n) => n.id === selectedNoteId);
-                        const activeVel = selNote ? clampVelocity(selNote.velocity) : defaultDrawVelocity;
-                        return (
-                          <div className="w-16 sticky left-0 z-30 bg-[var(--daw-surface)]/78 border-r border-[var(--daw-border)] px-1.5 pt-1 pb-2 flex flex-col justify-between shrink-0 overflow-hidden">
-                            <div className="flex items-center justify-between text-[8.5px] font-mono leading-none">
-                              <span className="text-[var(--daw-text-muted)] font-bold">VEL</span>
-                              <span
-                                data-testid="selected-velocity-value"
-                                className="text-[var(--daw-accent)] font-bold tabular-nums"
-                              >
-                                {activeVel}
-                              </span>
-                            </div>
-                            <div className="px-0.5 flex items-center">
-                              <input
-                                data-testid="selected-velocity-slider"
-                                type="range"
-                                min={1}
-                                max={127}
-                                value={activeVel}
-                                onChange={(e) => {
-                                  const val = clampVelocity(Number(e.target.value));
-                                  if (selNote) {
-                                    updateNoteVelocity(selNote.id, val);
-                                  } else {
-                                    setDefaultDrawVelocity(val);
-                                  }
-                                }}
-                                className="w-full max-w-full block m-0 accent-[var(--daw-accent)] cursor-pointer h-1.5"
-                                title={
-                                  selNote
-                                    ? `Adjust selected note velocity (${activeVel})`
-                                    : `Default draw velocity (${activeVel})`
-                                }
-                              />
-                            </div>
-                            <span className="text-[7.5px] font-mono text-[var(--daw-text-subtle)] truncate leading-tight">
-                              {selNote ? 'Selected' : 'Draw Vel'}
-                            </span>
-                          </div>
-                        );
-                      })()}
-
-                      {/* Velocity Stems & Horizontal Sweep Canvas */}
-                      <div
-                        ref={velocityCanvasRef}
-                        data-testid="velocity-canvas"
-                        onMouseDown={(e) => {
-                          e.stopPropagation();
-                          const rect = velocityCanvasRef.current?.getBoundingClientRect();
-                          if (!rect) return;
-                          const normY = Math.max(
-                            0,
-                            Math.min(1, 1 - (e.clientY - rect.top) / Math.max(20, rect.height - 8))
-                          );
-                          const vel = clampVelocity(Math.round(normY * 127));
-                          const beatAtX = Math.max(0, (e.clientX - rect.left) / (stepPixelWidth * 4));
-                          const hit = selectedTrack.notes.find(
-                            (n) => Math.abs(n.startBeat - beatAtX) <= 0.16
-                          );
-                          if (hit) {
-                            setSelectedNoteId(hit.id);
-                            updateNoteVelocity(hit.id, vel);
-                            setVelocityPaintState({ activeNoteId: hit.id });
-                          } else {
-                            setVelocityPaintState({ activeNoteId: null });
-                          }
-                        }}
-                        className="flex-1 relative bg-[#0c100e]/74 cursor-crosshair overflow-hidden"
-                      >
-                        {/* 50% Reference Guideline */}
-                        <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-[var(--daw-piano-grid-beat)] pointer-events-none" />
-
-                        {/* Beat Vertical Lines (GPU-composited repeating CSS grid synced 1:1 with stepPixelWidth) */}
-                        <div
-                          className="absolute inset-0 pointer-events-none"
-                          style={{
-                            backgroundImage: `repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, stepPixelWidth * 16 - 1)}px, var(--daw-piano-grid-bar) ${Math.max(1, stepPixelWidth * 16 - 1)}px, var(--daw-piano-grid-bar) ${stepPixelWidth * 16}px), repeating-linear-gradient(to right, transparent 0, transparent ${Math.max(1, stepPixelWidth * 4 - 1)}px, var(--daw-piano-grid-beat) ${Math.max(1, stepPixelWidth * 4 - 1)}px, var(--daw-piano-grid-beat) ${stepPixelWidth * 4}px)`,
-                            backgroundSize: `${stepPixelWidth * 16}px 100%, ${stepPixelWidth * 4}px 100%`,
-                          }}
-                        />
-
-                        {/* Interactive Note Velocity Stems (Horizontally culled) */}
-                        {visibleTrackNotes.map((note) => {
-                          const vel = clampVelocity(note.velocity);
-                          const pct = Math.max(4, Math.round((vel / 127) * 100));
-                          const leftPx = (note.startBeat / 0.25) * stepPixelWidth + Math.max(0, Math.min(6, stepPixelWidth * 0.25));
-                          const isSelected = selectedNoteId === note.id;
-                          return (
-                            <div
-                              key={`vel_${note.id}`}
-                              data-testid={`velocity-bar-${note.id}`}
-                              data-velocity={vel}
-                              onMouseDown={(e) => {
-                                e.stopPropagation();
-                                setSelectedNoteId(note.id);
-                                const rect = velocityCanvasRef.current?.getBoundingClientRect();
-                                if (rect) {
-                                  const normY = Math.max(
-                                    0,
-                                    Math.min(1, 1 - (e.clientY - rect.top) / Math.max(20, rect.height - 8))
-                                  );
-                                  updateNoteVelocity(note.id, Math.round(normY * 127));
-                                }
-                                setVelocityPaintState({ activeNoteId: note.id });
-                              }}
-                              className="absolute bottom-0 w-3 flex flex-col items-center justify-end cursor-ns-resize z-10 group"
-                              style={{ left: `${leftPx}px`, height: '100%' }}
-                              title={`Velocity: ${vel} (Drag up/down)`}
-                            >
-                              {isSelected && (
-                                <span
-                                  className="absolute px-1 rounded bg-[#141816]/95 border border-[#57d99f]/50 text-[7px] font-mono font-bold text-white leading-tight pointer-events-none z-20"
-                                  style={{ bottom: `${Math.min(78, Math.max(6, pct + 2))}%` }}
-                                >
-                                  {vel}
-                                </span>
-                              )}
-                              <div
-                                className={`piano-vel-stem w-2 rounded-t ${
-                                  isSelected
-                                    ? 'bg-white border-t-2 border-[var(--daw-accent)]'
-                                    : 'bg-[#57d99f] group-hover:bg-[#7ef3be]'
-                                }`}
-                                style={{ height: `${pct}%` }}
-                              />
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                )}
+                {/* STICKY BOTTOM CLIP ENVELOPES, RELATIVE MODULATION & MPE EXPRESSION DRAWER */}
+                <ClipEnvelopesDrawer
+                  contextKind="midi"
+                  track={selectedTrack}
+                  universalKnobs={universalKnobs}
+                  notes={selectedTrack.notes}
+                  visibleNotes={visibleTrackNotes}
+                  selectedNoteId={selectedNoteId}
+                  onSelectNote={setSelectedNoteId}
+                  onUpdateNotes={(nextNotes) => {
+                    onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                    onUpdateTrack?.(selectedTrack.id, { notes: nextNotes });
+                  }}
+                  onUpdateNoteVelocity={updateNoteVelocity}
+                  defaultDrawVelocity={defaultDrawVelocity}
+                  onChangeDefaultDrawVelocity={setDefaultDrawVelocity}
+                  clipEnvelopes={clipEnvelopes}
+                  onChangeClipEnvelopes={setClipEnvelopes}
+                  editorState={clipEnvelopeEditorState}
+                  onChangeEditorState={setClipEnvelopeEditorState}
+                  totalBeats={totalBeats}
+                  clipDurationBeats={resolvedClipDurationBeats}
+                  scrollLeftPx={scrollLeftPx}
+                  viewportWidthPx={viewportWidthPx}
+                  pxPerBeat={beatPx}
+                  isExpanded={showVelocityLane}
+                  onToggleExpanded={() => setShowVelocityLane((v) => !v)}
+                  drawerHeightPx={velocityLaneHeight}
+                  onStartResizeHeight={(e) => {
+                    setIsResizingVelocityLane(true);
+                    setVelResizeStartY(e.clientY);
+                    setVelStartHeight(velocityLaneHeight);
+                  }}
+                  stickyHeaderWidthPx={viewportWidthPx}
+                />
               </div>
             </div>
             {isTransformPanelOpen && (

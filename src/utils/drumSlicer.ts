@@ -60,7 +60,7 @@ export function createDefaultSliceItem(padIndex: number, startNorm: number, endN
 
 export function createDefaultSlicerConfig(partial?: Partial<DrumSlicerConfig>): DrumSlicerConfig {
   return {
-    active: false,
+    active: partial?.active ?? false,
     sourceBufferId: partial?.sourceBufferId,
     sourceName: partial?.sourceName || 'Chopped Sample',
     sourcePeaks: partial?.sourcePeaks || [],
@@ -378,7 +378,7 @@ export function applySlicesToDrumPads(
 ): DrumPad[] {
   const totalPads = Math.max(16, existingPads.length, Math.min(64, slices.length));
   const keys = ['1', '2', '3', '4', 'Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'Z', 'X', 'C', 'V'];
-  const palette = ['#57d99f', '#9be28f', '#c0a9cc', '#f59e0b', '#38bdf8', '#f472b6'];
+  const palette = ['#57d99f', '#38bdf8', '#9be28f', '#a78bfa', '#2dd4bf', '#f472b6'];
 
   const out: DrumPad[] = [];
   for (let i = 0; i < totalPads; i++) {
@@ -506,3 +506,87 @@ export function computeSemitonesToProjectKey(detectedKey: string | undefined, pr
   if (diff < -6) diff += 12;
   return diff;
 }
+
+export type SlicerBrowserFilterCategory = 'all' | 'loops' | 'drums' | 'custom';
+
+export interface SlicerBrowserEntry {
+  id: string;
+  name: string;
+  categoryLabel: string;
+  group: 'loops' | 'drums' | 'custom';
+  durationSeconds: number;
+  bpm?: number;
+  color: string;
+  bufferId?: string;
+}
+
+/**
+ * Maps a normalized audio position [0..1] into zoomed viewport percentage [0..100].
+ */
+export function sliceNormToViewPct(norm: number, viewStart: number, viewEnd: number): number {
+  const span = Math.max(1e-5, viewEnd - viewStart);
+  return ((norm - viewStart) / span) * 100;
+}
+
+/**
+ * Maps a viewport fraction [0..1] inside zoomed waveform back to normalized audio position [0..1].
+ */
+export function viewFractionToSliceNorm(frac: number, viewStart: number, viewEnd: number): number {
+  const clampedFrac = Math.max(0, Math.min(1, frac));
+  const span = Math.max(1e-5, viewEnd - viewStart);
+  return Math.max(0, Math.min(1, viewStart + clampedFrac * span));
+}
+
+/**
+ * Splits a specific slice cleanly at its midpoint without changing other slices' outer bounds.
+ */
+export function subdivideSliceAtIndex(
+  slices: ReadonlyArray<DrumSliceItem>,
+  sliceIndex: number
+): DrumSliceItem[] {
+  const target = slices[sliceIndex];
+  if (!target || slices.length >= 64) return [...slices];
+  const mid = Number(((target.startNorm + target.endNorm) * 0.5).toFixed(5));
+  if (mid - target.startNorm < 0.004 || target.endNorm - mid < 0.004) return [...slices];
+  return buildSlicesFromMarkers([...slices.map((s) => s.startNorm), mid], slices);
+}
+
+/**
+ * Filters searchable Slicer sample browser entries by search query and category tab.
+ */
+export function filterSlicerBrowserEntries<T extends SlicerBrowserEntry>(
+  entries: ReadonlyArray<T>,
+  query: string,
+  category: SlicerBrowserFilterCategory
+): T[] {
+  const tokens = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  return entries.filter((entry) => {
+    if (category !== 'all' && entry.group !== category) return false;
+    if (tokens.length === 0) return true;
+    const haystack = `${entry.name} ${entry.categoryLabel} ${entry.bpm ? `${entry.bpm} bpm` : ''}`.toLowerCase();
+    return tokens.every((tok) => haystack.includes(tok));
+  });
+}
+
+/**
+ * Finds which slice contains a given normalized playhead position [0..1].
+ */
+export function findSliceIndexAtNorm(
+  slices: ReadonlyArray<DrumSliceItem>,
+  norm: number
+): number {
+  if (slices.length === 0) return -1;
+  const clamped = Math.max(0, Math.min(1, norm));
+  for (let i = 0; i < slices.length; i++) {
+    if (clamped >= slices[i].startNorm && clamped <= slices[i].endNorm) {
+      return i;
+    }
+  }
+  return slices.length - 1;
+}
+

@@ -12,12 +12,88 @@ export interface WarpMarker {
   targetBeat: number;
 }
 
+export type ClipEnvelopeModeTab =
+  | 'velocity_chance'
+  | 'clip_modulation'
+  | 'midi_cc_pitch'
+  | 'mpe_expression';
+
+export type ClipEnvelopeDeviceCategory =
+  | 'clip'
+  | 'universal'
+  | 'instrument'
+  | 'mixer'
+  | 'fx'
+  | 'midi_cc';
+
+export type ClipEnvelopeGridDivision = '1/4' | '1/8' | '1/16' | '1/32' | '1/8T' | '1/16T';
+
+export type ClipEnvelopeStampShape =
+  | 'sine'
+  | 'triangle'
+  | 'saw_up'
+  | 'saw_down'
+  | 'square'
+  | 'random';
+
+export type ClipEnvelopeMpeSubLane = 'pitch' | 'slide' | 'pressure';
+
+export interface MidiNoteMpePoint {
+  id: string;
+  /** Beat offset relative to note startBeat (0 .. note.durationBeats) */
+  relBeat: number;
+  /** Semitones (-24..+24) for pitchGlide, or normalized 0..1 for slide (CC74) / pressure */
+  value: number;
+  curve: AutomationCurveType;
+  tension: number; // -1..+1
+}
+
+export interface MidiNoteMpeCurveSet {
+  pitchGlidePoints?: MidiNoteMpePoint[];
+  slidePoints?: MidiNoteMpePoint[];
+  pressurePoints?: MidiNoteMpePoint[];
+  snapSemitones?: boolean;
+}
+
+export interface ClipEnvelopeLane {
+  id: string;
+  mode: 'clip_modulation' | 'midi_cc_pitch';
+  deviceId: string;
+  deviceCategory: ClipEnvelopeDeviceCategory;
+  deviceLabel: string;
+  paramId: string;
+  paramLabel: string;
+  bipolar: boolean; // true for relative +/-100% clip modulation & pitch bend
+  unit?: string;
+  min: number;
+  max: number;
+  loopEnabled: boolean;
+  loopStartBeat: number;
+  loopEndBeat: number;
+  enabled: boolean;
+  points: AutomationPoint[];
+}
+
+export interface ClipEnvelopeEditorState {
+  activeTab?: ClipEnvelopeModeTab;
+  selectedDeviceId?: string;
+  selectedParamId?: string;
+  mpeSubLane?: ClipEnvelopeMpeSubLane;
+  gridDivision?: ClipEnvelopeGridDivision;
+  drawMode?: 'breakpoint' | 'pencil';
+  segmentCurve?: AutomationCurveType;
+  snapSemitones?: boolean;
+  isExpanded?: boolean;
+}
+
 export interface MidiNote {
   id: string;
   pitch: number; // 36 to 84 (C2 to C6)
   startBeat: number; // 0 to N
   durationBeats: number;
   velocity: number;
+  chance?: number; // 0 to 100 probability percentage (default 100)
+  mpe?: MidiNoteMpeCurveSet;
 }
 
 export interface AudioClipData {
@@ -42,6 +118,8 @@ export interface AudioClipData {
   warpMarkers?: WarpMarker[];
   reverse?: boolean;
   fxChain?: MasterFxChainNode[];
+  clipEnvelopes?: ClipEnvelopeLane[];
+  clipEnvelopeState?: ClipEnvelopeEditorState;
 }
 
 export type DrumPadSymbolId =
@@ -235,6 +313,8 @@ export interface MidiClipData {
   durationBeats: number;
   color?: string;
   fxChain?: MasterFxChainNode[];
+  clipEnvelopes?: ClipEnvelopeLane[];
+  clipEnvelopeState?: ClipEnvelopeEditorState;
 }
 
 export type KeyInstrumentId =
@@ -919,6 +999,9 @@ export interface Track {
   // VST Plugins (Inserts & Instrument)
   vstPlugins?: VstPluginInstance[];
   activeVstInstrument?: VstPluginInstance;
+  // Built-in Clip Envelopes & Expression state (per-track/clip)
+  clipEnvelopes?: ClipEnvelopeLane[];
+  clipEnvelopeState?: ClipEnvelopeEditorState;
   // Data
   notes: MidiNote[]; // for MIDI tracks
   audioClip?: AudioClipData; // legacy single audio clip

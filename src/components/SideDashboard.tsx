@@ -60,8 +60,10 @@ import {
   getUserCustomSamples,
   saveUserCustomSample,
   deleteUserCustomSample,
+  ensureUserCustomSampleBuffer,
   UserCustomSample,
 } from '../utils/customSampleStorage';
+import { formatSampleDuration } from '../utils/customSampleMath';
 import { AdSenseBanner } from './AdSenseBanner';
 import { AudioEngine } from '../audio/AudioEngine';
 import { InstrumentSymbolIcon } from './InstrumentSymbolIcon';
@@ -104,6 +106,9 @@ interface SideDashboardProps {
   onInspectTrackFx?: (trackId: string, fxInstanceId: string) => void;
   onDeleteSelectedTrack: (trackId: string) => void;
   onUpdateTrack: (trackId: string, updates: Partial<Track>) => void;
+  focusedAutomationParam?: { trackId: string; paramId: string } | null;
+  onFocusTrackKnobAutomation?: (trackId: string, paramId: string, currentDomainVal?: number) => void;
+  onEndTrackKnobAutomation?: (trackId: string, paramId: string) => void;
   bottomClearancePx?: number;
 }
 
@@ -165,6 +170,9 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   onInspectTrackFx,
   onDeleteSelectedTrack,
   onUpdateTrack,
+  focusedAutomationParam,
+  onFocusTrackKnobAutomation,
+  onEndTrackKnobAutomation,
   bottomClearancePx = 0,
 }) => {
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
@@ -173,9 +181,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   const [libraryTab, setLibraryTab] = useState<'instruments' | 'samples' | 'fx' | 'mylibrary'>('instruments');
   const [sampleCategoryFilter, setSampleCategoryFilter] = useState<string>('Loops');
 
-  // Permanent User Custom Samples state
+  // Permanent User Custom Samples state (unlimited-length via IndexedDB)
   const [userSamples, setUserSamples] = useState<UserCustomSample[]>(() => getUserCustomSamples());
   const [isUploadingUserSample, setIsUploadingUserSample] = useState<boolean>(false);
+  const [uploadErrorMessage, setUploadErrorMessage] = useState<string | null>(null);
 
   // Sample audition state
   const [auditioningSampleId, setAuditioningSampleId] = useState<string | null>(null);
@@ -263,13 +272,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
     }
 
     try {
-      let buffer = audioEngine.getAudioBuffer(smp.bufferId);
-      if (!buffer && smp.dataUrl) {
-        const res = await fetch(smp.dataUrl);
-        const arrayBuf = await res.arrayBuffer();
-        buffer = await ctx.decodeAudioData(arrayBuf);
-        audioEngine.storeAudioBuffer(smp.bufferId, buffer);
-      }
+      const buffer = await ensureUserCustomSampleBuffer(smp);
       if (!buffer) return;
 
       const source = ctx.createBufferSource();
@@ -309,18 +312,19 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
     });
   };
 
-  // Upload to Permanent My Library
+  // Upload unlimited-length audio file to Permanent My Library
   const handleUploadUserCustomSample = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     setIsUploadingUserSample(true);
+    setUploadErrorMessage(null);
     try {
-      const saved = await saveUserCustomSample(file, 'My Samples');
+      await saveUserCustomSample(file, 'My Samples');
       refreshUserSamples();
       setLibraryTab('mylibrary');
     } catch {
-      alert(`Could not process "${file.name}". Please ensure it is a valid audio file.`);
+      setUploadErrorMessage(`Could not decode "${file.name}". Please ensure it is a valid audio file.`);
     } finally {
       setIsUploadingUserSample(false);
       e.target.value = '';
@@ -796,11 +800,102 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
             </div>
           )}
 
-          {/* TAB 2.5: FX EFFECTS (12 Core Effects Categorized) */}
+          {/* TAB 2.5: FX EFFECTS (Limiters Featured at Top + Core FX + Modulators + VST3) */}
           {libraryTab === 'fx' && (
             <div data-testid="browser-fx-effects-list" className="space-y-2.5 liquid-tab-enter">
               <div className="p-2 rounded-[6px] liquid-glass-card text-[8px] font-mono text-[#9db2a7] leading-relaxed">
                 Drag onto any <span className="text-[#a4d4bc] font-bold">Audio/MIDI clip</span> or track lane, then click the effect in <span className="text-[#e6ece9] font-bold">Selected Track</span> to open its strip below.
+              </div>
+
+              {/* Featured Top Section: Master & Track Limiters */}
+              <div
+                data-testid="fx-browser-limiter-section"
+                className="p-2 rounded-[6px] liquid-glass-card space-y-1.5 border border-[var(--daw-accent-ring)]/45"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[9px] font-bold text-[#e6ece9] tracking-wide flex items-center gap-1">
+                    <ShieldCheck className="w-3 h-3 text-[#57d99f]" />
+                    <span>Limiters &amp; Mastering Dynamics</span>
+                  </span>
+                  <span className="text-[8px] font-mono text-[#7a8b82]">2</span>
+                </div>
+                <div
+                  draggable
+                  data-testid="fx-browser-item-master-dynamics"
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData(
+                      'application/json',
+                      JSON.stringify({
+                        dragKind: 'masterDynamics',
+                        name: 'Master Limiter & Soft Clipper',
+                      })
+                    );
+                    e.dataTransfer.setData('text/plain', 'Master Limiter & Soft Clipper');
+                  }}
+                  onClick={() => onOpenMasterLimiter?.()}
+                  className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
+                  title="Click to open Master Limiter & Soft Clipper or drag onto Master track"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <ShieldCheck className="w-3 h-3 text-[#57d99f] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-[9px] font-semibold text-[#e6ece9] truncate">
+                        Master Bus Limiter &amp; Clipper
+                      </div>
+                      <div className="text-[7.5px] font-mono text-[#7a8b82] truncate">
+                        Dual-Stage True-Peak Brickwall
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="fx-browser-open-limiter-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenMasterLimiter?.();
+                    }}
+                    className="px-1.5 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] font-bold text-[8px] cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    Open Limiter
+                  </button>
+                </div>
+                <div
+                  draggable
+                  data-testid="fx-browser-item-brickwall-limiter"
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData(
+                      'application/json',
+                      JSON.stringify({
+                        dragKind: 'masterFx',
+                        effectId: 'brickwall_limiter',
+                        name: 'Brickwall Limiter',
+                      })
+                    );
+                    e.dataTransfer.setData('text/plain', 'Brickwall Limiter');
+                  }}
+                  className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
+                  title="Drag Brickwall Limiter onto any Clip, Track, Return Bus, or Master"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="w-2 h-2 rounded-[2px] shrink-0 bg-[#ef4444]" />
+                    <div className="min-w-0">
+                      <div className="text-[9px] font-semibold text-[#e6ece9] truncate">
+                        Track Brickwall Limiter
+                      </div>
+                      <div className="text-[7.5px] font-mono text-[#7a8b82] truncate">
+                        Ceiling · Gain Boost · True Peak
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onAddMasterFxEffect?.('brickwall_limiter')}
+                    className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                    <span>Add</span>
+                  </button>
+                </div>
               </div>
 
               {(
@@ -875,60 +970,11 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 );
               })}
 
-              {/* Section D: Master Dynamics & Safety Limiting */}
+              {/* Section D: Track Modulators (LFO & Env Follower) */}
               <div className="p-2 rounded-[6px] liquid-glass-card space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[9px] font-bold text-[#e6ece9] tracking-wide">
-                    D. Master Bus Limiter & Clipper
-                  </span>
-                  <span className="text-[8px] font-mono text-[#7a8b82]">1</span>
-                </div>
-                <div
-                  draggable
-                  data-testid="fx-browser-item-master-dynamics"
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData(
-                      'application/json',
-                      JSON.stringify({
-                        dragKind: 'masterDynamics',
-                        name: 'Master Limiter & Soft Clipper',
-                      })
-                    );
-                    e.dataTransfer.setData('text/plain', 'Master Limiter & Soft Clipper');
-                  }}
-                  onClick={() => onOpenMasterLimiter?.()}
-                  className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
-                  title="Click to open Master Limiter & Soft Clipper or drag onto Master track"
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <ShieldCheck className="w-3 h-3 text-[#57d99f] shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-[9px] font-semibold text-[#e6ece9] truncate">
-                        Master Limiter & Soft Clipper
-                      </div>
-                      <div className="text-[7.5px] font-mono text-[#7a8b82] truncate">
-                        Dual-Stage True-Peak Brickwall
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenMasterLimiter?.();
-                    }}
-                    className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] cursor-pointer"
-                  >
-                    Open
-                  </button>
-                </div>
-              </div>
-
-              {/* Section E: Track Modulators (LFO & Env Follower) */}
-              <div className="p-2 rounded-[6px] liquid-glass-card space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[9px] font-bold text-[#e6ece9] tracking-wide">
-                    E. Studio Modulators
+                    D. Studio Modulators
                   </span>
                   <span className="text-[8px] font-mono text-[#7a8b82]">2</span>
                 </div>
@@ -979,7 +1025,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               <div className="p-2 rounded-[6px] liquid-glass-card space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[9px] font-bold text-[#e6ece9] tracking-wide">
-                    F. VST3 & Pro Effects
+                    E. VST3 & Pro Effects
                   </span>
                   <span className="text-[8px] font-mono text-[#7a8b82]">
                     {MY_VST_PLUGINS.filter((p) => p.type === 'effect').length}
@@ -1061,10 +1107,23 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 onChange={handleUploadUserCustomSample}
               />
 
+              {uploadErrorMessage && (
+                <div className="p-2 rounded-[5px] bg-red-950/50 border border-red-500/40 text-red-200 text-[8.5px] flex items-center justify-between gap-1">
+                  <span className="truncate">{uploadErrorMessage}</span>
+                  <button
+                    type="button"
+                    onClick={() => setUploadErrorMessage(null)}
+                    className="text-red-300 hover:text-white text-[9px] font-bold px-1 cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+
               {userSamples.length === 0 ? (
                 <div className="p-3 liquid-glass-card border-dashed rounded-[6px] text-center text-[#7e8f86] text-[8.5px] space-y-1">
                   <div>No custom samples uploaded yet.</div>
-                  <div className="text-[#8fc8af]">Upload kicks, loops, or vocals to keep them permanently across all projects!</div>
+                  <div className="text-[#8fc8af]">Upload unlimited-length tracks, loops, stems, or vocals — persisted permanently!</div>
                 </div>
               ) : (
                 <div className="space-y-1 pr-0.5">
@@ -1109,8 +1168,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                             <div className="text-[9px] font-semibold text-[#e6ece9] group-hover:text-white truncate">
                               {smp.name}
                             </div>
-                            <div className="text-[7.5px] font-mono text-[#6c7d74] truncate">
-                              {smp.durationSeconds}s • {smp.fileSizeFormatted}
+                            <div className="text-[7.5px] font-mono text-[#6c7d74] truncate tabular-nums">
+                              {formatSampleDuration(smp.durationSeconds)} • {smp.fileSizeFormatted}
                             </div>
                           </div>
                         </div>
@@ -1303,14 +1362,16 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               );
             })()}
 
-            {/* 18 DIRECT SOUND SHAPING ROTARY KNOBS (REAL-TIME DSP + INLINE RENAME + WHEEL + DBLCLICK RESET) */}
+            {/* 18 DIRECT SOUND SHAPING ROTARY KNOBS (REAL-TIME DSP + ABLETON LIVE AUTOMATION FOCUS) */}
             <div className="space-y-1.5 pt-1" data-testid="sound-knobs-section">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-1">
                 <span className="text-[10px] uppercase font-bold text-[#9ec9b5] tracking-wider block">
                   Sound Knobs (18)
                 </span>
-                <span className="text-[8px] font-mono text-[#8fb8a4] flex items-center gap-1 font-semibold">
-                  Real-Time FX
+                <span className="text-[8px] font-mono text-[#8fb8a4] flex items-center gap-1 font-semibold truncate">
+                  {focusedAutomationParam?.trackId === selectedTrack.id
+                    ? `Auto: ${focusedAutomationParam.paramId.replace(/^(fx:|track:)/, '')}`
+                    : 'Live FX + Auto'}
                 </span>
               </div>
 
@@ -1325,6 +1386,18 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     },
                   });
                 };
+                const laneSet = new Set((selectedTrack.automationLanes || []).map((l) => l.paramId));
+                const isKnobAutoActive = (paramId: string) =>
+                  focusedAutomationParam?.trackId === selectedTrack.id &&
+                  focusedAutomationParam?.paramId === paramId;
+                const bindKnobAuto = (paramId: string, currentVal: number) => ({
+                  modTrackId: selectedTrack.id,
+                  modTargetKey: paramId,
+                  hasAutomationLane: laneSet.has(paramId),
+                  isAutomationActive: isKnobAutoActive(paramId),
+                  onInteractStart: () => onFocusTrackKnobAutomation?.(selectedTrack.id, paramId, currentVal),
+                  onInteractEnd: () => onEndTrackKnobAutomation?.(selectedTrack.id, paramId),
+                });
 
                 return (
                   <div className="grid grid-cols-3 gap-x-1.5 gap-y-2.5 p-2 rounded-[6px] liquid-glass-card">
@@ -1342,6 +1415,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#57d99f"
                       formatValue={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${v}Hz`)}
+                      {...bindKnobAuto('fx:filterCutoff', selectedTrack.fx.filterCutoff)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           fx: { ...selectedTrack.fx, filterCutoff: v },
@@ -1363,6 +1437,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#4ade80"
                       formatValue={(v) => `Q${v.toFixed(1)}`}
+                      {...bindKnobAuto('fx:resonance', selectedTrack.fx.resonance ?? 1)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           fx: { ...selectedTrack.fx, resonance: v },
@@ -1384,6 +1459,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#6ee7b7"
                       formatValue={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}Hz`)}
+                      {...bindKnobAuto('fx:highpassHz', selectedTrack.fx.highpassHz ?? 20)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           fx: { ...selectedTrack.fx, highpassHz: v },
@@ -1403,8 +1479,9 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       step={0.5}
                       defaultValue={0}
                       size={28}
-                      color="#fbbf24"
+                      color="#9be28f"
                       formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}dB`}
+                      {...bindKnobAuto('fx:lowShelfGainDb', selectedTrack.fx.lowShelfGainDb ?? 0)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           fx: { ...selectedTrack.fx, lowShelfGainDb: v },
@@ -1426,6 +1503,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#34d399"
                       formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}dB`}
+                      {...bindKnobAuto('fx:highShelfGainDb', selectedTrack.fx.highShelfGainDb ?? 0)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           fx: { ...selectedTrack.fx, highShelfGainDb: v },
@@ -1447,6 +1525,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#9be28f"
                       formatValue={(v) => `${Math.round(v * 100)}%`}
+                      {...bindKnobAuto('fx:reverbMix', selectedTrack.fx.reverbMix)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           fx: { ...selectedTrack.fx, reverbMix: v },
@@ -1468,6 +1547,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#38bdf8"
                       formatValue={(v) => `${Math.round(v * 100)}%`}
+                      {...bindKnobAuto('fx:delayMix', selectedTrack.fx.delayMix ?? 0)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           fx: { ...selectedTrack.fx, delayMix: v },
@@ -1489,6 +1569,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#60a5fa"
                       formatValue={(v) => `${Math.round(v * 1000)}ms`}
+                      {...bindKnobAuto('fx:delayTime', selectedTrack.fx.delayTime ?? 0.32)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           fx: { ...selectedTrack.fx, delayTime: v },
@@ -1510,6 +1591,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#818cf8"
                       formatValue={(v) => `${Math.round(v * 100)}%`}
+                      {...bindKnobAuto('fx:delayFeedback', selectedTrack.fx.delayFeedback ?? 0.35)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           fx: { ...selectedTrack.fx, delayFeedback: v },
@@ -1531,6 +1613,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#fb923c"
                       formatValue={(v) => `${Math.round(v * 100)}%`}
+                      {...bindKnobAuto('fx:drive', selectedTrack.fx.drive ?? 0)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           fx: { ...selectedTrack.fx, drive: v },
@@ -1552,6 +1635,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#f43f5e"
                       formatValue={(v) => `${Math.round(v * 100)}%`}
+                      {...bindKnobAuto('fx:compression', selectedTrack.fx.compression ?? 0)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           fx: { ...selectedTrack.fx, compression: v },
@@ -1573,6 +1657,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#2dd4bf"
                       formatValue={(v) => `${Math.round(v * 100)}%`}
+                      {...bindKnobAuto('fx:chorus', selectedTrack.fx.chorus ?? 0)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           fx: { ...selectedTrack.fx, chorus: v },
@@ -1594,6 +1679,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#e879f9"
                       formatValue={(v) => (v < 0.1 ? `${Math.round(v * 1000)}ms` : `${v.toFixed(2)}s`)}
+                      {...bindKnobAuto('fx:attack', selectedTrack.attack || 0.01)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           attack: v,
@@ -1616,6 +1702,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#c084fc"
                       formatValue={(v) => `${v.toFixed(2)}s`}
+                      {...bindKnobAuto('fx:release', selectedTrack.release || 0.35)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           release: v,
@@ -1638,6 +1725,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#c0a9cc"
                       formatValue={(v) => (v > 0 ? `+${v}st` : `${v}st`)}
+                      {...bindKnobAuto('fx:pitchSemitones', selectedTrack.fx.pitchSemitones ?? 0)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           fx: { ...selectedTrack.fx, pitchSemitones: v },
@@ -1659,6 +1747,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#a78bfa"
                       formatValue={(v) => `${v > 0 ? '+' : ''}${Math.round(v)}ct`}
+                      {...bindKnobAuto('fx:fineTuneCents', selectedTrack.fx.fineTuneCents ?? 0)}
                       onChange={(v) =>
                         onUpdateTrack(selectedTrack.id, {
                           fx: { ...selectedTrack.fx, fineTuneCents: v },
@@ -1683,6 +1772,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         if (Math.abs(v) < 0.04) return 'C';
                         return v < 0 ? `${Math.round(-v * 50)}L` : `${Math.round(v * 50)}R`;
                       }}
+                      {...bindKnobAuto('track:pan', selectedTrack.pan)}
                       onChange={(v) => onUpdateTrack(selectedTrack.id, { pan: v })}
                     />
 
@@ -1700,6 +1790,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       size={28}
                       color="#57d99f"
                       formatValue={(v) => `${Math.round(v * 100)}%`}
+                      {...bindKnobAuto('track:volume', selectedTrack.volume)}
                       onChange={(v) => onUpdateTrack(selectedTrack.id, { volume: v })}
                     />
                   </div>

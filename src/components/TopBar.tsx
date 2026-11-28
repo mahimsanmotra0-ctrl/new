@@ -593,20 +593,35 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           {/* Automation Lane Toggle (Shortcut: A) + Mode */}
           {onToggleAutomation && (
-            <div className="flex items-center rounded-[5px] border border-white/[0.08] overflow-hidden bg-white/[0.04]">
+            <div className="flex items-center rounded-[5px] border border-white/[0.08] overflow-hidden bg-white/[0.04] shrink-0">
               <button
                 type="button"
                 data-testid="top-bar-automation-btn"
                 onClick={onToggleAutomation}
-                className={`flex items-center gap-1 px-2 h-7 text-[11px] font-semibold transition-colors cursor-pointer ${
+                className={`flex items-center gap-1.5 px-2.5 h-7 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   automationVisible
                     ? 'bg-[var(--daw-accent)] text-[#0a130f]'
                     : 'text-[var(--daw-text-muted)] hover:text-white hover:bg-white/[0.08]'
                 }`}
-                title="Toggle Automation Lanes (Shortcut: A)"
+                title="Toggle Ableton-Style Automation Lanes (Shortcut: A)"
               >
-                <Activity className="w-3 h-3" />
-                <span>Auto</span>
+                <svg
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  className="w-3.5 h-3.5 shrink-0"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M2 11.5C5 11.5 5.2 4.5 8 4.5C10.8 4.5 11 9.5 14 9.5"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="2" cy="11.5" r="1.4" fill="currentColor" />
+                  <circle cx="8" cy="4.5" r="1.4" fill="currentColor" />
+                  <circle cx="14" cy="9.5" r="1.4" fill="currentColor" />
+                </svg>
+                <span>Automation</span>
               </button>
               {onChangeAutomationRecordMode && (
                 <select
@@ -616,7 +631,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   onChange={(e) =>
                     onChangeAutomationRecordMode(e.target.value as AutomationRecordMode)
                   }
-                  className="h-7 bg-black/40 border-l border-white/[0.08] px-1 text-[10px] font-mono text-[var(--daw-text-muted)] focus:outline-none cursor-pointer"
+                  className="h-7 bg-black/40 border-l border-white/[0.08] px-1.5 text-[10px] font-mono text-[var(--daw-text-muted)] focus:outline-none cursor-pointer"
                 >
                   <option value="off">Off</option>
                   <option value="touch">Touch</option>
@@ -633,7 +648,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               data-testid="top-bar-macros-btn"
               onClick={onToggleUniversalKnobs}
-              className={`flex items-center gap-1 px-2 h-7 rounded-[5px] border text-[11px] font-semibold transition-colors cursor-pointer liquid-glass-interactive ${
+              className={`flex items-center gap-1 px-2 h-7 rounded-[5px] border text-[11px] font-semibold transition-colors cursor-pointer liquid-glass-interactive whitespace-nowrap shrink-0 ${
                 isUniversalKnobsOpen
                   ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
                   : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
@@ -642,20 +657,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             >
               <Sliders className="w-3.5 h-3.5" />
               <span className="hidden xl:inline">Macros</span>
-            </button>
-          )}
-
-          {/* Built-In Master Bus Limiter & Soft Clipper */}
-          {onOpenMasterLimiter && (
-            <button
-              type="button"
-              data-testid="top-bar-limiter-btn"
-              onClick={onOpenMasterLimiter}
-              className="flex items-center gap-1 px-2 h-7 rounded-[5px] border border-white/[0.08] bg-white/[0.05] hover:bg-white/[0.12] text-[11px] font-semibold text-[var(--daw-text-muted)] hover:text-[#57d99f] transition-colors cursor-pointer liquid-glass-interactive"
-              title="Open Master Bus Soft Clipper & Brickwall Limiter"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-[#57d99f]" />
-              <span className="hidden xl:inline">Limiter</span>
             </button>
           )}
 

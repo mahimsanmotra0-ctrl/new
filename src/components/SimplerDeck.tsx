@@ -23,9 +23,10 @@ import {
   X,
   FolderOpen,
 } from 'lucide-react';
-import { Track } from '../types/daw';
+import { Track, UniversalMacroKnob } from '../types/daw';
 import { AudioEngine } from '../audio/AudioEngine';
 import { CanvasWaveform } from './CanvasWaveform';
+import { ClipEnvelopesDrawer, useClipEnvelopeDrawerState } from './ClipEnvelopesDrawer';
 import {
   CustomSamplerPreset,
   getCustomSamplerPresets,
@@ -45,6 +46,8 @@ import { deriveTrackVisualTokens } from '../utils/trackAppearance';
 
 interface SimplerDeckProps {
   selectedTrack: Track;
+  universalKnobs?: UniversalMacroKnob[];
+  clipDurationBeats?: number;
   onUpdateTrack: (trackId: string, updates: Partial<Track>) => void;
   onOpenPianoRoll?: () => void;
 }
@@ -59,6 +62,8 @@ function formatZoomReadout(z: number): string {
 
 export const SimplerDeck: React.FC<SimplerDeckProps> = ({
   selectedTrack,
+  universalKnobs,
+  clipDurationBeats: clipDurationBeatsProp,
   onUpdateTrack,
   onOpenPianoRoll,
 }) => {
@@ -108,14 +113,51 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
 
   const audioEngine = AudioEngine.getInstance();
 
-  const bufferId = selectedTrack.sampleBufferId || 'default_sampler';
-  const isReversed = Boolean(selectedTrack.sampleReverse);
+  const primaryAudioClip = selectedTrack.audioClips?.[0] || selectedTrack.audioClip;
+  const resolvedClipDurationBeats = Math.max(
+    1,
+    clipDurationBeatsProp || primaryAudioClip?.durationBeats || selectedTrack.clipDurationBeats || 4
+  );
+
+  // Audio Clip Envelopes & Relative Modulation Drawer State
+  const [isAudioEnvelopeExpanded, setIsAudioEnvelopeExpanded] = useState<boolean>(
+    Boolean(selectedTrack.clipEnvelopeState?.isExpanded)
+  );
+  const [audioEnvelopeHeightPx, setAudioEnvelopeHeightPx] = useState<number>(136);
+  const [isResizingAudioEnv, setIsResizingAudioEnv] = useState<boolean>(false);
+  const audioEnvResizeStartY = useRef<number>(0);
+  const audioEnvStartH = useRef<number>(136);
+
+  const { clipEnvelopes, editorState, setClipEnvelopes, setEditorState } =
+    useClipEnvelopeDrawerState({
+      track: selectedTrack,
+      onUpdateTrack,
+      clipDurationBeats: resolvedClipDurationBeats,
+    });
+
+  useEffect(() => {
+    if (!isResizingAudioEnv) return;
+    const onMove = (e: MouseEvent) => {
+      const deltaY = audioEnvResizeStartY.current - e.clientY;
+      setAudioEnvelopeHeightPx(Math.max(92, Math.min(220, Math.round(audioEnvStartH.current + deltaY))));
+    };
+    const onUp = () => setIsResizingAudioEnv(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [isResizingAudioEnv]);
+
+  const bufferId = selectedTrack.sampleBufferId || primaryAudioClip?.bufferId || 'default_sampler';
+  const isReversed = Boolean(selectedTrack.sampleReverse ?? primaryAudioClip?.reverse);
   const durationSec = Math.max(0.05, selectedTrack.sampleDurationSeconds ?? 1.6);
   const pcmInfo = audioEngine.getWaveformChannels(bufferId, undefined, isReversed);
   const totalSamples = pcmInfo?.channels[0]?.length || Math.round(durationSec * 44100);
   const freeTrim = clampFreeTrimRange({
-    start: selectedTrack.sampleTrimStart ?? 0,
-    end: selectedTrack.sampleTrimEnd ?? 1,
+    start: selectedTrack.sampleTrimStart ?? primaryAudioClip?.trimStart ?? 0,
+    end: selectedTrack.sampleTrimEnd ?? primaryAudioClip?.trimEnd ?? 1,
     changedEdge: 'range',
     totalSamples,
   });
@@ -123,7 +165,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
   const trimEnd = freeTrim.trimEnd;
   // Allow zooming all the way down to ~8 PCM samples across the screen (flattest possible sample curve)
   const maxZoom = Math.max(4096, Math.ceil(totalSamples / 8));
-  const peaks = selectedTrack.samplePeaks || [
+  const peaks = selectedTrack.samplePeaks || primaryAudioClip?.peaks || [
     0.85, 0.72, 0.65, 0.58, 0.52, 0.46, 0.41, 0.36, 0.32, 0.28, 0.24, 0.21, 0.18, 0.15,
     0.13, 0.11, 0.09, 0.08, 0.07, 0.06, 0.05, 0.04, 0.04, 0.03, 0.03, 0.02, 0.02, 0.01,
   ];
@@ -132,7 +174,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
   const clampedViewStart = Math.max(0, Math.min(1 - viewSpan, viewStart));
   const viewEnd = Math.min(1, clampedViewStart + viewSpan);
 
-  const sampleName = selectedTrack.sampleFileName || 'Rhodes C4 Sample';
+  const sampleName = selectedTrack.sampleFileName || primaryAudioClip?.name || 'Audio Clip Waveform';
   const startMsRaw = trimStart * durationSec * 1000;
   const endMsRaw = trimEnd * durationSec * 1000;
   const startMs = Math.round(startMsRaw * 10) / 10;
@@ -1178,6 +1220,33 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Expandable Bottom Audio Clip Envelopes & Relative Modulation Drawer */}
+      <ClipEnvelopesDrawer
+        contextKind="audio"
+        track={selectedTrack}
+        universalKnobs={universalKnobs}
+        clipEnvelopes={clipEnvelopes}
+        onChangeClipEnvelopes={setClipEnvelopes}
+        editorState={editorState}
+        onChangeEditorState={setEditorState}
+        totalBeats={resolvedClipDurationBeats}
+        clipDurationBeats={resolvedClipDurationBeats}
+        audioViewStart={clampedViewStart}
+        audioViewEnd={viewEnd}
+        isExpanded={isAudioEnvelopeExpanded}
+        onToggleExpanded={() => {
+          const next = !isAudioEnvelopeExpanded;
+          setIsAudioEnvelopeExpanded(next);
+          setEditorState({ isExpanded: next });
+        }}
+        drawerHeightPx={audioEnvelopeHeightPx}
+        onStartResizeHeight={(e) => {
+          audioEnvResizeStartY.current = e.clientY;
+          audioEnvStartH.current = audioEnvelopeHeightPx;
+          setIsResizingAudioEnv(true);
+        }}
+      />
     </div>
   );
 };

@@ -227,7 +227,9 @@ export const LiveTrackStereoMeter: React.FC<{
   panRoutingText: string;
   onUpdateTrack: (trackId: string, updates: Partial<Track>) => void;
   compact?: boolean;
-}> = React.memo(({ track, panRoutingText, onUpdateTrack, compact = false }) => {
+  onVolumeInteractStart?: () => void;
+  onVolumeInteractEnd?: () => void;
+}> = React.memo(({ track, panRoutingText, onUpdateTrack, compact = false, onVolumeInteractStart, onVolumeInteractEnd }) => {
   const meterRootRef = useRef<HTMLDivElement | null>(null);
   const leftBarRef = useRef<HTMLDivElement | null>(null);
   const rightBarRef = useRef<HTMLDivElement | null>(null);
@@ -373,12 +375,16 @@ export const LiveTrackStereoMeter: React.FC<{
           step={0.01}
           value={track.volume}
           onPointerDown={(e) => {
+            onVolumeInteractStart?.();
             if (isResetModifierClick(e)) {
               e.preventDefault();
               e.stopPropagation();
               onUpdateTrack(track.id, { volume: 0.85 });
+              onVolumeInteractEnd?.();
             }
           }}
+          onPointerUp={() => onVolumeInteractEnd?.()}
+          onPointerCancel={() => onVolumeInteractEnd?.()}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
@@ -389,7 +395,9 @@ export const LiveTrackStereoMeter: React.FC<{
           onChange={(e) => onUpdateTrack(track.id, { volume: parseFloat(e.target.value) })}
           onDoubleClick={(e) => {
             e.stopPropagation();
+            onVolumeInteractStart?.();
             onUpdateTrack(track.id, { volume: 0.85 });
+            onVolumeInteractEnd?.();
           }}
           title="Drag to adjust track volume • Double-click or Ctrl+Click to reset to 85% • Enter to type %"
           className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-10"
@@ -442,7 +450,9 @@ export const LiveMasterStereoMeter: React.FC<{
   masterVolume: number;
   onMasterVolumeChange: (vol: number) => void;
   compact?: boolean;
-}> = React.memo(({ masterVolume, onMasterVolumeChange, compact = false }) => {
+  onInteractStart?: () => void;
+  onInteractEnd?: () => void;
+}> = React.memo(({ masterVolume, onMasterVolumeChange, compact = false, onInteractStart, onInteractEnd }) => {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const leftRef = useRef<HTMLDivElement | null>(null);
   const rightRef = useRef<HTMLDivElement | null>(null);
@@ -554,12 +564,16 @@ export const LiveMasterStereoMeter: React.FC<{
           step={0.01}
           value={masterVolume}
           onPointerDown={(e) => {
+            onInteractStart?.();
             if (isResetModifierClick(e)) {
               e.preventDefault();
               e.stopPropagation();
               onMasterVolumeChange(0.85);
+              onInteractEnd?.();
             }
           }}
+          onPointerUp={() => onInteractEnd?.()}
+          onPointerCancel={() => onInteractEnd?.()}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
@@ -570,9 +584,11 @@ export const LiveMasterStereoMeter: React.FC<{
           onChange={(e) => onMasterVolumeChange(parseFloat(e.target.value))}
           onDoubleClick={(e) => {
             e.stopPropagation();
+            onInteractStart?.();
             onMasterVolumeChange(0.85);
+            onInteractEnd?.();
           }}
-          title="Drag to adjust Master Volume • Double-click or Ctrl+Click to reset to 85% • Enter to type %"
+          title="Drag to adjust Master Volume (focuses Master Volume Automation) • Double-click or Ctrl+Click to reset to 85% • Enter to type %"
           className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-10"
         />
       </div>

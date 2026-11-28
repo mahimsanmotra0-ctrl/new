@@ -24,10 +24,12 @@ import {
   Check,
   X,
   Pencil,
+  ArrowRight,
 } from 'lucide-react';
 import { DrumPad, DrumPadSymbolId, MidiNote, Track } from '../types/daw';
 import { AudioEngine } from '../audio/AudioEngine';
 import { CanvasWaveform } from './CanvasWaveform';
+import { DawSlider } from './DawSlider';
 import { DrumPadSymbolIcon } from './DrumPadSymbolIcon';
 import { DrumSlicerPanel } from './DrumSlicerPanel';
 import {
@@ -271,20 +273,39 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
   const initializeSlicerFromPad = useCallback(
     (sourcePad: DrumPad, activate: boolean = true) => {
       if (!selectedTrack || !onUpdateTrack) return;
-      const existingPeaks =
-        sourcePad.peaks && sourcePad.peaks.length >= 16
-          ? sourcePad.peaks
-          : Array.from({ length: 256 }, (_, idx) => {
-              const phase = (idx % 32) / 32;
-              const env = Math.exp(-phase * 5.2) * (idx % 64 === 0 ? 0.95 : idx % 16 === 0 ? 0.72 : 0.42);
-              return Math.max(-0.98, Math.min(0.98, Math.sin(idx * 0.65) * env + (idx % 32 === 0 ? 0.45 : 0)));
-            });
-      const durSec = Math.max(0.25, sourcePad.durationSeconds || (sourcePad.bufferId ? 2.0 : 1.6));
+      const pcmEntry = audioEngine.getWaveformChannels(sourcePad.bufferId, sourcePad, Boolean(sourcePad.reverse));
+      const pcmMono = pcmEntry?.channels?.[0];
+      let existingPeaks: number[] = [];
+      if (sourcePad.peaks && sourcePad.peaks.length >= 64) {
+        existingPeaks = sourcePad.peaks;
+      } else if (pcmMono && pcmMono.length > 0) {
+        const pts = 256;
+        const step = Math.max(1, Math.floor(pcmMono.length / pts));
+        for (let i = 0; i < pts; i++) {
+          let mx = 0;
+          const s0 = i * step;
+          const s1 = Math.min(pcmMono.length, s0 + step);
+          for (let j = s0; j < s1; j++) {
+            const a = Math.abs(pcmMono[j]);
+            if (a > mx) mx = a;
+          }
+          existingPeaks.push(Math.round(mx * 1000) / 1000);
+        }
+      } else {
+        existingPeaks = Array.from({ length: 256 }, (_, idx) => {
+          const phase = (idx % 32) / 32;
+          const env = Math.exp(-phase * 5.2) * (idx % 64 === 0 ? 0.95 : idx % 16 === 0 ? 0.72 : 0.42);
+          return Math.max(-0.98, Math.min(0.98, Math.sin(idx * 0.65) * env + (idx % 32 === 0 ? 0.45 : 0)));
+        });
+      }
+      const durSec = Math.max(0.25, sourcePad.durationSeconds || pcmEntry?.duration || (sourcePad.bufferId ? 2.0 : 1.6));
       const detBpm = sourcePad.bufferId ? audioEngine.analyzeBufferBpm(sourcePad.bufferId)?.bpm : undefined;
       const detectedBpm = detBpm && detBpm >= 45 && detBpm <= 220 ? Math.round(detBpm) : projectBpm;
       const detectedKey = estimateMusicalKeyLabel(existingPeaks, sourcePad.name || selectedTrack.name);
       const markers = detectTransientMarkers({
         peaks: existingPeaks,
+        pcm: pcmMono,
+        sampleRate: pcmEntry?.sampleRate || 44100,
         durationSec: durSec,
         sensitivity: 62,
         minSliceMs: 70,
@@ -1011,7 +1032,8 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
               title="Open Piano Roll / Drum Sequencer to place hits and patterns across time"
             >
               <Music className="w-3 h-3" />
-              <span>Sequence in Drum Roll ➔</span>
+              <span>Sequence in Drum Roll</span>
+              <ArrowRight className="w-3 h-3" />
             </button>
           )}
 
@@ -1658,19 +1680,17 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
 
               <div className="flex items-center gap-1.5 px-2 h-full border-l border-white/[0.08] bg-black/25 text-[8.5px] font-mono shrink-0">
                 <span className="text-[#6c7d74]">Zoom</span>
-                <input
-                  type="range"
-                  aria-label="Pad Waveform Zoom"
-                  data-testid="drum-rack-zoom-slider"
-                  min={0}
-                  max={1000}
-                  step={2}
-                  value={Math.round((Math.log(Math.max(1, zoomLevel)) / Math.log(maxPadZoom)) * 1000)}
-                  onChange={(e) => {
-                    const t = Number(e.target.value) / 1000;
-                    applyPadZoom(Math.pow(maxPadZoom, t), 0.5);
-                  }}
-                  className="w-20 h-1 bg-[#252c28] rounded appearance-none cursor-pointer accent-[#57d99f]"
+                <DawSlider
+                  ariaLabel="Pad Waveform Zoom"
+                  testId="drum-rack-zoom-slider"
+                  min={1}
+                  max={maxPadZoom}
+                  defaultValue={1}
+                  value={zoomLevel}
+                  logarithmic
+                  accentColor="#57d99f"
+                  onChange={(nextZoom) => applyPadZoom(nextZoom, 0.5)}
+                  trackWidthClass="w-20"
                 />
                 <span className="text-[#57d99f] font-bold w-10 text-right">
                   {formatPadZoom(zoomLevel)}
@@ -1804,19 +1824,16 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
             {/* Zoom Pan Bar (visible whenever zoomed > 1x) */}
             {zoomLevel > 1.05 && (
               <div className="mt-1 flex items-center gap-2 px-1 shrink-0 text-[8.5px] font-mono text-[#7e8f86]">
-                <span>Pan:</span>
-                <input
-                  type="range"
-                  aria-label="Pad Horizontal Pan"
+                <span>Pan</span>
+                <DawSlider
+                  ariaLabel="Pad Horizontal Pan"
                   min={0}
-                  max={1000}
-                  step={1}
-                  value={Math.round((clampedPadViewStart / Math.max(0.0001, 1 - padViewSpan)) * 1000)}
-                  onChange={(e) => {
-                    const frac = Number(e.target.value) / 1000;
-                    setViewStart(frac * Math.max(0, 1 - padViewSpan));
-                  }}
-                  className="flex-1 h-1 bg-[#222a25] rounded appearance-none cursor-pointer accent-[#57d99f]"
+                  max={Math.max(0.0001, 1 - padViewSpan)}
+                  defaultValue={0}
+                  value={clampedPadViewStart}
+                  accentColor="#57d99f"
+                  onChange={(nextStart) => setViewStart(nextStart)}
+                  trackWidthClass="flex-1"
                 />
                 <span>
                   {zoomLevel >= 200
@@ -1858,24 +1875,25 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                     <span className="text-[9px] text-[#6c7d74]">ms</span>
                   </div>
                 </div>
-                <input
-                  data-testid="drum-start-trim-slider"
-                  type="range"
-                  min="0"
-                  max="0.999"
-                  step="0.0001"
+                <DawSlider
+                  testId="drum-start-trim-slider"
+                  ariaLabel="Pad Start Trim"
+                  min={0}
+                  max={0.999}
+                  step={0.0001}
+                  defaultValue={0}
                   value={currentPad.trimStart}
-                  onDoubleClick={() => updateCurrentPad({ trimStart: 0 })}
-                  onChange={(e) => {
+                  accentColor="#57d99f"
+                  trackWidthClass="w-full"
+                  onChange={(val) => {
                     const clamped = clampFreeTrimRange({
-                      start: Number(e.target.value),
+                      start: val,
                       end: currentPad.trimEnd,
                       changedEdge: 'start',
                       totalSamples: padTotalSamples,
                     });
                     updateCurrentPad({ trimStart: clamped.trimStart });
                   }}
-                  className="w-full accent-[#57d99f] h-1 bg-[#252c28] rounded cursor-pointer"
                   title="Drag freely to trim start • Double-click to reset"
                 />
               </div>
@@ -1910,24 +1928,25 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                     <span className="text-[9px] text-[#6c7d74]">ms</span>
                   </div>
                 </div>
-                <input
-                  data-testid="drum-end-trim-slider"
-                  type="range"
-                  min="0.001"
-                  max="1"
-                  step="0.0001"
+                <DawSlider
+                  testId="drum-end-trim-slider"
+                  ariaLabel="Pad End Trim"
+                  min={0.001}
+                  max={1}
+                  step={0.0001}
+                  defaultValue={1}
                   value={currentPad.trimEnd}
-                  onDoubleClick={() => updateCurrentPad({ trimEnd: 1 })}
-                  onChange={(e) => {
+                  accentColor="#57d99f"
+                  trackWidthClass="w-full"
+                  onChange={(val) => {
                     const clamped = clampFreeTrimRange({
                       start: currentPad.trimStart,
-                      end: Number(e.target.value),
+                      end: val,
                       changedEdge: 'end',
                       totalSamples: padTotalSamples,
                     });
                     updateCurrentPad({ trimEnd: clamped.trimEnd });
                   }}
-                  className="w-full accent-[#57d99f] h-1 bg-[#252c28] rounded cursor-pointer"
                   title="Drag freely to trim end • Double-click to reset"
                 />
               </div>
@@ -1950,22 +1969,17 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                     {currentPad.pitchSemitones > 0 ? `+${currentPad.pitchSemitones}` : currentPad.pitchSemitones} st
                   </span>
                 </div>
-                <input
-                  data-testid="drum-pitch-slider"
-                  type="range"
-                  min="-24"
-                  max="24"
-                  step="1"
+                <DawSlider
+                  testId="drum-pitch-slider"
+                  ariaLabel="Pad Pitch Semitones"
+                  min={-24}
+                  max={24}
+                  step={1}
+                  defaultValue={0}
                   value={currentPad.pitchSemitones || 0}
-                  onMouseDown={(e) => {
-                    if (e.ctrlKey || e.metaKey) {
-                      e.preventDefault();
-                      updateCurrentPad({ pitchSemitones: 0 });
-                    }
-                  }}
-                  onDoubleClick={() => updateCurrentPad({ pitchSemitones: 0 })}
-                  onChange={(e) => updateCurrentPad({ pitchSemitones: Number(e.target.value) })}
-                  className="w-full accent-[#57d99f] h-1 bg-[#252c28] rounded cursor-pointer"
+                  accentColor="#38bdf8"
+                  trackWidthClass="w-full"
+                  onChange={(val) => updateCurrentPad({ pitchSemitones: Math.round(val) })}
                   title="Double-click or Ctrl+Click to reset Pitch to 0 st"
                 />
               </div>
@@ -1988,22 +2002,17 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                     {Math.round((currentPad.volume ?? 1.0) * 100)}%
                   </span>
                 </div>
-                <input
-                  data-testid="drum-volume-slider"
-                  type="range"
-                  min="0"
-                  max="1.5"
-                  step="0.01"
+                <DawSlider
+                  testId="drum-volume-slider"
+                  ariaLabel="Pad Volume"
+                  min={0}
+                  max={1.5}
+                  step={0.01}
+                  defaultValue={1.0}
                   value={currentPad.volume ?? 1.0}
-                  onMouseDown={(e) => {
-                    if (e.ctrlKey || e.metaKey) {
-                      e.preventDefault();
-                      updateCurrentPad({ volume: 1.0 });
-                    }
-                  }}
-                  onDoubleClick={() => updateCurrentPad({ volume: 1.0 })}
-                  onChange={(e) => updateCurrentPad({ volume: Number(e.target.value) })}
-                  className="w-full accent-[#57d99f] h-1 bg-[#252c28] rounded cursor-pointer"
+                  accentColor="#57d99f"
+                  trackWidthClass="w-full"
+                  onChange={(val) => updateCurrentPad({ volume: val })}
                   title="Double-click or Ctrl+Click to reset Volume to 100%"
                 />
               </div>

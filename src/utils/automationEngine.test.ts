@@ -2,12 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyLfoStampToPoints,
+  applyLiveKnobAutomationEdit,
   denormalizeAutomationValue,
   evaluateAllUniversalKnobTargets,
   evaluateAutomationAtBeat,
+  focusAutomationLaneForParam,
   generateLfoStampPoints,
   interpolateAutomationSegment,
   recordAutomationSample,
+  resolveAutomationParamSpec,
   resolveUniversalKnobTargetValue,
   simplifyAutomationPoints,
   transformAutomationRange,
@@ -126,4 +129,57 @@ test('UniversalMacroKnob resolves multi-target Min/Max bounds & inverse polarity
   assert.equal(resolveUniversalKnobTargetValue(0.75, knob.targets[1]), 6000);
   const all = evaluateAllUniversalKnobTargets([knob]);
   assert.equal(all.length, 2);
+});
+
+test('focusAutomationLaneForParam and applyLiveKnobAutomationEdit couple Sound Knobs & Master Volume to lanes', () => {
+  const cutoffSpec = resolveAutomationParamSpec('fx:filterCutoff');
+  assert.equal(cutoffSpec.min, 100);
+  assert.equal(cutoffSpec.max, 18000);
+
+  const masterSpec = resolveAutomationParamSpec('master:volume');
+  assert.equal(masterSpec.max, 1.5);
+
+  const firstFocus = focusAutomationLaneForParam([], 'trk_1', 'fx:filterCutoff', 16000);
+  assert.equal(firstFocus.lanes.length, 1);
+  assert.equal(firstFocus.focusedLane.paramId, 'fx:filterCutoff');
+
+  // Focusing second knob promotes it to top (index 0)
+  const secondFocus = focusAutomationLaneForParam(firstFocus.lanes, 'trk_1', 'fx:reverbMix', 0.25);
+  assert.equal(secondFocus.lanes.length, 2);
+  assert.equal(secondFocus.lanes[0].paramId, 'fx:reverbMix');
+
+  // Re-focusing cutoff promotes cutoff back to index 0 cleanly without duplicating
+  const refocus = focusAutomationLaneForParam(secondFocus.lanes, 'trk_1', 'fx:filterCutoff', 8000);
+  assert.equal(refocus.lanes.length, 2);
+  assert.equal(refocus.lanes[0].paramId, 'fx:filterCutoff');
+
+  // Live edit when playing & recordMode === 'off' keeps single-point lane synced instead of snapping back
+  const synced = applyLiveKnobAutomationEdit({
+    lanes: refocus.lanes,
+    targetId: 'trk_1',
+    paramId: 'fx:filterCutoff',
+    domainValue: 9050,
+    beat: 2.5,
+    isPlaying: true,
+    recordMode: 'off',
+    isTouching: true,
+    latchedActive: false,
+  });
+  assert.equal(synced.focusedLane.points.length, 1);
+  assert.ok(Math.abs(denormalizeAutomationValue(synced.focusedLane, synced.focusedLane.points[0].value) - 9050) < 2);
+
+  // Live edit when playing & recordMode === 'touch' writes live breakpoints along timeline
+  const recorded = applyLiveKnobAutomationEdit({
+    lanes: synced.lanes,
+    targetId: 'trk_1',
+    paramId: 'fx:filterCutoff',
+    domainValue: 4000,
+    beat: 4.0,
+    isPlaying: true,
+    recordMode: 'touch',
+    isTouching: true,
+    latchedActive: false,
+  });
+  assert.equal(recorded.focusedLane.points.length, 2);
+  assert.equal(recorded.focusedLane.points[1].beat, 4);
 });

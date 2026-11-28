@@ -360,7 +360,8 @@ export function createDefaultAutomationLane(
   color: string,
   min: number,
   max: number,
-  initialDomainValue?: number
+  initialDomainValue?: number,
+  unit?: string
 ): AutomationLane {
   const safeVal =
     initialDomainValue !== undefined
@@ -371,6 +372,7 @@ export function createDefaultAutomationLane(
     trackId,
     paramId,
     paramLabel,
+    unit,
     min,
     max,
     expanded: true,
@@ -385,5 +387,159 @@ export function createDefaultAutomationLane(
         tension: 0,
       },
     ],
+  };
+}
+
+export interface AutomationParamSpec {
+  paramId: string;
+  label: string;
+  min: number;
+  max: number;
+  defaultValue: number;
+  unit?: string;
+  color?: string;
+}
+
+export const AUTOMATION_PARAM_SPECS: Record<string, AutomationParamSpec> = {
+  'track:volume': { paramId: 'track:volume', label: 'Volume', min: 0, max: 1.2, defaultValue: 0.85, unit: '%', color: '#57d99f' },
+  'track:pan': { paramId: 'track:pan', label: 'Pan', min: -1, max: 1, defaultValue: 0, unit: '', color: '#4ea881' },
+  'fx:filterCutoff': { paramId: 'fx:filterCutoff', label: 'Cutoff', min: 100, max: 18000, defaultValue: 16000, unit: 'Hz', color: '#57d99f' },
+  'fx:resonance': { paramId: 'fx:resonance', label: 'Resonance', min: 0.1, max: 12, defaultValue: 1, unit: 'Q', color: '#4ade80' },
+  'fx:highpassHz': { paramId: 'fx:highpassHz', label: 'HPF', min: 20, max: 2500, defaultValue: 20, unit: 'Hz', color: '#6ee7b7' },
+  'fx:lowShelfGainDb': { paramId: 'fx:lowShelfGainDb', label: 'Low EQ', min: -12, max: 12, defaultValue: 0, unit: 'dB', color: '#9be28f' },
+  'fx:highShelfGainDb': { paramId: 'fx:highShelfGainDb', label: 'High EQ', min: -12, max: 12, defaultValue: 0, unit: 'dB', color: '#34d399' },
+  'fx:reverbMix': { paramId: 'fx:reverbMix', label: 'Reverb', min: 0, max: 1, defaultValue: 0.2, unit: '%', color: '#9be28f' },
+  'fx:delayMix': { paramId: 'fx:delayMix', label: 'Delay', min: 0, max: 1, defaultValue: 0, unit: '%', color: '#38bdf8' },
+  'fx:delayTime': { paramId: 'fx:delayTime', label: 'Dly Time', min: 0.05, max: 1.0, defaultValue: 0.32, unit: 's', color: '#60a5fa' },
+  'fx:delayFeedback': { paramId: 'fx:delayFeedback', label: 'Echo FB', min: 0, max: 0.85, defaultValue: 0.35, unit: '%', color: '#818cf8' },
+  'fx:drive': { paramId: 'fx:drive', label: 'Drive', min: 0, max: 1, defaultValue: 0, unit: '%', color: '#fb923c' },
+  'fx:compression': { paramId: 'fx:compression', label: 'Punch', min: 0, max: 1, defaultValue: 0, unit: '%', color: '#f43f5e' },
+  'fx:chorus': { paramId: 'fx:chorus', label: 'Width', min: 0, max: 1, defaultValue: 0, unit: '%', color: '#2dd4bf' },
+  'fx:attack': { paramId: 'fx:attack', label: 'Attack', min: 0.001, max: 1.5, defaultValue: 0.01, unit: 's', color: '#e879f9' },
+  'fx:release': { paramId: 'fx:release', label: 'Release', min: 0.02, max: 3.0, defaultValue: 0.35, unit: 's', color: '#c084fc' },
+  'fx:pitchSemitones': { paramId: 'fx:pitchSemitones', label: 'Pitch', min: -24, max: 24, defaultValue: 0, unit: 'st', color: '#c0a9cc' },
+  'fx:fineTuneCents': { paramId: 'fx:fineTuneCents', label: 'Detune', min: -100, max: 100, defaultValue: 0, unit: 'ct', color: '#a78bfa' },
+  'master:volume': { paramId: 'master:volume', label: 'Master Volume', min: 0, max: 1.5, defaultValue: 0.85, unit: '%', color: '#57d99f' },
+  'master:filterCutoff': { paramId: 'master:filterCutoff', label: 'Master Filter', min: 40, max: 20000, defaultValue: 18000, unit: 'Hz', color: '#9be28f' },
+};
+
+export function resolveAutomationParamSpec(paramId: string): AutomationParamSpec {
+  return (
+    AUTOMATION_PARAM_SPECS[paramId] || {
+      paramId,
+      label: paramId.replace(/^(track:|fx:|master:)/, ''),
+      min: 0,
+      max: 1,
+      defaultValue: 0.5,
+    }
+  );
+}
+
+/**
+ * Ensures an automation lane exists for `paramId`, brings it to the primary position (index 0)
+ * and expands it while optionally keeping sibling lanes intact so clicking any Sound Knob
+ * immediately surfaces its dedicated Ableton-style automation curve.
+ */
+export function focusAutomationLaneForParam(
+  lanes: ReadonlyArray<AutomationLane> | undefined,
+  targetId: string,
+  paramId: string,
+  currentDomainValue?: number,
+  preferredColor?: string
+): { lanes: AutomationLane[]; focusedLane: AutomationLane } {
+  const existing = lanes ? [...lanes] : [];
+  const spec = resolveAutomationParamSpec(paramId);
+  const foundIdx = existing.findIndex((l) => l.paramId === paramId);
+
+  if (foundIdx >= 0) {
+    const target = {
+      ...existing[foundIdx],
+      expanded: true,
+      bypassed: false,
+      unit: existing[foundIdx].unit || spec.unit,
+    };
+    const others = existing.filter((_, i) => i !== foundIdx);
+    return {
+      lanes: [target, ...others],
+      focusedLane: target,
+    };
+  }
+
+  const created = createDefaultAutomationLane(
+    targetId,
+    spec.paramId,
+    spec.label,
+    preferredColor || spec.color || '#57d99f',
+    spec.min,
+    spec.max,
+    currentDomainValue ?? spec.defaultValue,
+    spec.unit
+  );
+
+  return {
+    lanes: [created, ...existing],
+    focusedLane: created,
+  };
+}
+
+/**
+ * Coordinates manual Sound Knob / Master Volume edits with live automation playback & Touch/Latch/Write recording.
+ * - Always focuses/expands the selected knob's automation lane at index 0.
+ * - If recording during playback (`recordMode !== 'off'`), writes real-time automation breakpoints.
+ * - If lane has only 1 static point, keeps its initial baseline synced with the live knob edit so
+ *   live knob tweaks during playback are never snapped back by a stale beat-0 point.
+ */
+export function applyLiveKnobAutomationEdit(params: {
+  lanes: ReadonlyArray<AutomationLane> | undefined;
+  targetId: string;
+  paramId: string;
+  domainValue: number;
+  beat: number;
+  isPlaying: boolean;
+  recordMode: AutomationRecordMode;
+  isTouching: boolean;
+  latchedActive: boolean;
+  preferredColor?: string;
+}): { lanes: AutomationLane[]; focusedLane: AutomationLane } {
+  const { lanes, targetId, paramId, domainValue, beat, isPlaying, recordMode, isTouching, latchedActive, preferredColor } = params;
+  const { lanes: focusedList, focusedLane } = focusAutomationLaneForParam(
+    lanes,
+    targetId,
+    paramId,
+    domainValue,
+    preferredColor
+  );
+
+  const normVal = normalizeAutomationValue(focusedLane, domainValue);
+  let updatedPoints = focusedLane.points;
+
+  if (isPlaying && recordMode !== 'off') {
+    updatedPoints = recordAutomationSample({
+      mode: recordMode,
+      points: focusedLane.points,
+      beat,
+      normValue: normVal,
+      isTouching,
+      latchedActive,
+    });
+  } else if (focusedLane.points.length <= 1) {
+    const basePt = focusedLane.points[0] || {
+      id: `pt_init_${Date.now().toString(36)}`,
+      beat: 0,
+      value: normVal,
+      curve: 'linear' as const,
+      tension: 0,
+    };
+    updatedPoints = [{ ...basePt, value: clamp01(normVal) }];
+  }
+
+  const nextFocused: AutomationLane = {
+    ...focusedLane,
+    points: updatedPoints,
+  };
+
+  return {
+    lanes: focusedList.map((l) => (l.id === nextFocused.id ? nextFocused : l)),
+    focusedLane: nextFocused,
   };
 }

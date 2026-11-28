@@ -1,15 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clearLaneSteps,
   compileSequencerToMidiNotes,
   createDefaultSeqStep,
   createDefaultUltimateSequencer,
+  duplicatePatternToSlot,
   evaluateSeqCondition,
   expandStepToTriggerEvents,
+  fillLaneEveryNSteps,
   generateEuclideanPattern,
   lockNoteToScale,
   nudgeLaneSteps,
+  paintLaneStep,
   resolveStepIndexForDirection,
+  toggleLaneSoloInList,
 } from './ultimateSequencer';
 
 test('generateEuclideanPattern builds balanced Euclidean distribution & rotation', () => {
@@ -90,4 +95,37 @@ test('nudgeLaneSteps wraps steps cleanly inside active stepCount', () => {
   const nudged = nudgeLaneSteps(kick, 1);
   assert.equal(nudged.steps[1].active, true);
   assert.equal(nudged.steps[0].active, false);
+});
+
+test('fillLaneEveryNSteps, clearLaneSteps, paintLaneStep, duplicatePatternToSlot, and exclusive solo work accurately', () => {
+  const seq = createDefaultUltimateSequencer();
+  const hat = seq.patterns.A.lanes[2];
+  const every4 = fillLaneEveryNSteps(hat, 4);
+  assert.deepEqual(
+    every4.steps.map((s) => s.active),
+    [true, false, false, false, true, false, false, false, true, false, false, false, true, false, false, false]
+  );
+
+  const painted = paintLaneStep(every4, 2, true, 127);
+  assert.equal(painted.steps[2].active, true);
+  assert.equal(painted.steps[2].velocity, 127);
+
+  const cleared = clearLaneSteps(painted);
+  assert.equal(cleared.steps.some((s) => s.active), false);
+
+  const duplicated = duplicatePatternToSlot(seq, 'A', 'C');
+  assert.equal(duplicated.activePattern, 'C');
+  assert.deepEqual(
+    duplicated.patterns.C.lanes[0].steps.map((s) => s.active),
+    seq.patterns.A.lanes[0].steps.map((s) => s.active)
+  );
+  // Ensure deep copy isolation
+  duplicated.patterns.C.lanes[0].steps[1].active = true;
+  assert.equal(seq.patterns.A.lanes[0].steps[1].active, false);
+
+  const soloed = toggleLaneSoloInList(seq.patterns.A.lanes, 'seq_lane_kick', true);
+  assert.equal(soloed.find((l) => l.id === 'seq_lane_kick')?.solo, true);
+  const exclusiveNext = toggleLaneSoloInList(soloed, 'seq_lane_snare', true);
+  assert.equal(exclusiveNext.find((l) => l.id === 'seq_lane_kick')?.solo, false);
+  assert.equal(exclusiveNext.find((l) => l.id === 'seq_lane_snare')?.solo, true);
 });

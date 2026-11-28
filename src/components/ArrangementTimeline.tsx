@@ -250,6 +250,12 @@ interface ArrangementTimelineProps {
   automationVisible?: boolean;
   masterAutomationLanes?: AutomationLane[];
   onUpdateMasterAutomationLane?: (lane: AutomationLane) => void;
+  onRemoveMasterAutomationLane?: (laneId: string) => void;
+  focusedAutomationParam?: { trackId: string; paramId: string } | null;
+  onFocusMasterVolumeAutomation?: () => void;
+  onEndMasterVolumeAutomation?: () => void;
+  onFocusTrackVolumeAutomation?: (trackId: string, volume: number) => void;
+  onEndTrackVolumeAutomation?: (trackId: string) => void;
   onAddReturnTrack?: () => void;
   onOpenMasterLimiter?: () => void;
   onReverseSelectedClip?: (target: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' }) => void;
@@ -327,6 +333,12 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   automationVisible = false,
   masterAutomationLanes: _masterAutomationLanes = [],
   onUpdateMasterAutomationLane: _onUpdateMasterAutomationLane,
+  onRemoveMasterAutomationLane,
+  focusedAutomationParam = null,
+  onFocusMasterVolumeAutomation,
+  onEndMasterVolumeAutomation,
+  onFocusTrackVolumeAutomation,
+  onEndTrackVolumeAutomation,
   onAddReturnTrack,
   onOpenMasterLimiter,
   onReverseSelectedClip,
@@ -386,6 +398,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   const [zeroCrossingSnapEnabled, setZeroCrossingSnapEnabled] = useState<boolean>(true);
   const [rulerMode, setRulerMode] = useState<'both' | 'seconds' | 'bars'>('both');
   const [isTrackControlsMinimized, setIsTrackControlsMinimized] = useState<boolean>(false);
+  const [returnsExpanded, setReturnsExpanded] = useState<boolean>(true);
   const [scrollLeftPx, setScrollLeftPx] = useState<number>(0);
   const [scrollTopPx, setScrollTopPx] = useState<number>(0);
   const [viewportWidthPx, setViewportWidthPx] = useState<number>(1100);
@@ -480,15 +493,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     [worldScrollLeftPx, viewportWidthPx, pixelsPerBeat, totalBars]
   );
 
-  const visibleArrangementTracks = useMemo(() => {
-    const regular = getVisibleArrangementTracks(tracks, false);
-    const returns = tracks.filter((t) => isReturnTrack(t));
-    const showReturns =
-      regular.length > 0 ||
-      returns.length > 2 ||
-      returns.some((r) => r.id === selectedTrackId);
-    return showReturns ? [...regular, ...returns] : regular;
-  }, [tracks, selectedTrackId]);
+  const visibleArrangementTracks = useMemo(
+    () => getVisibleArrangementTracks(tracks, false),
+    [tracks]
+  );
 
   const selectedTrackIdSet = useMemo(() => {
     const ids =
@@ -518,7 +526,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           : t.trackHeight || globalTrackHeight;
         if (!automationVisible || !t.automationLanes?.length) return base;
         const autoH = t.automationLanes.reduce(
-          (acc, l) => acc + (l.expanded ? 92 : 52) + 4,
+          (acc, l) => acc + (l.expanded ? 112 : 70) + 2,
           0
         );
         return base + autoH;
@@ -2702,20 +2710,6 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           </button>
         )}
 
-        {/* Add Return / Aux Bus Track (A-L) */}
-        {onAddReturnTrack && (
-          <button
-            type="button"
-            data-testid="add-return-track-btn"
-            onClick={onAddReturnTrack}
-            className="px-2 py-0.5 rounded border border-[var(--daw-border)] bg-[var(--daw-well-bg)] hover:border-[var(--daw-accent)] hover:text-[var(--daw-accent)] text-[var(--daw-text-muted)] text-[8.5px] font-mono font-bold flex items-center gap-1 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
-            title="Create Return / Aux Bus Track (Slots A–L)"
-          >
-            <Sliders className="w-2.5 h-2.5 text-[var(--daw-accent)]" />
-            <span>+ Return</span>
-          </button>
-        )}
-
         {hasClipboardItem && (
           <button
             type="button"
@@ -3696,7 +3690,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
               ? track.automationLanes || []
               : [];
             const autoLanesHeight = visibleAutoLanes.reduce(
-              (acc, l) => acc + (l.expanded ? 92 : 52) + 4,
+              (acc, l) => acc + (l.expanded ? 112 : 70) + 2,
               0
             );
             const rowTotalH = trackH + autoLanesHeight;
@@ -4966,6 +4960,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     lanes={visibleAutoLanes}
                     totalBeats={totalBars * 4}
                     pixelsPerBeat={pixelsPerBeat}
+                    focusedParamId={
+                      focusedAutomationParam?.trackId === track.id
+                        ? focusedAutomationParam.paramId
+                        : null
+                    }
                     onUpdateLane={(updatedLane) => {
                       const nextLanes = (track.automationLanes || []).map((l) =>
                         l.id === updatedLane.id ? updatedLane : l
@@ -5050,6 +5049,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           track={track}
                           panRoutingText={panRoutingText}
                           onUpdateTrack={onUpdateTrack}
+                          onVolumeInteractStart={() => onFocusTrackVolumeAutomation?.(track.id, track.volume)}
+                          onVolumeInteractEnd={() => onEndTrackVolumeAutomation?.(track.id)}
                           compact
                         />
                         <div className="flex flex-col items-center gap-0.5">
@@ -5246,7 +5247,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           {isReturnTrack(track) && (
                             <span
                               data-testid={`return-bus-badge-${track.id}`}
-                              className="text-[7.5px] font-mono font-bold uppercase px-1 py-0.5 rounded-[4px] bg-amber-500/20 border border-amber-400/50 text-amber-300"
+                              className="text-[7.5px] font-mono font-bold uppercase px-1 py-0.5 rounded-[4px] bg-[#38bdf8]/15 border border-[#38bdf8]/40 text-[#7dd3fc]"
                               title={`Return / Aux Bus ${track.returnSlot || 'A'}`}
                             >
                               RET {track.returnSlot || 'A'}
@@ -5421,6 +5422,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           track={track}
                           panRoutingText={panRoutingText}
                           onUpdateTrack={onUpdateTrack}
+                          onVolumeInteractStart={() => onFocusTrackVolumeAutomation?.(track.id, track.volume)}
+                          onVolumeInteractEnd={() => onEndTrackVolumeAutomation?.(track.id)}
                         />
                       </div>
 
@@ -5465,40 +5468,39 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         />
 
                         {returnTracks.length > 0 && !isReturnTrack(track) && (
-                          <div className="flex flex-col gap-0.5 min-w-[66px] text-[7.5px] font-mono">
-                            {returnTracks.slice(0, 3).map((ret) => {
+                          <div className="flex items-center gap-1.5 px-1">
+                            {returnTracks.slice(0, 3).map((ret, sIdx) => {
                               const slot = ret.returnSlot || 'A';
                               const sendCfg = track.sends?.[ret.id] || track.sends?.[slot];
                               const amt = typeof sendCfg === 'number' ? sendCfg : (sendCfg?.level ?? 0);
+                              const sendColor = sIdx === 0 ? '#57d99f' : sIdx === 1 ? '#38bdf8' : '#a78bfa';
                               return (
-                                <label
+                                <RotaryKnob
                                   key={ret.id}
-                                  className="flex items-center gap-1 text-[#a5b5ad]"
-                                  title={`Send ${slot} → ${ret.name} (${Math.round(amt * 100)}%)`}
-                                >
-                                  <span className="w-3 font-bold text-amber-300">{slot}</span>
-                                  <input
-                                    type="range"
-                                    aria-label={`Send ${slot} for ${track.name}`}
-                                    data-testid={`track-send-${track.id}-${slot}`}
-                                    min={0}
-                                    max={1}
-                                    step={0.02}
-                                    value={amt}
-                                    onChange={(e) => {
-                                      onUpdateTrack(track.id, {
-                                        sends: {
-                                          ...(track.sends || {}),
-                                          [ret.id]: {
-                                            level: Number(e.target.value),
-                                            preFader: typeof sendCfg === 'object' ? sendCfg.preFader : false,
-                                          },
+                                  testId={`track-send-${track.id}-${slot}`}
+                                  label={`S·${slot}`}
+                                  compact
+                                  hideUnderText={false}
+                                  value={amt}
+                                  min={0}
+                                  max={1}
+                                  step={0.01}
+                                  defaultValue={0}
+                                  size={trackH > 108 ? 22 : 18}
+                                  color={sendColor}
+                                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                                  onChange={(newSendVal) => {
+                                    onUpdateTrack(track.id, {
+                                      sends: {
+                                        ...(track.sends || {}),
+                                        [ret.id]: {
+                                          level: newSendVal,
+                                          preFader: typeof sendCfg === 'object' ? sendCfg.preFader : false,
                                         },
-                                      });
-                                    }}
-                                    className="w-12 h-1 accent-amber-400 cursor-pointer"
-                                  />
-                                </label>
+                                      },
+                                    });
+                                  }}
+                                />
                               );
                             })}
                           </div>
@@ -5528,211 +5530,596 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             />
           )}
 
-          {/* PERSISTENT MASTER TRACK ROW (Selectable to open & inspect Master Spectrum) */}
-          <div
-            data-testid="master-track-row"
-            data-selected={isMasterSelected ? 'true' : 'false'}
-            title="Master Track • Main Stereo Bus • Click to select & inspect in Spectrum Analyzer"
-            onClick={() => {
-              if (onSelectMaster) onSelectMaster();
-              else onOpenSpectrumAnalyzer?.('master');
-            }}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              if (onSelectMaster) onSelectMaster();
-              else onOpenSpectrumAnalyzer?.('master');
-            }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              e.dataTransfer.dropEffect = 'copy';
-              if (dragOverTarget !== 'master') setDragOverTarget('master');
-            }}
-            onDragLeave={(e) => {
-              if (
-                dragOverTarget === 'master' &&
-                !e.currentTarget.contains(e.relatedTarget as Node)
-              ) {
-                setDragOverTarget(null);
-              }
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setDragOverTarget(null);
-              const isSpec = e.dataTransfer.getData('spectrum-analyzer') === '1';
-              const jsonStr = e.dataTransfer.getData('application/json');
-              let parsed: any = null;
-              if (jsonStr) {
-                try {
-                  parsed = JSON.parse(jsonStr);
-                } catch {
-                  parsed = null;
-                }
-              }
-              if (isSpec || parsed?.dragKind === 'spectrumAnalyzer') {
-                onOpenSpectrumAnalyzer?.('master');
-                return;
-              }
-              if (parsed?.dragKind === 'masterDynamics') {
-                onDropAssetOnTrack?.('master', 0, { kind: 'masterDynamics' });
-                return;
-              }
-              if (parsed?.dragKind === 'masterFx' && parsed.effectId) {
-                onDropAssetOnTrack?.('master', 0, { kind: 'masterFx', masterFxId: parsed.effectId });
-                return;
-              }
-              const masterVstId = parsed?.vstPluginId || parsed?.pluginId || parsed?.vstId;
-              if (parsed?.dragKind === 'vst' && masterVstId) {
-                onDropAssetOnTrack?.('master', 0, { kind: 'vst', vstPluginId: masterVstId, vstPluginName: parsed.name });
-                return;
-              }
-              const vstId = e.dataTransfer.getData('vst-id') || e.dataTransfer.getData('text/plain');
-              if (vstId) {
-                onDropAssetOnTrack?.('master', 0, { kind: 'vst', vstPluginId: vstId });
-              }
-            }}
-            className={`border-b flex items-stretch relative select-none shrink-0 transition-colors cursor-pointer ${
-              dragOverTarget === 'master'
-                ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] ring-1 ring-inset ring-[var(--daw-accent)]'
-                : isMasterSelected
-                ? 'bg-[color-mix(in_srgb,var(--daw-accent)_5.5%,transparent)]'
-                : 'bg-transparent hover:bg-[var(--daw-surface-alt)]/30'
-            }`}
-            style={{
-              height: '62px',
-              borderBottomColor:
-                dragOverTarget === 'master' ? 'var(--daw-accent)' : 'var(--daw-lane-divider)',
-              boxShadow:
-                isMasterSelected && dragOverTarget !== 'master'
-                  ? 'inset 2px 0 0 color-mix(in srgb, var(--daw-accent) 70%, transparent)'
-                  : undefined,
-            }}
-          >
-            {/* Master Timeline Lane */}
-            <div
-              data-testid="master-track-lane"
-              data-timeline-surface="true"
-              data-timeline-cursor-quiet="true"
-              className="relative h-full shrink-0 overflow-hidden"
-              style={{ width: `${timelinePixelWidth}px` }}
-            />
+          {/* PERSISTENT MASTER TRACK ROW (Includes Master Automation Lanes + Integrated Send/Return Buses Drawer) */}
+          {(() => {
+            const visibleMasterAutoLanes = automationVisible ? (_masterAutomationLanes || []) : [];
+            const masterAutoH = visibleMasterAutoLanes.reduce(
+              (acc, l) => acc + (l.expanded ? 112 : 70) + 2,
+              0
+            );
+            const masterRowH = 66 + masterAutoH;
 
-            {/* Sticky Right Master Track Controls (Matches track cards on the right side with Master Volume + Spectrum selector) */}
-            {isTrackControlsMinimized ? (
-              <div
-                data-testid="master-track-controls"
-                data-track-controls="true"
-                data-selected={isMasterSelected ? 'true' : 'false'}
-                data-timeline-cursor-allow="true"
-                className="sticky right-0 w-9 border-l border-[var(--daw-lane-divider)] py-1 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 shadow-[-1px_0_0_var(--daw-lane-divider)] overflow-hidden"
-                style={{
-                  borderRight: '3px solid var(--daw-accent)',
-                  outline: isMasterSelected
-                    ? '1px solid color-mix(in srgb, var(--daw-accent) 44%, transparent)'
-                    : undefined,
-                  outlineOffset: isMasterSelected ? '-1px' : undefined,
-                }}
-              >
-                <button
-                  type="button"
-                  data-testid="master-spectrum-btn"
-                  onClick={(e) => {
+            return (
+              <div className="flex flex-col shrink-0">
+                <div
+                  data-testid="master-track-row"
+                  data-selected={isMasterSelected ? 'true' : 'false'}
+                  title="Master Track • Main Stereo Bus • Click to select & inspect in Spectrum Analyzer"
+                  onClick={() => {
+                    if (onSelectMaster) onSelectMaster();
+                    else onOpenSpectrumAnalyzer?.('master');
+                  }}
+                  onDoubleClick={(e) => {
                     e.stopPropagation();
                     if (onSelectMaster) onSelectMaster();
                     else onOpenSpectrumAnalyzer?.('master');
                   }}
-                  className={`text-[8px] font-bold font-mono w-5 h-4 rounded-[3px] flex items-center justify-center cursor-pointer ${
-                    isMasterSelected
-                      ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)]'
-                      : 'text-[var(--daw-accent)] hover:bg-[var(--daw-control-hover-bg)]'
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'copy';
+                    if (dragOverTarget !== 'master') setDragOverTarget('master');
+                  }}
+                  onDragLeave={(e) => {
+                    if (
+                      dragOverTarget === 'master' &&
+                      !e.currentTarget.contains(e.relatedTarget as Node)
+                    ) {
+                      setDragOverTarget(null);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDragOverTarget(null);
+                    const isSpec = e.dataTransfer.getData('spectrum-analyzer') === '1';
+                    const jsonStr = e.dataTransfer.getData('application/json');
+                    let parsed: any = null;
+                    if (jsonStr) {
+                      try {
+                        parsed = JSON.parse(jsonStr);
+                      } catch {
+                        parsed = null;
+                      }
+                    }
+                    if (isSpec || parsed?.dragKind === 'spectrumAnalyzer') {
+                      onOpenSpectrumAnalyzer?.('master');
+                      return;
+                    }
+                    if (parsed?.dragKind === 'masterDynamics') {
+                      onDropAssetOnTrack?.('master', 0, { kind: 'masterDynamics' });
+                      return;
+                    }
+                    if (parsed?.dragKind === 'masterFx' && parsed.effectId) {
+                      onDropAssetOnTrack?.('master', 0, { kind: 'masterFx', masterFxId: parsed.effectId });
+                      return;
+                    }
+                    const masterVstId = parsed?.vstPluginId || parsed?.pluginId || parsed?.vstId;
+                    if (parsed?.dragKind === 'vst' && masterVstId) {
+                      onDropAssetOnTrack?.('master', 0, { kind: 'vst', vstPluginId: masterVstId, vstPluginName: parsed.name });
+                      return;
+                    }
+                    const vstId = e.dataTransfer.getData('vst-id') || e.dataTransfer.getData('text/plain');
+                    if (vstId) {
+                      onDropAssetOnTrack?.('master', 0, { kind: 'vst', vstPluginId: vstId });
+                    }
+                  }}
+                  className={`border-b flex items-stretch relative select-none shrink-0 transition-colors cursor-pointer ${
+                    dragOverTarget === 'master'
+                      ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] ring-1 ring-inset ring-[var(--daw-accent)]'
+                      : isMasterSelected
+                      ? 'bg-[color-mix(in_srgb,var(--daw-accent)_5.5%,transparent)]'
+                      : 'bg-transparent hover:bg-[var(--daw-surface-alt)]/30'
                   }`}
-                  title="Select Master & Open Spectrum Analyzer"
+                  style={{
+                    height: `${masterRowH}px`,
+                    borderBottomColor:
+                      dragOverTarget === 'master' ? 'var(--daw-accent)' : 'var(--daw-lane-divider)',
+                    boxShadow:
+                      isMasterSelected && dragOverTarget !== 'master'
+                        ? 'inset 2px 0 0 color-mix(in srgb, var(--daw-accent) 70%, transparent)'
+                        : undefined,
+                  }}
                 >
-                  M
-                </button>
-                <LiveMasterTruePeakBadge compact />
-                <LiveMasterStereoMeter
-                  masterVolume={masterVolume}
-                  onMasterVolumeChange={onMasterVolumeChange}
-                  compact
-                />
-              </div>
-            ) : (
-              <div
-                data-testid="master-track-controls"
-                data-track-controls="true"
-                data-selected={isMasterSelected ? 'true' : 'false'}
-                data-timeline-cursor-allow="true"
-                className="sticky right-0 w-64 border-l border-[var(--daw-lane-divider)] px-2 py-1.5 flex flex-col justify-between shrink-0 liquid-glass-track-controls z-30 shadow-[-1px_0_0_var(--daw-lane-divider)] overflow-hidden"
-                style={{
-                  borderRight: '3px solid var(--daw-accent)',
-                  outline: isMasterSelected
-                    ? '1px solid color-mix(in srgb, var(--daw-accent) 44%, transparent)'
-                    : undefined,
-                  outlineOffset: isMasterSelected ? '-1px' : undefined,
-                }}
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1 shrink-0">
-                    <span
-                      className="w-4 h-4 rounded-[4px] border shrink-0 flex items-center justify-center"
+                  {/* Master Timeline Lane + Optional Master Automation Curves */}
+                  <div className="flex flex-col shrink-0" style={{ width: `${timelinePixelWidth}px` }}>
+                    <div
+                      data-testid="master-track-lane"
+                      data-timeline-surface="true"
+                      data-timeline-cursor-quiet="true"
+                      className="relative flex-1 shrink-0 overflow-hidden flex items-center px-4"
+                      style={{ width: `${timelinePixelWidth}px`, minHeight: '66px' }}
+                    >
+                      <div className="sticky left-4 flex items-center gap-2 text-[9px] font-mono text-[#768a7f] pointer-events-none">
+                        <span className="px-1.5 py-0.5 rounded bg-black/25 border border-white/[0.06] text-[#9eb2a7]">
+                          MASTER STEREO OUT
+                        </span>
+                        {returnTracks.length > 0 && (
+                          <span className="text-[#7dd3fc]/80">
+                            · {returnTracks.length} Return Bus{returnTracks.length > 1 ? 'es' : ''} Routed
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    {automationVisible && visibleMasterAutoLanes.length > 0 && (
+                      <AutomationLanesOverlay
+                        lanes={visibleMasterAutoLanes}
+                        totalBeats={totalBars * 4}
+                        pixelsPerBeat={pixelsPerBeat}
+                        focusedParamId={
+                          focusedAutomationParam?.trackId === 'master'
+                            ? focusedAutomationParam.paramId
+                            : null
+                        }
+                        onUpdateLane={(updatedLane) => _onUpdateMasterAutomationLane?.(updatedLane)}
+                        onRemoveLane={(laneId) => onRemoveMasterAutomationLane?.(laneId)}
+                      />
+                    )}
+                  </div>
+
+                  {/* Sticky Right Master Track Controls */}
+                  {isTrackControlsMinimized ? (
+                    <div
+                      data-testid="master-track-controls"
+                      data-track-controls="true"
+                      data-selected={isMasterSelected ? 'true' : 'false'}
+                      data-timeline-cursor-allow="true"
+                      className="sticky right-0 w-9 border-l border-[var(--daw-lane-divider)] py-1 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 shadow-[-1px_0_0_var(--daw-lane-divider)] overflow-hidden"
                       style={{
-                        backgroundColor: 'var(--daw-accent-soft)',
-                        borderColor: 'var(--daw-accent-ring)',
-                        color: 'var(--daw-accent)',
+                        borderRight: '3px solid var(--daw-accent)',
+                        outline: isMasterSelected
+                          ? '1px solid color-mix(in srgb, var(--daw-accent) 44%, transparent)'
+                          : undefined,
+                        outlineOffset: isMasterSelected ? '-1px' : undefined,
                       }}
                     >
-                      <Volume2 className="w-2.5 h-2.5" />
-                    </span>
-                    <span className="text-[11px] font-bold text-[var(--daw-text)] whitespace-nowrap">
-                      Master
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-0.5 shrink-0">
-                    <LiveMasterTruePeakBadge />
-                    {onOpenMasterLimiter && (
                       <button
                         type="button"
-                        data-testid="master-row-limiter-btn"
+                        data-testid="master-spectrum-btn"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onOpenMasterLimiter();
+                          if (onSelectMaster) onSelectMaster();
+                          else onOpenSpectrumAnalyzer?.('master');
                         }}
-                        className="flex items-center gap-0.5 text-[8px] font-mono uppercase px-1 py-0.5 rounded-[4px] border bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[#e6ece9] hover:border-[var(--daw-accent)] hover:text-[var(--daw-accent)] transition-colors cursor-pointer"
-                        title="Open Master Soft Clipper & Brickwall Limiter"
+                        className={`text-[8px] font-bold font-mono w-5 h-4 rounded-[3px] flex items-center justify-center cursor-pointer ${
+                          isMasterSelected
+                            ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)]'
+                            : 'text-[var(--daw-accent)] hover:bg-[var(--daw-control-hover-bg)]'
+                        }`}
+                        title="Select Master & Open Spectrum Analyzer"
                       >
-                        <Shield className="w-2.5 h-2.5 text-[var(--daw-accent)]" />
-                        <span>Lim</span>
+                        M
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      data-testid="master-spectrum-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (onSelectMaster) onSelectMaster();
-                        else onOpenSpectrumAnalyzer?.('master');
+                      <LiveMasterTruePeakBadge compact />
+                      <LiveMasterStereoMeter
+                        masterVolume={masterVolume}
+                        onMasterVolumeChange={onMasterVolumeChange}
+                        onInteractStart={onFocusMasterVolumeAutomation}
+                        onInteractEnd={onEndMasterVolumeAutomation}
+                        compact
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      data-testid="master-track-controls"
+                      data-track-controls="true"
+                      data-selected={isMasterSelected ? 'true' : 'false'}
+                      data-timeline-cursor-allow="true"
+                      className="sticky right-0 w-64 border-l border-[var(--daw-lane-divider)] px-2 py-1.5 flex flex-col justify-between shrink-0 liquid-glass-track-controls z-30 shadow-[-1px_0_0_var(--daw-lane-divider)] overflow-hidden"
+                      style={{
+                        borderRight: '3px solid var(--daw-accent)',
+                        outline: isMasterSelected
+                          ? '1px solid color-mix(in srgb, var(--daw-accent) 44%, transparent)'
+                          : undefined,
+                        outlineOffset: isMasterSelected ? '-1px' : undefined,
                       }}
-                      className={`flex items-center gap-0.5 text-[8px] font-mono uppercase px-1 py-0.5 rounded-[4px] border transition-colors cursor-pointer ${
-                        isMasterSelected
-                          ? 'bg-[var(--daw-accent)] border-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
-                          : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-accent)] hover:bg-[var(--daw-control-hover-bg)]'
-                      }`}
-                      title="Open Spectrum Analyzer for Master Bus (Out 1/2)"
                     >
-                      <Activity className="w-2.5 h-2.5" />
-                      <span>Spec</span>
-                    </button>
-                  </div>
+                      <div className="flex items-center justify-between gap-1 min-w-0">
+                        <div className="flex items-center gap-1 shrink-0 min-w-0">
+                          <span
+                            className="w-4 h-4 rounded-[4px] border shrink-0 flex items-center justify-center"
+                            style={{
+                              backgroundColor: 'var(--daw-accent-soft)',
+                              borderColor: 'var(--daw-accent-ring)',
+                              color: 'var(--daw-accent)',
+                            }}
+                          >
+                            <Volume2 className="w-2.5 h-2.5" />
+                          </span>
+                          <span className="text-[11px] font-bold text-[var(--daw-text)] whitespace-nowrap">
+                            Master
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="master-returns-toggle-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setReturnsExpanded((prev) => !prev);
+                            }}
+                            className={`flex items-center gap-0.5 px-1 py-0.2 rounded-[4px] text-[7.5px] font-mono font-bold border transition-colors cursor-pointer shrink-0 ${
+                              returnsExpanded
+                                ? 'bg-[#38bdf8]/15 border-[#38bdf8]/40 text-[#7dd3fc]'
+                                : 'bg-white/[0.04] border-white/[0.08] text-[#8ea197] hover:text-white'
+                            }`}
+                            title="Show/Hide Master Send & Return Buses (Ableton Style)"
+                          >
+                            {returnsExpanded ? (
+                              <ChevronDown className="w-2.5 h-2.5" />
+                            ) : (
+                              <ChevronRight className="w-2.5 h-2.5" />
+                            )}
+                            <span>Ret {returnTracks.length}</span>
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {automationVisible && (
+                            <button
+                              type="button"
+                              data-testid="master-add-auto-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onFocusMasterVolumeAutomation?.();
+                              }}
+                              className="px-1 py-0.5 rounded-[4px] text-[7.5px] font-mono font-bold bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] cursor-pointer shrink-0"
+                              title="Show Master Volume Automation Curve"
+                            >
+                              +A
+                            </button>
+                          )}
+                          {onOpenMasterLimiter && (
+                            <button
+                              type="button"
+                              data-testid="master-row-limiter-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenMasterLimiter();
+                              }}
+                              className="flex items-center gap-0.5 text-[8px] font-mono uppercase px-1 py-0.5 rounded-[4px] border bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[#e6ece9] hover:border-[var(--daw-accent)] hover:text-[var(--daw-accent)] transition-colors cursor-pointer shrink-0"
+                              title="Open Master Soft Clipper & Brickwall Limiter"
+                            >
+                              <Shield className="w-2.5 h-2.5 text-[var(--daw-accent)]" />
+                              <span>Lim</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            data-testid="master-spectrum-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (onSelectMaster) onSelectMaster();
+                              else onOpenSpectrumAnalyzer?.('master');
+                            }}
+                            className={`flex items-center gap-0.5 text-[8px] font-mono uppercase px-1 py-0.5 rounded-[4px] border transition-colors cursor-pointer shrink-0 ${
+                              isMasterSelected
+                                ? 'bg-[var(--daw-accent)] border-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
+                                : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-accent)] hover:bg-[var(--daw-control-hover-bg)]'
+                            }`}
+                            title="Open Spectrum Analyzer for Master Bus (Out 1/2)"
+                          >
+                            <Activity className="w-2.5 h-2.5" />
+                            <span>Spec</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex-1 min-w-0">
+                          <LiveMasterStereoMeter
+                            masterVolume={masterVolume}
+                            onMasterVolumeChange={onMasterVolumeChange}
+                            onInteractStart={onFocusMasterVolumeAutomation}
+                            onInteractEnd={onEndMasterVolumeAutomation}
+                          />
+                        </div>
+                        <LiveMasterTruePeakBadge />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
-                <LiveMasterStereoMeter
-                  masterVolume={masterVolume}
-                  onMasterVolumeChange={onMasterVolumeChange}
-                />
+                {/* ABLETON-STYLE MASTER RETURNS / SEND FX DRAWER (Lives directly inside Master Track Section) */}
+                <div
+                  data-testid="master-returns-drawer"
+                  className="flex flex-col shrink-0 bg-[#0d1311]/85 border-b border-[var(--daw-lane-divider)]"
+                >
+                  {/* Sub-header Bar for Send & Return FX Inside Master */}
+                  <div className="flex items-stretch h-7 border-b border-white/[0.06] bg-[#101815]/90">
+                    <div
+                      className="flex items-center px-4 shrink-0 text-[9px] font-mono text-[#7c9288]"
+                      style={{ width: `${timelinePixelWidth}px` }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setReturnsExpanded((prev) => !prev)}
+                        className="sticky left-4 flex items-center gap-1.5 hover:text-[#e6ece9] cursor-pointer"
+                      >
+                        {returnsExpanded ? (
+                          <ChevronDown className="w-3 h-3 text-[#38bdf8]" />
+                        ) : (
+                          <ChevronRight className="w-3 h-3 text-[#38bdf8]" />
+                        )}
+                        <Sliders className="w-3 h-3 text-[#38bdf8]" />
+                        <span className="font-bold uppercase tracking-wider text-[#9db6aa]">
+                          Master Send &amp; Return Buses ({returnTracks.length})
+                        </span>
+                        <span className="text-[8.5px] opacity-70 hidden sm:inline">
+                          · Drop Reverb, Delay, Chorus or VST FX onto any Return bus below
+                        </span>
+                      </button>
+                    </div>
+                    <div
+                      className={`sticky right-0 border-l border-[var(--daw-lane-divider)] px-2 flex items-center justify-between shrink-0 liquid-glass-track-controls z-30 ${
+                        isTrackControlsMinimized ? 'w-9 justify-center px-0' : 'w-64'
+                      }`}
+                    >
+                      {!isTrackControlsMinimized && (
+                        <span className="text-[8.5px] font-mono text-[#7a9085] uppercase tracking-wider">
+                          Aux Returns (A–L)
+                        </span>
+                      )}
+                      {onAddReturnTrack && (
+                        <button
+                          type="button"
+                          data-testid="add-return-track-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setReturnsExpanded(true);
+                            onAddReturnTrack();
+                          }}
+                          className="px-1.5 py-0.5 rounded-[4px] border border-[#38bdf8]/40 bg-[#38bdf8]/12 hover:bg-[#38bdf8] hover:text-[#05141c] text-[#7dd3fc] text-[8.5px] font-mono font-bold flex items-center gap-1 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
+                          title="Add Return / Aux Bus inside Master Track (Slots A–L)"
+                        >
+                          <Plus className="w-2.5 h-2.5" />
+                          {!isTrackControlsMinimized && <span>+ Return</span>}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Nested Return Bus Sub-Rows */}
+                  {returnsExpanded &&
+                    returnTracks.map((ret) => {
+                      const isRetSelected = !isMasterSelected && (ret.id === selectedTrackId || selectedTrackIdSet.has(ret.id));
+                      const retAutoLanes = automationVisible ? ret.automationLanes || [] : [];
+                      const retAutoH = retAutoLanes.reduce(
+                        (acc, l) => acc + (l.expanded ? 112 : 70) + 2,
+                        0
+                      );
+                      const retBaseH = Math.max(58, ret.trackHeight || 58);
+                      const retTotalH = retBaseH + retAutoH;
+                      const retTokens = deriveTrackVisualTokens(ret.color || '#284a40', isRetSelected);
+                      const retMuted = evaluateGroupAndTrackMute(ret, tracks);
+                      const retPanRouting = describePanAudioRouting(ret.pan, { left: 0, right: 0 }, retMuted);
+
+                      return (
+                        <div
+                          key={ret.id}
+                          data-track-row-id={ret.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectTrack(ret.id);
+                          }}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            onSelectTrack(ret.id);
+                            onOpenPianoRoll(ret.id, true);
+                          }}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'copy';
+                            if (dragOverTarget !== ret.id) setDragOverTarget(ret.id);
+                          }}
+                          onDragLeave={(e) => {
+                            if (
+                              dragOverTarget === ret.id &&
+                              !e.currentTarget.contains(e.relatedTarget as Node)
+                            ) {
+                              setDragOverTarget(null);
+                            }
+                          }}
+                          onDrop={(e) => {
+                            e.stopPropagation();
+                            handleDropOnTarget(e, ret.id);
+                          }}
+                          className={`border-b border-white/[0.06] flex items-stretch relative select-none transition-colors cursor-pointer ${
+                            dragOverTarget === ret.id
+                              ? 'bg-[#38bdf8]/15 border-[#38bdf8]'
+                              : isRetSelected
+                              ? 'bg-[#38bdf8]/[0.07]'
+                              : 'bg-black/20 hover:bg-white/[0.03]'
+                          }`}
+                          style={{
+                            height: `${retTotalH}px`,
+                            boxShadow: isRetSelected ? 'inset 2px 0 0 #38bdf8' : undefined,
+                          }}
+                        >
+                          {/* Return Timeline Surface & Return Automation */}
+                          <div className="flex flex-col shrink-0" style={{ width: `${timelinePixelWidth}px` }}>
+                            <div
+                              data-timeline-surface="true"
+                              data-timeline-lane={ret.id}
+                              data-timeline-cursor-quiet="true"
+                              className="relative flex-1 flex items-center px-6 overflow-hidden"
+                              style={{ minHeight: `${retBaseH}px` }}
+                            >
+                              <div className="sticky left-6 flex items-center gap-2 text-[9px] font-mono text-[#7c948b] pointer-events-none">
+                                <span className="px-1.5 py-0.5 rounded bg-[#38bdf8]/12 border border-[#38bdf8]/35 text-[#7dd3fc] font-bold">
+                                  RET {ret.returnSlot || 'A'}
+                                </span>
+                                <span className="text-[#c7d9d0] font-semibold">{ret.name}</span>
+                                <span>
+                                  {ret.masterFxChain && ret.masterFxChain.length > 0
+                                    ? `· ${ret.masterFxChain.length} Return FX active`
+                                    : '· Built-in Aux Reverb + Drop Return FX'}
+                                </span>
+                              </div>
+                            </div>
+                            {automationVisible && retAutoLanes.length > 0 && (
+                              <AutomationLanesOverlay
+                                lanes={retAutoLanes}
+                                totalBeats={totalBars * 4}
+                                pixelsPerBeat={pixelsPerBeat}
+                                focusedParamId={
+                                  focusedAutomationParam?.trackId === ret.id
+                                    ? focusedAutomationParam.paramId
+                                    : null
+                                }
+                                onUpdateLane={(updatedLane) => {
+                                  const nextLanes = (ret.automationLanes || []).map((l) =>
+                                    l.id === updatedLane.id ? updatedLane : l
+                                  );
+                                  onUpdateTrack(ret.id, { automationLanes: nextLanes });
+                                }}
+                                onRemoveLane={(laneId) => {
+                                  const nextLanes = (ret.automationLanes || []).filter((l) => l.id !== laneId);
+                                  onUpdateTrack(ret.id, { automationLanes: nextLanes });
+                                }}
+                              />
+                            )}
+                          </div>
+
+                          {/* Return Sticky Right Controls */}
+                          {isTrackControlsMinimized ? (
+                            <div
+                              data-testid={`track-controls-${ret.id}`}
+                              data-track-controls="true"
+                              data-selected={isRetSelected ? 'true' : 'false'}
+                              data-timeline-cursor-allow="true"
+                              className="sticky right-0 w-9 border-l border-[var(--daw-lane-divider)] py-1 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
+                              style={{ borderRight: '3px solid #38bdf8' }}
+                            >
+                              <span
+                                data-testid={`return-bus-badge-${ret.id}`}
+                                className="text-[7.5px] font-mono font-bold text-[#7dd3fc]"
+                              >
+                                {ret.returnSlot || 'A'}
+                              </span>
+                              <LiveTrackStereoMeter
+                                track={ret}
+                                panRoutingText={retPanRouting}
+                                onUpdateTrack={onUpdateTrack}
+                                onVolumeInteractStart={() => onFocusTrackVolumeAutomation?.(ret.id, ret.volume)}
+                                onVolumeInteractEnd={() => onEndTrackVolumeAutomation?.(ret.id)}
+                                compact
+                              />
+                            </div>
+                          ) : (
+                            <div
+                              data-testid={`track-controls-${ret.id}`}
+                              data-track-controls="true"
+                              data-selected={isRetSelected ? 'true' : 'false'}
+                              data-timeline-cursor-allow="true"
+                              className="sticky right-0 w-64 border-l border-[var(--daw-lane-divider)] px-2 py-1 flex flex-col justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
+                              style={{
+                                borderRight: `3px solid #38bdf8`,
+                                outline: isRetSelected
+                                  ? '1px solid rgba(56, 189, 248, 0.45)'
+                                  : undefined,
+                                outlineOffset: isRetSelected ? '-1px' : undefined,
+                              }}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span
+                                    data-testid={`return-bus-badge-${ret.id}`}
+                                    className="text-[7.5px] font-mono font-bold uppercase px-1.5 py-0.5 rounded-[4px] bg-[#38bdf8]/15 border border-[#38bdf8]/40 text-[#7dd3fc] shrink-0"
+                                  >
+                                    RET {ret.returnSlot || 'A'}
+                                  </span>
+                                  <span className="text-[10.5px] font-bold text-[#e6ece9] truncate">
+                                    {ret.name}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {Boolean(ret.masterFxChain && ret.masterFxChain.length > 0) && (
+                                    <span className="text-[8px] font-mono font-bold px-1 py-0.5 rounded-[4px] bg-[#14231b] border border-[#2d4a3a] text-[#57d99f]">
+                                      FX {ret.masterFxChain!.length}
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onOpenSpectrumAnalyzer?.(ret.id);
+                                    }}
+                                    className="px-1 py-0.5 rounded-[4px] text-[7.5px] font-mono bg-white/[0.04] hover:bg-[var(--daw-accent-soft)] text-[var(--daw-accent)] border border-white/[0.08] cursor-pointer"
+                                    title="Inspect Return Bus Spectrum"
+                                  >
+                                    Spec
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`delete-track-btn-${ret.id}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onDeleteTrack(ret.id);
+                                    }}
+                                    className="p-0.5 rounded-[4px] text-[#74857c] hover:text-red-400 hover:bg-red-950/30 cursor-pointer"
+                                    title="Remove Return Bus"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onUpdateTrack(ret.id, { solo: !ret.solo });
+                                  }}
+                                  className={`px-1.5 py-0.2 text-[9px] font-bold rounded-[4px] border cursor-pointer ${
+                                    ret.solo
+                                      ? 'bg-blue-400 border-blue-300 text-stone-950'
+                                      : 'bg-white/[0.05] border-white/[0.08] text-[#a5b5ad] hover:text-white'
+                                  }`}
+                                >
+                                  S
+                                </button>
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onUpdateTrack(ret.id, { mute: !ret.mute });
+                                  }}
+                                  className={`px-1.5 py-0.2 text-[9px] font-bold rounded-[4px] border cursor-pointer ${
+                                    ret.mute
+                                      ? 'bg-red-500 border-red-400 text-white'
+                                      : 'bg-white/[0.05] border-white/[0.08] text-[#a5b5ad] hover:text-white'
+                                  }`}
+                                >
+                                  M
+                                </button>
+                                <LiveTrackStereoMeter
+                                  track={ret}
+                                  panRoutingText={retPanRouting}
+                                  onUpdateTrack={onUpdateTrack}
+                                  onVolumeInteractStart={() => onFocusTrackVolumeAutomation?.(ret.id, ret.volume)}
+                                  onVolumeInteractEnd={() => onEndTrackVolumeAutomation?.(ret.id)}
+                                />
+                                <RotaryKnob
+                                  label="REV"
+                                  compact
+                                  hideUnderText
+                                  value={ret.fx.reverbMix}
+                                  min={0}
+                                  max={1}
+                                  step={0.01}
+                                  defaultValue={0.5}
+                                  size={16}
+                                  color={retTokens.outlineColor}
+                                  onChange={(v) =>
+                                    onUpdateTrack(ret.id, { fx: { ...ret.fx, reverbMix: v } })
+                                  }
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
               </div>
-            )}
-          </div>
+            );
+          })()}
 
           {/* BOTTOM ABLETON "DROP ANYWHERE TO CREATE TRACK" AREA */}
           {tracks.length > 0 && (

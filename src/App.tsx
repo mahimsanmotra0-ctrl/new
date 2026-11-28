@@ -78,8 +78,11 @@ import {
 import { SampleItem, generateSampleAudioBuffer } from './utils/sampleLibrary';
 import {
   UserCustomSample,
+  ensureUserCustomSampleBuffer,
   restoreUserCustomSamplesToAudioEngine,
 } from './utils/customSampleStorage';
+import { computeSampleDurationBeats } from './utils/customSampleMath';
+import { FloatingSequencerRect, SequencerFloatingOverlay } from './components/SequencerFloatingOverlay';
 import { snapSplitBeatToZeroCrossing } from './utils/audioDeclick';
 import {
   SelectedClipRef,
@@ -123,8 +126,12 @@ import {
 } from './utils/dawTheme';
 import { computeWarpedClipDurationBeats } from './utils/bpmDetector';
 import { evaluateAutoWarpDecision } from './utils/clipWarping';
-import { createDefaultUltimateSequencer } from './utils/ultimateSequencer';
-import { upsertAutomationPoint } from './utils/automationEngine';
+import { compileSequencerToMidiNotes, createDefaultUltimateSequencer } from './utils/ultimateSequencer';
+import {
+  applyLiveKnobAutomationEdit,
+  focusAutomationLaneForParam,
+  upsertAutomationPoint,
+} from './utils/automationEngine';
 import {
   applyFxCardToClipInTrack,
   createModulatorDevice,
@@ -265,6 +272,29 @@ export default function App() {
       height,
     };
   });
+  const [isSequencerFloating, setIsSequencerFloating] = useState<boolean>(false);
+  const [floatingSequencerRect, setFloatingSequencerRect] = useState<FloatingSequencerRect>(() => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
+    const width = Math.min(980, Math.max(660, vw - 220));
+    const height = Math.min(480, Math.max(380, vh - 210));
+    return {
+      x: Math.max(32, Math.round((vw - width) / 2)),
+      y: Math.max(64, Math.round((vh - height) / 2)),
+      width,
+      height,
+    };
+  });
+  const [focusedAutomationParam, setFocusedAutomationParam] = useState<{
+    trackId: string;
+    paramId: string;
+  } | null>(null);
+  const [appErrorNotice, setAppErrorNotice] = useState<string | null>(null);
+  const touchingAutomationRef = useRef<{
+    trackId: string;
+    paramId: string;
+    latched: boolean;
+  } | null>(null);
   const isMasterSelected = isSpectrumDeckOpen && spectrumTargetSource === 'master';
 
   const getDefaultTabForTrack = (trk?: Track): 'piano' | 'sequencer' | 'letsplay' | 'instrument' | 'simpler' | 'drumlanes' => {
@@ -725,17 +755,180 @@ export default function App() {
     setProject((p) => ({ ...p, bpm: newBpm }));
   };
 
+  const handleFocusTrackKnobAutomation = (
+    trackId: string,
+    paramId: string,
+    currentDomainVal?: number
+  ) => {
+    touchingAutomationRef.current = { trackId, paramId, latched: true };
+    setFocusedAutomationParam({ trackId, paramId });
+    setProject((p) => {
+      const nextProject: ProjectState = {
+        ...p,
+        automationVisible: true,
+        tracks: p.tracks.map((t) => {
+          if (t.id !== trackId) return t;
+          const { lanes } = focusAutomationLaneForParam(
+            t.automationLanes,
+            t.id,
+            paramId,
+            currentDomainVal,
+            t.color
+          );
+          return { ...t, automationLanes: lanes };
+        }),
+      };
+      projectRef.current = nextProject;
+      return nextProject;
+    });
+  };
+
+  const handleEndTrackKnobAutomation = (trackId: string, paramId: string) => {
+    if (
+      touchingAutomationRef.current?.trackId === trackId &&
+      touchingAutomationRef.current?.paramId === paramId
+    ) {
+      touchingAutomationRef.current = null;
+    }
+  };
+
+  const handleFocusMasterVolumeAutomation = () => {
+    touchingAutomationRef.current = {
+      trackId: 'master',
+      paramId: 'master:volume',
+      latched: true,
+    };
+    setFocusedAutomationParam({ trackId: 'master', paramId: 'master:volume' });
+    setProject((p) => {
+      const { lanes } = focusAutomationLaneForParam(
+        p.automationLanes,
+        'master',
+        'master:volume',
+        p.masterVolume,
+        '#57d99f'
+      );
+      const nextProject: ProjectState = {
+        ...p,
+        automationVisible: true,
+        automationLanes: lanes,
+      };
+      projectRef.current = nextProject;
+      return nextProject;
+    });
+  };
+
+  const handleEndMasterVolumeAutomation = () => {
+    if (touchingAutomationRef.current?.trackId === 'master') {
+      touchingAutomationRef.current = null;
+    }
+  };
+
+  const handleMasterVolumeLiveChange = (vol: number) => {
+    audioEngine.setMasterVolume(vol);
+    setFocusedAutomationParam({ trackId: 'master', paramId: 'master:volume' });
+    const beat = audioEngine.getExactContinuousBeat();
+    const touch = touchingAutomationRef.current;
+    const isTouchingMaster =
+      touch?.trackId === 'master' && touch?.paramId === 'master:volume';
+
+    setProject((p) => {
+      const { lanes } = applyLiveKnobAutomationEdit({
+        lanes: p.automationLanes,
+        targetId: 'master',
+        paramId: 'master:volume',
+        domainValue: vol,
+        beat,
+        isPlaying: audioEngine.isRunning(),
+        recordMode: p.automationRecordMode || 'off',
+        isTouching: isTouchingMaster,
+        latchedActive: Boolean(touch?.latched),
+        preferredColor: '#57d99f',
+      });
+      const nextProject: ProjectState = {
+        ...p,
+        masterVolume: vol,
+        automationVisible: true,
+        automationLanes: lanes,
+      };
+      projectRef.current = nextProject;
+      audioEngine.applyLiveAutomationAndUniversalKnobs(nextProject, beat);
+      return nextProject;
+    });
+  };
+
   const handleUpdateTrack = (trackId: string, updates: Partial<Track>) => {
+    const touch = touchingAutomationRef.current;
+    const currentBeat = audioEngine.getExactContinuousBeat();
+    const livePlaying = audioEngine.isRunning();
+
     setProject((p) => {
       const nextProject: ProjectState = {
         ...p,
         tracks: p.tracks.map((t) => {
           if (t.id !== trackId) return t;
+
+          let resolvedAutomationLanes = updates.automationLanes ?? t.automationLanes;
+
+          // Live couple Sound Knob / Volume / Pan edits directly into the matching automation curve
+          if (updates.automationLanes === undefined) {
+            let changedParamId: string | null = null;
+            let changedDomainVal = 0;
+
+            if (updates.volume !== undefined && updates.volume !== t.volume) {
+              changedParamId = 'track:volume';
+              changedDomainVal = updates.volume;
+            } else if (updates.pan !== undefined && updates.pan !== t.pan) {
+              changedParamId = 'track:pan';
+              changedDomainVal = updates.pan;
+            } else if (updates.attack !== undefined && updates.attack !== t.attack) {
+              changedParamId = 'fx:attack';
+              changedDomainVal = updates.attack;
+            } else if (updates.release !== undefined && updates.release !== t.release) {
+              changedParamId = 'fx:release';
+              changedDomainVal = updates.release;
+            } else if (updates.fx) {
+              const fxKeys = Object.keys(updates.fx) as Array<keyof Track['fx']>;
+              for (const k of fxKeys) {
+                const nextV = updates.fx[k];
+                const prevV = t.fx[k];
+                if (typeof nextV === 'number' && nextV !== prevV) {
+                  changedParamId = `fx:${String(k)}`;
+                  changedDomainVal = nextV;
+                  break;
+                }
+              }
+            }
+
+            if (changedParamId) {
+              const isTouchingThis =
+                touch?.trackId === trackId && touch?.paramId === changedParamId;
+              const hasExistingLane = Boolean(
+                t.automationLanes?.some((l) => l.paramId === changedParamId)
+              );
+              if (isTouchingThis || hasExistingLane) {
+                const edited = applyLiveKnobAutomationEdit({
+                  lanes: t.automationLanes,
+                  targetId: t.id,
+                  paramId: changedParamId,
+                  domainValue: changedDomainVal,
+                  beat: currentBeat,
+                  isPlaying: livePlaying,
+                  recordMode: p.automationRecordMode || 'off',
+                  isTouching: isTouchingThis,
+                  latchedActive: Boolean(touch?.latched),
+                  preferredColor: t.color,
+                });
+                resolvedAutomationLanes = edited.lanes;
+              }
+            }
+          }
+
           if (updates.notes !== undefined && updates.midiClips === undefined) {
             const syncedClips = ensureTrackMidiClipsCoverNotes(t, updates.notes);
             const nextTrack: Track = {
               ...t,
               ...updates,
+              automationLanes: resolvedAutomationLanes,
               midiClips: syncedClips,
               clipStartBeat: syncedClips[0]?.startBeat ?? t.clipStartBeat ?? 0,
               clipDurationBeats: syncedClips[0]?.durationBeats ?? t.clipDurationBeats ?? 16,
@@ -743,12 +936,17 @@ export default function App() {
             audioEngine.registerTrack(nextTrack);
             return nextTrack;
           }
-          const nextTrack = { ...t, ...updates };
+          const nextTrack: Track = {
+            ...t,
+            ...updates,
+            automationLanes: resolvedAutomationLanes,
+          };
           audioEngine.registerTrack(nextTrack);
           return nextTrack;
         }),
       };
       projectRef.current = nextProject;
+      audioEngine.applyLiveAutomationAndUniversalKnobs(nextProject, currentBeat);
       return nextProject;
     });
   };
@@ -1413,16 +1611,16 @@ export default function App() {
     setOpenPianoRollSignal((prev) => ({ trackId: target.id, openTab: 'modulators', seq: prev.seq + 1 }));
   };
 
-  // Add Audio Sample File as a track (All formats supported: MP3, WAV, OGG, FLAC, M4A, AAC)
+  // Add Audio Sample File as a track (All formats, unlimited length: MP3, WAV, OGG, FLAC, M4A, AAC)
   const handleAddAudioSampleFile = async (file: File) => {
     try {
       await audioEngine.initContext();
       const res = await audioEngine.decodeAudioFile(file);
       pushUndoSnapshot();
       const nextNum = project.tracks.length + 1;
-      const durBeats = Math.max(
-        1,
-        Math.round((res.buffer.duration / (60 / (projectRef.current.bpm || 120))) * 4) / 4
+      const durBeats = computeSampleDurationBeats(
+        res.buffer.duration,
+        projectRef.current.bpm || 120
       );
       const clip: AudioClipData = annotateClipWithDetectedBpm({
         id: `clip_${Date.now()}`,
@@ -1461,13 +1659,14 @@ export default function App() {
         ...buildAudioClipUpdates([clip]),
       };
 
+      setAppErrorNotice(null);
       setProject((p) => ({
         ...p,
         tracks: [...p.tracks, newTrack],
         selectedTrackId: newTrack.id,
       }));
     } catch {
-      alert(`Could not decode audio file "${file.name}". Please ensure it is a valid audio format.`);
+      setAppErrorNotice(`Could not decode audio file "${file.name}". Please ensure it is a valid audio format.`);
     }
   };
 
@@ -1716,36 +1915,27 @@ export default function App() {
     }));
   };
 
-  // Add User Custom Sample as new Audio Track from My Library
+  // Add User Custom Sample (unlimited length from IndexedDB) as new Audio Track from My Library
   const handleAddUserSampleTrack = async (smp: UserCustomSample) => {
     pushUndoSnapshot();
     await audioEngine.initContext();
-    const ctx = audioEngine.getContext();
-    if (!ctx) return;
 
-    let buffer = audioEngine.getAudioBuffer(smp.bufferId);
-    if (!buffer && smp.dataUrl) {
-      try {
-        const res = await fetch(smp.dataUrl);
-        const arrayBuf = await res.arrayBuffer();
-        buffer = await ctx.decodeAudioData(arrayBuf);
-        audioEngine.storeAudioBuffer(smp.bufferId, buffer);
-      } catch {
-        // ignore
-      }
-    }
-
-    const durBeats = Math.max(
-      1,
-      Math.round((smp.durationSeconds / (60 / (projectRef.current.bpm || 120))) * 4) / 4
-    );
+    const buffer = await ensureUserCustomSampleBuffer(smp);
+    const durSec = buffer?.duration || smp.durationSeconds || 2;
+    const durBeats = computeSampleDurationBeats(durSec, projectRef.current.bpm || 120);
+    const peaks =
+      smp.peaks && smp.peaks.length > 0
+        ? smp.peaks
+        : buffer
+        ? audioEngine.extractPeaks(buffer, Math.min(8192, Math.max(512, Math.ceil(durSec * 24))))
+        : [];
     const clip: AudioClipData = annotateClipWithDetectedBpm({
       id: `clip_${Date.now()}`,
       name: smp.name,
       bufferId: smp.bufferId,
       startBeat: 0,
       durationBeats: durBeats,
-      peaks: smp.peaks,
+      peaks,
       trimStart: 0,
       trimEnd: 1,
     });
@@ -1766,8 +1956,8 @@ export default function App() {
       release: 0.15,
       sampleBufferId: smp.bufferId,
       sampleFileName: smp.name,
-      samplePeaks: smp.peaks,
-      sampleDurationSeconds: smp.durationSeconds,
+      samplePeaks: peaks,
+      sampleDurationSeconds: durSec,
       fx: {
         reverbMix: 0.1,
         filterCutoff: 16000,
@@ -3470,7 +3660,7 @@ export default function App() {
       try {
         const res = await audioEngine.decodeAudioFile(payload.file);
         durationSec = res.buffer.duration;
-        const durBeats = Math.max(1, Math.round((durationSec / (60 / currentBpm)) * 4) / 4);
+        const durBeats = computeSampleDurationBeats(durationSec, currentBpm);
         newClip = {
           id: `clip_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
           name: payload.file.name,
@@ -3482,6 +3672,7 @@ export default function App() {
           trimEnd: 1,
         };
       } catch {
+        setAppErrorNotice(`Could not decode dropped audio file "${payload.file.name}".`);
         return;
       }
     } else if (payload.kind === 'sample' && payload.sampleItem && ctx) {
@@ -3489,9 +3680,9 @@ export default function App() {
       const buf = generateSampleAudioBuffer(ctx, smp);
       const bufId = `buf_${Date.now()}_${smp.id || 'smp'}`;
       audioEngine.storeAudioBuffer(bufId, buf);
-      const realPeaks = audioEngine.extractPeaks(buf, 128);
+      const realPeaks = audioEngine.extractPeaks(buf, 512);
       durationSec = smp.durationSeconds || buf.duration;
-      const durBeats = Math.max(1, Math.round((durationSec / (60 / currentBpm)) * 4) / 4);
+      const durBeats = computeSampleDurationBeats(durationSec, currentBpm);
       newClip = {
         id: `clip_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         name: smp.name,
@@ -3502,29 +3693,25 @@ export default function App() {
         trimStart: 0,
         trimEnd: 1,
       };
-    } else if (payload.kind === 'userSample' && payload.userSample && ctx) {
+    } else if (payload.kind === 'userSample' && payload.userSample) {
       const smp = payload.userSample;
       const bufId = smp.bufferId || `buf_user_${smp.id || Date.now()}`;
-      let buf = audioEngine.getAudioBuffer(bufId);
-      if (!buf && smp.dataUrl) {
-        try {
-          const res = await fetch(smp.dataUrl);
-          const arrayBuf = await res.arrayBuffer();
-          buf = await ctx.decodeAudioData(arrayBuf);
-          audioEngine.storeAudioBuffer(bufId, buf);
-        } catch {
-          // ignore
-        }
-      }
+      const buf = await ensureUserCustomSampleBuffer(smp);
       durationSec = buf?.duration || smp.durationSeconds || 2;
-      const durBeats = Math.max(1, Math.round((durationSec / (60 / currentBpm)) * 4) / 4);
+      const durBeats = computeSampleDurationBeats(durationSec, currentBpm);
+      const peaks =
+        smp.peaks && smp.peaks.length > 0
+          ? smp.peaks
+          : buf
+          ? audioEngine.extractPeaks(buf, Math.min(8192, Math.max(512, Math.ceil(durationSec * 24))))
+          : [];
       newClip = {
         id: `clip_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         name: smp.name,
         bufferId: bufId,
         startBeat: Math.max(0, dropBeat),
         durationBeats: durBeats,
-        peaks: smp.peaks || (buf ? audioEngine.extractPeaks(buf, 128) : []),
+        peaks,
         trimStart: 0,
         trimEnd: 1,
       };
@@ -3969,7 +4156,6 @@ export default function App() {
         }
         isUniversalKnobsOpen={isUniversalKnobsOpen}
         onToggleUniversalKnobs={() => setIsUniversalKnobsOpen((v) => !v)}
-        onOpenMasterLimiter={() => setIsMasterLimiterOpen(true)}
         onAddSequencerTrack={handleAddSequencerTrack}
         onOpenTutorial={() => {
           setIsWelcomeOpen(false);
@@ -4100,6 +4286,9 @@ export default function App() {
           onInspectTrackFx={handleInspectTrackFx}
           onDeleteSelectedTrack={handleDeleteTrack}
           onUpdateTrack={handleUpdateTrack}
+          focusedAutomationParam={focusedAutomationParam}
+          onFocusTrackKnobAutomation={handleFocusTrackKnobAutomation}
+          onEndTrackKnobAutomation={handleEndTrackKnobAutomation}
           bottomClearancePx={
             activeTrack || (isSpectrumDeckOpen && spectrumPlacement === 'dock') ? dockOverlayPx : 0
           }
@@ -4176,7 +4365,7 @@ export default function App() {
             }
           }}
           masterVolume={project.masterVolume}
-          onMasterVolumeChange={(vol) => setProject((p) => ({ ...p, masterVolume: vol }))}
+          onMasterVolumeChange={handleMasterVolumeLiveChange}
           onDropVstEffect={handleDropVstEffect}
           onDropAssetOnTrack={handleDropAssetOnTrack}
           onMoveClip={handleMoveClip}
@@ -4222,6 +4411,21 @@ export default function App() {
               };
             });
           }}
+          onRemoveMasterAutomationLane={(laneId: string) => {
+            setProject((p) => ({
+              ...p,
+              automationLanes: (p.automationLanes || []).filter((l) => l.id !== laneId),
+            }));
+          }}
+          focusedAutomationParam={focusedAutomationParam}
+          onFocusMasterVolumeAutomation={handleFocusMasterVolumeAutomation}
+          onEndMasterVolumeAutomation={handleEndMasterVolumeAutomation}
+          onFocusTrackVolumeAutomation={(trackId, vol) =>
+            handleFocusTrackKnobAutomation(trackId, 'track:volume', vol)
+          }
+          onEndTrackVolumeAutomation={(trackId) =>
+            handleEndTrackKnobAutomation(trackId, 'track:volume')
+          }
           onAddReturnTrack={handleAddReturnTrack}
           onOpenMasterLimiter={() => setIsMasterLimiterOpen(true)}
           onReverseSelectedClip={handleReverseSelectedClipOrTarget}
@@ -4269,6 +4473,9 @@ export default function App() {
           onChangeSpectrumPlacement={handleChangeSpectrumPlacement}
           onToggleSideSpectrum={handleToggleSideSpectrum}
           onCloseSpectrum={() => setIsSpectrumDeckOpen(false)}
+          isSequencerFloating={isSequencerFloating}
+          onToggleSequencerFloating={() => setIsSequencerFloating((v) => !v)}
+          universalKnobs={project.universalKnobs}
         />
 
         {/* Bottom-Right Side-by-Side Spectrum Analyzer (Live alongside Instrument / Piano Roll / Clips) */}
@@ -4312,6 +4519,65 @@ export default function App() {
           floatingRect={floatingSpectrumRect}
           onChangeFloatingRect={setFloatingSpectrumRect}
         />
+      )}
+
+      {/* Freely Movable & 8-Way Resizable Floating FL-Style Channel Rack Sequencer Window */}
+      {isSequencerFloating && activeTrack && (
+        <SequencerFloatingOverlay
+          track={activeTrack}
+          currentBeat={audioEngine.getPlayheadBeat()}
+          isPlaying={isPlaying}
+          rect={floatingSequencerRect}
+          onChangeRect={setFloatingSequencerRect}
+          onUpdateTrack={(updated) => handleUpdateTrack(activeTrack.id, updated)}
+          onPushToTimelineMidi={() => {
+            if (!activeTrack?.sequencer) return;
+            const compiled = compileSequencerToMidiNotes(activeTrack.sequencer, 16, 0);
+            handleRecordNotesUndoSnapshot(activeTrack.id, activeTrack.notes);
+            const maxEnd = compiled.reduce(
+              (m, n) => Math.max(m, n.startBeat + n.durationBeats),
+              4
+            );
+            const durBeats = Math.max(4, Math.ceil(maxEnd));
+            handleUpdateTrack(activeTrack.id, {
+              notes: compiled,
+              midiClips:
+                activeTrack.midiClips && activeTrack.midiClips.length > 0
+                  ? activeTrack.midiClips.map((c, idx) =>
+                      idx === 0 ? { ...c, durationBeats: Math.max(c.durationBeats, durBeats) } : c
+                    )
+                  : [
+                      {
+                        id: `mclip_seq_${Date.now()}`,
+                        name: `${activeTrack.name} Pattern`,
+                        startBeat: 0,
+                        durationBeats: durBeats,
+                        color: activeTrack.color,
+                      },
+                    ],
+            });
+          }}
+          onDock={() => setIsSequencerFloating(false)}
+          onClose={() => setIsSequencerFloating(false)}
+        />
+      )}
+
+      {/* Non-Blocking Decode Error Toast */}
+      {appErrorNotice && (
+        <div
+          role="alert"
+          data-testid="app-error-toast"
+          className="fixed bottom-4 left-4 z-[95] flex items-center gap-3 px-3 py-2 rounded-lg bg-[#231214]/95 border border-rose-500/45 text-rose-100 text-[11px] font-mono shadow-2xl backdrop-blur-md"
+        >
+          <span>{appErrorNotice}</span>
+          <button
+            type="button"
+            onClick={() => setAppErrorNotice(null)}
+            className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
       )}
 
       {/* Audio Rendering & WAV Export Modal */}

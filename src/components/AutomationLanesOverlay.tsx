@@ -28,6 +28,7 @@ interface AutomationLanesOverlayProps {
   heightPx?: number;
   onUpdateLane: (lane: AutomationLane) => void;
   onRemoveLane?: (laneId: string) => void;
+  focusedParamId?: string | null;
 }
 
 const CURVE_OPTIONS: Array<{ id: AutomationCurveType; label: string }> = [
@@ -37,13 +38,44 @@ const CURVE_OPTIONS: Array<{ id: AutomationCurveType; label: string }> = [
   { id: 'step', label: 'Step' },
 ];
 
+function formatAutomationDomainValue(lane: AutomationLane, domainVal: number): string {
+  if (lane.unit === '%') {
+    if (lane.max <= 2) return `${Math.round(domainVal * 100)}%`;
+    return `${Math.round(domainVal)}%`;
+  }
+  if (lane.unit === 'Hz') {
+    return domainVal >= 1000 ? `${(domainVal / 1000).toFixed(2)} kHz` : `${Math.round(domainVal)} Hz`;
+  }
+  if (lane.unit === 'dB') {
+    return `${domainVal > 0 ? '+' : ''}${domainVal.toFixed(1)} dB`;
+  }
+  if (lane.unit === 's') {
+    return domainVal < 0.1 ? `${Math.round(domainVal * 1000)} ms` : `${domainVal.toFixed(2)} s`;
+  }
+  if (lane.unit === 'st') {
+    return `${domainVal > 0 ? '+' : ''}${Math.round(domainVal)} st`;
+  }
+  if (lane.unit === 'ct') {
+    return `${domainVal > 0 ? '+' : ''}${Math.round(domainVal)} ct`;
+  }
+  if (lane.unit === 'Q') {
+    return `Q ${domainVal.toFixed(1)}`;
+  }
+  if (lane.paramId === 'track:pan') {
+    if (Math.abs(domainVal) < 0.04) return 'C';
+    return domainVal < 0 ? `${Math.round(-domainVal * 50)}L` : `${Math.round(domainVal * 50)}R`;
+  }
+  return `${domainVal.toFixed(2)}${lane.unit || ''}`;
+}
+
 export const AutomationLanesOverlay: React.FC<AutomationLanesOverlayProps> = ({
   lanes,
   totalBeats,
   pixelsPerBeat,
-  heightPx = 76,
+  heightPx = 78,
   onUpdateLane,
   onRemoveLane,
+  focusedParamId,
 }) => {
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
   const [lfoStampShape, setLfoStampShape] = useState<LfoStampShape>('sine');
@@ -55,7 +87,7 @@ export const AutomationLanesOverlay: React.FC<AutomationLanesOverlayProps> = ({
   return (
     <div
       data-testid="automation-lanes-overlay"
-      className="flex flex-col gap-1 w-full bg-[#090d0b]/85 border-t border-[var(--daw-accent)]/35"
+      className="flex flex-col w-full bg-[#090e0c]/90 border-t border-[var(--daw-accent)]/30 backdrop-blur-xs"
     >
       {lanes.map((lane) => (
         <SingleAutomationLaneCanvas
@@ -64,10 +96,11 @@ export const AutomationLanesOverlay: React.FC<AutomationLanesOverlayProps> = ({
           totalBeats={totalBeats}
           pixelsPerBeat={pixelsPerBeat}
           svgWidth={svgWidth}
-          heightPx={lane.expanded ? Math.max(heightPx, 92) : 52}
+          heightPx={lane.expanded ? Math.max(heightPx, 86) : 44}
           selectedPointId={selectedPointId}
           lfoStampShape={lfoStampShape}
           lfoCycles={lfoCycles}
+          isFocused={Boolean(focusedParamId && lane.paramId === focusedParamId)}
           onChangeStampShape={setLfoStampShape}
           onChangeStampCycles={setLfoCycles}
           onSelectPoint={setSelectedPointId}
@@ -88,6 +121,7 @@ interface SingleAutomationLaneCanvasProps {
   selectedPointId: string | null;
   lfoStampShape: LfoStampShape;
   lfoCycles: number;
+  isFocused: boolean;
   onChangeStampShape: (s: LfoStampShape) => void;
   onChangeStampCycles: (c: number) => void;
   onSelectPoint: (id: string | null) => void;
@@ -104,6 +138,7 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
   selectedPointId,
   lfoStampShape,
   lfoCycles,
+  isFocused,
   onChangeStampShape,
   onChangeStampCycles,
   onSelectPoint,
@@ -115,15 +150,15 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
     () => [...(lane.points || [])].sort((a, b) => a.beat - b.beat),
     [lane.points]
   );
-  const accentColor = lane.color || 'var(--daw-accent)';
+  const accentColor = lane.color || '#57d99f';
+  const gradId = `auto_fill_${lane.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 
-  // Build SVG path matching curve shapes + tension exactly
-  const pathD = useMemo(() => {
-    if (sortedPoints.length === 0) return '';
+  // Build both stroke path and translucent area path underneath
+  const { pathD, areaD } = useMemo(() => {
+    if (sortedPoints.length === 0) return { pathD: '', areaD: '' };
     const coords: Array<{ x: number; y: number }> = [];
-    const firstX = 0;
-    const firstY = (1 - sortedPoints[0].value) * heightPx;
-    coords.push({ x: firstX, y: firstY });
+    const firstY = Math.max(3, Math.min(heightPx - 3, (1 - sortedPoints[0].value) * heightPx));
+    coords.push({ x: 0, y: firstY });
 
     for (let i = 0; i < sortedPoints.length - 1; i++) {
       const p0 = sortedPoints[i];
@@ -135,20 +170,31 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
         const val = interpolateAutomationSegment(p0.value, p1.value, t, p0.curve, p0.tension);
         coords.push({
           x: beat * pixelsPerBeat,
-          y: Math.max(2, Math.min(heightPx - 2, (1 - val) * heightPx)),
+          y: Math.max(3, Math.min(heightPx - 3, (1 - val) * heightPx)),
         });
       }
     }
     const lastPt = sortedPoints[sortedPoints.length - 1];
     coords.push({
       x: svgWidth,
-      y: Math.max(2, Math.min(heightPx - 2, (1 - lastPt.value) * heightPx)),
+      y: Math.max(3, Math.min(heightPx - 3, (1 - lastPt.value) * heightPx)),
     });
 
-    return coords.map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
+    const line = coords
+      .map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
+      .join(' ');
+    const fill = `${line} L${svgWidth.toFixed(1)},${heightPx} L0,${heightPx} Z`;
+    return { pathD: line, areaD: fill };
   }, [sortedPoints, pixelsPerBeat, heightPx, svgWidth]);
 
-  const activePoint = sortedPoints.find((p) => p.id === selectedPointId) || sortedPoints[0];
+  const activePoint =
+    sortedPoints.find((p) => p.id === selectedPointId) ||
+    sortedPoints[sortedPoints.length - 1] ||
+    sortedPoints[0];
+
+  const activeDomainDisplay = activePoint
+    ? formatAutomationDomainValue(lane, denormalizeAutomationValue(lane, activePoint.value))
+    : '—';
 
   const handleCanvasClick = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -220,11 +266,14 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`flex flex-col border-b border-white/10 ${lane.bypassed ? 'opacity-45' : ''}`}
+      data-testid={`automation-lane-${lane.paramId}`}
+      className={`flex flex-col border-b border-white/[0.08] transition-opacity ${
+        lane.bypassed ? 'opacity-45' : ''
+      } ${isFocused ? 'bg-[color-mix(in_srgb,var(--daw-accent)_4%,transparent)]' : ''}`}
     >
-      {/* Inline Lane Controls */}
-      <div className="sticky left-0 z-20 w-max max-w-[96vw] flex flex-wrap items-center gap-2 px-2 py-0.5 bg-[#090d0b]/95 border-b border-white/10 text-[9px]">
-        <div className="flex items-center gap-1.5 flex-wrap">
+      {/* Ableton-Caliber Sticky Lane Header */}
+      <div className="sticky left-0 z-20 w-max max-w-[96vw] flex items-center gap-2 px-2 py-0.5 bg-[#0b110e]/95 border-b border-white/[0.07] text-[9px] whitespace-nowrap">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => onUpdateLane({ ...lane, expanded: !lane.expanded })}
@@ -234,15 +283,25 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
             {lane.expanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
           </button>
           <span
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{ backgroundColor: accentColor, boxShadow: `0 0 6px ${accentColor}88` }}
+          />
+          <span
             style={{ color: accentColor }}
             className="font-mono font-bold uppercase tracking-wider"
           >
             {lane.paramLabel}
           </span>
+          <span
+            data-testid={`automation-lane-readout-${lane.paramId}`}
+            className="px-1.5 py-0.2 rounded-[4px] bg-white/[0.06] border border-white/[0.08] font-mono text-[8.5px] text-[#e6ece9] tabular-nums"
+          >
+            {activeDomainDisplay}
+          </span>
           <button
             type="button"
             onClick={() => onUpdateLane({ ...lane, bypassed: !lane.bypassed })}
-            className={`flex items-center gap-0.5 px-1 rounded border cursor-pointer ${
+            className={`flex items-center gap-0.5 px-1.5 py-0.2 rounded-[4px] border cursor-pointer transition-colors ${
               lane.bypassed
                 ? 'border-red-500/40 text-red-300 bg-red-500/15'
                 : 'border-[var(--daw-accent)]/40 text-[var(--daw-accent)] bg-[var(--daw-accent)]/10'
@@ -250,7 +309,7 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
             title="Bypass / Enable automation lane"
           >
             <Power className="w-2.5 h-2.5" />
-            {lane.bypassed ? 'Off' : 'Active'}
+            <span>{lane.bypassed ? 'Off' : 'On'}</span>
           </button>
 
           {activePoint && (
@@ -265,7 +324,7 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
                   ),
                 })
               }
-              className="bg-black/60 border border-white/15 rounded px-1 py-0.2 text-[8.5px] text-white"
+              className="bg-black/50 border border-white/12 rounded-[4px] px-1 py-0.2 text-[8.5px] text-white cursor-pointer"
             >
               {CURVE_OPTIONS.map((c) => (
                 <option key={c.id} value={c.id}>{c.label}</option>
@@ -274,15 +333,15 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
           )}
         </div>
 
-        {/* LFO Stamp & Range Transform Tools */}
-        <div className="flex items-center gap-1 flex-wrap">
-          <div className="flex items-center gap-1 bg-black/40 border border-white/10 rounded px-1 py-0.2">
+        {/* LFO Stamp & Curve Transform Tools */}
+        <div className="flex items-center gap-1 border-l border-white/[0.08] pl-2">
+          <div className="flex items-center gap-1 bg-black/40 border border-white/10 rounded-[4px] px-1 py-0.2">
             <Activity className="w-2.5 h-2.5 text-[var(--daw-accent)]" />
             <select
               aria-label="LFO stamp waveform"
               value={lfoStampShape}
               onChange={(e) => onChangeStampShape(e.target.value as LfoStampShape)}
-              className="bg-transparent text-[8.5px] text-white focus:outline-none"
+              className="bg-transparent text-[8.5px] text-white focus:outline-none cursor-pointer"
             >
               <option value="sine">Sine</option>
               <option value="triangle">Triangle</option>
@@ -296,7 +355,7 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
               max={32}
               value={lfoCycles}
               onChange={(e) => onChangeStampCycles(Number(e.target.value))}
-              className="w-8 bg-black/50 border border-white/15 rounded text-center text-white font-mono text-[8.5px]"
+              className="w-7 bg-black/50 border border-white/15 rounded text-center text-white font-mono text-[8.5px] tabular-nums"
               title="LFO stamp cycles"
             />
             <button
@@ -313,11 +372,11 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
                   points: applyLfoStampToPoints(sortedPoints, 0, Math.min(16, totalBeats), stamped),
                 });
               }}
-              className="px-1 rounded bg-[var(--daw-accent)]/20 hover:bg-[var(--daw-accent)]/35 text-[var(--daw-accent)] font-bold cursor-pointer"
+              className="px-1 rounded-[3px] bg-[var(--daw-accent)]/20 hover:bg-[var(--daw-accent)]/35 text-[var(--daw-accent)] font-bold cursor-pointer flex items-center gap-0.5"
               title="Stamp LFO curve across bars 1-4"
             >
-              <Sparkles className="w-2.5 h-2.5 inline mr-0.5" />
-              Stamp
+              <Sparkles className="w-2.5 h-2.5" />
+              <span>Stamp</span>
             </button>
           </div>
 
@@ -329,10 +388,11 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
                 points: transformAutomationRange(sortedPoints, 0, totalBeats, { invert: true }),
               })
             }
-            className="px-1 py-0.2 rounded bg-black/40 border border-white/15 text-[var(--daw-text-muted)] hover:text-white cursor-pointer"
+            className="px-1.5 py-0.2 rounded-[4px] bg-black/40 border border-white/12 text-[var(--daw-text-muted)] hover:text-white cursor-pointer flex items-center gap-0.5"
             title="Invert automation curve"
           >
-            <FlipVertical className="w-2.5 h-2.5 inline" /> Inv
+            <FlipVertical className="w-2.5 h-2.5" />
+            <span>Inv</span>
           </button>
           <button
             type="button"
@@ -342,7 +402,7 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
                 points: transformAutomationRange(sortedPoints, 0, totalBeats, { skewTiltDelta: 0.25 }),
               })
             }
-            className="px-1 py-0.2 rounded bg-black/40 border border-white/15 text-[var(--daw-text-muted)] hover:text-white cursor-pointer"
+            className="px-1.5 py-0.2 rounded-[4px] bg-black/40 border border-white/12 text-[var(--daw-text-muted)] hover:text-white cursor-pointer"
             title="Tilt automation upward across timeline"
           >
             Tilt+
@@ -355,17 +415,18 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
                 points: simplifyAutomationPoints(sortedPoints, 0.03),
               })
             }
-            className="px-1 py-0.2 rounded bg-black/40 border border-white/15 text-[var(--daw-text-muted)] hover:text-white cursor-pointer"
+            className="px-1.5 py-0.2 rounded-[4px] bg-black/40 border border-white/12 text-[var(--daw-text-muted)] hover:text-white cursor-pointer flex items-center gap-0.5"
             title="Simplify / thin redundant breakpoints"
           >
-            <Minimize2 className="w-2.5 h-2.5 inline" /> Thin
+            <Minimize2 className="w-2.5 h-2.5" />
+            <span>Thin</span>
           </button>
 
           {onRemoveLane && (
             <button
               type="button"
               onClick={() => onRemoveLane(lane.id)}
-              className="p-0.5 text-red-400 hover:text-red-300 cursor-pointer"
+              className="p-0.5 text-red-400/80 hover:text-red-300 cursor-pointer"
               title="Remove automation lane"
             >
               <Trash2 className="w-2.5 h-2.5" />
@@ -381,13 +442,38 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
         onClick={handleCanvasClick}
         className="block cursor-crosshair select-none"
       >
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={accentColor} stopOpacity={0.28} />
+            <stop offset="100%" stopColor={accentColor} stopOpacity={0.02} />
+          </linearGradient>
+        </defs>
+
+        {/* Subtle Ableton-style Value Percentage Guides */}
+        {[0.25, 0.5, 0.75].map((ratio) => (
+          <line
+            key={ratio}
+            x1={0}
+            x2={svgWidth}
+            y1={heightPx * ratio}
+            y2={heightPx * ratio}
+            stroke="rgba(255,255,255,0.06)"
+            strokeDasharray={ratio === 0.5 ? '4 4' : '2 6'}
+            strokeWidth={1}
+          />
+        ))}
+
+        {areaD && <path d={areaD} fill={`url(#${gradId})`} />}
+
         {pathD && (
           <path
             d={pathD}
             fill="none"
             stroke={accentColor}
             strokeWidth={2}
-            strokeOpacity={0.92}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeOpacity={0.95}
           />
         )}
 
@@ -405,7 +491,7 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
               fill="#0a130f"
               stroke={accentColor}
               strokeWidth={1.3}
-              className="cursor-ns-resize"
+              className="cursor-ns-resize hover:brightness-125"
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => {
                 e.stopPropagation();
@@ -422,44 +508,56 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
           const cx = pt.beat * pixelsPerBeat;
           const cy = Math.max(4, Math.min(heightPx - 4, (1 - pt.value) * heightPx));
           const isSel = selectedPointId === pt.id;
-          const domVal = denormalizeAutomationValue(lane, pt.value);
+          const domVal = formatAutomationDomainValue(lane, denormalizeAutomationValue(lane, pt.value));
           return (
-            <circle
-              key={pt.id}
-              cx={cx}
-              cy={cy}
-              r={isSel ? 5 : 4}
-              fill={isSel ? '#ffffff' : accentColor}
-              stroke="#0a130f"
-              strokeWidth={1.5}
-              className="cursor-grab active:cursor-grabbing"
-              onClick={(e) => {
-                e.stopPropagation();
-                onSelectPoint(pt.id);
-                if (e.altKey) {
+            <g key={pt.id}>
+              {isSel && (
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={7.5}
+                  fill="none"
+                  stroke={accentColor}
+                  strokeOpacity={0.45}
+                  strokeWidth={1.2}
+                />
+              )}
+              <circle
+                cx={cx}
+                cy={cy}
+                r={isSel ? 4.8 : 3.8}
+                fill={isSel ? '#ffffff' : accentColor}
+                stroke="#0a130f"
+                strokeWidth={1.5}
+                className="cursor-grab active:cursor-grabbing"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectPoint(pt.id);
+                  if (e.altKey) {
+                    onUpdateLane({
+                      ...lane,
+                      points: sortedPoints.filter((p) => p.id !== pt.id),
+                    });
+                  }
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
                   onUpdateLane({
                     ...lane,
                     points: sortedPoints.filter((p) => p.id !== pt.id),
                   });
-                }
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onUpdateLane({
-                  ...lane,
-                  points: sortedPoints.filter((p) => p.id !== pt.id),
-                });
-              }}
-              onMouseDown={(e) => {
-                if (e.button !== 0 || e.altKey) return;
-                e.stopPropagation();
-                onSelectPoint(pt.id);
-                handleDragPoint(pt, e.clientX, e.clientY);
-              }}
-            >
-              <title>{`Beat ${pt.beat.toFixed(2)} • ${domVal.toFixed(2)}${lane.unit || ''} (Drag • Right-click/Alt-click delete)`}</title>
-            </circle>
+                }}
+                onMouseDown={(e) => {
+                  if (e.button !== 0 || e.altKey) return;
+                  e.stopPropagation();
+                  onSelectPoint(pt.id);
+                  handleDragPoint(pt, e.clientX, e.clientY);
+                }}
+              >
+                <title>{`Beat ${pt.beat.toFixed(2)} • ${domVal} (Drag • Right-click/Alt-click delete)`}</title>
+              </circle>
+            </g>
           );
         })}
       </svg>

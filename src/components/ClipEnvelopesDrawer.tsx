@@ -1,0 +1,2171 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Lock,
+  MousePointer2,
+  Pencil,
+  Repeat,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
+import type {
+  AutomationCurveType,
+  AutomationPoint,
+  ClipEnvelopeEditorState,
+  ClipEnvelopeGridDivision,
+  ClipEnvelopeLane,
+  ClipEnvelopeModeTab,
+  ClipEnvelopeMpeSubLane,
+  ClipEnvelopeStampShape,
+  MidiNote,
+  Track,
+  UniversalMacroKnob,
+} from '../types/daw';
+import { clamp01, upsertAutomationPoint } from '../utils/automationEngine';
+import {
+  CLIP_ENVELOPE_GRID_OPTIONS,
+  CLIP_ENVELOPE_STAMP_SHAPES,
+  ClipEnvelopeDeviceOption,
+  applyMpeGlidePresetToNote,
+  applyStampToClipEnvelopeLane,
+  compilePencilStrokeToEnvelopePoints,
+  computeEnvelopeSegmentMidpoint,
+  computePolyrhythmicRepeatCycles,
+  computeVisibleEnvelopeBeatWindow,
+  createEmptyClipEnvelopeLane,
+  evaluateClipEnvelopeAtBeat,
+  evaluateNoteMpeAtRelBeat,
+  formatEnvelopeReadout,
+  generateClipEnvelopeStamp,
+  getNoteMpePoints,
+  gridDivisionToBeats,
+  normToRelativeOffsetPct,
+  quantizeEnvelopeBeat,
+  resolveClipEnvelopeDevices,
+  snapSemitoneValue,
+  updateEnvelopeSegmentTension,
+  upsertClipEnvelopeLane,
+  upsertNoteMpePoint,
+} from '../utils/clipEnvelopes';
+import { clampVelocity } from '../utils/timelineClips';
+
+export interface ClipEnvelopesDrawerProps {
+  contextKind: 'midi' | 'audio';
+  track?: Track;
+  universalKnobs?: UniversalMacroKnob[];
+  notes?: MidiNote[];
+  visibleNotes?: MidiNote[];
+  selectedNoteId?: string | null;
+  onSelectNote?: (noteId: string | null) => void;
+  onUpdateNotes?: (nextNotes: MidiNote[]) => void;
+  onUpdateNoteVelocity?: (noteId: string, velocity: number) => void;
+  defaultDrawVelocity?: number;
+  onChangeDefaultDrawVelocity?: (vel: number) => void;
+  clipEnvelopes: ClipEnvelopeLane[];
+  onChangeClipEnvelopes: (next: ClipEnvelopeLane[]) => void;
+  editorState?: ClipEnvelopeEditorState;
+  onChangeEditorState?: (next: ClipEnvelopeEditorState) => void;
+  /** Total beats represented across clip / editor */
+  totalBeats: number;
+  /** Actual clip length in beats (for Sync to Clip button & polyrhythmic default) */
+  clipDurationBeats: number;
+  /** Piano-roll synced horizontal scroll state OR Audio viewport [viewStart..viewEnd] */
+  scrollLeftPx?: number;
+  viewportWidthPx?: number;
+  pxPerBeat?: number;
+  /** Audio Clip / Simpler normalized viewport [0..1] */
+  audioViewStart?: number;
+  audioViewEnd?: number;
+  /** Expand / height control */
+  isExpanded: boolean;
+  onToggleExpanded: () => void;
+  drawerHeightPx: number;
+  onStartResizeHeight?: (e: React.MouseEvent<HTMLDivElement>) => void;
+  /** Sticky left header width cap for wide horizontal Piano Roll scrollers */
+  stickyHeaderWidthPx?: number;
+}
+
+/**
+ * Typed State Hook for managing Clip Envelopes & Editor State immutably on a Track or Clip.
+ */
+export function useClipEnvelopeDrawerState(params: {
+  track?: Track;
+  onUpdateTrack?: (trackId: string, updates: Partial<Track>) => void;
+  clipDurationBeats?: number;
+}) {
+  const { track, onUpdateTrack } = params;
+  const clipEnvelopes = useMemo(() => track?.clipEnvelopes ?? [], [track?.clipEnvelopes]);
+  const editorState = useMemo(() => track?.clipEnvelopeState ?? {}, [track?.clipEnvelopeState]);
+
+  const setClipEnvelopes = useCallback(
+    (next: ClipEnvelopeLane[]) => {
+      if (!track || !onUpdateTrack) return;
+      onUpdateTrack(track.id, { clipEnvelopes: next });
+    },
+    [track, onUpdateTrack]
+  );
+
+  const setEditorState = useCallback(
+    (next: ClipEnvelopeEditorState) => {
+      if (!track || !onUpdateTrack) return;
+      onUpdateTrack(track.id, {
+        clipEnvelopeState: {
+          ...(track.clipEnvelopeState || {}),
+          ...next,
+        },
+      });
+    },
+    [track, onUpdateTrack]
+  );
+
+  return {
+    clipEnvelopes,
+    editorState,
+    setClipEnvelopes,
+    setEditorState,
+  };
+}
+
+interface ThemeCanvasPalette {
+  accent: string;
+  accent2: string;
+  text: string;
+  textMuted: string;
+  border: string;
+  gridBar: string;
+  gridBeat: string;
+  wellBg: string;
+}
+
+function readThemePalette(): ThemeCanvasPalette {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return {
+      accent: '#57d99f',
+      accent2: '#9be28f',
+      text: '#e6ece9',
+      textMuted: '#889b91',
+      border: 'rgba(255,255,255,0.08)',
+      gridBar: 'rgba(255,255,255,0.14)',
+      gridBeat: 'rgba(255,255,255,0.06)',
+      wellBg: 'rgba(11,15,13,0.72)',
+    };
+  }
+  const s = getComputedStyle(document.documentElement);
+  const v = (k: string, fb: string) => s.getPropertyValue(k).trim() || fb;
+  return {
+    accent: v('--daw-accent', '#57d99f'),
+    accent2: v('--daw-accent-2', '#9be28f'),
+    text: v('--daw-text', '#e6ece9'),
+    textMuted: v('--daw-text-muted', '#889b91'),
+    border: v('--daw-border', 'rgba(255,255,255,0.08)'),
+    gridBar: v('--daw-piano-grid-bar', 'rgba(255,255,255,0.14)'),
+    gridBeat: v('--daw-piano-grid-beat', 'rgba(255,255,255,0.06)'),
+    wellBg: v('--daw-well-bg', 'rgba(11,15,13,0.72)'),
+  };
+}
+
+function drawFourPointStarCue(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  color: string
+) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(cx - radius, cy);
+  ctx.lineTo(cx + radius, cy);
+  ctx.moveTo(cx, cy - radius);
+  ctx.lineTo(cx, cy + radius);
+  ctx.stroke();
+
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - radius * 0.55);
+  ctx.lineTo(cx + radius * 0.35, cy);
+  ctx.lineTo(cx, cy + radius * 0.55);
+  ctx.lineTo(cx - radius * 0.35, cy);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
+  contextKind,
+  track,
+  universalKnobs,
+  notes = [],
+  visibleNotes,
+  selectedNoteId = null,
+  onSelectNote,
+  onUpdateNotes,
+  onUpdateNoteVelocity,
+  defaultDrawVelocity = 110,
+  onChangeDefaultDrawVelocity,
+  clipEnvelopes,
+  onChangeClipEnvelopes,
+  editorState,
+  onChangeEditorState,
+  totalBeats,
+  clipDurationBeats,
+  scrollLeftPx = 0,
+  viewportWidthPx = 900,
+  pxPerBeat: pxPerBeatProp,
+  audioViewStart = 0,
+  audioViewEnd = 1,
+  isExpanded,
+  onToggleExpanded,
+  drawerHeightPx,
+  onStartResizeHeight,
+  stickyHeaderWidthPx,
+}) => {
+  const defaultTab: ClipEnvelopeModeTab =
+    contextKind === 'audio' ? 'clip_modulation' : 'velocity_chance';
+  const [localTab, setLocalTab] = useState<ClipEnvelopeModeTab>(
+    editorState?.activeTab || defaultTab
+  );
+  const activeTab: ClipEnvelopeModeTab =
+    contextKind === 'audio' && localTab === 'velocity_chance' ? 'clip_modulation' : localTab;
+
+  const [drawMode, setDrawMode] = useState<'breakpoint' | 'pencil'>(
+    editorState?.drawMode || 'breakpoint'
+  );
+  const [segmentCurve, setSegmentCurve] = useState<AutomationCurveType>(
+    editorState?.segmentCurve || 'scurve'
+  );
+  const [gridDivision, setGridDivision] = useState<ClipEnvelopeGridDivision>(
+    editorState?.gridDivision || '1/16'
+  );
+  const [mpeSubLane, setMpeSubLane] = useState<ClipEnvelopeMpeSubLane>(
+    editorState?.mpeSubLane || 'pitch'
+  );
+  const [snapSemitones, setSnapSemitones] = useState<boolean>(
+    editorState?.snapSemitones ?? true
+  );
+  const [velChanceMode, setVelChanceMode] = useState<'velocity' | 'chance'>('velocity');
+
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>(
+    editorState?.selectedDeviceId || ''
+  );
+  const [selectedParamId, setSelectedParamId] = useState<string>(
+    editorState?.selectedParamId || ''
+  );
+
+  const [deviceDropdownOpen, setDeviceDropdownOpen] = useState<boolean>(false);
+  const [paramDropdownOpen, setParamDropdownOpen] = useState<boolean>(false);
+  const [hoverReadout, setHoverReadout] = useState<string | null>(null);
+  const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
+
+  const [palette, setPalette] = useState<ThemeCanvasPalette>(() => readThemePalette());
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasBoxRef = useRef<HTMLDivElement | null>(null);
+  const rulerBoxRef = useRef<HTMLDivElement | null>(null);
+  const dropdownContainerRef = useRef<HTMLDivElement | null>(null);
+  const [measuredCanvasW, setMeasuredCanvasW] = useState<number>(640);
+  const [measuredCanvasH, setMeasuredCanvasH] = useState<number>(84);
+
+  // Sync local activeTab when switching between MIDI and Audio tracks
+  useEffect(() => {
+    if (editorState?.activeTab) {
+      setLocalTab(editorState.activeTab);
+    } else {
+      setLocalTab(contextKind === 'audio' ? 'clip_modulation' : 'velocity_chance');
+    }
+  }, [track?.id, contextKind]);
+
+  // Theme reactive CSS var listener
+  useEffect(() => {
+    const refresh = () => setPalette(readThemePalette());
+    refresh();
+    if (typeof MutationObserver === 'undefined') return;
+    const mo = new MutationObserver(refresh);
+    mo.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-daw-theme', 'data-color-mode', 'style', 'class'],
+    });
+    return () => mo.disconnect();
+  }, []);
+
+  // Measure canvas box cleanly via ResizeObserver
+  useEffect(() => {
+    const el = canvasBoxRef.current;
+    if (!el || !isExpanded) return;
+    const updateSize = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 10 && r.height > 10) {
+        setMeasuredCanvasW(Math.round(r.width));
+        setMeasuredCanvasH(Math.round(r.height));
+      }
+    };
+    updateSize();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isExpanded, drawerHeightPx, viewportWidthPx]);
+
+  // Dismiss chooser menus on outside click
+  useEffect(() => {
+    if (!deviceDropdownOpen && !paramDropdownOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (
+        dropdownContainerRef.current &&
+        !dropdownContainerRef.current.contains(e.target as Node)
+      ) {
+        setDeviceDropdownOpen(false);
+        setParamDropdownOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [deviceDropdownOpen, paramDropdownOpen]);
+
+  // Keyboard shortcut: `B` toggles Breakpoint vs Pencil Draw Mode when drawer is active on curve tabs
+  useEffect(() => {
+    if (!isExpanded) return;
+    if (activeTab === 'velocity_chance') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if ((e.key === 'b' || e.key === 'B') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setDrawMode((prev) => {
+          const next = prev === 'pencil' ? 'breakpoint' : 'pencil';
+          onChangeEditorState?.({ drawMode: next });
+          return next;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isExpanded, activeTab, onChangeEditorState]);
+
+  const isCurveTab = activeTab === 'clip_modulation' || activeTab === 'midi_cc_pitch';
+  const targetMode: 'clip_modulation' | 'midi_cc_pitch' =
+    activeTab === 'midi_cc_pitch' ? 'midi_cc_pitch' : 'clip_modulation';
+
+  const deviceOptions: ClipEnvelopeDeviceOption[] = useMemo(
+    () =>
+      resolveClipEnvelopeDevices({
+        track,
+        universalKnobs,
+        mode: targetMode,
+        existingEnvelopes: clipEnvelopes,
+      }),
+    [track, universalKnobs, targetMode, clipEnvelopes]
+  );
+
+  const activeDevice = useMemo(
+    () =>
+      deviceOptions.find((d) => d.id === selectedDeviceId) ||
+      deviceOptions[0],
+    [deviceOptions, selectedDeviceId]
+  );
+
+  const activeParam = useMemo(
+    () =>
+      activeDevice?.params.find((p) => p.id === selectedParamId) ||
+      activeDevice?.params[0],
+    [activeDevice, selectedParamId]
+  );
+
+  const activeLane: ClipEnvelopeLane = useMemo(() => {
+    if (!activeDevice || !activeParam) {
+      return {
+        id: 'cenv_fallback',
+        mode: targetMode,
+        deviceId: 'clip',
+        deviceCategory: 'clip',
+        deviceLabel: 'Clip Pitch / Gain',
+        paramId: 'clip:gain',
+        paramLabel: 'Clip Gain',
+        bipolar: true,
+        min: -24,
+        max: 12,
+        unit: 'dB',
+        loopEnabled: false,
+        loopStartBeat: 0,
+        loopEndBeat: Math.max(1, clipDurationBeats),
+        enabled: true,
+        points: [],
+      };
+    }
+    const existing = clipEnvelopes.find(
+      (l) => l.deviceId === activeDevice.id && l.paramId === activeParam.id
+    );
+    return (
+      existing ||
+      createEmptyClipEnvelopeLane({
+        mode: targetMode,
+        device: activeDevice,
+        param: activeParam,
+        clipDurationBeats,
+      })
+    );
+  }, [activeDevice, activeParam, clipEnvelopes, targetMode, clipDurationBeats]);
+
+  // Coordinate system conversions supporting BOTH Piano Roll (pixel scroll synced) & Audio Clip (viewStart..viewEnd)
+  const safeTotalBeats = Math.max(1, totalBeats);
+  const safeClipDur = Math.max(1, clipDurationBeats);
+
+  const viewWindow = useMemo(() => {
+    if (contextKind === 'audio') {
+      const s = Math.max(0, Math.min(0.99, audioViewStart)) * safeTotalBeats;
+      const e = Math.max(s + 0.05, Math.min(1, audioViewEnd) * safeTotalBeats);
+      const pxPerBeat = measuredCanvasW / Math.max(0.05, e - s);
+      return {
+        visStartBeat: s,
+        visEndBeat: e,
+        pxPerBeat,
+        scrollOffsetPx: s * pxPerBeat,
+      };
+    }
+    const pxPerBeat = Math.max(8, pxPerBeatProp ?? 96);
+    const win = computeVisibleEnvelopeBeatWindow({
+      scrollLeftPx,
+      viewportWidthPx: Math.max(240, viewportWidthPx - 64),
+      pxPerBeat,
+      totalBeats: safeTotalBeats,
+      marginBeats: 0.5,
+    });
+    return {
+      visStartBeat: win.startBeat,
+      visEndBeat: win.endBeat,
+      pxPerBeat,
+      scrollOffsetPx: scrollLeftPx,
+    };
+  }, [
+    contextKind,
+    audioViewStart,
+    audioViewEnd,
+    safeTotalBeats,
+    measuredCanvasW,
+    pxPerBeatProp,
+    scrollLeftPx,
+    viewportWidthPx,
+  ]);
+
+  const beatToX = useCallback(
+    (beat: number) => beat * viewWindow.pxPerBeat - viewWindow.scrollOffsetPx,
+    [viewWindow]
+  );
+
+  const xToBeat = useCallback(
+    (xPx: number) => Math.max(0, Math.min(safeTotalBeats, (xPx + viewWindow.scrollOffsetPx) / viewWindow.pxPerBeat)),
+    [viewWindow, safeTotalBeats]
+  );
+
+  const normToY = useCallback(
+    (norm: number, h: number) => {
+      const pad = 7;
+      const usable = Math.max(12, h - pad * 2);
+      return pad + (1 - clamp01(norm)) * usable;
+    },
+    []
+  );
+
+  const yToNorm = useCallback((yPx: number, h: number) => {
+    const pad = 7;
+    const usable = Math.max(12, h - pad * 2);
+    return clamp01(1 - (yPx - pad) / usable);
+  }, []);
+
+  const semitoneToY = useCallback((st: number, h: number) => {
+    const pad = 7;
+    const usable = Math.max(12, h - pad * 2);
+    const norm = (Math.max(-24, Math.min(24, st)) + 24) / 48;
+    return pad + (1 - norm) * usable;
+  }, []);
+
+  const yToSemitone = useCallback((yPx: number, h: number) => {
+    const pad = 7;
+    const usable = Math.max(12, h - pad * 2);
+    const norm = clamp01(1 - (yPx - pad) / usable);
+    return norm * 48 - 24;
+  }, []);
+
+  const commitActiveLane = useCallback(
+    (nextLane: ClipEnvelopeLane) => {
+      const updated = upsertClipEnvelopeLane(clipEnvelopes, nextLane);
+      onChangeClipEnvelopes(updated);
+    },
+    [clipEnvelopes, onChangeClipEnvelopes]
+  );
+
+  // Drag state refs for zero-lag 60fps pointer manipulation
+  const dragActionRef = useRef<
+    | { kind: 'point'; pointId: string }
+    | { kind: 'tension'; segmentIdx: number }
+    | { kind: 'pencil'; samples: Array<{ beat: number; value: number }> }
+    | { kind: 'loop_start' | 'loop_end' }
+    | { kind: 'mpe_point'; noteId: string; pointId: string }
+    | { kind: 'vel_chance'; activeNoteId: string | null }
+    | null
+  >(null);
+
+  const [pencilPreview, setPencilPreview] = useState<Array<{ beat: number; value: number }> | null>(null);
+  const [selectedMpeNoteId, setSelectedMpeNoteId] = useState<string | null>(selectedNoteId);
+
+  useEffect(() => {
+    if (selectedNoteId) setSelectedMpeNoteId(selectedNoteId);
+  }, [selectedNoteId]);
+
+  const activeMpeNote = useMemo(() => {
+    if (selectedMpeNoteId) {
+      const found = notes.find((n) => n.id === selectedMpeNoteId);
+      if (found) return found;
+    }
+    return notes[0] || null;
+  }, [notes, selectedMpeNoteId]);
+
+  // 1-Click Rhythmic Shape Stamp handler
+  const handleStampShape = useCallback(
+    (shape: ClipEnvelopeStampShape) => {
+      if (!isCurveTab) return;
+      const startBeat = activeLane.loopEnabled ? activeLane.loopStartBeat : 0;
+      const endBeat = activeLane.loopEnabled
+        ? Math.max(startBeat + 0.5, activeLane.loopEndBeat)
+        : Math.min(safeTotalBeats, Math.max(4, safeClipDur));
+      const stamped = generateClipEnvelopeStamp({
+        startBeat,
+        endBeat,
+        shape,
+        gridDivision,
+        bipolar: activeLane.bipolar,
+        depthPct: 82,
+        seed: Date.now() & 0xffff,
+      });
+      const nextLane = applyStampToClipEnvelopeLane(activeLane, stamped, startBeat, endBeat);
+      commitActiveLane(nextLane);
+    },
+    [isCurveTab, activeLane, safeTotalBeats, safeClipDur, gridDivision, commitActiveLane]
+  );
+
+  // ============================================================================
+  // 60 FPS VIEWPORT-CULLED CANVAS RENDERING LOOP
+  // ============================================================================
+  useEffect(() => {
+    if (!isExpanded) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    let rafId: number;
+    const draw = () => {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.max(100, measuredCanvasW);
+      const h = Math.max(40, measuredCanvasH);
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      // Subtle frosted dark well
+      ctx.fillStyle = 'rgba(8, 12, 10, 0.52)';
+      ctx.fillRect(0, 0, w, h);
+
+      const { visStartBeat, visEndBeat } = viewWindow;
+      const firstBeat = Math.max(0, Math.floor(visStartBeat));
+      const lastBeat = Math.min(safeTotalBeats, Math.ceil(visEndBeat));
+
+      // Grid lines & subtle 4-point geometric star cues at bar intersections
+      const centerY = h * 0.5;
+      for (let b = firstBeat; b <= lastBeat; b++) {
+        const x = Math.round(beatToX(b)) + 0.5;
+        if (x < -2 || x > w + 2) continue;
+        const isBar = b % 4 === 0;
+        ctx.strokeStyle = isBar ? palette.gridBar : palette.gridBeat;
+        ctx.lineWidth = isBar ? 1 : 0.75;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+        ctx.stroke();
+
+        if (isBar && b > 0) {
+          drawFourPointStarCue(ctx, x, centerY, 4.5, `${palette.accent}55`);
+        }
+      }
+
+      // Draw sub-grid cues when zoomed in enough
+      const stepB = gridDivisionToBeats(gridDivision);
+      if (stepB * viewWindow.pxPerBeat >= 12 && stepB < 1) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.025)';
+        ctx.lineWidth = 0.5;
+        const startSub = Math.floor(visStartBeat / stepB) * stepB;
+        for (let sb = startSub; sb <= visEndBeat; sb += stepB) {
+          if (Math.abs(sb - Math.round(sb)) < 1e-4) continue;
+          const x = Math.round(beatToX(sb)) + 0.5;
+          if (x >= 0 && x <= w) {
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, h);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // MODE 1: VELOCITY & CHANCE (Canvas backdrop + dashed center + chance stems overlay)
+      if (activeTab === 'velocity_chance') {
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+        ctx.beginPath();
+        ctx.moveTo(0, centerY);
+        ctx.lineTo(w, centerY);
+        ctx.stroke();
+        ctx.restore();
+
+        // Render probability / chance lollipops directly for visible notes
+        const sourceNotes = visibleNotes || notes;
+        for (const n of sourceNotes) {
+          if (n.startBeat + 0.5 < visStartBeat || n.startBeat > visEndBeat) continue;
+          const x = beatToX(n.startBeat) + Math.min(8, viewWindow.pxPerBeat * 0.08);
+          const chance = Math.max(0, Math.min(100, n.chance ?? 100));
+          const chanceY = normToY(chance / 100, h);
+          const isSel = n.id === selectedNoteId;
+
+          if (velChanceMode === 'chance' || chance < 100) {
+            ctx.save();
+            ctx.strokeStyle = velChanceMode === 'chance' ? palette.accent2 : `${palette.accent2}88`;
+            ctx.lineWidth = velChanceMode === 'chance' ? 2 : 1.25;
+            ctx.beginPath();
+            ctx.moveTo(x + 4, h - 2);
+            ctx.lineTo(x + 4, chanceY);
+            ctx.stroke();
+
+            ctx.fillStyle = isSel ? '#ffffff' : palette.accent2;
+            ctx.beginPath();
+            ctx.arc(x + 4, chanceY, isSel ? 4.2 : 3.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+      }
+
+      // MODE 2 & 3: CLIP MODULATION (RELATIVE) OR MIDI CC & PITCH BEND
+      if (isCurveTab) {
+        const isPitchBendParam =
+          activeTab === 'midi_cc_pitch' && activeLane.paramId === 'midi:pitch_bend';
+
+        if (isPitchBendParam) {
+          // Semitone snap guide lines (-12, -6, 0, +6, +12 st)
+          const guides = [-12, -6, 0, 6, 12];
+          for (const g of guides) {
+            const norm = (g + 12) / 24;
+            const gy = Math.round(normToY(norm, h)) + 0.5;
+            ctx.save();
+            ctx.strokeStyle = g === 0 ? `${palette.accent}66` : 'rgba(255,255,255,0.06)';
+            if (g === 0) ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            ctx.moveTo(0, gy);
+            ctx.lineTo(w, gy);
+            ctx.stroke();
+            ctx.restore();
+          }
+        } else if (activeLane.bipolar) {
+          // Zero-center dashed baseline (0% offset)
+          const zeroY = Math.round(normToY(0.5, h)) + 0.5;
+          ctx.save();
+          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = `${palette.accent}66`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(0, zeroY);
+          ctx.lineTo(w, zeroY);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Polyrhythmic Envelope Loop Brace Shading & Ghost Cycles
+        if (activeLane.loopEnabled && activeLane.loopEndBeat > activeLane.loopStartBeat + 0.05) {
+          const lx0 = beatToX(activeLane.loopStartBeat);
+          const lx1 = beatToX(activeLane.loopEndBeat);
+          ctx.fillStyle = `${palette.accent}0b`;
+          ctx.fillRect(lx0, 0, Math.max(2, lx1 - lx0), h);
+          ctx.strokeStyle = `${palette.accent}55`;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(lx0 + 0.5, 0.5, Math.max(1, lx1 - lx0 - 1), h - 1);
+
+          // Ghost polyrhythmic repeats across the rest of the clip
+          const cycles = computePolyrhythmicRepeatCycles({
+            loopStartBeat: activeLane.loopStartBeat,
+            loopEndBeat: activeLane.loopEndBeat,
+            visStartBeat,
+            visEndBeat,
+            maxBeat: safeTotalBeats,
+          });
+          for (const cyc of cycles) {
+            const cx0 = beatToX(cyc.cycleStartBeat);
+            const cx1 = beatToX(cyc.cycleEndBeat);
+            if (cx1 < 0 || cx0 > w) continue;
+
+            ctx.save();
+            ctx.strokeStyle = `${palette.accent2}55`;
+            ctx.setLineDash([3, 3]);
+            ctx.lineWidth = 1.25;
+            ctx.beginPath();
+            const samples = Math.max(12, Math.min(96, Math.round((cx1 - cx0) / 4)));
+            for (let i = 0; i <= samples; i++) {
+              const b = cyc.cycleStartBeat + ((cyc.cycleEndBeat - cyc.cycleStartBeat) * i) / samples;
+              const ev = evaluateClipEnvelopeAtBeat(activeLane, b);
+              const px = beatToX(b);
+              const py = normToY(ev.norm, h);
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        const pts = [...activeLane.points].sort((a, b) => a.beat - b.beat);
+        if (pts.length > 0) {
+          const baseRefY = activeLane.bipolar ? normToY(0.5, h) : normToY(0, h);
+          const curveStartB = Math.max(0, visStartBeat);
+          const curveEndB = activeLane.loopEnabled
+            ? Math.min(visEndBeat, activeLane.loopEndBeat)
+            : Math.min(visEndBeat, safeTotalBeats);
+
+          if (curveEndB >= curveStartB) {
+            const samplePx = 3;
+            const spanPx = Math.max(12, (curveEndB - curveStartB) * viewWindow.pxPerBeat);
+            const steps = Math.max(16, Math.min(480, Math.round(spanPx / samplePx)));
+
+            // Bipolar / unipolar subtle translucent glow fill
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(beatToX(curveStartB), baseRefY);
+            for (let i = 0; i <= steps; i++) {
+              const b = curveStartB + ((curveEndB - curveStartB) * i) / steps;
+              const ev = evaluateClipEnvelopeAtBeat(
+                { ...activeLane, loopEnabled: false },
+                b
+              );
+              ctx.lineTo(beatToX(b), normToY(ev.norm, h));
+            }
+            ctx.lineTo(beatToX(curveEndB), baseRefY);
+            ctx.closePath();
+            const grad = ctx.createLinearGradient(0, 0, 0, h);
+            grad.addColorStop(0, `${palette.accent}36`);
+            grad.addColorStop(0.5, `${palette.accent}12`);
+            grad.addColorStop(1, `${palette.accent2}30`);
+            ctx.fillStyle = grad;
+            ctx.fill();
+            ctx.restore();
+
+            // Main theme-reactive glowing curve
+            ctx.save();
+            ctx.shadowColor = palette.accent;
+            ctx.shadowBlur = 10;
+            ctx.strokeStyle = palette.accent;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            for (let i = 0; i <= steps; i++) {
+              const b = curveStartB + ((curveEndB - curveStartB) * i) / steps;
+              const ev = evaluateClipEnvelopeAtBeat(
+                { ...activeLane, loopEnabled: false },
+                b
+              );
+              const px = beatToX(b);
+              const py = normToY(ev.norm, h);
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Segment midpoint Tension diamond handles (culled to viewport)
+          for (let i = 0; i < pts.length - 1; i++) {
+            const mid = computeEnvelopeSegmentMidpoint(pts[i], pts[i + 1]);
+            if (mid.beat < visStartBeat - 0.5 || mid.beat > visEndBeat + 0.5) continue;
+            if ((pts[i + 1].beat - pts[i].beat) * viewWindow.pxPerBeat < 22) continue;
+            const mx = beatToX(mid.beat);
+            const my = normToY(mid.value, h);
+            ctx.save();
+            ctx.translate(mx, my);
+            ctx.rotate(Math.PI / 4);
+            ctx.fillStyle = 'rgba(13,18,15,0.92)';
+            ctx.strokeStyle = palette.accent2;
+            ctx.lineWidth = 1.25;
+            ctx.fillRect(-3, -3, 6, 6);
+            ctx.strokeRect(-3, -3, 6, 6);
+            ctx.restore();
+          }
+
+          // Breakpoint circular nodes (culled to viewport)
+          for (const pt of pts) {
+            if (pt.beat < visStartBeat - 0.5 || pt.beat > visEndBeat + 0.5) continue;
+            const px = beatToX(pt.beat);
+            const py = normToY(pt.value, h);
+            const isSel = pt.id === selectedPointId;
+            ctx.save();
+            ctx.fillStyle = isSel ? '#ffffff' : palette.accent;
+            ctx.strokeStyle = '#0a0e0c';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(px, py, isSel ? 5 : 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+          }
+        } else {
+          // Clean center hint when lane has no envelope breakpoints yet
+          ctx.save();
+          ctx.fillStyle = 'rgba(255,255,255,0.32)';
+          ctx.font = '10px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(
+            drawMode === 'pencil'
+              ? 'Drag to sketch envelope curve (or click a Shape Stamp above)'
+              : 'Click to add breakpoints • Drag diamonds for segment tension • Press B for Pencil',
+            w * 0.5,
+            centerY - 8
+          );
+          ctx.restore();
+        }
+
+        // Active Pencil stroke live trail
+        if (pencilPreview && pencilPreview.length > 1) {
+          ctx.save();
+          ctx.strokeStyle = palette.accent2;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 2]);
+          ctx.beginPath();
+          pencilPreview.forEach((p, idx) => {
+            const px = beatToX(p.beat);
+            const py = normToY(p.value, h);
+            if (idx === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // MODE 4: MPE PER-NOTE EXPRESSION (-24 to +24 st Pitch Glide, Slide CC74, Pressure)
+      if (activeTab === 'mpe_expression') {
+        if (mpeSubLane === 'pitch') {
+          const semitoneLines = [-24, -18, -12, -6, 0, 6, 12, 18, 24];
+          for (const st of semitoneLines) {
+            const sy = Math.round(semitoneToY(st, h)) + 0.5;
+            ctx.save();
+            if (st === 0) {
+              ctx.setLineDash([5, 4]);
+              ctx.strokeStyle = `${palette.accent}88`;
+              ctx.lineWidth = 1.1;
+            } else if (st % 12 === 0) {
+              ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+              ctx.lineWidth = 0.8;
+            } else {
+              ctx.strokeStyle = 'rgba(255,255,255,0.035)';
+              ctx.lineWidth = 0.5;
+            }
+            ctx.beginPath();
+            ctx.moveTo(0, sy);
+            ctx.lineTo(w, sy);
+            ctx.stroke();
+            ctx.restore();
+          }
+        } else {
+          const zeroY = Math.round(normToY(0.5, h)) + 0.5;
+          ctx.save();
+          ctx.setLineDash([4, 4]);
+          ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+          ctx.beginPath();
+          ctx.moveTo(0, zeroY);
+          ctx.lineTo(w, zeroY);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Render each visible MIDI note's span header + MPE expression curve directly underneath
+        const sourceNotes = visibleNotes || notes;
+        for (const n of sourceNotes) {
+          const nEnd = n.startBeat + n.durationBeats;
+          if (nEnd < visStartBeat || n.startBeat > visEndBeat) continue;
+          const x0 = beatToX(n.startBeat);
+          const x1 = beatToX(nEnd);
+          const nw = Math.max(8, x1 - x0);
+          const isTarget = activeMpeNote?.id === n.id;
+
+          // Subtle note zone backdrop & top anchor bar
+          ctx.fillStyle = isTarget ? `${palette.accent}18` : 'rgba(255,255,255,0.03)';
+          ctx.fillRect(x0, 2, nw, h - 4);
+          ctx.fillStyle = isTarget ? palette.accent : 'rgba(255,255,255,0.22)';
+          ctx.fillRect(x0, 2, nw, 2.5);
+
+          // Sample per-note curve across [0 .. durationBeats]
+          const pts = getNoteMpePoints(n, mpeSubLane);
+          const steps = Math.max(10, Math.min(80, Math.round(nw / 3)));
+
+          ctx.save();
+          ctx.strokeStyle = isTarget ? palette.accent : palette.accent2;
+          if (isTarget) {
+            ctx.shadowColor = palette.accent;
+            ctx.shadowBlur = 9;
+          }
+          ctx.lineWidth = isTarget ? 2.2 : 1.5;
+          ctx.beginPath();
+          for (let i = 0; i <= steps; i++) {
+            const relB = (n.durationBeats * i) / steps;
+            const val = evaluateNoteMpeAtRelBeat(n, mpeSubLane, relB);
+            const px = beatToX(n.startBeat + relB);
+            const py = mpeSubLane === 'pitch' ? semitoneToY(val, h) : normToY(val, h);
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+          ctx.restore();
+
+          // MPE breakpoints
+          for (const pt of pts) {
+            const px = beatToX(n.startBeat + pt.relBeat);
+            const py =
+              mpeSubLane === 'pitch' ? semitoneToY(pt.value, h) : normToY(pt.value, h);
+            ctx.save();
+            ctx.fillStyle = isTarget ? '#ffffff' : palette.accent2;
+            ctx.strokeStyle = '#090d0b';
+            ctx.lineWidth = 1.3;
+            ctx.beginPath();
+            ctx.arc(px, py, isTarget ? 4 : 3.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        if (sourceNotes.length === 0) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(255,255,255,0.34)';
+          ctx.font = '10px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(
+            'Add MIDI notes above to draw Per-Note MPE Pitch Glides, Slide (CC74), & Pressure',
+            w * 0.5,
+            centerY
+          );
+          ctx.restore();
+        }
+      }
+
+      ctx.restore();
+    };
+
+    rafId = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    isExpanded,
+    measuredCanvasW,
+    measuredCanvasH,
+    viewWindow,
+    safeTotalBeats,
+    palette,
+    activeTab,
+    isCurveTab,
+    activeLane,
+    gridDivision,
+    drawMode,
+    selectedPointId,
+    pencilPreview,
+    notes,
+    visibleNotes,
+    selectedNoteId,
+    velChanceMode,
+    mpeSubLane,
+    activeMpeNote,
+    beatToX,
+    normToY,
+    semitoneToY,
+  ]);
+
+  // ============================================================================
+  // CANVAS POINTER INTERACTIONS (Breakpoint, Tension, Pencil, MPE, Chance)
+  // ============================================================================
+  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const box = canvasBoxRef.current;
+    if (!box) return;
+    const rect = box.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const beat = xToBeat(x);
+    const norm = yToNorm(y, rect.height);
+
+    // 1. Velocity & Chance sub-mode interaction
+    if (activeTab === 'velocity_chance') {
+      const hit = notes.find((n) => Math.abs(n.startBeat - beat) <= 0.2);
+      if (hit) {
+        onSelectNote?.(hit.id);
+        if (velChanceMode === 'chance' && onUpdateNotes) {
+          const ch = Math.max(1, Math.min(100, Math.round(norm * 100)));
+          onUpdateNotes(notes.map((n) => (n.id === hit.id ? { ...n, chance: ch } : n)));
+          setHoverReadout(`${ch}% Chance`);
+        } else {
+          const vel = clampVelocity(Math.round(norm * 127));
+          onUpdateNoteVelocity?.(hit.id, vel);
+          setHoverReadout(`Vel ${vel}`);
+        }
+        dragActionRef.current = { kind: 'vel_chance', activeNoteId: hit.id };
+      }
+      return;
+    }
+
+    // 2. MPE Per-Note Expression interaction
+    if (activeTab === 'mpe_expression') {
+      if (!onUpdateNotes) return;
+      // Find note under cursor beat (or closest note)
+      let targetNote = notes.find(
+        (n) => beat >= n.startBeat - 0.1 && beat <= n.startBeat + n.durationBeats + 0.1
+      );
+      if (!targetNote && activeMpeNote) targetNote = activeMpeNote;
+      if (!targetNote) return;
+
+      setSelectedMpeNoteId(targetNote.id);
+      onSelectNote?.(targetNote.id);
+
+      const relBeat = Math.max(0, Math.min(targetNote.durationBeats, beat - targetNote.startBeat));
+      const pts = getNoteMpePoints(targetNote, mpeSubLane);
+      const hitPt = pts.find((p) => {
+        const px = beatToX(targetNote!.startBeat + p.relBeat);
+        const py =
+          mpeSubLane === 'pitch' ? semitoneToY(p.value, rect.height) : normToY(p.value, rect.height);
+        return Math.hypot(px - x, py - y) <= 9;
+      });
+
+      if (hitPt) {
+        if (e.button === 2 || e.altKey) {
+          // Delete MPE point
+          const remaining = pts.filter((p) => p.id !== hitPt.id);
+          onUpdateNotes(
+            notes.map((n) =>
+              n.id === targetNote!.id
+                ? {
+                    ...n,
+                    mpe: {
+                      ...(n.mpe || {}),
+                      ...(mpeSubLane === 'pitch'
+                        ? { pitchGlidePoints: remaining }
+                        : mpeSubLane === 'slide'
+                        ? { slidePoints: remaining }
+                        : { pressurePoints: remaining }),
+                    },
+                  }
+                : n
+            )
+          );
+          return;
+        }
+        dragActionRef.current = {
+          kind: 'mpe_point',
+          noteId: targetNote.id,
+          pointId: hitPt.id,
+        };
+        return;
+      }
+
+      const nextVal =
+        mpeSubLane === 'pitch'
+          ? snapSemitoneValue(yToSemitone(y, rect.height), snapSemitones && !e.shiftKey)
+          : norm;
+      const newPtId = `mpept_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      const updatedNote = upsertNoteMpePoint(
+        targetNote,
+        mpeSubLane,
+        {
+          id: newPtId,
+          relBeat,
+          value: nextVal,
+          curve: segmentCurve,
+          tension: 0,
+        },
+        snapSemitones && !e.shiftKey
+      );
+      onUpdateNotes(notes.map((n) => (n.id === targetNote!.id ? updatedNote : n)));
+      dragActionRef.current = {
+        kind: 'mpe_point',
+        noteId: targetNote.id,
+        pointId: newPtId,
+      };
+      setHoverReadout(
+        mpeSubLane === 'pitch'
+          ? `${nextVal > 0 ? '+' : ''}${nextVal} st`
+          : `${Math.round(nextVal * 100)}%`
+      );
+      return;
+    }
+
+    // 3. Clip Modulation / MIDI CC Curve interactions
+    if (isCurveTab) {
+      if (drawMode === 'pencil') {
+        const qBeat = e.altKey ? beat : quantizeEnvelopeBeat(beat, gridDivision, safeTotalBeats);
+        const startSamples = [{ beat: qBeat, value: norm }];
+        setPencilPreview(startSamples);
+        dragActionRef.current = { kind: 'pencil', samples: startSamples };
+        return;
+      }
+
+      const sortedPts = [...activeLane.points].sort((a, b) => a.beat - b.beat);
+
+      // Check existing breakpoint hit
+      const hitPt = sortedPts.find((p) => {
+        const px = beatToX(p.beat);
+        const py = normToY(p.value, rect.height);
+        return Math.hypot(px - x, py - y) <= 9;
+      });
+      if (hitPt) {
+        if (e.button === 2 || e.detail === 2) {
+          commitActiveLane({
+            ...activeLane,
+            points: activeLane.points.filter((p) => p.id !== hitPt.id),
+          });
+          setSelectedPointId(null);
+          return;
+        }
+        setSelectedPointId(hitPt.id);
+        dragActionRef.current = { kind: 'point', pointId: hitPt.id };
+        setHoverReadout(formatEnvelopeReadout(activeLane, hitPt.value));
+        return;
+      }
+
+      // Check segment midpoint Tension handle hit
+      for (let i = 0; i < sortedPts.length - 1; i++) {
+        const mid = computeEnvelopeSegmentMidpoint(sortedPts[i], sortedPts[i + 1]);
+        const mx = beatToX(mid.beat);
+        const my = normToY(mid.value, rect.height);
+        if (Math.hypot(mx - x, my - y) <= 10) {
+          dragActionRef.current = { kind: 'tension', segmentIdx: i };
+          return;
+        }
+      }
+
+      // Add new Breakpoint
+      const targetBeat = e.altKey ? beat : quantizeEnvelopeBeat(beat, gridDivision, safeTotalBeats);
+      const newId = `cpt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      const nextPts = upsertAutomationPoint(
+        activeLane.points,
+        {
+          id: newId,
+          beat: targetBeat,
+          value: norm,
+          curve: segmentCurve,
+          tension: 0,
+        },
+        0.02
+      );
+      commitActiveLane({ ...activeLane, enabled: true, points: nextPts });
+      setSelectedPointId(newId);
+      dragActionRef.current = { kind: 'point', pointId: newId };
+      setHoverReadout(formatEnvelopeReadout(activeLane, norm));
+    }
+  };
+
+  // Global window drag listeners for smooth 60fps pointer drags
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const drag = dragActionRef.current;
+      if (!drag) return;
+
+      if (drag.kind === 'loop_start' || drag.kind === 'loop_end') {
+        const ruler = rulerBoxRef.current;
+        if (!ruler) return;
+        const r = ruler.getBoundingClientRect();
+        const rawBeat = xToBeat(e.clientX - r.left);
+        const q = e.altKey ? rawBeat : quantizeEnvelopeBeat(rawBeat, '1/4', safeTotalBeats);
+        if (drag.kind === 'loop_start') {
+          const nextStart = Math.max(0, Math.min(activeLane.loopEndBeat - 0.5, q));
+          commitActiveLane({ ...activeLane, loopEnabled: true, loopStartBeat: nextStart });
+        } else {
+          const nextEnd = Math.max(activeLane.loopStartBeat + 0.5, Math.min(safeTotalBeats, q));
+          commitActiveLane({ ...activeLane, loopEnabled: true, loopEndBeat: nextEnd });
+        }
+        return;
+      }
+
+      const box = canvasBoxRef.current;
+      if (!box) return;
+      const rect = box.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const beat = xToBeat(x);
+      const norm = yToNorm(y, rect.height);
+
+      if (drag.kind === 'vel_chance') {
+        const hit =
+          (drag.activeNoteId ? notes.find((n) => n.id === drag.activeNoteId) : undefined) ||
+          notes.find((n) => Math.abs(n.startBeat - beat) <= 0.2);
+        if (hit) {
+          if (velChanceMode === 'chance' && onUpdateNotes) {
+            const ch = Math.max(1, Math.min(100, Math.round(norm * 100)));
+            onUpdateNotes(notes.map((n) => (n.id === hit.id ? { ...n, chance: ch } : n)));
+            setHoverReadout(`${ch}% Chance`);
+          } else {
+            const vel = clampVelocity(Math.round(norm * 127));
+            onUpdateNoteVelocity?.(hit.id, vel);
+            setHoverReadout(`Vel ${vel}`);
+          }
+        }
+        return;
+      }
+
+      if (drag.kind === 'mpe_point' && onUpdateNotes) {
+        const targetNote = notes.find((n) => n.id === drag.noteId);
+        if (!targetNote) return;
+        const relBeat = Math.max(0, Math.min(targetNote.durationBeats, beat - targetNote.startBeat));
+        const val =
+          mpeSubLane === 'pitch'
+            ? snapSemitoneValue(yToSemitone(y, rect.height), snapSemitones && !e.shiftKey)
+            : norm;
+        const nextNote = upsertNoteMpePoint(
+          targetNote,
+          mpeSubLane,
+          {
+            id: drag.pointId,
+            relBeat,
+            value: val,
+            curve: segmentCurve,
+            tension: 0,
+          },
+          snapSemitones && !e.shiftKey
+        );
+        onUpdateNotes(notes.map((n) => (n.id === targetNote.id ? nextNote : n)));
+        setHoverReadout(
+          mpeSubLane === 'pitch' ? `${val > 0 ? '+' : ''}${val} st` : `${Math.round(val * 100)}%`
+        );
+        return;
+      }
+
+      if (drag.kind === 'point') {
+        const qBeat = e.altKey ? beat : quantizeEnvelopeBeat(beat, gridDivision, safeTotalBeats);
+        const existingPt = activeLane.points.find((p) => p.id === drag.pointId);
+        const nextPts = upsertAutomationPoint(
+          activeLane.points,
+          {
+            id: drag.pointId,
+            beat: qBeat,
+            value: norm,
+            curve: existingPt?.curve || segmentCurve,
+            tension: existingPt?.tension || 0,
+          },
+          0.015
+        );
+        commitActiveLane({ ...activeLane, enabled: true, points: nextPts });
+        setHoverReadout(formatEnvelopeReadout(activeLane, norm));
+        return;
+      }
+
+      if (drag.kind === 'tension') {
+        const sorted = [...activeLane.points].sort((a, b) => a.beat - b.beat);
+        const p0 = sorted[drag.segmentIdx];
+        const p1 = sorted[drag.segmentIdx + 1];
+        if (!p0 || !p1) return;
+        const linearMid = (p0.value + p1.value) / 2;
+        const delta = norm - linearMid;
+        const dir = p1.value >= p0.value ? -1 : 1;
+        const nextTension = Math.max(-1, Math.min(1, delta * 3.5 * dir));
+        const nextPts = updateEnvelopeSegmentTension(sorted, drag.segmentIdx, nextTension);
+        commitActiveLane({ ...activeLane, points: nextPts });
+        setHoverReadout(`Tension ${Math.round(nextTension * 100)}%`);
+        return;
+      }
+
+      if (drag.kind === 'pencil') {
+        const qBeat = e.altKey ? beat : quantizeEnvelopeBeat(beat, gridDivision, safeTotalBeats);
+        drag.samples.push({ beat: qBeat, value: norm });
+        setPencilPreview([...drag.samples]);
+        setHoverReadout(formatEnvelopeReadout(activeLane, norm));
+      }
+    };
+
+    const onUp = () => {
+      const drag = dragActionRef.current;
+      if (!drag) return;
+      dragActionRef.current = null;
+      if (drag.kind === 'pencil' && drag.samples.length > 0) {
+        const compiled = compilePencilStrokeToEnvelopePoints({
+          existingPoints: activeLane.points,
+          strokeSamples: drag.samples,
+          gridDivision,
+          curve: segmentCurve,
+        });
+        commitActiveLane({ ...activeLane, enabled: true, points: compiled });
+        setPencilPreview(null);
+      }
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [
+    xToBeat,
+    yToNorm,
+    yToSemitone,
+    safeTotalBeats,
+    activeLane,
+    commitActiveLane,
+    notes,
+    velChanceMode,
+    onUpdateNotes,
+    onUpdateNoteVelocity,
+    mpeSubLane,
+    snapSemitones,
+    segmentCurve,
+    gridDivision,
+  ]);
+
+  // Selected note readout for Velocity & Chance mode
+  const selNote = notes.find((n) => n.id === selectedNoteId) || null;
+  const activeVel = selNote ? clampVelocity(selNote.velocity) : defaultDrawVelocity;
+  const activeChance = selNote ? Math.max(1, Math.min(100, selNote.chance ?? 100)) : 100;
+
+  const isLoopPolyrhythmic =
+    activeLane.loopEnabled &&
+    Math.abs(activeLane.loopEndBeat - activeLane.loopStartBeat - safeClipDur) > 0.05;
+
+  const activeEnvelopeCount = clipEnvelopes.filter((l) => l.enabled && l.points.length > 0).length;
+
+  const loopStartX = beatToX(activeLane.loopStartBeat);
+  const loopEndX = beatToX(activeLane.loopEndBeat);
+
+  const tabs: Array<{ id: ClipEnvelopeModeTab; label: string; shortLabel: string }> =
+    contextKind === 'audio'
+      ? [
+          { id: 'clip_modulation', label: 'Clip Modulation (Relative)', shortLabel: 'Clip Mod' },
+          { id: 'midi_cc_pitch', label: 'MIDI CC & Pitch Bend', shortLabel: 'MIDI CC / Pitch' },
+        ]
+      : [
+          { id: 'velocity_chance', label: 'Velocity & Chance', shortLabel: 'Vel & Chance' },
+          { id: 'clip_modulation', label: 'Clip Modulation (Relative)', shortLabel: 'Clip Mod' },
+          { id: 'midi_cc_pitch', label: 'MIDI CC & Pitch Bend', shortLabel: 'CC & Pitch' },
+          { id: 'mpe_expression', label: 'MPE Per-Note Expression', shortLabel: 'MPE Glide' },
+        ];
+
+  const handleSelectTab = (tabId: ClipEnvelopeModeTab) => {
+    setLocalTab(tabId);
+    onChangeEditorState?.({ activeTab: tabId });
+    if (!isExpanded) onToggleExpanded();
+  };
+
+  return (
+    <div
+      data-testid={contextKind === 'midi' ? 'velocity-lane' : 'audio-clip-envelopes-drawer'}
+      className={`${
+        contextKind === 'midi' ? 'sticky bottom-0 z-30' : 'shrink-0'
+      } flex flex-col border-t border-[var(--daw-border)] backdrop-blur-md transition-[height] duration-150 select-none`}
+      style={{
+        height: isExpanded ? `${drawerHeightPx}px` : '30px',
+        width: contextKind === 'midi' ? `${64 + safeTotalBeats * viewWindow.pxPerBeat}px` : '100%',
+        backgroundColor: 'color-mix(in srgb, var(--daw-surface) 88%, transparent)',
+      }}
+    >
+      {/* Resizable Top Border Handle */}
+      {isExpanded && onStartResizeHeight && (
+        <div
+          data-testid="envelope-drawer-resize-handle"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onStartResizeHeight(e);
+          }}
+          className="h-1.5 w-full bg-white/[0.03] hover:bg-[var(--daw-accent)]/70 cursor-row-resize shrink-0 transition-colors"
+          title="Drag vertically to resize Clip Envelopes Drawer"
+        />
+      )}
+
+      {/* TOP TAB & TARGET CHOOSER STRIP (Pinned to visible viewport width when scrolling horizontally) */}
+      <div
+        data-testid="clip-envelopes-header"
+        className="sticky left-0 z-40 flex items-center justify-between gap-2 px-2 py-1 border-b border-[var(--daw-border)] min-h-[29px] shrink-0 overflow-visible"
+        style={{
+          width:
+            contextKind === 'midi' && stickyHeaderWidthPx
+              ? `${Math.max(480, stickyHeaderWidthPx)}px`
+              : '100%',
+          backgroundColor: 'color-mix(in srgb, var(--daw-surface-alt) 90%, transparent)',
+        }}
+      >
+        {/* Left: Expand toggle + Quick Mode Tabs */}
+        <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+          <button
+            type="button"
+            data-testid="envelope-drawer-expand-btn"
+            aria-expanded={isExpanded}
+            aria-label={isExpanded ? 'Collapse Clip Envelopes Drawer' : 'Expand Clip Envelopes Drawer'}
+            onClick={onToggleExpanded}
+            className="w-5 h-5 rounded flex items-center justify-center text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.06] cursor-pointer transition-colors"
+            title={isExpanded ? 'Collapse Envelopes Drawer' : 'Expand Envelopes Drawer'}
+          >
+            {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+          </button>
+
+          <div
+            role="tablist"
+            aria-label="Clip Envelope Modes"
+            className="flex items-center gap-0.5 bg-black/25 p-0.5 rounded-[6px] border border-[var(--daw-border)] text-[10px] font-mono"
+          >
+            {tabs.map((tab) => {
+              const isAct = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isAct}
+                  data-testid={`envelope-tab-${tab.id}`}
+                  onClick={() => handleSelectTab(tab.id)}
+                  className={`px-2 py-0.5 rounded-[4px] whitespace-nowrap transition-colors cursor-pointer ${
+                    isAct
+                      ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
+                      : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Center/Right Controls when expanded */}
+        {isExpanded && (
+          <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-end">
+            {/* Dual Ableton-Style Device & Parameter Choosers + Relative Mode Readout */}
+            {isCurveTab && (
+              <div
+                ref={dropdownContainerRef}
+                className="flex items-center gap-1 relative shrink-0"
+              >
+                {/* Device Chooser */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    data-testid="envelope-device-chooser"
+                    aria-expanded={deviceDropdownOpen}
+                    onClick={() => {
+                      setDeviceDropdownOpen((o) => !o);
+                      setParamDropdownOpen(false);
+                    }}
+                    className="h-5 px-2 rounded bg-black/30 hover:bg-black/45 border border-[var(--daw-border)] text-[10px] font-mono text-[var(--daw-text)] flex items-center gap-1.5 cursor-pointer max-w-[150px]"
+                    title="Choose Modulation Device Target"
+                  >
+                    {activeDevice?.hasActiveEnvelope && (
+                      <span
+                        data-testid="device-active-dot"
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: 'var(--daw-accent)',
+                          boxShadow: '0 0 6px var(--daw-accent)',
+                        }}
+                      />
+                    )}
+                    <span className="truncate">{activeDevice?.label || 'Device'}</span>
+                    <ChevronDown className="w-2.5 h-2.5 opacity-60 shrink-0" />
+                  </button>
+
+                  {deviceDropdownOpen && (
+                    <div
+                      data-testid="envelope-device-menu"
+                      className="absolute bottom-6 left-0 w-52 rounded-lg border border-[var(--daw-border)] bg-[#111613]/95 backdrop-blur-xl shadow-2xl p-1 z-50 text-[10px] font-mono"
+                    >
+                      {deviceOptions.map((dev) => (
+                        <button
+                          key={dev.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedDeviceId(dev.id);
+                            const firstParam = dev.params[0]?.id || '';
+                            setSelectedParamId(firstParam);
+                            onChangeEditorState?.({
+                              selectedDeviceId: dev.id,
+                              selectedParamId: firstParam,
+                            });
+                            setDeviceDropdownOpen(false);
+                          }}
+                          className={`w-full text-left px-2 py-1 rounded flex items-center justify-between gap-2 cursor-pointer ${
+                            activeDevice?.id === dev.id
+                              ? 'bg-[var(--daw-accent)]/15 text-[var(--daw-accent)] font-bold'
+                              : 'text-[var(--daw-text)] hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 truncate">
+                            {dev.hasActiveEnvelope ? (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{
+                                  backgroundColor: 'var(--daw-accent)',
+                                  boxShadow: '0 0 6px var(--daw-accent)',
+                                }}
+                              />
+                            ) : (
+                              <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-white/10" />
+                            )}
+                            <span className="truncate">{dev.label}</span>
+                          </span>
+                          <span className="text-[8.5px] opacity-50 shrink-0">
+                            {dev.params.length}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Parameter Chooser */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    data-testid="envelope-param-chooser"
+                    aria-expanded={paramDropdownOpen}
+                    onClick={() => {
+                      setParamDropdownOpen((o) => !o);
+                      setDeviceDropdownOpen(false);
+                    }}
+                    className="h-5 px-2 rounded bg-black/30 hover:bg-black/45 border border-[var(--daw-border)] text-[10px] font-mono text-[var(--daw-accent)] flex items-center gap-1.5 cursor-pointer max-w-[140px]"
+                    title="Choose Target Parameter"
+                  >
+                    {activeParam?.hasActiveEnvelope && (
+                      <span
+                        data-testid="param-active-dot"
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: 'var(--daw-accent)',
+                          boxShadow: '0 0 6px var(--daw-accent)',
+                        }}
+                      />
+                    )}
+                    <span className="truncate">{activeParam?.label || 'Parameter'}</span>
+                    <ChevronDown className="w-2.5 h-2.5 opacity-60 shrink-0" />
+                  </button>
+
+                  {paramDropdownOpen && activeDevice && (
+                    <div
+                      data-testid="envelope-param-menu"
+                      className="absolute bottom-6 left-0 w-48 rounded-lg border border-[var(--daw-border)] bg-[#111613]/95 backdrop-blur-xl shadow-2xl p-1 z-50 text-[10px] font-mono"
+                    >
+                      {activeDevice.params.map((prm) => (
+                        <button
+                          key={prm.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedParamId(prm.id);
+                            onChangeEditorState?.({ selectedParamId: prm.id });
+                            setParamDropdownOpen(false);
+                          }}
+                          className={`w-full text-left px-2 py-1 rounded flex items-center justify-between gap-2 cursor-pointer ${
+                            activeParam?.id === prm.id
+                              ? 'bg-[var(--daw-accent)]/15 text-[var(--daw-accent)] font-bold'
+                              : 'text-[var(--daw-text)] hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 truncate">
+                            {prm.hasActiveEnvelope ? (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{
+                                  backgroundColor: 'var(--daw-accent)',
+                                  boxShadow: '0 0 6px var(--daw-accent)',
+                                }}
+                              />
+                            ) : (
+                              <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-white/10" />
+                            )}
+                            <span className="truncate">{prm.label}</span>
+                          </span>
+                          <span className="text-[8.5px] opacity-55 shrink-0 tabular-nums">
+                            {prm.bipolar ? '±100%' : `${prm.min}–${prm.max}`}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Relative Modulation Mode Readout */}
+                {activeLane.bipolar && (
+                  <span
+                    data-testid="relative-modulation-badge"
+                    className="h-5 px-1.5 rounded bg-[var(--daw-accent)]/10 border border-[var(--daw-accent)]/25 text-[9px] font-mono text-[var(--daw-accent)] flex items-center whitespace-nowrap tabular-nums"
+                    title="Zero-center dashed 0% baseline modulates relative to the live knob or track automation"
+                  >
+                    Relative ±100%
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Pro Curve Tools: Breakpoint / Pencil (B), Segment Curve, Grid, Rhythmic Shape Stamps */}
+            {isCurveTab && (
+              <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center bg-black/25 p-0.5 rounded border border-[var(--daw-border)] text-[9.5px] font-mono">
+                  <button
+                    type="button"
+                    data-testid="envelope-mode-breakpoint"
+                    onClick={() => {
+                      setDrawMode('breakpoint');
+                      onChangeEditorState?.({ drawMode: 'breakpoint' });
+                    }}
+                    className={`px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer ${
+                      drawMode === 'breakpoint'
+                        ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
+                        : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                    }`}
+                    title="Breakpoint Edit Mode (B to toggle Pencil)"
+                  >
+                    <MousePointer2 className="w-2.5 h-2.5" />
+                    <span>Break</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="envelope-mode-pencil"
+                    onClick={() => {
+                      setDrawMode('pencil');
+                      onChangeEditorState?.({ drawMode: 'pencil' });
+                    }}
+                    className={`px-1.5 py-0.5 rounded flex items-center gap-1 cursor-pointer ${
+                      drawMode === 'pencil'
+                        ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
+                        : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                    }`}
+                    title="Pencil Freehand Draw Mode (Shortcut: B)"
+                  >
+                    <Pencil className="w-2.5 h-2.5" />
+                    <span>Pencil (B)</span>
+                  </button>
+                </div>
+
+                {/* Segment Curve Type & Grid */}
+                <select
+                  aria-label="Segment Curve Shape"
+                  data-testid="envelope-curve-select"
+                  value={segmentCurve}
+                  onChange={(e) => {
+                    const next = e.target.value as AutomationCurveType;
+                    setSegmentCurve(next);
+                    onChangeEditorState?.({ segmentCurve: next });
+                    if (selectedPointId) {
+                      commitActiveLane({
+                        ...activeLane,
+                        points: activeLane.points.map((p) =>
+                          p.id === selectedPointId ? { ...p, curve: next } : p
+                        ),
+                      });
+                    }
+                  }}
+                  className="h-5 px-1 rounded bg-black/30 border border-[var(--daw-border)] text-[9.5px] font-mono text-[var(--daw-text)] outline-none cursor-pointer"
+                >
+                  <option value="linear">Linear</option>
+                  <option value="scurve">S-Curve</option>
+                  <option value="exp">Exp</option>
+                  <option value="step">Step</option>
+                </select>
+
+                <select
+                  aria-label="Envelope Grid Division"
+                  data-testid="envelope-grid-select"
+                  value={gridDivision}
+                  onChange={(e) => {
+                    const next = e.target.value as ClipEnvelopeGridDivision;
+                    setGridDivision(next);
+                    onChangeEditorState?.({ gridDivision: next });
+                  }}
+                  className="h-5 px-1 rounded bg-black/30 border border-[var(--daw-border)] text-[9.5px] font-mono text-[var(--daw-text)] outline-none cursor-pointer tabular-nums"
+                >
+                  {CLIP_ENVELOPE_GRID_OPTIONS.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.label}
+                    </option>
+                  ))}
+                </select>
+
+                {/* 1-Click Rhythmic Shape Stamps */}
+                <div
+                  data-testid="envelope-shape-stamps"
+                  className="flex items-center bg-black/25 p-0.5 rounded border border-[var(--daw-border)] text-[9px] font-mono"
+                >
+                  {CLIP_ENVELOPE_STAMP_SHAPES.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      data-testid={`envelope-stamp-${s.id}`}
+                      onClick={() => handleStampShape(s.id)}
+                      className="px-1.5 py-0.5 rounded text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] hover:bg-white/[0.06] cursor-pointer whitespace-nowrap"
+                      title={`Stamp ${s.label} across ${activeLane.loopEnabled ? 'envelope loop' : 'clip range'}`}
+                    >
+                      {s.shortLabel}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Clear current envelope */}
+                {activeLane.points.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="envelope-clear-btn"
+                    onClick={() => commitActiveLane({ ...activeLane, points: [] })}
+                    className="h-5 px-1.5 rounded text-[9.5px] font-mono text-[var(--daw-text-muted)] hover:text-rose-400 hover:bg-rose-950/30 flex items-center gap-0.5 cursor-pointer"
+                    title="Clear current envelope points"
+                  >
+                    <Trash2 className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Velocity & Chance sub-toolbar */}
+            {activeTab === 'velocity_chance' && (
+              <div className="flex items-center gap-1.5 text-[9.5px] font-mono shrink-0">
+                <div className="flex items-center bg-black/25 p-0.5 rounded border border-[var(--daw-border)]">
+                  <button
+                    type="button"
+                    data-testid="velchance-submode-velocity"
+                    onClick={() => setVelChanceMode('velocity')}
+                    className={`px-2 py-0.5 rounded cursor-pointer ${
+                      velChanceMode === 'velocity'
+                        ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
+                        : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                    }`}
+                  >
+                    Velocity
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="velchance-submode-chance"
+                    onClick={() => setVelChanceMode('chance')}
+                    className={`px-2 py-0.5 rounded cursor-pointer ${
+                      velChanceMode === 'chance'
+                        ? 'bg-[var(--daw-accent-2)] text-[var(--daw-accent-ink)] font-bold'
+                        : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                    }`}
+                  >
+                    Chance %
+                  </button>
+                </div>
+                {activeEnvelopeCount > 0 && (
+                  <span className="text-[9px] text-[var(--daw-accent)] tabular-nums">
+                    {activeEnvelopeCount} env active
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* MPE Per-Note Expression sub-toolbar */}
+            {activeTab === 'mpe_expression' && (
+              <div className="flex items-center gap-1.5 text-[9.5px] font-mono shrink-0">
+                <div className="flex items-center bg-black/25 p-0.5 rounded border border-[var(--daw-border)]">
+                  {[
+                    { id: 'pitch' as const, label: 'Pitch Glide (st)' },
+                    { id: 'slide' as const, label: 'Slide (CC74)' },
+                    { id: 'pressure' as const, label: 'Pressure' },
+                  ].map((sub) => (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      data-testid={`mpe-sublane-${sub.id}`}
+                      onClick={() => {
+                        setMpeSubLane(sub.id);
+                        onChangeEditorState?.({ mpeSubLane: sub.id });
+                      }}
+                      className={`px-2 py-0.5 rounded cursor-pointer whitespace-nowrap ${
+                        mpeSubLane === sub.id
+                          ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
+                          : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+
+                {mpeSubLane === 'pitch' && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="mpe-snap-semitones-btn"
+                      aria-pressed={snapSemitones}
+                      onClick={() => {
+                        const next = !snapSemitones;
+                        setSnapSemitones(next);
+                        onChangeEditorState?.({ snapSemitones: next });
+                      }}
+                      className={`h-5 px-1.5 rounded border flex items-center gap-1 cursor-pointer ${
+                        snapSemitones
+                          ? 'bg-[var(--daw-accent)]/15 border-[var(--daw-accent)]/40 text-[var(--daw-accent)] font-bold'
+                          : 'bg-black/25 border-[var(--daw-border)] text-[var(--daw-text-muted)]'
+                      }`}
+                      title="Snap pitch glide points to semitones (-24..+24 st)"
+                    >
+                      <Lock className="w-2.5 h-2.5" />
+                      <span>Snap st</span>
+                    </button>
+
+                    {activeMpeNote && onUpdateNotes && (
+                      <div className="flex items-center gap-0.5 bg-black/25 p-0.5 rounded border border-[var(--daw-border)]">
+                        {[
+                          { id: '808_glide_up' as const, label: '808 ↑12' },
+                          { id: '808_drop_oct' as const, label: 'Drop ↓12' },
+                          { id: 'vocal_scoop' as const, label: 'Scoop' },
+                          { id: 'reset' as const, label: 'Reset' },
+                        ].map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            data-testid={`mpe-preset-${p.id}`}
+                            onClick={() => {
+                              const nextNote = applyMpeGlidePresetToNote(
+                                activeMpeNote,
+                                p.id,
+                                snapSemitones
+                              );
+                              onUpdateNotes(
+                                notes.map((n) => (n.id === activeMpeNote.id ? nextNote : n))
+                              );
+                            }}
+                            className="px-1.5 py-0.5 rounded text-[9px] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] hover:bg-white/[0.06] cursor-pointer whitespace-nowrap"
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Live Hover / Selection Value Readout */}
+            {hoverReadout && (
+              <span
+                data-testid="envelope-live-readout"
+                className="text-[9.5px] font-mono font-bold text-[var(--daw-accent)] tabular-nums whitespace-nowrap pl-1"
+              >
+                {hoverReadout}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* EXPANDED BODY */}
+      {isExpanded && (
+        <div className="flex-1 flex flex-col min-h-0">
+          {/* INDEPENDENT ENVELOPE LOOP BRACE RULER (Polyrhythmic Clip Modulation) */}
+          {isCurveTab && (
+            <div className="h-[19px] flex border-b border-[var(--daw-border)] shrink-0 bg-black/25">
+              {/* Left 64px sticky label & Sync to Clip button */}
+              <div className="w-16 sticky left-0 z-30 bg-[var(--daw-surface-alt)]/95 border-r border-[var(--daw-border)] px-1 flex items-center justify-between shrink-0">
+                <button
+                  type="button"
+                  data-testid="envelope-loop-toggle-btn"
+                  aria-pressed={activeLane.loopEnabled}
+                  onClick={() =>
+                    commitActiveLane({
+                      ...activeLane,
+                      loopEnabled: !activeLane.loopEnabled,
+                    })
+                  }
+                  className={`px-1 py-0.2 rounded text-[8.5px] font-mono flex items-center gap-0.5 cursor-pointer ${
+                    activeLane.loopEnabled
+                      ? 'text-[var(--daw-accent)] font-bold'
+                      : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                  }`}
+                  title="Toggle Independent Polyrhythmic Envelope Loop"
+                >
+                  <Repeat className="w-2.5 h-2.5" />
+                  <span>Loop</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="envelope-sync-clip-btn"
+                  onClick={() =>
+                    commitActiveLane({
+                      ...activeLane,
+                      loopEnabled: false,
+                      loopStartBeat: 0,
+                      loopEndBeat: safeClipDur,
+                    })
+                  }
+                  className="text-[8.5px] font-mono text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] cursor-pointer"
+                  title="Sync Envelope Loop to Clip Length"
+                >
+                  <RotateCcw className="w-2.5 h-2.5" />
+                </button>
+              </div>
+
+              {/* Sticky Viewport-Sized Loop Brace Track */}
+              <div
+                ref={rulerBoxRef}
+                data-testid="envelope-loop-ruler"
+                className={`${
+                  contextKind === 'midi' ? 'sticky left-16' : 'flex-1'
+                } relative h-full overflow-hidden`}
+                style={
+                  contextKind === 'midi'
+                    ? { width: `${Math.max(240, viewportWidthPx - 64)}px` }
+                    : undefined
+                }
+              >
+                {/* Interactive Loop Brace Bar */}
+                <div
+                  data-testid="envelope-loop-brace"
+                  className={`absolute top-0.5 bottom-0.5 rounded-[3px] border flex items-center justify-between transition-colors ${
+                    activeLane.loopEnabled
+                      ? 'bg-[var(--daw-accent)]/20 border-[var(--daw-accent)]/60'
+                      : 'bg-white/[0.04] border-white/15'
+                  }`}
+                  style={{
+                    left: `${Math.max(0, loopStartX)}px`,
+                    width: `${Math.max(18, loopEndX - Math.max(0, loopStartX))}px`,
+                  }}
+                >
+                  <button
+                    type="button"
+                    aria-label="Drag Envelope Loop Start"
+                    data-testid="envelope-loop-start-handle"
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      dragActionRef.current = { kind: 'loop_start' };
+                    }}
+                    className="w-2 h-full cursor-ew-resize hover:bg-[var(--daw-accent)] rounded-l-[2px] shrink-0"
+                  />
+                  <span className="text-[8.5px] font-mono text-[var(--daw-text)] truncate px-1 tabular-nums">
+                    {activeLane.loopEnabled
+                      ? `${Number((activeLane.loopEndBeat - activeLane.loopStartBeat).toFixed(2))}b${isLoopPolyrhythmic ? ' Poly' : ''}`
+                      : `Clip (${safeClipDur}b)`}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Drag Envelope Loop End"
+                    data-testid="envelope-loop-end-handle"
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      dragActionRef.current = { kind: 'loop_end' };
+                    }}
+                    className="w-2 h-full cursor-ew-resize hover:bg-[var(--daw-accent)] rounded-r-[2px] shrink-0"
+                  />
+                </div>
+
+                {/* Quick Polyrhythmic Ratio & Sync to Clip Chips inside ruler */}
+                <div className="absolute right-1.5 top-0 bottom-0 flex items-center gap-1 z-20">
+                  {[
+                    { label: '3/4', beats: 3 },
+                    { label: '5/8', beats: 2.5 },
+                    { label: '2B', beats: 8 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      data-testid={`envelope-loop-preset-${preset.label.replace('/', '_')}`}
+                      onClick={() =>
+                        commitActiveLane({
+                          ...activeLane,
+                          loopEnabled: true,
+                          loopStartBeat: 0,
+                          loopEndBeat: preset.beats,
+                        })
+                      }
+                      className={`px-1 py-0 rounded text-[8px] font-mono cursor-pointer border ${
+                        activeLane.loopEnabled &&
+                        Math.abs(activeLane.loopEndBeat - activeLane.loopStartBeat - preset.beats) < 0.05
+                          ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-transparent font-bold'
+                          : 'bg-black/45 text-[var(--daw-text-muted)] border-[var(--daw-border)] hover:text-[var(--daw-text)]'
+                      }`}
+                      title={`Set ${preset.label} (${preset.beats} beats) polyrhythmic envelope loop`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    data-testid="envelope-sync-clip-text-btn"
+                    onClick={() =>
+                      commitActiveLane({
+                        ...activeLane,
+                        loopEnabled: false,
+                        loopStartBeat: 0,
+                        loopEndBeat: safeClipDur,
+                      })
+                    }
+                    className="px-1.5 py-0 rounded text-[8px] font-mono bg-black/45 border border-[var(--daw-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] cursor-pointer whitespace-nowrap"
+                  >
+                    Sync to Clip
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* MAIN CONTENT ROW: Sticky 64px Left Scale Sidebar + 60 FPS Viewport-Culled Canvas */}
+          <div className="flex-1 flex min-h-0">
+            {/* Sticky Left 64px Sidebar (Aligned 1:1 with Piano Keys column) */}
+            <div className="w-16 sticky left-0 z-30 bg-[var(--daw-surface)]/92 border-r border-[var(--daw-border)] px-1.5 py-1 flex flex-col justify-between shrink-0 overflow-hidden">
+              {activeTab === 'velocity_chance' ? (
+                <>
+                  <div className="flex items-center justify-between text-[8.5px] font-mono leading-none">
+                    <span className="text-[var(--daw-text-muted)] font-bold">
+                      {velChanceMode === 'chance' ? 'CHNC' : 'VEL'}
+                    </span>
+                    <span
+                      data-testid="selected-velocity-value"
+                      className="text-[var(--daw-accent)] font-bold tabular-nums"
+                    >
+                      {velChanceMode === 'chance' ? `${activeChance}%` : activeVel}
+                    </span>
+                  </div>
+                  <div className="px-0.5 flex items-center">
+                    <input
+                      data-testid="selected-velocity-slider"
+                      type="range"
+                      min={1}
+                      max={velChanceMode === 'chance' ? 100 : 127}
+                      value={velChanceMode === 'chance' ? activeChance : activeVel}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (velChanceMode === 'chance' && selNote && onUpdateNotes) {
+                          onUpdateNotes(
+                            notes.map((n) => (n.id === selNote.id ? { ...n, chance: val } : n))
+                          );
+                        } else {
+                          const clamped = clampVelocity(val);
+                          if (selNote) onUpdateNoteVelocity?.(selNote.id, clamped);
+                          else onChangeDefaultDrawVelocity?.(clamped);
+                        }
+                      }}
+                      className="w-full max-w-full block m-0 accent-[var(--daw-accent)] cursor-pointer h-1.5"
+                    />
+                  </div>
+                  <span className="text-[7.5px] font-mono text-[var(--daw-text-subtle)] truncate leading-tight tabular-nums">
+                    {selNote ? `${activeVel}v · ${activeChance}%` : 'Draw Vel'}
+                  </span>
+                </>
+              ) : activeTab === 'mpe_expression' ? (
+                <>
+                  <span className="text-[8px] font-mono text-[var(--daw-text-muted)] tabular-nums">
+                    {mpeSubLane === 'pitch' ? '+24 st' : '100%'}
+                  </span>
+                  <span className="text-[8px] font-mono text-[var(--daw-accent)] font-bold tabular-nums">
+                    {mpeSubLane === 'pitch' ? '0 st' : '50%'}
+                  </span>
+                  <span className="text-[8px] font-mono text-[var(--daw-text-muted)] tabular-nums">
+                    {mpeSubLane === 'pitch' ? '-24 st' : '0%'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-[8px] font-mono text-[var(--daw-text-muted)] tabular-nums">
+                    {activeLane.bipolar ? '+100%' : `${activeLane.max}`}
+                  </span>
+                  <span className="text-[8px] font-mono text-[var(--daw-accent)] font-bold tabular-nums">
+                    {activeLane.bipolar ? '0%' : `${Math.round((activeLane.min + activeLane.max) / 2)}`}
+                  </span>
+                  <span className="text-[8px] font-mono text-[var(--daw-text-muted)] tabular-nums">
+                    {activeLane.bipolar ? '-100%' : `${activeLane.min}`}
+                  </span>
+                </>
+              )}
+            </div>
+
+            {/* Viewport-Sized 60 FPS Canvas Region */}
+            <div
+              ref={canvasBoxRef}
+              data-testid={activeTab === 'velocity_chance' ? 'velocity-canvas' : 'envelope-canvas-container'}
+              onContextMenu={(e) => e.preventDefault()}
+              onMouseDown={handleCanvasMouseDown}
+              className={`${
+                contextKind === 'midi' ? 'sticky left-16' : 'flex-1'
+              } relative cursor-crosshair overflow-hidden min-h-0`}
+              style={
+                contextKind === 'midi'
+                  ? { width: `${Math.max(240, viewportWidthPx - 64)}px` }
+                  : undefined
+              }
+            >
+              <canvas
+                ref={canvasRef}
+                data-testid="clip-envelope-canvas"
+                className="w-full h-full block pointer-events-none"
+              />
+
+              {/* Backward-Compatible Interactive Note Velocity Stems in Velocity & Chance mode */}
+              {activeTab === 'velocity_chance' &&
+                (visibleNotes || notes).map((note) => {
+                  const vel = clampVelocity(note.velocity);
+                  const pct = Math.max(4, Math.round((vel / 127) * 100));
+                  const stepPx = viewWindow.pxPerBeat / 4;
+                  const xPx =
+                    beatToX(note.startBeat) + Math.max(0, Math.min(6, stepPx * 0.25));
+                  if (xPx < -16 || xPx > measuredCanvasW + 16) return null;
+                  const isSelected = selectedNoteId === note.id;
+                  return (
+                    <div
+                      key={`vel_${note.id}`}
+                      data-testid={`velocity-bar-${note.id}`}
+                      data-velocity={vel}
+                      onMouseDown={(e) => {
+                        e.stopPropagation();
+                        onSelectNote?.(note.id);
+                        const box = canvasBoxRef.current;
+                        if (box) {
+                          const rect = box.getBoundingClientRect();
+                          const norm = yToNorm(e.clientY - rect.top, rect.height);
+                          if (velChanceMode === 'chance' && onUpdateNotes) {
+                            const ch = Math.max(1, Math.min(100, Math.round(norm * 100)));
+                            onUpdateNotes(
+                              notes.map((n) => (n.id === note.id ? { ...n, chance: ch } : n))
+                            );
+                          } else {
+                            onUpdateNoteVelocity?.(note.id, Math.round(norm * 127));
+                          }
+                        }
+                        dragActionRef.current = { kind: 'vel_chance', activeNoteId: note.id };
+                      }}
+                      className={`absolute bottom-0 w-3 flex flex-col items-center justify-end cursor-ns-resize z-10 group ${
+                        velChanceMode === 'chance' ? 'opacity-35' : 'opacity-100'
+                      }`}
+                      style={{ left: `${xPx}px`, height: '100%' }}
+                      title={`Velocity: ${vel} · Chance: ${note.chance ?? 100}%`}
+                    >
+                      {isSelected && (
+                        <span
+                          className="absolute px-1 rounded bg-[#141816]/95 border border-[var(--daw-accent)]/45 text-[7px] font-mono font-bold text-white leading-tight pointer-events-none z-20 tabular-nums"
+                          style={{ bottom: `${Math.min(78, Math.max(6, pct + 2))}%` }}
+                        >
+                          {vel}
+                        </span>
+                      )}
+                      <div
+                        className={`piano-vel-stem w-2 rounded-t ${
+                          isSelected
+                            ? 'bg-white border-t-2 border-[var(--daw-accent)]'
+                            : 'bg-[var(--daw-accent)] group-hover:brightness-125'
+                        }`}
+                        style={{ height: `${pct}%` }}
+                      />
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

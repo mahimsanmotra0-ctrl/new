@@ -12,6 +12,8 @@ import {
   VocalSliceGrid,
 } from '../types/daw';
 import { RotaryKnob } from './RotaryKnob';
+import { CanvasWaveform } from './CanvasWaveform';
+import { DawSlider } from './DawSlider';
 import {
   buildVocalSlicesFromMarkers,
   clampSliceMarkers,
@@ -309,7 +311,7 @@ export const DrumVocalInstrumentFaceplate: React.FC<DrumVocalInstrumentFaceplate
       {/* Main High-Resolution Waveform & Transient Marker Canvas */}
       <div className="flex-1 flex flex-col justify-between gap-2.5 p-3 overflow-auto min-h-0">
         <div
-          className="relative rounded-lg border border-white/[0.09] bg-black/35 p-2 shadow-inner"
+          className="relative rounded-lg border border-white/[0.09] bg-[#080c0a] p-1.5 shadow-inner"
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
@@ -319,137 +321,105 @@ export const DrumVocalInstrumentFaceplate: React.FC<DrumVocalInstrumentFaceplate
             }
           }}
         >
-          <svg
-            ref={slicerSvgRef}
-            viewBox="0 0 800 132"
-            data-testid="vocal-slicer-canvas"
-            onPointerMove={handleMarkerPointerMove}
-            onPointerUp={() => setDraggingMarkerIdx(null)}
-            onPointerLeave={() => setDraggingMarkerIdx(null)}
-            className="w-full h-32 select-none touch-none"
-          >
-            {slices.map((slice, idx) => {
-              const { startNorm, endNorm } = getVocalSliceBounds(markers, idx);
-              const x = startNorm * 800;
-              const w = Math.max(8, (endNorm - startNorm) * 800);
-              const isSelected = idx === selectedSliceIdx;
-              const isPulsed = idx === slicePulseIdx;
-              return (
-                <g
-                  key={slice.id}
-                  data-testid={`vocal-slice-region-${idx}`}
-                  onClick={() => triggerSliceVisual(idx)}
-                  className="cursor-pointer"
-                >
-                  <rect
-                    x={x}
-                    y={0}
-                    width={w}
-                    height={132}
-                    fill={slice.color}
-                    fillOpacity={isPulsed ? 0.28 : isSelected ? 0.18 : 0.08}
-                  />
-                  <rect
-                    x={x}
-                    y={0}
-                    width={w}
-                    height={18}
-                    fill={slice.color}
-                    fillOpacity={isSelected ? 0.55 : 0.25}
-                  />
-                  <text
-                    x={x + 6}
-                    y={12}
-                    fill="#f8fafc"
-                    fontSize="9"
-                    fontWeight="700"
-                    fontFamily="monospace"
+          <div className="relative w-full h-32 rounded overflow-hidden bg-[#070a09]">
+            {/* Realistic Continuous DAW Waveform */}
+            <div className="absolute inset-0 pointer-events-none">
+              <CanvasWaveform
+                bufferId={track.sampleBufferId}
+                peaks={displayPeaks}
+                color="#57d99f"
+                gridLines={gridDivisions}
+              />
+            </div>
+
+            <svg
+              ref={slicerSvgRef}
+              viewBox="0 0 800 132"
+              preserveAspectRatio="none"
+              data-testid="vocal-slicer-canvas"
+              onPointerMove={handleMarkerPointerMove}
+              onPointerUp={() => setDraggingMarkerIdx(null)}
+              onPointerLeave={() => setDraggingMarkerIdx(null)}
+              className="absolute inset-0 w-full h-full select-none touch-none"
+            >
+              {slices.map((slice, idx) => {
+                const { startNorm, endNorm } = getVocalSliceBounds(markers, idx);
+                const x = startNorm * 800;
+                const w = Math.max(8, (endNorm - startNorm) * 800);
+                const isSelected = idx === selectedSliceIdx;
+                const isPulsed = idx === slicePulseIdx;
+                return (
+                  <g
+                    key={slice.id}
+                    data-testid={`vocal-slice-region-${idx}`}
+                    onClick={() => triggerSliceVisual(idx)}
+                    className="cursor-pointer"
                   >
-                    {slice.label}
-                    {slice.reverse ? ' ◀ REV' : ''}
-                  </text>
-                </g>
-              );
-            })}
+                    <rect
+                      x={x}
+                      y={0}
+                      width={w}
+                      height={132}
+                      fill={slice.color}
+                      fillOpacity={isPulsed ? 0.28 : isSelected ? 0.16 : 0.06}
+                    />
+                    <rect
+                      x={x}
+                      y={0}
+                      width={w}
+                      height={18}
+                      fill={slice.color}
+                      fillOpacity={isSelected ? 0.55 : 0.25}
+                    />
+                    <text
+                      x={x + 6}
+                      y={12}
+                      fill="#f8fafc"
+                      fontSize="9"
+                      fontWeight="700"
+                      fontFamily="monospace"
+                    >
+                      {slice.label}
+                      {slice.reverse ? ' (REV)' : ''}
+                    </text>
+                  </g>
+                );
+              })}
 
-            {Array.from({ length: gridDivisions + 1 }).map((_, stepIdx) => {
-              const gx = (stepIdx / gridDivisions) * 800;
-              const isBeat = stepIdx % (gridSnap === '1/8' ? 2 : 4) === 0;
-              return (
-                <line
-                  key={stepIdx}
-                  x1={gx}
-                  y1={18}
-                  x2={gx}
-                  y2={132}
-                  stroke={isBeat ? '#ffffff26' : '#ffffff10'}
-                  strokeWidth={isBeat ? 1 : 0.6}
-                />
-              );
-            })}
-
-            <line x1="0" y1="76" x2="800" y2="76" stroke="#ffffff18" strokeWidth="1" />
-
-            {displayPeaks.map((amp, i) => {
-              const norm = (i + 0.5) / displayPeaks.length;
-              let regionColor = slices[0]?.color || '#57d99f';
-              for (let s = 0; s < slices.length; s++) {
-                const bounds = getVocalSliceBounds(markers, s);
-                if (norm >= bounds.startNorm && norm <= bounds.endNorm) {
-                  regionColor = slices[s].color;
-                  break;
-                }
-              }
-              const barH = Math.max(4, amp * 94);
-              const barW = 800 / displayPeaks.length - 1.4;
-              const x = i * (800 / displayPeaks.length) + 0.7;
-              return (
-                <rect
-                  key={i}
-                  x={x}
-                  y={76 - barH / 2}
-                  width={Math.max(2, barW)}
-                  height={barH}
-                  rx="1"
-                  fill={regionColor}
-                  fillOpacity="0.92"
-                />
-              );
-            })}
-
-            {markers.map((markerNorm, idx) => {
-              const mx = markerNorm * 800;
-              const isDraggingThis = draggingMarkerIdx === idx;
-              return (
-                <g
-                  key={`marker-${idx}`}
-                  data-testid={`vocal-slice-marker-${idx}`}
-                  data-marker-norm={markerNorm.toFixed(4)}
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    (e.currentTarget as Element).closest('svg')?.setPointerCapture?.(e.pointerId);
-                    setDraggingMarkerIdx(idx);
-                  }}
-                  className="cursor-ew-resize"
-                >
-                  <rect x={mx - 8} y={0} width={16} height={132} fill="transparent" />
-                  <line
-                    x1={mx}
-                    y1={0}
-                    x2={mx}
-                    y2={132}
-                    stroke={isDraggingThis ? '#ffffff' : '#f59e0b'}
-                    strokeWidth={isDraggingThis ? 2.5 : 1.8}
-                    strokeDasharray={isDraggingThis ? undefined : '4 2'}
-                  />
-                  <polygon
-                    points={`${mx - 6},0 ${mx + 6},0 ${mx},11`}
-                    fill={isDraggingThis ? '#ffffff' : '#f59e0b'}
-                  />
-                </g>
-              );
-            })}
-          </svg>
+              {markers.map((markerNorm, idx) => {
+                const mx = markerNorm * 800;
+                const isDraggingThis = draggingMarkerIdx === idx;
+                return (
+                  <g
+                    key={`marker-${idx}`}
+                    data-testid={`vocal-slice-marker-${idx}`}
+                    data-marker-norm={markerNorm.toFixed(4)}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      (e.currentTarget as Element).closest('svg')?.setPointerCapture?.(e.pointerId);
+                      setDraggingMarkerIdx(idx);
+                    }}
+                    className="cursor-ew-resize"
+                  >
+                    <rect x={mx - 8} y={0} width={16} height={132} fill="transparent" />
+                    <line
+                      x1={mx}
+                      y1={0}
+                      x2={mx}
+                      y2={132}
+                      stroke={isDraggingThis ? '#ffffff' : '#38bdf8'}
+                      strokeWidth={isDraggingThis ? 2.5 : 1.8}
+                      strokeDasharray={isDraggingThis ? undefined : '4 2'}
+                    />
+                    <polygon
+                      points={`${mx - 6},0 ${mx + 6},0 ${mx},11`}
+                      fill={isDraggingThis ? '#ffffff' : '#38bdf8'}
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
         </div>
 
         {/* Bottom Function Controls */}
@@ -481,7 +451,7 @@ export const DrumVocalInstrumentFaceplate: React.FC<DrumVocalInstrumentFaceplate
             />
           </div>
 
-          <label className="flex-1 min-w-[180px] max-w-xs flex flex-col gap-1 text-[9.5px] font-mono">
+          <div className="flex-1 min-w-[180px] max-w-xs flex flex-col gap-1 text-[9.5px] font-mono">
             <div className="flex justify-between">
               <span className="text-[#8e9e95]">Slice Crossfade (De-Click)</span>
               <span
@@ -491,20 +461,18 @@ export const DrumVocalInstrumentFaceplate: React.FC<DrumVocalInstrumentFaceplate
                 {Math.round(crossfadeMs)} ms
               </span>
             </div>
-            <input
-              type="range"
-              aria-label="Slice Crossfade Duration"
-              data-testid="vocal-crossfade-slider"
+            <DawSlider
+              testId="vocal-crossfade-slider"
+              ariaLabel="Slice Crossfade Duration"
+              value={crossfadeMs}
               min={0}
               max={50}
               step={1}
-              value={crossfadeMs}
-              onChange={(e) =>
-                updateSettings({ vocalCrossfadeMs: parseInt(e.target.value, 10) })
-              }
-              className="w-full accent-[#57d99f] cursor-pointer"
+              defaultValue={12}
+              trackWidthClass="w-full"
+              onChange={(v) => updateSettings({ vocalCrossfadeMs: Math.round(v) })}
             />
-          </label>
+          </div>
 
           <div className="flex items-center gap-2">
             <div className="text-[9.5px] font-mono text-[#8e9e95] pr-1">

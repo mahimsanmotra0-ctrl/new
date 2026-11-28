@@ -5,14 +5,20 @@ import {
   applySlicesToDrumPads,
   buildSlicesFromMarkers,
   computeSemitonesToProjectKey,
+  createDefaultSlicerConfig,
   createMidiPatternFromSlices,
   detectTransientMarkers,
   duplicateSliceToNextPad,
+  filterSlicerBrowserEntries,
+  findSliceIndexAtNorm,
   generateBeatDivisionMarkers,
   generateEqualRegionMarkers,
   removeSliceMarkerAtIndex,
+  sliceNormToViewPct,
   snapSampleIndexToZeroCrossing,
+  subdivideSliceAtIndex,
   updateSliceParameters,
+  viewFractionToSliceNorm,
 } from './drumSlicer';
 import { createDefaultDrumPads } from './defaults';
 
@@ -126,4 +132,31 @@ test('applySlicesToDrumPads and createMidiPatternFromSlices map slices to pads a
 test('computeSemitonesToProjectKey shifts detected key shortest distance to project root', () => {
   assert.equal(computeSemitonesToProjectKey('A Minor', 0), 3); // A -> C = +3 st
   assert.equal(computeSemitonesToProjectKey('D Major', 0), -2); // D -> C = -2 st
+});
+
+test('slicer zoom projection, subdivideSliceAtIndex, findSliceIndexAtNorm, and search filter work cleanly', () => {
+  // Zoomed viewport [0.25 .. 0.75]
+  assert.equal(sliceNormToViewPct(0.5, 0.25, 0.75), 50);
+  assert.equal(viewFractionToSliceNorm(0.5, 0.25, 0.75), 0.5);
+  assert.equal(sliceNormToViewPct(0.25, 0.25, 0.75), 0);
+
+  const eq4 = buildSlicesFromMarkers(generateEqualRegionMarkers(4));
+  const sub = subdivideSliceAtIndex(eq4, 1); // Splits [0.25..0.5] at 0.375
+  assert.equal(sub.length, 5);
+  assert.ok(Math.abs(sub[1].endNorm - 0.375) < 0.001);
+  assert.equal(findSliceIndexAtNorm(sub, 0.4), 2);
+
+  const entries = [
+    { id: '1', name: '128 BPM Club House Beat.wav', categoryLabel: 'Loops', group: 'loops' as const, durationSeconds: 7.5, bpm: 128, color: '#57d99f' },
+    { id: '2', name: '808 Sub Heavy Kick', categoryLabel: 'Kicks', group: 'drums' as const, durationSeconds: 0.85, color: '#57d99f' },
+    { id: '3', name: 'My Custom Rhodes Chop', categoryLabel: 'My Samples', group: 'custom' as const, durationSeconds: 4.2, color: '#38bdf8' },
+  ];
+
+  assert.equal(filterSlicerBrowserEntries(entries, '128 club', 'all').length, 1);
+  assert.equal(filterSlicerBrowserEntries(entries, '', 'drums').length, 1);
+  assert.equal(filterSlicerBrowserEntries(entries, 'rhodes', 'custom').length, 1);
+  assert.equal(filterSlicerBrowserEntries(entries, 'rhodes', 'loops').length, 0);
+
+  assert.equal(createDefaultSlicerConfig().active, false);
+  assert.equal(createDefaultSlicerConfig({ active: true }).active, true);
 });

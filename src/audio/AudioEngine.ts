@@ -2126,6 +2126,30 @@ export class AudioEngine {
         });
         break;
       }
+      case 'fx:lowShelfGainDb':
+        nodes.lowShelf.gain.setTargetAtTime(Math.max(-18, Math.min(18, modulatedVal)), now, tc);
+        break;
+      case 'fx:highShelfGainDb':
+        nodes.highShelf.gain.setTargetAtTime(Math.max(-18, Math.min(18, modulatedVal)), now, tc);
+        break;
+      case 'fx:delayTime':
+        nodes.delay.delayTime.setTargetAtTime(Math.max(0.02, Math.min(1.5, modulatedVal)), now, tc);
+        break;
+      case 'fx:delayFeedback':
+        nodes.delayFeedback.gain.setTargetAtTime(Math.max(0, Math.min(0.88, modulatedVal)), now, tc);
+        break;
+      case 'fx:compression': {
+        const comp = Math.max(0, Math.min(1, modulatedVal));
+        nodes.compressor.threshold.setTargetAtTime(-8 - comp * 28, now, tc);
+        nodes.compressor.ratio.setTargetAtTime(1 + comp * 12, now, tc);
+        break;
+      }
+      case 'fx:attack':
+        track.attack = Math.max(0.001, Math.min(1.5, modulatedVal));
+        break;
+      case 'fx:release':
+        track.release = Math.max(0.02, Math.min(3.0, modulatedVal));
+        break;
     }
   }
 
@@ -3463,7 +3487,8 @@ export class AudioEngine {
     const audioBuffer = await this.ctx!.decodeAudioData(arrayBuffer);
     const bufferId = `buf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     this.storeAudioBuffer(bufferId, audioBuffer);
-    const peaks = await this.extractPeaksAsync(audioBuffer, 512);
+    const adaptivePeakBins = Math.min(8192, Math.max(512, Math.ceil(audioBuffer.duration * 24)));
+    const peaks = await this.extractPeaksAsync(audioBuffer, adaptivePeakBins);
     return { bufferId, buffer: audioBuffer, peaks };
   }
 
