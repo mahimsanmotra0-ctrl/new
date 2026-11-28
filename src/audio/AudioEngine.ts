@@ -31,6 +31,10 @@ import {
   computeMicroFadeSec,
 } from '../utils/audioDeclick';
 import {
+  WaveformFadeCurve,
+  buildWebAudioFadeCurve,
+} from '../utils/waveformFades';
+import {
   TruePeakDetectorState,
   evaluateTruePeakLatch,
   linearToDbTP,
@@ -2427,15 +2431,34 @@ export class AudioEngine {
       const realSliceDurSec = sliceBufferDurSec / Math.max(0.05, pitchRatio);
 
       const gain = this.ctx.createGain();
-      const peakGain = Math.max(0.02, (velocity / 127) * (track.volume || 0.85));
-      const attack = Math.max(0.004, Math.min(realSliceDurSec * 0.35, track.attack || 0.008));
+      const sampleGain = Math.max(0, Math.min(1.5, track.sampleGain ?? 1));
+      const peakGain = Math.max(0.001, (velocity / 127) * (track.volume || 0.85) * sampleGain);
+      const userFadeInSec = Math.max(0, Math.min(realSliceDurSec * 0.9, (track.sampleFadeInNorm || 0) * realSliceDurSec));
+      const attack = Math.max(0.004, Math.min(realSliceDurSec * 0.35, track.attack || 0.008), userFadeInSec);
+      const userFadeOutSec = Math.max(0, Math.min(realSliceDurSec - attack, (track.sampleFadeOutNorm || 0) * realSliceDurSec));
+      const fadeOutSec = Math.max(Math.min(0.025, realSliceDurSec * 0.2), userFadeOutSec);
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(peakGain, now + attack);
-      // Smooth anti-click fade out at the exact end of the selected slice
-      const fadeOutSec = Math.min(0.025, realSliceDurSec * 0.2);
-      if (realSliceDurSec > fadeOutSec + attack) {
-        gain.gain.setValueAtTime(peakGain, now + realSliceDurSec - fadeOutSec);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + realSliceDurSec);
+      if (userFadeInSec > 0.008) {
+        gain.gain.setValueCurveAtTime(
+          buildWebAudioFadeCurve(48, 'in', track.sampleFadeInCurve || 'scurve', peakGain),
+          now,
+          attack
+        );
+      } else {
+        gain.gain.linearRampToValueAtTime(peakGain, now + attack);
+      }
+      if (realSliceDurSec > fadeOutSec + attack + 0.001) {
+        const outStart = now + realSliceDurSec - fadeOutSec;
+        gain.gain.setValueAtTime(peakGain, outStart);
+        if (userFadeOutSec > 0.008) {
+          gain.gain.setValueCurveAtTime(
+            buildWebAudioFadeCurve(48, 'out', track.sampleFadeOutCurve || 'scurve', peakGain),
+            outStart,
+            fadeOutSec
+          );
+        } else {
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + realSliceDurSec);
+        }
       }
 
       source.connect(gain);
@@ -3119,15 +3142,34 @@ export class AudioEngine {
         const realDur = durSec / Math.max(0.1, pitchRatio);
 
         const targetVol = Math.max(0.001, Math.min(1.5, (pad.volume ?? 1.0) * velMul));
-        const atk = Math.max(0.002, pad.attack ?? 0.003);
-        const fadeOut = Math.min(realDur * 0.4, Math.max(0.003, pad.release ?? 0.004));
+        const userFadeIn = Math.max(0, Math.min(realDur * 0.9, (pad.fadeInNorm || 0) * realDur));
+        const atk = Math.max(0.002, pad.attack ?? 0.003, userFadeIn);
+        const userFadeOut = Math.max(0, Math.min(realDur - atk, (pad.fadeOutNorm || 0) * realDur));
+        const fadeOut = Math.max(Math.min(realDur * 0.4, Math.max(0.003, pad.release ?? 0.004)), userFadeOut);
 
         const gain = this.ctx.createGain();
         gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.linearRampToValueAtTime(targetVol, now + atk);
+        if (userFadeIn > 0.008) {
+          gain.gain.setValueCurveAtTime(
+            buildWebAudioFadeCurve(40, 'in', pad.fadeInCurve || 'scurve', targetVol),
+            now,
+            atk
+          );
+        } else {
+          gain.gain.linearRampToValueAtTime(targetVol, now + atk);
+        }
         if (realDur > atk + fadeOut + 0.002) {
-          gain.gain.setValueAtTime(targetVol, now + realDur - fadeOut);
-          gain.gain.linearRampToValueAtTime(0.0001, now + realDur);
+          const outStart = now + realDur - fadeOut;
+          gain.gain.setValueAtTime(targetVol, outStart);
+          if (userFadeOut > 0.008) {
+            gain.gain.setValueCurveAtTime(
+              buildWebAudioFadeCurve(40, 'out', pad.fadeOutCurve || 'scurve', targetVol),
+              outStart,
+              fadeOut
+            );
+          } else {
+            gain.gain.linearRampToValueAtTime(0.0001, now + realDur);
+          }
         }
 
         const panner = this.ctx.createStereoPanner();
@@ -3352,7 +3394,13 @@ export class AudioEngine {
     warpRate: number = 1,
     reverse: boolean = false,
     detuneCents: number = 0,
-    clipFxSummary?: ClipFxDspSummary | null
+    clipFxSummary?: ClipFxDspSummary | null,
+    clipFades?: {
+      fadeInSec?: number;
+      fadeOutSec?: number;
+      fadeInCurve?: WaveformFadeCurve;
+      fadeOutCurve?: WaveformFadeCurve;
+    } | null
   ): AudioBufferSourceNode | undefined {
     if (!this.ctx || !this.audioBuffers.has(bufferId)) return;
     if (this.ctx.state === 'suspended') {
@@ -3382,15 +3430,27 @@ export class AudioEngine {
     const maxDur = Math.max(0.01, buffer.duration - safeOffset);
     const playDur = durationSec !== undefined ? Math.max(0.01, Math.min(durationSec, maxDur)) : maxDur;
     const realPlaySec = playDur / Math.max(0.05, rate);
-    const fadeSec = computeMicroFadeSec(realPlaySec, 3.5);
+    const microFadeSec = computeMicroFadeSec(realPlaySec, 3.5);
+    const reqFadeIn = Math.max(microFadeSec, clipFades?.fadeInSec ?? 0);
+    const reqFadeOut = Math.max(microFadeSec, clipFades?.fadeOutSec ?? 0);
+    const fadeInSec = Math.min(reqFadeIn, Math.max(0.001, realPlaySec * 0.92));
+    const fadeOutSec = Math.min(reqFadeOut, Math.max(0.001, realPlaySec - fadeInSec - 0.0005));
 
     const fadeGain = this.ctx.createGain();
     fadeGain.gain.setValueAtTime(0, startAt);
-    fadeGain.gain.setValueCurveAtTime(this.unitCosineInCurve, startAt, fadeSec);
-    if (realPlaySec > fadeSec * 2 + 0.0005) {
-      const fadeOutStart = startAt + realPlaySec - fadeSec;
+    const inCurve =
+      clipFades?.fadeInCurve && clipFades.fadeInCurve !== 'scurve' && fadeInSec > microFadeSec + 0.002
+        ? buildWebAudioFadeCurve(64, 'in', clipFades.fadeInCurve, 1)
+        : this.unitCosineInCurve;
+    fadeGain.gain.setValueCurveAtTime(inCurve, startAt, fadeInSec);
+    if (realPlaySec > fadeInSec + fadeOutSec + 0.0005) {
+      const fadeOutStart = startAt + realPlaySec - fadeOutSec;
+      const outCurve =
+        clipFades?.fadeOutCurve && clipFades.fadeOutCurve !== 'scurve' && fadeOutSec > microFadeSec + 0.002
+          ? buildWebAudioFadeCurve(64, 'out', clipFades.fadeOutCurve, 1)
+          : this.unitCosineOutCurve;
       fadeGain.gain.setValueAtTime(1, fadeOutStart);
-      fadeGain.gain.setValueCurveAtTime(this.unitCosineOutCurve, fadeOutStart, fadeSec);
+      fadeGain.gain.setValueCurveAtTime(outCurve, fadeOutStart, fadeOutSec);
     }
 
     const clipGain = this.ctx.createGain();
@@ -3608,16 +3668,36 @@ export class AudioEngine {
     source.playbackRate.setValueAtTime(rate, now);
 
     const gain = this.ctx.createGain();
-    const targetGain = Math.max(0.05, track?.volume ?? 0.9);
+    const sampleGain = Math.max(0, Math.min(1.5, track?.sampleGain ?? 1));
+    const targetGain = Math.max(0.001, (track?.volume ?? 0.9) * sampleGain);
     const realDur = playDurSec / Math.max(0.05, rate);
-    const fadeIn = computeMicroFadeSec(realDur, 3.5);
-    const fadeOut = computeMicroFadeSec(realDur, 4.0);
+    const fadeIn = Math.max(computeMicroFadeSec(realDur, 3.5), (track?.sampleFadeInNorm || 0) * realDur);
+    const fadeOut = Math.max(computeMicroFadeSec(realDur, 4.0), (track?.sampleFadeOutNorm || 0) * realDur);
+    const clampedIn = Math.min(fadeIn, realDur * 0.92);
+    const clampedOut = Math.min(fadeOut, Math.max(0.001, realDur - clampedIn - 0.001));
 
     gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(targetGain, now + fadeIn);
-    if (realDur > fadeIn + fadeOut) {
-      gain.gain.setValueAtTime(targetGain, now + realDur - fadeOut);
-      gain.gain.linearRampToValueAtTime(0, now + realDur);
+    if (clampedIn > 0.008) {
+      gain.gain.setValueCurveAtTime(
+        buildWebAudioFadeCurve(48, 'in', track?.sampleFadeInCurve || 'scurve', targetGain),
+        now,
+        clampedIn
+      );
+    } else {
+      gain.gain.linearRampToValueAtTime(targetGain, now + clampedIn);
+    }
+    if (realDur > clampedIn + clampedOut + 0.001) {
+      const outStart = now + realDur - clampedOut;
+      gain.gain.setValueAtTime(targetGain, outStart);
+      if (clampedOut > 0.008) {
+        gain.gain.setValueCurveAtTime(
+          buildWebAudioFadeCurve(48, 'out', track?.sampleFadeOutCurve || 'scurve', targetGain),
+          outStart,
+          clampedOut
+        );
+      } else {
+        gain.gain.linearRampToValueAtTime(0, now + realDur);
+      }
     }
 
     source.connect(gain);
@@ -4132,6 +4212,7 @@ export class AudioEngine {
         if (win.shouldPlay) {
           resumedMidClipIds.add(clip.id);
           const warpParams = computeClipPlaybackParams({ clip, projectBpm: this.bpm });
+          const secPerBeat = 60 / Math.max(20, this.bpm || 128);
           this.playAudioBuffer(
             clip.bufferId,
             track.id,
@@ -4144,7 +4225,13 @@ export class AudioEngine {
             warpRate,
             Boolean(clip.reverse),
             warpParams.detuneCents - ((clip.pitchSemitones ?? 0) * 100),
-            summarizeClipFxForDsp(clip.fxChain)
+            summarizeClipFxForDsp(clip.fxChain),
+            {
+              fadeInSec: Math.max(0, (clip.fadeInBeats || 0) - Math.max(0, currentStartBeat - (clip.startBeat || 0))) * secPerBeat,
+              fadeOutSec: (clip.fadeOutBeats || 0) * secPerBeat,
+              fadeInCurve: clip.fadeInCurve,
+              fadeOutCurve: clip.fadeOutCurve,
+            }
           );
         }
       });
@@ -4297,7 +4384,13 @@ export class AudioEngine {
                     warpRate,
                     Boolean(clip.reverse),
                     warpParams.detuneCents - ((clip.pitchSemitones ?? 0) * 100),
-                    summarizeClipFxForDsp(clip.fxChain)
+                    summarizeClipFxForDsp(clip.fxChain),
+                    {
+                      fadeInSec: (clip.fadeInBeats || 0) * secPerBeat,
+                      fadeOutSec: (clip.fadeOutBeats || 0) * secPerBeat,
+                      fadeInCurve: clip.fadeInCurve,
+                      fadeOutCurve: clip.fadeOutCurve,
+                    }
                   );
                 }
               }
@@ -4473,7 +4566,25 @@ export class AudioEngine {
           source.playbackRate.setValueAtTime(totalRate, startSec);
         }
         const clipGain = offlineCtx.createGain();
-        clipGain.gain.setValueAtTime(clip.volume ?? 1, startSec);
+        const peakClipVol = Math.max(0, Math.min(1.5, clip.volume ?? 1));
+        const secPerBeat = 60 / Math.max(20, project.bpm || 128);
+        const realPlay = playDur / Math.max(0.05, totalRate);
+        const fIn = Math.min(realPlay * 0.9, Math.max(0.0035, (clip.fadeInBeats || 0) * secPerBeat));
+        const fOut = Math.min(Math.max(0.0035, (clip.fadeOutBeats || 0) * secPerBeat), Math.max(0.001, realPlay - fIn - 0.001));
+        clipGain.gain.setValueAtTime(0, startSec);
+        clipGain.gain.setValueCurveAtTime(
+          buildWebAudioFadeCurve(48, 'in', clip.fadeInCurve || 'scurve', peakClipVol),
+          startSec,
+          fIn
+        );
+        if (realPlay > fIn + fOut + 0.001) {
+          clipGain.gain.setValueAtTime(peakClipVol, startSec + realPlay - fOut);
+          clipGain.gain.setValueCurveAtTime(
+            buildWebAudioFadeCurve(48, 'out', clip.fadeOutCurve || 'scurve', peakClipVol),
+            startSec + realPlay - fOut,
+            fOut
+          );
+        }
         source.connect(clipGain);
         clipGain.connect(filter);
         source.start(startSec, trimStartSec, playDur);

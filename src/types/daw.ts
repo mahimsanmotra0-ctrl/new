@@ -2,6 +2,8 @@
  * AbleMini Pi Audio OS - Simplified Mint Mocha DAW Types
  */
 
+import type { WaveformFadeCurve } from '../utils/waveformFades';
+
 export type TrackType = 'midi' | 'audio' | 'group' | 'return';
 
 export type WarpAlgorithm = 'transient' | 'tonal' | 'complex' | 'repitch';
@@ -110,12 +112,17 @@ export interface AudioClipData {
   volume?: number;
   detectedBpm?: number;
   bpmConfidence?: number; // 0 to 1
+  detectedKey?: string;
   sourceBpm?: number; // user-editable clip BPM (defaults to detectedBpm)
   warpToProjectBpm?: boolean;
   warpAlgorithm?: WarpAlgorithm;
   transientPreserveMode?: 'off' | 'forward' | 'loop';
   transientGrainDecay?: number; // 0 to 100
   warpMarkers?: WarpMarker[];
+  fadeInBeats?: number;
+  fadeOutBeats?: number;
+  fadeInCurve?: WaveformFadeCurve;
+  fadeOutCurve?: WaveformFadeCurve;
   reverse?: boolean;
   fxChain?: MasterFxChainNode[];
   clipEnvelopes?: ClipEnvelopeLane[];
@@ -237,6 +244,10 @@ export interface DrumPad {
   decay?: number;
   sustain?: number;
   release?: number;
+  fadeInNorm?: number; // 0 to 0.95 fraction of trimmed pad length
+  fadeOutNorm?: number; // 0 to 0.95 fraction of trimmed pad length
+  fadeInCurve?: WaveformFadeCurve;
+  fadeOutCurve?: WaveformFadeCurve;
   drive?: number;
   sends?: Record<string, TrackSendConfig>;
 }
@@ -978,6 +989,13 @@ export interface Track {
   samplePitchSemitones?: number; // -24 to +24
   samplePlaybackMode?: 'classic' | 'oneshot';
   sampleReverse?: boolean;
+  sampleGain?: number; // 0 to 1.5 linear clip/sample gain (default 1.0 = 0 dB)
+  sampleFadeInNorm?: number; // 0 to 0.95 fraction of active trimmed slice
+  sampleFadeOutNorm?: number; // 0 to 0.95 fraction of active trimmed slice
+  sampleFadeInCurve?: WaveformFadeCurve;
+  sampleFadeOutCurve?: WaveformFadeCurve;
+  sampleDetectedBpm?: number;
+  sampleDetectedKey?: string;
   // Drum Rack pads, Kit & Slicer
   drumPads?: DrumPad[];
   drumKitName?: '808' | '909' | 'acoustic' | 'lofi' | 'empty' | string;
@@ -1011,6 +1029,21 @@ export interface Track {
   clipDurationBeats?: number; // legacy single MIDI clip duration
 }
 
+export type TimelineMarkerType = 'section' | 'checkpoint' | 'tempo';
+
+export type MarkerJumpQuantize = 'off' | '1/4' | '1/2' | '1bar' | '4bars';
+
+export interface TimelineMarker {
+  id: string;
+  beat: number;
+  name: string;
+  color: string;
+  type: TimelineMarkerType;
+  note?: string;
+  bpm?: number;
+  timeSignature?: [number, number];
+}
+
 export interface ProjectState {
   id: string;
   name: string;
@@ -1029,4 +1062,7 @@ export interface ProjectState {
   masterFxChain?: MasterFxChainNode[];
   masterDynamics?: MasterLimiterClipperState;
   musicalKey?: { root: number; scale: string };
+  timelineMarkers?: TimelineMarker[];
+  markerJumpQuantize?: MarkerJumpQuantize;
+  markerGuidesVisible?: boolean;
 }

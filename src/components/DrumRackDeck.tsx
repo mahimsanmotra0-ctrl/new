@@ -61,6 +61,7 @@ import {
   computeZoomViewport,
 } from '../utils/waveformGeometry';
 import { mirrorTrimRange, reversePeaksArray } from '../utils/sampleReverse';
+import { WaveformFadeOverlay } from './WaveformFadeOverlay';
 
 function formatPadZoom(z: number): string {
   if (z >= 1000) return `${(z / 1000).toFixed(1)}kx`;
@@ -508,8 +509,56 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
       trimStart: mirrored.trimStart,
       trimEnd: mirrored.trimEnd,
       peaks: nextPeaks,
+      fadeInNorm: currentPad.fadeOutNorm ?? 0,
+      fadeOutNorm: currentPad.fadeInNorm ?? 0,
+      fadeInCurve: currentPad.fadeOutCurve,
+      fadeOutCurve: currentPad.fadeInCurve,
     });
   };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if ((e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (currentPad.isEmpty && !currentPad.bufferId) return;
+        e.preventDefault();
+        audioEngine.initContext();
+        const nextReverse = !currentPad.reverse;
+        const mirrored = mirrorTrimRange(currentPad.trimStart, currentPad.trimEnd);
+        const nextPeaks =
+          currentPad.peaks && currentPad.peaks.length > 0
+            ? reversePeaksArray(currentPad.peaks)
+            : currentPad.peaks;
+        const updated = drumPads.map((p) =>
+          p.id === currentPad.id
+            ? {
+                ...p,
+                reverse: nextReverse,
+                trimStart: mirrored.trimStart,
+                trimEnd: mirrored.trimEnd,
+                peaks: nextPeaks,
+                fadeInNorm: currentPad.fadeOutNorm ?? 0,
+                fadeOutNorm: currentPad.fadeInNorm ?? 0,
+                fadeInCurve: currentPad.fadeOutCurve,
+                fadeOutCurve: currentPad.fadeInCurve,
+              }
+            : p
+        );
+        onUpdateDrumPads(updated);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [audioEngine, currentPad, drumPads, onUpdateDrumPads]);
 
   // Update selected pad parameter
   const updateCurrentPad = (updates: Partial<DrumPad>) => {
@@ -1742,9 +1791,53 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                     viewEnd={padViewEnd}
                     gridLines={16}
                     showChannelLabels={true}
+                    gainScale={currentPad.volume ?? 1}
                   />
                 </div>
               )}
+
+              {/* On-Waveform Fade-In, Fade-Out & Pad Gain Faders */}
+              {!(currentPad.isEmpty && !currentPad.bufferId) && (() => {
+                const startPct = Math.max(0, ((currentPad.trimStart - clampedPadViewStart) / padViewSpan) * 100);
+                const endPct = Math.min(100, ((currentPad.trimEnd - clampedPadViewStart) / padViewSpan) * 100);
+                if (endPct - startPct < 3) return null;
+                const sliceDurMs = Math.max(
+                  1,
+                  Math.round((currentPad.trimEnd - currentPad.trimStart) * (currentPad.durationSeconds || 0.5) * 1000)
+                );
+                const fadeInMs = Math.round((currentPad.fadeInNorm ?? 0) * sliceDurMs);
+                const fadeOutMs = Math.round((currentPad.fadeOutNorm ?? 0) * sliceDurMs);
+                return (
+                  <div
+                    className="absolute top-0 bottom-0 pointer-events-none z-15"
+                    style={{ left: `${startPct}%`, width: `${endPct - startPct}%` }}
+                  >
+                    <WaveformFadeOverlay
+                      testIdPrefix="drum-pad-fade"
+                      fadeInFrac={currentPad.fadeInNorm ?? 0}
+                      fadeOutFrac={currentPad.fadeOutNorm ?? 0}
+                      fadeInCurve={currentPad.fadeInCurve || 'scurve'}
+                      fadeOutCurve={currentPad.fadeOutCurve || 'scurve'}
+                      gainLinear={currentPad.volume ?? 1}
+                      accentColor={currentPad.color || '#57d99f'}
+                      fadeInLabel={`${fadeInMs} ms`}
+                      fadeOutLabel={`${fadeOutMs} ms`}
+                      onChangeFades={({ fadeInFrac, fadeOutFrac }) =>
+                        updateCurrentPad({
+                          fadeInNorm: fadeInFrac,
+                          fadeOutNorm: fadeOutFrac,
+                        })
+                      }
+                      onChangeFadeCurve={(edge, nextCurve) =>
+                        updateCurrentPad(
+                          edge === 'in' ? { fadeInCurve: nextCurve } : { fadeOutCurve: nextCurve }
+                        )
+                      }
+                      onChangeGain={(nextGain) => updateCurrentPad({ volume: nextGain })}
+                    />
+                  </div>
+                );
+              })()}
 
               {/* Start Trim Marker Flag (Directly Draggable, Double-click to reset) */}
               {(() => {
@@ -1767,7 +1860,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                   >
                     <div className="w-0.5 h-full bg-[#57d99f]" />
                     <div
-                      className={`absolute top-0 px-1 py-0.2 bg-[#57d99f] text-stone-950 font-bold font-mono text-[8px] rounded-xs shadow ${
+                      className={`absolute bottom-0 px-1 py-0.2 bg-[#57d99f] text-stone-950 font-bold font-mono text-[8px] rounded-xs shadow ${
                         startPct < 6 ? 'left-0' : startPct > 94 ? 'right-0' : '-left-1.5'
                       }`}
                     >

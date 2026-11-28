@@ -17,6 +17,7 @@ import {
   quantizeAndClampValue,
 } from '../utils/parameterControl';
 import { ModulationEngine } from '../audio/ModulationEngine';
+import { clearCompactHud, publishCompactHud } from '../utils/workspaceManager';
 
 interface RotaryKnobProps {
   label: string;
@@ -146,6 +147,24 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
     ? value.toString()
     : value.toFixed(2);
 
+  const emitKnobHud = useCallback(
+    (nextVal: number, pointerX?: number, pointerY?: number) => {
+      const formatted = formatValue
+        ? formatValue(nextVal)
+        : Number.isInteger(step)
+        ? nextVal.toString()
+        : nextVal.toFixed(2);
+      const rect = knobRef.current?.getBoundingClientRect();
+      publishCompactHud({
+        label,
+        value: formatted,
+        x: pointerX ?? (rect ? rect.left + rect.width / 2 : undefined),
+        y: pointerY ?? rect?.top,
+      });
+    },
+    [formatValue, label, step]
+  );
+
   const openValueEditor = useCallback(() => {
     setValueDraft(Number.isInteger(step) ? String(Math.round(value)) : String(Number(value.toFixed(3))));
     setIsEditingValue(true);
@@ -248,13 +267,14 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
       liveValueRef.current = nextVal;
       latestOnInteractStartRef.current?.();
       latestOnChangeRef.current(nextVal);
+      emitKnobHud(nextVal, e.clientX, e.clientY);
     };
 
     el.addEventListener('wheel', handleNativeWheel, { passive: false });
     return () => {
       el.removeEventListener('wheel', handleNativeWheel);
     };
-  }, [min, max, step, isEditingLabel, isEditingValue, quantizeAndClamp]);
+  }, [min, max, step, isEditingLabel, isEditingValue, quantizeAndClamp, emitKnobHud]);
 
   useEffect(() => {
     if (!isDragging) return;
@@ -279,10 +299,12 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
       });
       liveValueRef.current = nextUnquantized;
       latestOnChangeRef.current(nextQuantized);
+      emitKnobHud(nextQuantized);
     };
 
     const endDrag = () => {
       setIsDragging(false);
+      clearCompactHud();
       latestOnInteractEndRef.current?.();
       if (
         typeof document !== 'undefined' &&
@@ -327,7 +349,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
         }
       }
     };
-  }, [isDragging, min, max, step]);
+  }, [isDragging, min, max, step, emitKnobHud]);
 
   const commitLabelRename = () => {
     const trimmed = labelDraft.trim();

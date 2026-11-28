@@ -275,7 +275,7 @@ export function deriveTrackVisualTokens(baseHex: string, isSelected: boolean = f
       ? hsvToHex(baseHue, Math.max(12, baseSat * 0.92), Math.max(66, baseVal + 14))
       : base;
 
-  const selectedOutlineColor = mixHexColors(outlineColor, '#eef5f1', isSelected ? 0.36 : 0.24);
+  const selectedOutlineColor = mixHexColors(outlineColor, '#eef5f1', isSelected ? 0.28 : 0.20);
 
   // Keep clip header text & waveform crisp and hue-faithful regardless of track color depth
   const headerInkColor =

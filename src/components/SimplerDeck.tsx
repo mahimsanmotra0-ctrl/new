@@ -43,11 +43,26 @@ import {
 } from '../utils/waveformGeometry';
 import { mirrorTrimRange, reversePeaksArray } from '../utils/sampleReverse';
 import { deriveTrackVisualTokens } from '../utils/trackAppearance';
+import { WaveformFadeOverlay } from './WaveformFadeOverlay';
+import {
+  clampNormalizedFades,
+  dbToGainLinear,
+  formatGainDbLabel,
+  gainLinearToDb,
+} from '../utils/waveformFades';
+import { detectBpmFromPcmChannels } from '../utils/bpmDetector';
+import {
+  computeSemitonesToProjectKey,
+  estimateMusicalKeyLabel,
+} from '../utils/drumSlicer';
 
 interface SimplerDeckProps {
   selectedTrack: Track;
   universalKnobs?: UniversalMacroKnob[];
   clipDurationBeats?: number;
+  bpm?: number;
+  projectKeyRoot?: number;
+  onSyncProjectBpm?: (bpm: number) => void;
   onUpdateTrack: (trackId: string, updates: Partial<Track>) => void;
   onOpenPianoRoll?: () => void;
 }
@@ -64,6 +79,9 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
   selectedTrack,
   universalKnobs,
   clipDurationBeats: clipDurationBeatsProp,
+  bpm = 128,
+  projectKeyRoot = 0,
+  onSyncProjectBpm,
   onUpdateTrack,
   onOpenPianoRoll,
 }) => {
@@ -123,10 +141,10 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
   const [isAudioEnvelopeExpanded, setIsAudioEnvelopeExpanded] = useState<boolean>(
     Boolean(selectedTrack.clipEnvelopeState?.isExpanded)
   );
-  const [audioEnvelopeHeightPx, setAudioEnvelopeHeightPx] = useState<number>(136);
+  const [audioEnvelopeHeightPx, setAudioEnvelopeHeightPx] = useState<number>(116);
   const [isResizingAudioEnv, setIsResizingAudioEnv] = useState<boolean>(false);
   const audioEnvResizeStartY = useRef<number>(0);
-  const audioEnvStartH = useRef<number>(136);
+  const audioEnvStartH = useRef<number>(116);
 
   const { clipEnvelopes, editorState, setClipEnvelopes, setEditorState } =
     useClipEnvelopeDrawerState({
@@ -175,12 +193,42 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
   const viewEnd = Math.min(1, clampedViewStart + viewSpan);
 
   const sampleName = selectedTrack.sampleFileName || primaryAudioClip?.name || 'Audio Clip Waveform';
+  const sampleGain = Math.max(0, Math.min(1.5, selectedTrack.sampleGain ?? 1.0));
+  const sampleFadeInNorm = Math.max(0, Math.min(0.95, selectedTrack.sampleFadeInNorm ?? 0));
+  const sampleFadeOutNorm = Math.max(0, Math.min(0.95, selectedTrack.sampleFadeOutNorm ?? 0));
+  const sampleFadeInCurve = selectedTrack.sampleFadeInCurve || 'scurve';
+  const sampleFadeOutCurve = selectedTrack.sampleFadeOutCurve || 'scurve';
+
+  const detectedSampleBpm = React.useMemo(() => {
+    if (selectedTrack.sampleDetectedBpm && selectedTrack.sampleDetectedBpm > 0) {
+      return Math.round(selectedTrack.sampleDetectedBpm);
+    }
+    if (primaryAudioClip?.detectedBpm && primaryAudioClip.detectedBpm > 0) {
+      return Math.round(primaryAudioClip.detectedBpm);
+    }
+    if (pcmInfo && pcmInfo.channels.length > 0) {
+      const res = detectBpmFromPcmChannels(pcmInfo.channels, pcmInfo.sampleRate || 44100);
+      if (res.bpm > 0) return Math.round(res.bpm);
+    }
+    return Math.round(bpm || 128);
+  }, [selectedTrack.sampleDetectedBpm, primaryAudioClip?.detectedBpm, pcmInfo, sampleName, bpm]);
+
+  const detectedSampleKey = React.useMemo(
+    () =>
+      selectedTrack.sampleDetectedKey ||
+      primaryAudioClip?.detectedKey ||
+      estimateMusicalKeyLabel(peaks, sampleName),
+    [selectedTrack.sampleDetectedKey, primaryAudioClip?.detectedKey, peaks, sampleName]
+  );
+
   const startMsRaw = trimStart * durationSec * 1000;
   const endMsRaw = trimEnd * durationSec * 1000;
   const startMs = Math.round(startMsRaw * 10) / 10;
   const endMs = Math.round(endMsRaw * 10) / 10;
   const trimmedDurationMs = Math.max(0.1, Math.round((endMsRaw - startMsRaw) * 10) / 10);
   const trimmedDurationSec = ((endMsRaw - startMsRaw) / 1000).toFixed(3);
+  const fadeInMs = Math.round(sampleFadeInNorm * trimmedDurationMs);
+  const fadeOutMs = Math.round(sampleFadeOutNorm * trimmedDurationMs);
 
   const refreshCustomPresets = () => {
     setCustomPresets(getCustomSamplerPresets());
@@ -349,8 +397,8 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
     void startAuditionFrom(trimStart, trimEnd);
   };
 
-  // Non-destructive lossless Reverse toggle: flips playback & visual waveform, mirrors trim range cleanly
-  const handleReverse = async () => {
+  // Non-destructive lossless Reverse toggle: flips playback & visual waveform, mirrors trim & fades cleanly
+  const handleReverse = useCallback(async () => {
     await audioEngine.initContext();
     const nextReverse = !isReversed;
     const mirrored = mirrorTrimRange(trimStart, trimEnd);
@@ -361,8 +409,46 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
       samplePeaks: reversedPeaks,
       sampleTrimStart: mirrored.trimStart,
       sampleTrimEnd: mirrored.trimEnd,
+      sampleFadeInNorm: sampleFadeOutNorm,
+      sampleFadeOutNorm: sampleFadeInNorm,
+      sampleFadeInCurve: sampleFadeOutCurve,
+      sampleFadeOutCurve: sampleFadeInCurve,
     });
-  };
+  }, [
+    audioEngine,
+    isReversed,
+    trimStart,
+    trimEnd,
+    peaks,
+    onUpdateTrack,
+    selectedTrack.id,
+    sampleFadeOutNorm,
+    sampleFadeInNorm,
+    sampleFadeOutCurve,
+    sampleFadeInCurve,
+  ]);
+
+  // Universal `R` shortcut inside Simpler to reverse sample cleanly
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if ((e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        void handleReverse();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleReverse]);
 
   // Convert clientX in waveform/ruler to normalized full-buffer coordinate [0..1]
   const clientXToBufferNorm = useCallback(
@@ -637,6 +723,43 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
           <span className="text-[9.5px] font-mono text-[#7e8f86] bg-[#1a201c] px-2 py-0.5 rounded border border-[#26312a] shrink-0">
             Slice: <strong className="text-[#57d99f]">{trimmedDurationSec}s</strong> / {durationSec.toFixed(3)}s
           </span>
+
+          {/* Key & BPM Detection Badge with 1-Click Sync BPM & Shift Key */}
+          <div
+            data-testid="simpler-key-bpm-badge"
+            className="flex items-center gap-1.5 bg-[#0e1411] border border-white/[0.09] rounded px-2 py-0.5 font-mono text-[9px] shrink-0"
+          >
+            <span className="text-[#57d99f] font-bold tabular-nums">{detectedSampleBpm} BPM</span>
+            <span className="w-px h-2.5 bg-white/15" />
+            <span className="text-[#9be28f] font-bold">{detectedSampleKey}</span>
+            <button
+              type="button"
+              data-testid="simpler-sync-bpm-btn"
+              onClick={() => {
+                onSyncProjectBpm?.(detectedSampleBpm);
+                onUpdateTrack(selectedTrack.id, { sampleDetectedBpm: detectedSampleBpm });
+              }}
+              className="px-1.5 py-0.2 rounded bg-[#57d99f]/18 hover:bg-[#57d99f] text-[#57d99f] hover:text-[#08130e] font-semibold cursor-pointer transition-colors"
+              title="Sync Project BPM to this sample's detected tempo"
+            >
+              Sync BPM
+            </button>
+            <button
+              type="button"
+              data-testid="simpler-shift-key-btn"
+              onClick={() => {
+                const semi = computeSemitonesToProjectKey(detectedSampleKey, projectKeyRoot);
+                onUpdateTrack(selectedTrack.id, {
+                  samplePitchSemitones: semi,
+                  fx: { ...selectedTrack.fx, pitchSemitones: semi },
+                });
+              }}
+              className="px-1.5 py-0.2 rounded bg-[#a78bfa]/18 hover:bg-[#a78bfa] text-[#c4b5fd] hover:text-[#0b0914] font-semibold cursor-pointer transition-colors"
+              title="Shift sample pitch cleanly to match Project Key"
+            >
+              Shift Key
+            </button>
+          </div>
         </div>
 
         {/* Action Toolbar (No Crop, No Classic/1-Shot, No Factory Presets) */}
@@ -1029,8 +1152,51 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
               viewEnd={viewEnd}
               gridLines={16}
               showChannelLabels={true}
+              gainScale={sampleGain}
             />
           </div>
+
+          {/* Ableton / FL Style Interactive On-Waveform Fade-In, Fade-Out & Sample Gain Faders */}
+          {(() => {
+            const visLeft = Math.max(0, trimStartPct);
+            const visRight = Math.min(100, trimEndPct);
+            if (visRight - visLeft < 3) return null;
+            return (
+              <div
+                className="absolute top-0 bottom-0 pointer-events-none z-15"
+                style={{ left: `${visLeft}%`, width: `${visRight - visLeft}%` }}
+              >
+                <WaveformFadeOverlay
+                  testIdPrefix="simpler-fade"
+                  fadeInFrac={sampleFadeInNorm}
+                  fadeOutFrac={sampleFadeOutNorm}
+                  fadeInCurve={sampleFadeInCurve}
+                  fadeOutCurve={sampleFadeOutCurve}
+                  gainLinear={sampleGain}
+                  accentColor={deriveTrackVisualTokens(selectedTrack.color).waveformColor}
+                  fadeInLabel={`${fadeInMs} ms`}
+                  fadeOutLabel={`${fadeOutMs} ms`}
+                  onChangeFades={({ fadeInFrac, fadeOutFrac }) =>
+                    onUpdateTrack(selectedTrack.id, {
+                      sampleFadeInNorm: fadeInFrac,
+                      sampleFadeOutNorm: fadeOutFrac,
+                    })
+                  }
+                  onChangeFadeCurve={(edge, nextCurve) =>
+                    onUpdateTrack(
+                      selectedTrack.id,
+                      edge === 'in'
+                        ? { sampleFadeInCurve: nextCurve }
+                        : { sampleFadeOutCurve: nextCurve }
+                    )
+                  }
+                  onChangeGain={(nextGain) =>
+                    onUpdateTrack(selectedTrack.id, { sampleGain: nextGain })
+                  }
+                />
+              </div>
+            );
+          })()}
 
           {/* Start Trim Flag Handle (Independently Draggable, Double-Click to Reset) */}
           {trimStartPct >= -2 && trimStartPct <= 102 && (
@@ -1107,9 +1273,9 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
             />
           )}
 
-          {/* Subtle Drop Hint */}
-          <div className="absolute top-1.5 right-2 text-[8.5px] font-mono text-[#7e8f86] bg-[#141816]/85 px-2 py-0.5 rounded border border-[#232c26] pointer-events-none">
-            Click anywhere to play • Drag to select portion for Piano Roll • Drop audio file
+          {/* Subtle Drop Hint (centered away from corner fade handles) */}
+          <div className="hidden md:block absolute top-1.5 left-1/2 -translate-x-1/2 text-[8px] font-mono text-[#7e8f86]/90 bg-[#141816]/80 px-2 py-0.5 rounded border border-[#232c26] pointer-events-none whitespace-nowrap">
+            Click to audition • Drag to slice • Drop audio file • Right-click fade for curve
           </div>
         </div>
 
@@ -1199,9 +1365,98 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
 
             {/* Trimmed Length Readout */}
             <div className="flex items-center gap-1 bg-[#121614] px-2 py-0.5 rounded border border-[#222c25] text-[10px]">
-              <span className="text-[#8e9e95]">Selected Slice:</span>
+              <span className="text-[#8e9e95]">Slice:</span>
               <span className="text-[#57d99f] font-bold">{trimmedDurationMs}ms</span>
-              <span className="text-[#6c7d74]">({trimmedDurationSec}s)</span>
+            </div>
+
+            {/* Direct Fade-In, Fade-Out & Sample Gain Faders */}
+            <div className="flex items-center gap-2.5 bg-[#121614] px-2.5 py-0.5 rounded border border-[#222c25] text-[9.5px]">
+              <label
+                className="flex items-center gap-1 text-[#8e9e95] cursor-pointer"
+                onDoubleClick={() => onUpdateTrack(selectedTrack.id, { sampleFadeInNorm: 0 })}
+                title="Fade In length (double-click label to reset)"
+              >
+                <span>In</span>
+                <input
+                  type="range"
+                  aria-label="Simpler Fade In"
+                  data-testid="simpler-fade-in-slider"
+                  min={0}
+                  max={0.95}
+                  step={0.01}
+                  value={sampleFadeInNorm}
+                  onChange={(e) => {
+                    const clamped = clampNormalizedFades({
+                      fadeInNorm: Number(e.target.value),
+                      fadeOutNorm: sampleFadeOutNorm,
+                      changedEdge: 'in',
+                    });
+                    onUpdateTrack(selectedTrack.id, {
+                      sampleFadeInNorm: clamped.fadeInNorm,
+                      sampleFadeOutNorm: clamped.fadeOutNorm,
+                    });
+                  }}
+                  className="w-14 h-1 bg-[#252c28] rounded appearance-none cursor-pointer accent-[#57d99f]"
+                />
+                <span className="text-[#57d99f] tabular-nums w-9 text-right">{fadeInMs}ms</span>
+              </label>
+
+              <label
+                className="flex items-center gap-1 text-[#8e9e95] cursor-pointer"
+                onDoubleClick={() => onUpdateTrack(selectedTrack.id, { sampleFadeOutNorm: 0 })}
+                title="Fade Out length (double-click label to reset)"
+              >
+                <span>Out</span>
+                <input
+                  type="range"
+                  aria-label="Simpler Fade Out"
+                  data-testid="simpler-fade-out-slider"
+                  min={0}
+                  max={0.95}
+                  step={0.01}
+                  value={sampleFadeOutNorm}
+                  onChange={(e) => {
+                    const clamped = clampNormalizedFades({
+                      fadeInNorm: sampleFadeInNorm,
+                      fadeOutNorm: Number(e.target.value),
+                      changedEdge: 'out',
+                    });
+                    onUpdateTrack(selectedTrack.id, {
+                      sampleFadeInNorm: clamped.fadeInNorm,
+                      sampleFadeOutNorm: clamped.fadeOutNorm,
+                    });
+                  }}
+                  className="w-14 h-1 bg-[#252c28] rounded appearance-none cursor-pointer accent-[#57d99f]"
+                />
+                <span className="text-[#57d99f] tabular-nums w-9 text-right">{fadeOutMs}ms</span>
+              </label>
+
+              <label
+                className="flex items-center gap-1 text-[#8e9e95] cursor-pointer"
+                onDoubleClick={() => onUpdateTrack(selectedTrack.id, { sampleGain: 1.0 })}
+                title="Sample Clip Gain (-24 to +3.5 dB, double-click label to reset to 0 dB)"
+              >
+                <span>Gain</span>
+                <input
+                  type="range"
+                  aria-label="Simpler Sample Gain"
+                  data-testid="simpler-gain-slider"
+                  min={-24}
+                  max={3.5}
+                  step={0.1}
+                  value={sampleGain <= 0.002 ? -24 : Math.max(-24, Math.min(3.5, gainLinearToDb(sampleGain)))}
+                  onChange={(e) => {
+                    const db = Number(e.target.value);
+                    onUpdateTrack(selectedTrack.id, {
+                      sampleGain: db <= -23.9 ? 0 : dbToGainLinear(db, 1.5),
+                    });
+                  }}
+                  className="w-14 h-1 bg-[#252c28] rounded appearance-none cursor-pointer accent-[#57d99f]"
+                />
+                <span className="text-[#57d99f] tabular-nums w-12 text-right">
+                  {formatGainDbLabel(sampleGain)}
+                </span>
+              </label>
             </div>
           </div>
 
@@ -1210,10 +1465,13 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
               onUpdateTrack(selectedTrack.id, {
                 sampleTrimStart: 0,
                 sampleTrimEnd: 1,
+                sampleFadeInNorm: 0,
+                sampleFadeOutNorm: 0,
+                sampleGain: 1,
               });
             }}
             className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] text-[#8e9e95] hover:text-[#57d99f] hover:bg-[#202723] transition-colors"
-            title="Reset Start and End markers to full sample"
+            title="Reset Start, End, Fades & Gain to defaults"
           >
             <RotateCcw className="w-3 h-3" />
             <span>Reset Slice</span>

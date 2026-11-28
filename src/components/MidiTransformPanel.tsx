@@ -28,6 +28,8 @@ import {
   timeWarpNotes,
 } from '../utils/midiTransforms';
 
+import { formatMidiPitchName } from '../utils/pianoRollFreehandSketch';
+
 interface MidiTransformPanelProps {
   notes: MidiNote[];
   selectedNoteIds: ReadonlySet<string>;
@@ -35,6 +37,7 @@ interface MidiTransformPanelProps {
   scaleRoot: number;
   scaleMode: string;
   onApplyNotes: (nextNotes: MidiNote[]) => void;
+  onHoverPreviewNotes?: (previewNotes: MidiNote[] | null, label?: string) => void;
   onClose: () => void;
 }
 
@@ -45,22 +48,46 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
   scaleRoot,
   scaleMode,
   onApplyNotes,
+  onHoverPreviewNotes,
   onClose,
 }) => {
   const [strumOffset, setStrumOffset] = useState<number>(0.08);
+  const [strumTension, setStrumTension] = useState<number>(0);
+  const [strumVelRamp, setStrumVelRamp] = useState<number>(0);
   const [strumDir, setStrumDir] = useState<StrumDirection>('up');
   const [humanizeMs, setHumanizeMs] = useState<number>(14);
   const [humanizeVelPct, setHumanizeVelPct] = useState<number>(16);
   const [arpMode, setArpMode] = useState<ArpPatternMode>('up');
   const [arpRate, setArpRate] = useState<number>(0.25);
+  const [arpGate, setArpGate] = useState<number>(85);
+  const [arpSwing, setArpSwing] = useState<number>(0);
   const [arpOctaves, setArpOctaves] = useState<number>(1);
   const [quantStrength, setQuantStrength] = useState<number>(100);
+  const [quantSwing, setQuantSwing] = useState<number>(0);
   const [quantEnds, setQuantEnds] = useState<boolean>(false);
   const [chordType, setChordType] = useState<ChordStackType>('7th');
+  const [hoverPreviewInfo, setHoverPreviewInfo] = useState<{ label: string; summary: string } | null>(null);
 
   const runTransform = (fn: (subset: MidiNote[]) => MidiNote[]) => {
     const next = applyTransformToSelection(notes, selectedNoteIds, fn);
+    setHoverPreviewInfo(null);
+    onHoverPreviewNotes?.(null);
     onApplyNotes(next);
+  };
+
+  const previewTransform = (label: string, fn: (subset: MidiNote[]) => MidiNote[]) => {
+    const next = applyTransformToSelection(notes, selectedNoteIds, fn);
+    const pitches = Array.from(new Set(next.slice(0, 6).map((n) => formatMidiPitchName(n.pitch))));
+    setHoverPreviewInfo({
+      label,
+      summary: pitches.length > 0 ? pitches.join(' · ') : `${next.length} notes`,
+    });
+    onHoverPreviewNotes?.(next, label);
+  };
+
+  const clearPreview = () => {
+    setHoverPreviewInfo(null);
+    onHoverPreviewNotes?.(null);
   };
 
   return (
@@ -105,7 +132,7 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
             <option value="alternate">Alternate</option>
           </select>
         </div>
-        <label className="flex items-center justify-between text-[9px] text-[var(--daw-text-muted)]">
+        <label className="flex items-center justify-between text-[9px] text-[var(--daw-text-muted)] tabular-nums">
           Offset {strumOffset.toFixed(2)}b
           <input
             type="range"
@@ -117,10 +144,43 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
             className="w-24 accent-[var(--daw-accent)]"
           />
         </label>
+        <label className="flex items-center justify-between text-[9px] text-[var(--daw-text-muted)] tabular-nums">
+          Tension {strumTension > 0 ? `+${strumTension.toFixed(1)}` : strumTension.toFixed(1)}
+          <input
+            type="range"
+            min={-1}
+            max={1}
+            step={0.1}
+            value={strumTension}
+            onChange={(e) => setStrumTension(Number(e.target.value))}
+            className="w-24 accent-[var(--daw-accent)]"
+          />
+        </label>
+        <label className="flex items-center justify-between text-[9px] text-[var(--daw-text-muted)] tabular-nums">
+          Vel Ramp {strumVelRamp > 0 ? `+${strumVelRamp}%` : `${strumVelRamp}%`}
+          <input
+            type="range"
+            min={-60}
+            max={60}
+            step={5}
+            value={strumVelRamp}
+            onChange={(e) => setStrumVelRamp(Number(e.target.value))}
+            className="w-24 accent-[var(--daw-accent)]"
+          />
+        </label>
         <button
           type="button"
           data-testid="transform-strum-btn"
-          onClick={() => runTransform((sub) => strumNotes(sub, { startOffsetBeats: strumOffset, direction: strumDir }))}
+          onClick={() =>
+            runTransform((sub) =>
+              strumNotes(sub, {
+                startOffsetBeats: strumOffset,
+                tension: strumTension,
+                velocityRampPct: strumVelRamp,
+                direction: strumDir,
+              })
+            )
+          }
           className="w-full py-1 rounded bg-[var(--daw-accent)]/20 hover:bg-[var(--daw-accent)]/35 border border-[var(--daw-accent)]/50 text-[var(--daw-accent)] font-bold uppercase cursor-pointer"
         >
           Apply Strum
@@ -201,7 +261,7 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
             <option value={1 / 3}>1/8T</option>
           </select>
         </div>
-        <label className="flex items-center justify-between text-[9px] text-[var(--daw-text-muted)]">
+        <label className="flex items-center justify-between text-[9px] text-[var(--daw-text-muted)] tabular-nums">
           Octaves: {arpOctaves}
           <input
             type="range"
@@ -212,12 +272,42 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
             className="w-24 accent-[var(--daw-accent)]"
           />
         </label>
+        <label className="flex items-center justify-between text-[9px] text-[var(--daw-text-muted)] tabular-nums">
+          Gate: {arpGate}%
+          <input
+            type="range"
+            min={15}
+            max={140}
+            step={5}
+            value={arpGate}
+            onChange={(e) => setArpGate(Number(e.target.value))}
+            className="w-24 accent-[var(--daw-accent)]"
+          />
+        </label>
+        <label className="flex items-center justify-between text-[9px] text-[var(--daw-text-muted)] tabular-nums">
+          Swing: {arpSwing}%
+          <input
+            type="range"
+            min={0}
+            max={65}
+            step={5}
+            value={arpSwing}
+            onChange={(e) => setArpSwing(Number(e.target.value))}
+            className="w-24 accent-[var(--daw-accent)]"
+          />
+        </label>
         <button
           type="button"
           data-testid="transform-arp-btn"
           onClick={() =>
             runTransform((sub) =>
-              arpeggiateNotes(sub, { mode: arpMode, rateBeats: arpRate, octaves: arpOctaves })
+              arpeggiateNotes(sub, {
+                mode: arpMode,
+                rateBeats: arpRate,
+                gatePct: arpGate,
+                octaves: arpOctaves,
+                swingPct: arpSwing,
+              })
             )
           }
           className="w-full py-1 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 font-bold uppercase cursor-pointer"
@@ -248,6 +338,12 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
         </div>
         <button
           type="button"
+          onMouseEnter={() =>
+            previewTransform(`${chordType} Stack`, (sub) =>
+              buildChordStackFromNotes(sub, chordType, scaleRoot, scaleMode, true)
+            )
+          }
+          onMouseLeave={clearPreview}
           onClick={() =>
             runTransform((sub) => buildChordStackFromNotes(sub, chordType, scaleRoot, scaleMode, true))
           }
@@ -258,6 +354,10 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
         <div className="grid grid-cols-3 gap-1">
           <button
             type="button"
+            onMouseEnter={() =>
+              previewTransform('Invert +1 Oct', (sub) => invertChordNotes(sub, 'invert_up'))
+            }
+            onMouseLeave={clearPreview}
             onClick={() => runTransform((sub) => invertChordNotes(sub, 'invert_up'))}
             className="py-1 rounded bg-black/40 border border-white/15 hover:text-white text-[var(--daw-text-muted)] cursor-pointer"
           >
@@ -265,6 +365,10 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
           </button>
           <button
             type="button"
+            onMouseEnter={() =>
+              previewTransform('Invert -1 Oct', (sub) => invertChordNotes(sub, 'invert_down'))
+            }
+            onMouseLeave={clearPreview}
             onClick={() => runTransform((sub) => invertChordNotes(sub, 'invert_down'))}
             className="py-1 rounded bg-black/40 border border-white/15 hover:text-white text-[var(--daw-text-muted)] cursor-pointer"
           >
@@ -272,12 +376,25 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
           </button>
           <button
             type="button"
+            onMouseEnter={() =>
+              previewTransform('Drop-2 Voicing', (sub) => invertChordNotes(sub, 'drop2'))
+            }
+            onMouseLeave={clearPreview}
             onClick={() => runTransform((sub) => invertChordNotes(sub, 'drop2'))}
             className="py-1 rounded bg-black/40 border border-white/15 hover:text-white text-[var(--daw-text-muted)] cursor-pointer"
           >
             Drop-2
           </button>
         </div>
+        {hoverPreviewInfo && (
+          <div
+            data-testid="midi-transform-hover-ghost"
+            className="px-2 py-1 rounded bg-[var(--daw-accent)]/10 border border-dashed border-[var(--daw-accent)]/40 text-[8.5px] font-mono text-[var(--daw-accent)] flex items-center justify-between gap-1"
+          >
+            <span className="font-bold shrink-0">Ghost {hoverPreviewInfo.label}:</span>
+            <span className="truncate text-white/85">{hoverPreviewInfo.summary}</span>
+          </div>
+        )}
       </div>
 
       {/* Smart Quantize, Legato & Ornaments */}
@@ -296,7 +413,7 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
             Ends
           </label>
         </div>
-        <label className="flex items-center justify-between text-[9px] text-[var(--daw-text-muted)]">
+        <label className="flex items-center justify-between text-[9px] text-[var(--daw-text-muted)] tabular-nums">
           Strength {quantStrength}%
           <input
             type="range"
@@ -307,13 +424,30 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
             className="w-24 accent-[var(--daw-accent)]"
           />
         </label>
+        <label className="flex items-center justify-between text-[9px] text-[var(--daw-text-muted)] tabular-nums">
+          Swing {quantSwing}%
+          <input
+            type="range"
+            min={0}
+            max={65}
+            step={5}
+            value={quantSwing}
+            onChange={(e) => setQuantSwing(Number(e.target.value))}
+            className="w-24 accent-[var(--daw-accent)]"
+          />
+        </label>
         <div className="grid grid-cols-3 gap-1">
           <button
             type="button"
             data-testid="transform-quantize-btn"
             onClick={() =>
               runTransform((sub) =>
-                smartQuantizeNotes(sub, { gridBeats: 0.25, strengthPct: quantStrength, quantizeEnds: quantEnds })
+                smartQuantizeNotes(sub, {
+                  gridBeats: 0.25,
+                  strengthPct: quantStrength,
+                  swingPct: quantSwing,
+                  quantizeEnds: quantEnds,
+                })
               )
             }
             className="py-1 rounded bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer"

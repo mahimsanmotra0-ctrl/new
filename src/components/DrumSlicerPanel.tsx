@@ -1233,6 +1233,7 @@ export const DrumSlicerPanel: React.FC<DrumSlicerPanelProps> = ({
                 viewEnd={viewEnd}
                 color="#57d99f"
                 reverse={Boolean(currentSlice?.reverse && slicer.editAllSlices)}
+                gainScale={currentSlice?.normalizeGain ?? 1}
                 gridLines={16}
               />
             </div>
@@ -1247,6 +1248,9 @@ export const DrumSlicerPanel: React.FC<DrumSlicerPanelProps> = ({
               const col = SLICE_COLORS[idx % SLICE_COLORS.length];
               const isSel = idx === activeSliceIndex;
               const isPlayingHere = playingSliceIdx === idx;
+              const sliceDurationSec = Math.max(0.05, (sl.endNorm - sl.startNorm) * Math.max(0.2, durSec));
+              const atkPct = Math.min(45, (sl.attack / sliceDurationSec) * 100);
+              const relPct = Math.min(45, (sl.release / sliceDurationSec) * 100);
 
               return (
                 <div
@@ -1272,8 +1276,28 @@ export const DrumSlicerPanel: React.FC<DrumSlicerPanelProps> = ({
                       : `${col}09`,
                     borderTop: isSel ? `2px solid ${col}` : '2px solid transparent',
                   }}
-                  className="absolute inset-y-0 transition-colors"
+                  className="absolute inset-y-0 transition-colors overflow-hidden"
                 >
+                  {isSel && (atkPct > 0.6 || relPct > 0.6) && (
+                    <svg
+                      className="absolute inset-0 w-full h-full pointer-events-none"
+                      viewBox="0 0 100 100"
+                      preserveAspectRatio="none"
+                    >
+                      {atkPct > 0.6 && (
+                        <polygon
+                          points={`0,0 ${atkPct},0 0,100`}
+                          fill="rgba(5,9,7,0.48)"
+                        />
+                      )}
+                      {relPct > 0.6 && (
+                        <polygon
+                          points={`${100 - relPct},0 100,0 100,100`}
+                          fill="rgba(5,9,7,0.48)"
+                        />
+                      )}
+                    </svg>
+                  )}
                   {idx === 0 && (
                     <span
                       style={{ color: isSel ? '#08130e' : col, backgroundColor: isSel ? col : 'rgba(7,10,9,0.78)' }}

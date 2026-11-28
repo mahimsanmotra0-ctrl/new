@@ -142,6 +142,7 @@ interface PianoRollDeckProps {
   isSequencerFloating?: boolean;
   onToggleSequencerFloating?: () => void;
   universalKnobs?: UniversalMacroKnob[];
+  onSyncProjectBpmFromClip?: (bpm: number) => void;
 }
 
 export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
@@ -182,6 +183,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   onCloseSpectrum,
   isSequencerFloating = false,
   onToggleSequencerFloating,
+  onSyncProjectBpmFromClip,
 }) => {
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
@@ -3556,6 +3558,9 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               selectedTrack={selectedTrack}
               universalKnobs={universalKnobs}
               clipDurationBeats={resolvedClipDurationBeats}
+              bpm={bpm}
+              projectKeyRoot={projectKeyRoot}
+              onSyncProjectBpm={onSyncProjectBpmFromClip}
               onUpdateTrack={(trackId, updates) => onUpdateTrack?.(trackId, updates)}
               onOpenPianoRoll={() => setActiveTab('piano')}
             />
@@ -3792,6 +3797,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             </div>
           ) : (
             <div className="flex-1 flex overflow-hidden min-h-0">
+            <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
             {/* Endless Step Sequencer Grid (Drum Lanes OR Chromatic Piano Roll) */}
             <div
               ref={scrollRef}
@@ -4664,42 +4670,42 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                   </>
                 )}
 
-                {/* STICKY BOTTOM CLIP ENVELOPES, RELATIVE MODULATION & MPE EXPRESSION DRAWER */}
-                <ClipEnvelopesDrawer
-                  contextKind="midi"
-                  track={selectedTrack}
-                  universalKnobs={universalKnobs}
-                  notes={selectedTrack.notes}
-                  visibleNotes={visibleTrackNotes}
-                  selectedNoteId={selectedNoteId}
-                  onSelectNote={setSelectedNoteId}
-                  onUpdateNotes={(nextNotes) => {
-                    onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
-                    onUpdateTrack?.(selectedTrack.id, { notes: nextNotes });
-                  }}
-                  onUpdateNoteVelocity={updateNoteVelocity}
-                  defaultDrawVelocity={defaultDrawVelocity}
-                  onChangeDefaultDrawVelocity={setDefaultDrawVelocity}
-                  clipEnvelopes={clipEnvelopes}
-                  onChangeClipEnvelopes={setClipEnvelopes}
-                  editorState={clipEnvelopeEditorState}
-                  onChangeEditorState={setClipEnvelopeEditorState}
-                  totalBeats={totalBeats}
-                  clipDurationBeats={resolvedClipDurationBeats}
-                  scrollLeftPx={scrollLeftPx}
-                  viewportWidthPx={viewportWidthPx}
-                  pxPerBeat={beatPx}
-                  isExpanded={showVelocityLane}
-                  onToggleExpanded={() => setShowVelocityLane((v) => !v)}
-                  drawerHeightPx={velocityLaneHeight}
-                  onStartResizeHeight={(e) => {
-                    setIsResizingVelocityLane(true);
-                    setVelResizeStartY(e.clientY);
-                    setVelStartHeight(velocityLaneHeight);
-                  }}
-                  stickyHeaderWidthPx={viewportWidthPx}
-                />
+                </div>
               </div>
+              {/* DOCKED BOTTOM CLIP ENVELOPES, RELATIVE MODULATION & MPE EXPRESSION DRAWER */}
+              <ClipEnvelopesDrawer
+                contextKind="midi"
+                track={selectedTrack}
+                universalKnobs={universalKnobs}
+                notes={selectedTrack.notes}
+                visibleNotes={visibleTrackNotes}
+                selectedNoteId={selectedNoteId}
+                onSelectNote={setSelectedNoteId}
+                onUpdateNotes={(nextNotes) => {
+                  onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                  onUpdateTrack?.(selectedTrack.id, { notes: nextNotes });
+                }}
+                onUpdateNoteVelocity={updateNoteVelocity}
+                defaultDrawVelocity={defaultDrawVelocity}
+                onChangeDefaultDrawVelocity={setDefaultDrawVelocity}
+                clipEnvelopes={clipEnvelopes}
+                onChangeClipEnvelopes={setClipEnvelopes}
+                editorState={clipEnvelopeEditorState}
+                onChangeEditorState={setClipEnvelopeEditorState}
+                totalBeats={totalBeats}
+                clipDurationBeats={resolvedClipDurationBeats}
+                scrollLeftPx={scrollLeftPx}
+                viewportWidthPx={viewportWidthPx}
+                pxPerBeat={beatPx}
+                isExpanded={showVelocityLane}
+                onToggleExpanded={() => setShowVelocityLane((v) => !v)}
+                drawerHeightPx={velocityLaneHeight}
+                onStartResizeHeight={(e) => {
+                  setIsResizingVelocityLane(true);
+                  setVelResizeStartY(e.clientY);
+                  setVelStartHeight(velocityLaneHeight);
+                }}
+              />
             </div>
             {isTransformPanelOpen && (
               <MidiTransformPanel

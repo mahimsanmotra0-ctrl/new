@@ -11,7 +11,7 @@
  */
 
 import React, { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
-import { AudioClipData, AutomationLane, GridDivision, InstrumentSymbolId, MasterFxId, MidiClipData, Track, WarpAlgorithm } from '../types/daw';
+import { AudioClipData, AutomationLane, GridDivision, InstrumentSymbolId, MarkerJumpQuantize, MasterFxId, MidiClipData, TimelineMarker, Track, WarpAlgorithm } from '../types/daw';
 import {
   Trash2,
   MoveHorizontal,
@@ -45,7 +45,20 @@ import { AutomationLanesOverlay } from './AutomationLanesOverlay';
 import { LiveMasterStereoMeter, LiveMasterTruePeakBadge, LiveTrackStereoMeter } from './LiveEngineMeters';
 import { deriveTrackVisualTokens, resolveTrackSymbolId } from '../utils/trackAppearance';
 import { createDefaultAutomationLane } from '../utils/automationEngine';
-import { scaleClipTempoMultiplier, WARP_ALGORITHMS } from '../utils/clipWarping';
+import { scaleClipTempoMultiplier, upsertWarpMarker, WARP_ALGORITHMS } from '../utils/clipWarping';
+import { WaveformFadeOverlay } from './WaveformFadeOverlay';
+import { TimelineMarkerControlsBar, TimelineMarkerGuideLines, TimelineMarkerLane } from './TimelineMarkerStrip';
+import {
+  computeMarkerSectionLoopRange,
+  computeQuantizedJumpTiming,
+  createTimelineMarker,
+  deleteTimelineMarker,
+  findPrevNextMarker,
+  updateTimelineMarker,
+  upsertTimelineMarker,
+} from '../utils/timelineMarkers';
+import { clampClipFadeDurations, formatGainDbLabel } from '../utils/waveformFades';
+import { computeSemitonesToProjectKey, estimateMusicalKeyLabel } from '../utils/drumSlicer';
 import { getMasterFxCatalogItem } from '../utils/masterFxRack';
 import {
   removeClipFxCard,
@@ -155,7 +168,8 @@ interface ArrangementTimelineProps {
   onOpenTutorial?: () => void;
   onScrubTimeline: (beat: number) => void;
   onPlayFromBeat?: (beat: number) => void;
-  onSetLoopRange?: (startBeat: number, endBeat: number) => void;
+  onSetLoopRange?: (startBeat: number, endBeat: number, enableLoop?: boolean) => void;
+  onToggleLooping?: (enabled: boolean) => void;
   onOpenPianoRoll: (trackId: string, forcePianoRoll?: boolean) => void;
   masterVolume: number;
   onMasterVolumeChange: (vol: number) => void;
@@ -260,6 +274,13 @@ interface ArrangementTimelineProps {
   onOpenMasterLimiter?: () => void;
   onReverseSelectedClip?: (target: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' }) => void;
   onSelectedClipChange?: (target: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' } | null) => void;
+  projectKeyRoot?: number;
+  timelineMarkers?: TimelineMarker[];
+  markerJumpQuantize?: MarkerJumpQuantize;
+  markerGuidesVisible?: boolean;
+  onUpdateTimelineMarkers?: (next: TimelineMarker[]) => void;
+  onChangeMarkerJumpQuantize?: (mode: MarkerJumpQuantize) => void;
+  onToggleMarkerGuides?: () => void;
 }
 
 const GRID_DIVISIONS: Array<{ id: GridDivision; label: string }> = [
@@ -299,6 +320,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   onScrubTimeline,
   onPlayFromBeat,
   onSetLoopRange,
+  onToggleLooping,
   onOpenPianoRoll,
   masterVolume,
   onMasterVolumeChange,
@@ -329,6 +351,13 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   onRenameClip,
   bottomClearancePx = 0,
   bpm = 120,
+  projectKeyRoot = 0,
+  timelineMarkers = [],
+  markerJumpQuantize = '1bar',
+  markerGuidesVisible = false,
+  onUpdateTimelineMarkers,
+  onChangeMarkerJumpQuantize,
+  onToggleMarkerGuides,
   onOpenSpectrumAnalyzer,
   automationVisible = false,
   masterAutomationLanes: _masterAutomationLanes = [],
@@ -601,6 +630,152 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   const loopStartX = loopStartBeat * pixelsPerBeat - windowOriginPx;
   const loopEndX = loopEndBeat * pixelsPerBeat - windowOriginPx;
   const loopWidth = Math.max(12, loopEndX - loopStartX);
+
+  // Timeline Markers, Playable Checkpoints & Quantized Jump State
+  const [selectedMarkerId, setSelectedMarkerId] = useState<string | null>(null);
+  const [queuedMarkerId, setQueuedMarkerId] = useState<string | null>(null);
+  const [markerNavBeat, setMarkerNavBeat] = useState<number>(initialBeatSnapshot);
+  const queuedJumpTimerRef = useRef<number | null>(null);
+  const lastMarkerSyncTsRef = useRef<number>(0);
+
+  const markerNav = useMemo(
+    () => findPrevNextMarker(timelineMarkers, markerNavBeat, selectedMarkerId),
+    [timelineMarkers, markerNavBeat, selectedMarkerId]
+  );
+
+  const isLoopingActiveMarkerSection = useMemo(() => {
+    if (!isLooping || timelineMarkers.length === 0) return false;
+    const targetId = selectedMarkerId || markerNav.active?.id || timelineMarkers[0]?.id;
+    if (!targetId) return false;
+    const range = computeMarkerSectionLoopRange(timelineMarkers, targetId, 8);
+    if (!range) return false;
+    return (
+      Math.abs(loopStartBeat - range.startBeat) < 0.05 &&
+      Math.abs(loopEndBeat - range.endBeat) < 0.05
+    );
+  }, [isLooping, timelineMarkers, selectedMarkerId, markerNav.active, loopStartBeat, loopEndBeat]);
+
+  useEffect(() => {
+    if (!isPlaying && queuedJumpTimerRef.current !== null) {
+      window.clearTimeout(queuedJumpTimerRef.current);
+      queuedJumpTimerRef.current = null;
+      setQueuedMarkerId(null);
+    }
+  }, [isPlaying]);
+
+  useEffect(() => {
+    return () => {
+      if (queuedJumpTimerRef.current !== null) {
+        window.clearTimeout(queuedJumpTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleAddMarkerAtBeat = useCallback(
+    (beat: number) => {
+      if (!onUpdateTimelineMarkers) return;
+      const created = createTimelineMarker({
+        beat: Math.max(0, beat),
+        existingMarkers: timelineMarkers,
+      });
+      onUpdateTimelineMarkers(upsertTimelineMarker(timelineMarkers, created));
+      setSelectedMarkerId(created.id);
+      setMarkerNavBeat(created.beat);
+    },
+    [onUpdateTimelineMarkers, timelineMarkers]
+  );
+
+  const handleAddMarkerAtPlayhead = useCallback(() => {
+    const exactBeat = audioEngine.getExactContinuousBeat();
+    handleAddMarkerAtBeat(Number(exactBeat.toFixed(3)));
+  }, [audioEngine, handleAddMarkerAtBeat]);
+
+  const handleUpdateMarker = useCallback(
+    (markerId: string, patch: Partial<TimelineMarker>) => {
+      if (!onUpdateTimelineMarkers) return;
+      onUpdateTimelineMarkers(updateTimelineMarker(timelineMarkers, markerId, patch));
+    },
+    [onUpdateTimelineMarkers, timelineMarkers]
+  );
+
+  const handleDeleteMarker = useCallback(
+    (markerId: string) => {
+      if (!onUpdateTimelineMarkers) return;
+      onUpdateTimelineMarkers(deleteTimelineMarker(timelineMarkers, markerId));
+      setSelectedMarkerId((prev) => (prev === markerId ? null : prev));
+      setQueuedMarkerId((prev) => (prev === markerId ? null : prev));
+    },
+    [onUpdateTimelineMarkers, timelineMarkers]
+  );
+
+  const handleJumpToMarker = useCallback(
+    (marker: TimelineMarker) => {
+      if (queuedJumpTimerRef.current !== null) {
+        window.clearTimeout(queuedJumpTimerRef.current);
+        queuedJumpTimerRef.current = null;
+      }
+      setSelectedMarkerId(marker.id);
+      const exactBeat = audioEngine.getExactContinuousBeat();
+      const timing = computeQuantizedJumpTiming({
+        isPlaying,
+        currentBeat: exactBeat,
+        bpm: bpm || 120,
+        targetBeat: marker.beat,
+        quantizeMode: markerJumpQuantize,
+      });
+
+      if (timing.immediate) {
+        setQueuedMarkerId(null);
+        setMarkerNavBeat(marker.beat);
+        if (isPlaying && onPlayFromBeat) {
+          onPlayFromBeat(marker.beat);
+        } else {
+          onScrubTimeline(marker.beat);
+        }
+        return;
+      }
+
+      setQueuedMarkerId(marker.id);
+      queuedJumpTimerRef.current = window.setTimeout(() => {
+        queuedJumpTimerRef.current = null;
+        setQueuedMarkerId(null);
+        setMarkerNavBeat(marker.beat);
+        if (onPlayFromBeat) {
+          onPlayFromBeat(marker.beat);
+        } else {
+          onScrubTimeline(marker.beat);
+        }
+      }, timing.delayMs);
+    },
+    [audioEngine, isPlaying, bpm, markerJumpQuantize, onPlayFromBeat, onScrubTimeline]
+  );
+
+  const handleLoopMarkerSection = useCallback(
+    (markerId?: string) => {
+      const targetId =
+        markerId ||
+        selectedMarkerId ||
+        markerNav.active?.id ||
+        timelineMarkers[0]?.id;
+      if (!targetId) return;
+      const range = computeMarkerSectionLoopRange(timelineMarkers, targetId, 8);
+      if (!range) return;
+      setSelectedMarkerId(targetId);
+      if (isLoopingActiveMarkerSection && !markerId && onToggleLooping) {
+        onToggleLooping(false);
+        return;
+      }
+      onSetLoopRange?.(range.startBeat, range.endBeat, true);
+    },
+    [
+      selectedMarkerId,
+      markerNav.active,
+      timelineMarkers,
+      isLoopingActiveMarkerSection,
+      onToggleLooping,
+      onSetLoopRange,
+    ]
+  );
   const [resizingTrack, setResizingTrack] = useState<{
     trackId: string;
     startY: number;
@@ -925,7 +1100,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
         return { trackIndex: fallbackIdx, isAbove: false, isBelow: true };
       }
       const rect = scroller.getBoundingClientRect();
-      const yInTracksPx = clientY - rect.top + scroller.scrollTop - 36; // 36px sticky ruler header (h-9)
+      const yInTracksPx = clientY - rect.top + scroller.scrollTop - 60; // 60px sticky marker lane + ruler header
       return resolveTrackIndexAtOffsetY({
         offsets: visibleTrackRange.offsets,
         trackHeights,
@@ -1079,11 +1254,18 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       if (overviewPlayheadRef.current) {
         overviewPlayheadRef.current.style.left = `${(exactBeat / totalTimelineBeats) * 100}%`;
       }
+      if (timelineMarkers.length > 0) {
+        const now = performance.now();
+        if (now - lastMarkerSyncTsRef.current >= 160) {
+          lastMarkerSyncTsRef.current = now;
+          setMarkerNavBeat((prev) => (Math.abs(prev - exactBeat) >= 0.25 ? exactBeat : prev));
+        }
+      }
       animId = requestAnimationFrame(renderPlayhead);
     };
     animId = requestAnimationFrame(renderPlayhead);
     return () => cancelAnimationFrame(animId);
-  }, [pixelsPerBeat, windowOriginPx, totalBars, audioEngine]);
+  }, [pixelsPerBeat, windowOriginPx, totalBars, audioEngine, timelineMarkers.length]);
 
   // Keyboard shortcuts for clip/portion selection (Copy Ctrl+C, Paste Ctrl+V, Duplicate Ctrl+D, Split Ctrl+E, Arrow move, Delete, Escape)
   useEffect(() => {
@@ -1739,7 +1921,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     let scrollLeft = container.scrollLeft;
     const scrollTop = container.scrollTop;
     const visibleWidth = Math.max(100, container.clientWidth - (isTrackControlsMinimized ? 36 : 256));
-    const visibleHeight = Math.max(200, container.clientHeight - 36);
+    const visibleHeight = Math.max(200, container.clientHeight - 60);
 
     // Seamlessly recenter virtual window when scrolling near edges during ultra-deep sample zoom
     if (worldTimelineWidth > MAX_DOM_TIMELINE_PX) {
@@ -3133,6 +3315,134 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       className="w-9 px-1 py-0 rounded bg-black/45 border border-[var(--daw-border-strong)] text-[8.5px] text-[var(--daw-accent)] text-right tabular-nums"
                     />
                   </label>
+
+                  <label className="flex items-center gap-0.5 text-[8.5px] text-[var(--daw-text-muted)] pl-0.5">
+                    <span>ct</span>
+                    <input
+                      type="number"
+                      aria-label="Clip Fine Tune Cents"
+                      data-testid="clip-finetune-input"
+                      min={-100}
+                      max={100}
+                      step={5}
+                      value={activeSelectedAudioClip.clip.fineTuneCents ?? 0}
+                      onChange={(e) => {
+                        const ct = Math.max(-100, Math.min(100, Math.round(Number(e.target.value) || 0)));
+                        const nextTrack = updateAudioClipProperties(
+                          activeSelectedAudioClip.track,
+                          activeSelectedAudioClip.clip.id,
+                          { fineTuneCents: ct }
+                        );
+                        onUpdateTrack(activeSelectedAudioClip.track.id, { audioClips: nextTrack.audioClips });
+                      }}
+                      className="w-10 px-1 py-0 rounded bg-black/45 border border-[var(--daw-border-strong)] text-[8.5px] text-[var(--daw-accent)] text-right tabular-nums"
+                      title="Fine Tune (-100 to +100 cents)"
+                    />
+                  </label>
+
+                  {(activeSelectedAudioClip.clip.warpAlgorithm || 'complex') === 'transient' && (
+                    <select
+                      aria-label="Transient Preserve Mode"
+                      data-testid="clip-transient-mode-select"
+                      value={activeSelectedAudioClip.clip.transientPreserveMode || 'forward'}
+                      onChange={(e) => {
+                        const nextTrack = updateAudioClipProperties(
+                          activeSelectedAudioClip.track,
+                          activeSelectedAudioClip.clip.id,
+                          { transientPreserveMode: e.target.value as 'off' | 'forward' | 'loop' }
+                        );
+                        onUpdateTrack(activeSelectedAudioClip.track.id, { audioClips: nextTrack.audioClips });
+                      }}
+                      className="bg-black/45 border border-[var(--daw-border-strong)] rounded px-1 py-0 text-[8.5px] text-[var(--daw-text)] focus:outline-none cursor-pointer"
+                      title="Transient Preservation Mode"
+                    >
+                      <option value="off">Trans: Off</option>
+                      <option value="forward">Trans: Fwd</option>
+                      <option value="loop">Trans: Loop</option>
+                    </select>
+                  )}
+
+                  {(() => {
+                    const clipKey =
+                      activeSelectedAudioClip.clip.detectedKey ||
+                      estimateMusicalKeyLabel(
+                        activeSelectedAudioClip.clip.peaks || [],
+                        activeSelectedAudioClip.clip.name
+                      );
+                    return (
+                      <>
+                        <span
+                          data-testid="clip-detected-key-badge"
+                          className="text-[8.5px] font-bold text-[#9be28f] px-1"
+                          title="Detected Musical Key"
+                        >
+                          {clipKey}
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="clip-shift-key-btn"
+                          onClick={() => {
+                            const semi = computeSemitonesToProjectKey(clipKey, projectKeyRoot);
+                            const nextTrack = updateAudioClipProperties(
+                              activeSelectedAudioClip.track,
+                              activeSelectedAudioClip.clip.id,
+                              { pitchSemitones: semi, detectedKey: clipKey }
+                            );
+                            onUpdateTrack(activeSelectedAudioClip.track.id, {
+                              audioClips: nextTrack.audioClips,
+                            });
+                          }}
+                          className="px-1.5 py-0 rounded bg-[#a78bfa]/18 hover:bg-[#a78bfa] text-[#c4b5fd] hover:text-[#0b0914] text-[8px] font-bold cursor-pointer whitespace-nowrap"
+                          title="Shift clip pitch cleanly to match Project Key"
+                        >
+                          Shift Key
+                        </button>
+                      </>
+                    );
+                  })()}
+
+                  <button
+                    type="button"
+                    data-testid="clip-add-warp-marker-btn"
+                    onClick={() => {
+                      const clip = activeSelectedAudioClip.clip;
+                      const clipDur = Math.max(0.25, clip.durationBeats || 4);
+                      const playBeat = _currentBeatProp ?? 0;
+                      const relBeat =
+                        playBeat > (clip.startBeat || 0) && playBeat < (clip.startBeat || 0) + clipDur
+                          ? playBeat - (clip.startBeat || 0)
+                          : clipDur * 0.5;
+                      const buf = audioEngine.getAudioBuffer(clip.bufferId);
+                      const durSec = buf?.duration || clipDur * (60 / (bpm || 128));
+                      const nextMarkers = upsertWarpMarker(clip.warpMarkers, {
+                        id: `wm_${Date.now().toString(36)}`,
+                        targetBeat: Number(relBeat.toFixed(3)),
+                        sourceSec: Number(((relBeat / clipDur) * durSec).toFixed(4)),
+                      });
+                      const nextTrack = updateAudioClipProperties(
+                        activeSelectedAudioClip.track,
+                        clip.id,
+                        { warpMarkers: nextMarkers, warpToProjectBpm: true }
+                      );
+                      onUpdateTrack(activeSelectedAudioClip.track.id, { audioClips: nextTrack.audioClips });
+                    }}
+                    className="px-1.5 py-0 rounded bg-[var(--daw-control-bg)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] text-[var(--daw-text-muted)] text-[8px] font-bold cursor-pointer whitespace-nowrap"
+                    title="Drop a Warp Marker pin at playhead (or midpoint) to tighten transient timing"
+                  >
+                    + Warp Pin{activeSelectedAudioClip.clip.warpMarkers?.length ? ` (${activeSelectedAudioClip.clip.warpMarkers.length})` : ''}
+                  </button>
+
+                  {((activeSelectedAudioClip.clip.fadeInBeats || 0) > 0.01 ||
+                    (activeSelectedAudioClip.clip.fadeOutBeats || 0) > 0.01 ||
+                    Math.abs((activeSelectedAudioClip.clip.volume ?? 1) - 1) > 0.02) && (
+                    <span
+                      data-testid="clip-fade-gain-summary"
+                      className="text-[8px] font-mono text-[var(--daw-accent)] px-1 tabular-nums whitespace-nowrap"
+                      title="Active Clip Gain & Fades (drag corners or gain bar on the waveform)"
+                    >
+                      {formatGainDbLabel(activeSelectedAudioClip.clip.volume ?? 1)} · In {(activeSelectedAudioClip.clip.fadeInBeats || 0).toFixed(2)}b · Out {(activeSelectedAudioClip.clip.fadeOutBeats || 0).toFixed(2)}b
+                    </span>
+                  )}
               </div>
             )}
 
@@ -3287,6 +3597,24 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
         </div>
       )}
 
+      {/* 1B. TIMELINE MARKER, CHECKPOINT & PLAYABLE SECTION CONTROLS BAR */}
+      <TimelineMarkerControlsBar
+        markers={timelineMarkers}
+        activeMarker={markerNav.active}
+        prevMarker={markerNav.prev}
+        nextMarker={markerNav.next}
+        selectedMarkerId={selectedMarkerId}
+        queuedMarkerId={queuedMarkerId}
+        jumpQuantize={markerJumpQuantize}
+        guidesVisible={markerGuidesVisible}
+        isLoopingSection={isLoopingActiveMarkerSection}
+        onAddMarkerAtPlayhead={handleAddMarkerAtPlayhead}
+        onJumpToMarker={handleJumpToMarker}
+        onChangeJumpQuantize={(mode) => onChangeMarkerJumpQuantize?.(mode)}
+        onLoopSelectedSection={() => handleLoopMarkerSection()}
+        onToggleGuides={() => onToggleMarkerGuides?.()}
+      />
+
       {/* 2. MAIN TIMELINE SCROLL CONTAINER */}
       <div
         ref={scrollContainerRef}
@@ -3307,7 +3635,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             });
           }
         }}
-        className={`flex-1 overflow-x-auto overflow-y-auto relative min-h-0 overscroll-contain scroll-pt-9 ${
+        className={`flex-1 overflow-x-auto overflow-y-auto relative min-h-0 overscroll-contain scroll-pt-[60px] ${
           panDrag ? 'cursor-grabbing' : ''
         }`}
       >
@@ -3318,23 +3646,47 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             minWidth: '100%',
           }}
         >
-          {/* HEADER ROW: Ruler + Sticky Right Controls Header */}
+          {/* HEADER ROW: Marker Lane + Ruler stacked vertically alongside Sticky Right Controls Header */}
           <div
             data-testid="timeline-ruler-header"
-            className="flex h-9 bg-transparent border-b border-[var(--daw-border)] sticky top-0 z-30 shrink-0"
+            className="flex h-[60px] bg-transparent border-b border-[var(--daw-border)] sticky top-0 z-30 shrink-0"
           >
             <div
-              data-testid="timeline-ruler"
-              data-timeline-surface="true"
-              data-timeline-cursor-quiet="true"
-              data-pixels-per-bar={pixelsPerBar}
-              onMouseDown={handleRulerMouseDown}
-              className={`h-full relative select-none shrink-0 bg-[var(--daw-surface)] ${
-                rulerInteract?.hasDragged ? 'cursor-grabbing' : 'cursor-pointer'
-              }`}
+              className="flex flex-col shrink-0 h-full"
               style={{ width: `${timelinePixelWidth}px` }}
-              title="Click to point playhead (or jump while playing) • Wheel zooms at cursor • Drag left/right to slide or up/down to zoom • Shift+Wheel pans"
             >
+              <TimelineMarkerLane
+                markers={timelineMarkers}
+                visBeatStart={visibleBeatRange.startBeat}
+                visBeatEnd={visibleBeatRange.endBeat}
+                pixelsPerBeat={pixelsPerBeat}
+                windowOriginPx={windowOriginPx}
+                timelinePixelWidth={timelinePixelWidth}
+                bpm={bpm}
+                beatsPerBar={4}
+                isGridSnapEnabled={isGridSnapEnabled}
+                snapStepBeats={Math.max(0.25, getVisibleColumnSnapStep(gridDivision, pixelsPerBar, false))}
+                selectedMarkerId={selectedMarkerId}
+                queuedMarkerId={queuedMarkerId}
+                onSelectMarker={setSelectedMarkerId}
+                onJumpToMarker={handleJumpToMarker}
+                onUpdateMarker={handleUpdateMarker}
+                onDeleteMarker={handleDeleteMarker}
+                onLoopMarkerSection={handleLoopMarkerSection}
+                onAddMarkerAtBeat={handleAddMarkerAtBeat}
+              />
+              <div
+                data-testid="timeline-ruler"
+                data-timeline-surface="true"
+                data-timeline-cursor-quiet="true"
+                data-pixels-per-bar={pixelsPerBar}
+                onMouseDown={handleRulerMouseDown}
+                className={`h-9 relative select-none shrink-0 bg-[var(--daw-surface)] ${
+                  rulerInteract?.hasDragged ? 'cursor-grabbing' : 'cursor-pointer'
+                }`}
+                style={{ width: `${timelinePixelWidth}px` }}
+                title="Click to point playhead (or jump while playing) • Wheel zooms at cursor • Drag left/right to slide or up/down to zoom • Shift+Wheel pans"
+              >
               <div className="absolute top-0 left-0 right-0 h-3 bg-[var(--daw-surface-alt)] border-b border-[var(--daw-border)] z-10">
                 {isLooping && (
                   <div
@@ -3474,6 +3826,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 })()}
               </div>
             </div>
+            </div>
 
             {isTrackControlsMinimized ? (
               <div
@@ -3539,7 +3892,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             ref={timelinePlayheadRef}
             data-testid="timeline-playhead"
             data-beat={initialBeatSnapshot}
-            className="absolute top-9 bottom-0 w-[1.5px] bg-[var(--daw-accent)] z-30 pointer-events-none will-change-transform"
+            className="absolute top-[60px] bottom-0 w-[1.5px] bg-[var(--daw-accent)] z-30 pointer-events-none will-change-transform"
             style={{
               left: 0,
               transform: `translate3d(${playheadX}px, 0, 0)`,
@@ -3551,13 +3904,13 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           <div
             ref={timelineCrosshairBandRef}
             data-testid="timeline-crosshair-band"
-            className="absolute top-9 left-0 pointer-events-none z-12 bg-[var(--daw-accent)]/[0.025] border-y border-[var(--daw-accent)]/15 will-change-transform"
+            className="absolute top-[60px] left-0 pointer-events-none z-12 bg-[var(--daw-accent)]/[0.025] border-y border-[var(--daw-accent)]/15 will-change-transform"
             style={{ width: `${timelinePixelWidth}px`, opacity: 0, transition: 'opacity 90ms ease' }}
           />
           <div
             ref={timelineCrosshairVRef}
             data-testid="timeline-crosshair-guide"
-            className="absolute top-9 bottom-0 left-0 w-px bg-[var(--daw-accent)]/45 pointer-events-none z-25 will-change-transform"
+            className="absolute top-[60px] bottom-0 left-0 w-px bg-[var(--daw-accent)]/45 pointer-events-none z-25 will-change-transform"
             style={{ opacity: 0, transition: 'opacity 90ms ease' }}
           />
 
@@ -3567,17 +3920,29 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             data-testid="timeline-grid-overlay"
             data-subdivs-per-bar={subdivsPerBar}
             data-grid-step-beats={gridStepBeats}
-            className="absolute top-9 bottom-0 pointer-events-none z-10 overflow-hidden"
+            className="absolute top-[60px] bottom-0 pointer-events-none z-10 overflow-hidden"
             style={{
               width: `${timelinePixelWidth}px`,
               ...timelineGridStyle,
             }}
           />
 
+          {/* OPTIONAL VERTICAL MARKER / CHECKPOINT GUIDE LINES */}
+          {markerGuidesVisible && (
+            <TimelineMarkerGuideLines
+              markers={timelineMarkers}
+              visBeatStart={visibleBeatRange.startBeat}
+              visBeatEnd={visibleBeatRange.endBeat}
+              pixelsPerBeat={pixelsPerBeat}
+              windowOriginPx={windowOriginPx}
+              timelinePixelWidth={timelinePixelWidth}
+            />
+          )}
+
           {/* CONTINUOUS LOOP BRACKET SIDE LINES (Minimally prominent, slightly highlighted across all tracks & blank zone) */}
           {isLooping && (
             <div
-              className="absolute top-9 bottom-0 pointer-events-none z-[15] overflow-hidden"
+              className="absolute top-[60px] bottom-0 pointer-events-none z-[15] overflow-hidden"
               style={{ left: 0, width: `${timelinePixelWidth}px` }}
             >
               <div
@@ -3735,7 +4100,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                   isExternalDropHover || isInternalDragTarget
                     ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] ring-1 ring-inset ring-[var(--daw-accent)]'
                     : isSelected
-                    ? 'bg-[color-mix(in_srgb,var(--daw-accent)_5.5%,transparent)]'
+                    ? 'bg-[color-mix(in_srgb,var(--daw-accent)_2.4%,transparent)]'
                     : 'bg-transparent hover:bg-[var(--daw-surface-alt)]/30'
                 }`}
                 style={{
@@ -3746,7 +4111,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       : 'var(--daw-lane-divider)',
                   boxShadow:
                     isSelected && !isExternalDropHover && !isInternalDragTarget
-                      ? 'inset 2px 0 0 color-mix(in srgb, var(--daw-accent) 70%, transparent)'
+                      ? 'inset 2px 0 0 color-mix(in srgb, var(--daw-accent) 38%, transparent)'
                       : undefined,
                 }}
               >
@@ -4375,9 +4740,70 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 beats={0}
                                 gridLines={0}
                                 showChannelLabels={trackH >= 68}
+                                gainScale={clip.volume ?? 1}
                               />
                             </div>
                           )}
+
+                          {/* Ableton / FL Style Interactive On-Waveform Fade-In, Fade-Out & Clip Gain Faders */}
+                          {clipWidth >= 28 && (
+                            <WaveformFadeOverlay
+                              testIdPrefix={`clip-fade-${clip.id}`}
+                              compact={trackH < 60}
+                              fadeInFrac={(clip.fadeInBeats || 0) / Math.max(0.1, clipDur)}
+                              fadeOutFrac={(clip.fadeOutBeats || 0) / Math.max(0.1, clipDur)}
+                              fadeInCurve={clip.fadeInCurve || 'scurve'}
+                              fadeOutCurve={clip.fadeOutCurve || 'scurve'}
+                              gainLinear={clip.volume ?? 1}
+                              accentColor={audioTokens.waveformColor}
+                              fadeInLabel={`${(clip.fadeInBeats || 0).toFixed(2)}b`}
+                              fadeOutLabel={`${(clip.fadeOutBeats || 0).toFixed(2)}b`}
+                              onChangeFades={({ fadeInFrac, fadeOutFrac, changedEdge }) => {
+                                const clamped = clampClipFadeDurations({
+                                  fadeInBeats: fadeInFrac * clipDur,
+                                  fadeOutBeats: fadeOutFrac * clipDur,
+                                  durationBeats: clipDur,
+                                  changedEdge,
+                                });
+                                const nextTrack = updateAudioClipProperties(track, clip.id, {
+                                  fadeInBeats: clamped.fadeInBeats,
+                                  fadeOutBeats: clamped.fadeOutBeats,
+                                });
+                                onUpdateTrack(track.id, { audioClips: nextTrack.audioClips });
+                              }}
+                              onChangeFadeCurve={(edge, nextCurve) => {
+                                const nextTrack = updateAudioClipProperties(
+                                  track,
+                                  clip.id,
+                                  edge === 'in'
+                                    ? { fadeInCurve: nextCurve }
+                                    : { fadeOutCurve: nextCurve }
+                                );
+                                onUpdateTrack(track.id, { audioClips: nextTrack.audioClips });
+                              }}
+                              onChangeGain={(nextGain) => {
+                                const nextTrack = updateAudioClipProperties(track, clip.id, {
+                                  volume: nextGain,
+                                });
+                                onUpdateTrack(track.id, { audioClips: nextTrack.audioClips });
+                              }}
+                            />
+                          )}
+
+                          {/* Warp Marker Pins on Timeline Clip */}
+                          {clip.warpMarkers && clip.warpMarkers.length > 0 && clip.warpMarkers.map((wm) => {
+                            const pct = Math.max(0, Math.min(100, (wm.targetBeat / Math.max(0.1, clipDur)) * 100));
+                            return (
+                              <div
+                                key={wm.id}
+                                data-testid={`clip-warp-pin-${wm.id}`}
+                                className="absolute top-0 bottom-0 w-px bg-amber-400/75 pointer-events-none z-12"
+                                style={{ left: `${pct}%` }}
+                              >
+                                <div className="w-1.5 h-1.5 rounded-full bg-amber-300 -translate-x-1/2 shadow" />
+                              </div>
+                            );
+                          })}
 
                           {/* Selected Portion Overlay */}
                           {isClipSelected && selection && (
@@ -5015,7 +5441,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           borderLeft: groupColorBar ? `3px solid ${groupColorBar}` : undefined,
                           borderRight: `3px solid ${ctrlTokens.outlineColor}`,
                           outline: isSelected
-                            ? '1px solid color-mix(in srgb, var(--daw-accent) 44%, transparent)'
+                            ? '1px solid color-mix(in srgb, var(--daw-accent) 22%, transparent)'
                             : undefined,
                           outlineOffset: isSelected ? '-1px' : undefined,
                         }}
@@ -5138,7 +5564,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         borderLeft: groupColorBar ? `4px solid ${groupColorBar}` : undefined,
                         borderRight: `3px solid ${ctrlTokens.outlineColor}`,
                         outline: isSelected
-                          ? '1px solid color-mix(in srgb, var(--daw-accent) 44%, transparent)'
+                          ? '1px solid color-mix(in srgb, var(--daw-accent) 22%, transparent)'
                           : undefined,
                         outlineOffset: isSelected ? '-1px' : undefined,
                       }}
@@ -5924,12 +6350,12 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             dragOverTarget === ret.id
                               ? 'bg-[#38bdf8]/15 border-[#38bdf8]'
                               : isRetSelected
-                              ? 'bg-[#38bdf8]/[0.07]'
+                              ? 'bg-[#38bdf8]/[0.035]'
                               : 'bg-black/20 hover:bg-white/[0.03]'
                           }`}
                           style={{
                             height: `${retTotalH}px`,
-                            boxShadow: isRetSelected ? 'inset 2px 0 0 #38bdf8' : undefined,
+                            boxShadow: isRetSelected ? 'inset 2px 0 0 rgba(56, 189, 248, 0.45)' : undefined,
                           }}
                         >
                           {/* Return Timeline Surface & Return Automation */}

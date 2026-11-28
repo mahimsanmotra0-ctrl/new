@@ -309,6 +309,9 @@ export function normalizeLoadedProjectState(raw: Partial<ProjectState> | null | 
     masterFxChain: Array.isArray(raw?.masterFxChain) ? raw.masterFxChain : [],
     masterDynamics: raw?.masterDynamics || createDefaultMasterDynamics(),
     musicalKey: raw?.musicalKey || { root: 0, scale: 'Natural Minor' },
+    timelineMarkers: Array.isArray(raw?.timelineMarkers) ? raw.timelineMarkers : [],
+    markerJumpQuantize: raw?.markerJumpQuantize || '1bar',
+    markerGuidesVisible: raw?.markerGuidesVisible ?? false,
   };
 
   // Ensure default Return A & B tracks exist for Sends A-L workflows if saved project had none

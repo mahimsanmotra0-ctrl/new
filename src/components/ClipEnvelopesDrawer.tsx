@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronDown,
   ChevronUp,
@@ -256,6 +257,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
 
   const [deviceDropdownOpen, setDeviceDropdownOpen] = useState<boolean>(false);
   const [paramDropdownOpen, setParamDropdownOpen] = useState<boolean>(false);
+  const [menuAnchor, setMenuAnchor] = useState<{ left: number; bottom: number } | null>(null);
+  const [hoveredStampShape, setHoveredStampShape] = useState<ClipEnvelopeStampShape | null>(null);
   const [hoverReadout, setHoverReadout] = useState<string | null>(null);
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
 
@@ -264,6 +267,10 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
   const canvasBoxRef = useRef<HTMLDivElement | null>(null);
   const rulerBoxRef = useRef<HTMLDivElement | null>(null);
   const dropdownContainerRef = useRef<HTMLDivElement | null>(null);
+  const deviceBtnRef = useRef<HTMLButtonElement | null>(null);
+  const paramBtnRef = useRef<HTMLButtonElement | null>(null);
+  const deviceMenuRef = useRef<HTMLDivElement | null>(null);
+  const paramMenuRef = useRef<HTMLDivElement | null>(null);
   const [measuredCanvasW, setMeasuredCanvasW] = useState<number>(640);
   const [measuredCanvasH, setMeasuredCanvasH] = useState<number>(84);
 
@@ -307,20 +314,37 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
     return () => ro.disconnect();
   }, [isExpanded, drawerHeightPx, viewportWidthPx]);
 
-  // Dismiss chooser menus on outside click
+  // Dismiss chooser menus on outside click, Escape, or window resize
   useEffect(() => {
     if (!deviceDropdownOpen && !paramDropdownOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (
-        dropdownContainerRef.current &&
-        !dropdownContainerRef.current.contains(e.target as Node)
-      ) {
+      const target = e.target as Node;
+      const inTriggers = dropdownContainerRef.current?.contains(target);
+      const inDeviceMenu = deviceMenuRef.current?.contains(target);
+      const inParamMenu = paramMenuRef.current?.contains(target);
+      if (!inTriggers && !inDeviceMenu && !inParamMenu) {
         setDeviceDropdownOpen(false);
         setParamDropdownOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDeviceDropdownOpen(false);
+        setParamDropdownOpen(false);
+      }
+    };
+    const onResize = () => {
+      setDeviceDropdownOpen(false);
+      setParamDropdownOpen(false);
+    };
     window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+    };
   }, [deviceDropdownOpen, paramDropdownOpen]);
 
   // Keyboard shortcut: `B` toggles Breakpoint vs Pencil Draw Mode when drawer is active on curve tabs
@@ -340,16 +364,14 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
       }
       if ((e.key === 'b' || e.key === 'B') && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
-        setDrawMode((prev) => {
-          const next = prev === 'pencil' ? 'breakpoint' : 'pencil';
-          onChangeEditorState?.({ drawMode: next });
-          return next;
-        });
+        const next = drawMode === 'pencil' ? 'breakpoint' : 'pencil';
+        setDrawMode(next);
+        onChangeEditorState?.({ drawMode: next });
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isExpanded, activeTab, onChangeEditorState]);
+  }, [isExpanded, activeTab, drawMode, onChangeEditorState]);
 
   const isCurveTab = activeTab === 'clip_modulation' || activeTab === 'midi_cc_pitch';
   const targetMode: 'clip_modulation' | 'midi_cc_pitch' =
@@ -857,6 +879,39 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
           ctx.stroke();
           ctx.restore();
         }
+
+        // Ghost Shape Stamp Hover Preview (non-destructive dashed waveform preview)
+        if (hoveredStampShape) {
+          const previewStart = activeLane.loopEnabled ? activeLane.loopStartBeat : 0;
+          const previewEnd = activeLane.loopEnabled
+            ? Math.max(previewStart + 0.5, activeLane.loopEndBeat)
+            : Math.min(safeTotalBeats, Math.max(4, safeClipDur));
+          const ghostPoints = generateClipEnvelopeStamp({
+            startBeat: previewStart,
+            endBeat: previewEnd,
+            shape: hoveredStampShape,
+            gridDivision,
+            bipolar: activeLane.bipolar,
+            depthPct: 82,
+            seed: 1337,
+          });
+          if (ghostPoints.length > 1) {
+            ctx.save();
+            ctx.strokeStyle = palette.accent2;
+            ctx.globalAlpha = 0.65;
+            ctx.lineWidth = 1.75;
+            ctx.setLineDash([5, 3]);
+            ctx.beginPath();
+            ghostPoints.forEach((gp, idx) => {
+              const px = beatToX(gp.beat);
+              const py = normToY(gp.value, h);
+              if (idx === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            });
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
       }
 
       // MODE 4: MPE PER-NOTE EXPRESSION (-24 to +24 st Pitch Glide, Slide CC74, Pressure)
@@ -990,6 +1045,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
     velChanceMode,
     mpeSubLane,
     activeMpeNote,
+    hoveredStampShape,
+    safeClipDur,
     beatToX,
     normToY,
     semitoneToY,
@@ -1365,15 +1422,20 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
     if (!isExpanded) onToggleExpanded();
   };
 
+  const computeMenuAnchor = (el: HTMLElement | null, menuWidth: number) => {
+    if (!el || typeof window === 'undefined') return null;
+    const rect = el.getBoundingClientRect();
+    const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.left));
+    const bottom = Math.max(8, window.innerHeight - rect.top + 4);
+    return { left, bottom };
+  };
+
   return (
     <div
       data-testid={contextKind === 'midi' ? 'velocity-lane' : 'audio-clip-envelopes-drawer'}
-      className={`${
-        contextKind === 'midi' ? 'sticky bottom-0 z-30' : 'shrink-0'
-      } flex flex-col border-t border-[var(--daw-border)] backdrop-blur-md transition-[height] duration-150 select-none`}
+      className="w-full shrink-0 flex flex-col border-t border-[var(--daw-border)] backdrop-blur-md transition-[height] duration-150 select-none"
       style={{
         height: isExpanded ? `${drawerHeightPx}px` : '30px',
-        width: contextKind === 'midi' ? `${64 + safeTotalBeats * viewWindow.pxPerBeat}px` : '100%',
         backgroundColor: 'color-mix(in srgb, var(--daw-surface) 88%, transparent)',
       }}
     >
@@ -1391,15 +1453,11 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
         />
       )}
 
-      {/* TOP TAB & TARGET CHOOSER STRIP (Pinned to visible viewport width when scrolling horizontally) */}
+      {/* TOP TAB & TARGET CHOOSER STRIP */}
       <div
         data-testid="clip-envelopes-header"
-        className="sticky left-0 z-40 flex items-center justify-between gap-2 px-2 py-1 border-b border-[var(--daw-border)] min-h-[29px] shrink-0 overflow-visible"
+        className="w-full z-40 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 py-1 border-b border-[var(--daw-border)] min-h-[29px] shrink-0 overflow-visible"
         style={{
-          width:
-            contextKind === 'midi' && stickyHeaderWidthPx
-              ? `${Math.max(480, stickyHeaderWidthPx)}px`
-              : '100%',
           backgroundColor: 'color-mix(in srgb, var(--daw-surface-alt) 90%, transparent)',
         }}
       >
@@ -1447,7 +1505,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
 
         {/* Center/Right Controls when expanded */}
         {isExpanded && (
-          <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-end">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1 justify-end">
             {/* Dual Ableton-Style Device & Parameter Choosers + Relative Mode Readout */}
             {isCurveTab && (
               <div
@@ -1457,11 +1515,14 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                 {/* Device Chooser */}
                 <div className="relative">
                   <button
+                    ref={deviceBtnRef}
                     type="button"
                     data-testid="envelope-device-chooser"
                     aria-expanded={deviceDropdownOpen}
                     onClick={() => {
-                      setDeviceDropdownOpen((o) => !o);
+                      const nextOpen = !deviceDropdownOpen;
+                      if (nextOpen) setMenuAnchor(computeMenuAnchor(deviceBtnRef.current, 212));
+                      setDeviceDropdownOpen(nextOpen);
                       setParamDropdownOpen(false);
                     }}
                     className="h-5 px-2 rounded bg-black/30 hover:bg-black/45 border border-[var(--daw-border)] text-[10px] font-mono text-[var(--daw-text)] flex items-center gap-1.5 cursor-pointer max-w-[150px]"
@@ -1481,62 +1542,71 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                     <ChevronDown className="w-2.5 h-2.5 opacity-60 shrink-0" />
                   </button>
 
-                  {deviceDropdownOpen && (
-                    <div
-                      data-testid="envelope-device-menu"
-                      className="absolute bottom-6 left-0 w-52 rounded-lg border border-[var(--daw-border)] bg-[#111613]/95 backdrop-blur-xl shadow-2xl p-1 z-50 text-[10px] font-mono"
-                    >
-                      {deviceOptions.map((dev) => (
-                        <button
-                          key={dev.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedDeviceId(dev.id);
-                            const firstParam = dev.params[0]?.id || '';
-                            setSelectedParamId(firstParam);
-                            onChangeEditorState?.({
-                              selectedDeviceId: dev.id,
-                              selectedParamId: firstParam,
-                            });
-                            setDeviceDropdownOpen(false);
-                          }}
-                          className={`w-full text-left px-2 py-1 rounded flex items-center justify-between gap-2 cursor-pointer ${
-                            activeDevice?.id === dev.id
-                              ? 'bg-[var(--daw-accent)]/15 text-[var(--daw-accent)] font-bold'
-                              : 'text-[var(--daw-text)] hover:bg-white/[0.06]'
-                          }`}
-                        >
-                          <span className="flex items-center gap-1.5 truncate">
-                            {dev.hasActiveEnvelope ? (
-                              <span
-                                className="w-1.5 h-1.5 rounded-full shrink-0"
-                                style={{
-                                  backgroundColor: 'var(--daw-accent)',
-                                  boxShadow: '0 0 6px var(--daw-accent)',
-                                }}
-                              />
-                            ) : (
-                              <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-white/10" />
-                            )}
-                            <span className="truncate">{dev.label}</span>
-                          </span>
-                          <span className="text-[8.5px] opacity-50 shrink-0">
-                            {dev.params.length}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  {deviceDropdownOpen &&
+                    menuAnchor &&
+                    typeof document !== 'undefined' &&
+                    createPortal(
+                      <div
+                        ref={deviceMenuRef}
+                        data-testid="envelope-device-menu"
+                        className="fixed w-[212px] max-h-64 overflow-y-auto rounded-lg border border-[var(--daw-border)] bg-[#111613]/95 backdrop-blur-xl shadow-2xl p-1 z-[9999] text-[10px] font-mono"
+                        style={{ left: `${menuAnchor.left}px`, bottom: `${menuAnchor.bottom}px` }}
+                      >
+                        {deviceOptions.map((dev) => (
+                          <button
+                            key={dev.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedDeviceId(dev.id);
+                              const firstParam = dev.params[0]?.id || '';
+                              setSelectedParamId(firstParam);
+                              onChangeEditorState?.({
+                                selectedDeviceId: dev.id,
+                                selectedParamId: firstParam,
+                              });
+                              setDeviceDropdownOpen(false);
+                            }}
+                            className={`w-full text-left px-2 py-1 rounded flex items-center justify-between gap-2 cursor-pointer ${
+                              activeDevice?.id === dev.id
+                                ? 'bg-[var(--daw-accent)]/15 text-[var(--daw-accent)] font-bold'
+                                : 'text-[var(--daw-text)] hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5 truncate">
+                              {dev.hasActiveEnvelope ? (
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{
+                                    backgroundColor: 'var(--daw-accent)',
+                                    boxShadow: '0 0 6px var(--daw-accent)',
+                                  }}
+                                />
+                              ) : (
+                                <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-white/10" />
+                              )}
+                              <span className="truncate">{dev.label}</span>
+                            </span>
+                            <span className="text-[8.5px] opacity-50 shrink-0">
+                              {dev.params.length}
+                            </span>
+                          </button>
+                        ))}
+                      </div>,
+                      document.body
+                    )}
                 </div>
 
                 {/* Parameter Chooser */}
                 <div className="relative">
                   <button
+                    ref={paramBtnRef}
                     type="button"
                     data-testid="envelope-param-chooser"
                     aria-expanded={paramDropdownOpen}
                     onClick={() => {
-                      setParamDropdownOpen((o) => !o);
+                      const nextOpen = !paramDropdownOpen;
+                      if (nextOpen) setMenuAnchor(computeMenuAnchor(paramBtnRef.current, 196));
+                      setParamDropdownOpen(nextOpen);
                       setDeviceDropdownOpen(false);
                     }}
                     className="h-5 px-2 rounded bg-black/30 hover:bg-black/45 border border-[var(--daw-border)] text-[10px] font-mono text-[var(--daw-accent)] flex items-center gap-1.5 cursor-pointer max-w-[140px]"
@@ -1556,47 +1626,58 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                     <ChevronDown className="w-2.5 h-2.5 opacity-60 shrink-0" />
                   </button>
 
-                  {paramDropdownOpen && activeDevice && (
-                    <div
-                      data-testid="envelope-param-menu"
-                      className="absolute bottom-6 left-0 w-48 rounded-lg border border-[var(--daw-border)] bg-[#111613]/95 backdrop-blur-xl shadow-2xl p-1 z-50 text-[10px] font-mono"
-                    >
-                      {activeDevice.params.map((prm) => (
-                        <button
-                          key={prm.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedParamId(prm.id);
-                            onChangeEditorState?.({ selectedParamId: prm.id });
-                            setParamDropdownOpen(false);
-                          }}
-                          className={`w-full text-left px-2 py-1 rounded flex items-center justify-between gap-2 cursor-pointer ${
-                            activeParam?.id === prm.id
-                              ? 'bg-[var(--daw-accent)]/15 text-[var(--daw-accent)] font-bold'
-                              : 'text-[var(--daw-text)] hover:bg-white/[0.06]'
-                          }`}
-                        >
-                          <span className="flex items-center gap-1.5 truncate">
-                            {prm.hasActiveEnvelope ? (
-                              <span
-                                className="w-1.5 h-1.5 rounded-full shrink-0"
-                                style={{
-                                  backgroundColor: 'var(--daw-accent)',
-                                  boxShadow: '0 0 6px var(--daw-accent)',
-                                }}
-                              />
-                            ) : (
-                              <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-white/10" />
-                            )}
-                            <span className="truncate">{prm.label}</span>
-                          </span>
-                          <span className="text-[8.5px] opacity-55 shrink-0 tabular-nums">
-                            {prm.bipolar ? '±100%' : `${prm.min}–${prm.max}`}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  {paramDropdownOpen &&
+                    activeDevice &&
+                    menuAnchor &&
+                    typeof document !== 'undefined' &&
+                    createPortal(
+                      <div
+                        ref={paramMenuRef}
+                        data-testid="envelope-param-menu"
+                        className="fixed w-[196px] max-h-64 overflow-y-auto rounded-lg border border-[var(--daw-border)] bg-[#111613]/95 backdrop-blur-xl shadow-2xl p-1 z-[9999] text-[10px] font-mono"
+                        style={{ left: `${menuAnchor.left}px`, bottom: `${menuAnchor.bottom}px` }}
+                      >
+                        {activeDevice.params.map((prm) => (
+                          <button
+                            key={prm.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedParamId(prm.id);
+                              onChangeEditorState?.({ selectedParamId: prm.id });
+                              setParamDropdownOpen(false);
+                            }}
+                            className={`w-full text-left px-2 py-1 rounded flex items-center justify-between gap-2 cursor-pointer ${
+                              activeParam?.id === prm.id
+                                ? 'bg-[var(--daw-accent)]/15 text-[var(--daw-accent)] font-bold'
+                                : 'text-[var(--daw-text)] hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5 truncate">
+                              {prm.hasActiveEnvelope ? (
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{
+                                    backgroundColor: 'var(--daw-accent)',
+                                    boxShadow: '0 0 6px var(--daw-accent)',
+                                  }}
+                                />
+                              ) : (
+                                <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-white/10" />
+                              )}
+                              <span className="truncate">{prm.label}</span>
+                            </span>
+                            <span className="text-[8.5px] opacity-55 shrink-0 tabular-nums">
+                              {prm.id === 'midi:pitch_bend'
+                                ? '±12 st'
+                                : prm.bipolar
+                                ? '±100%'
+                                : `${prm.min}–${prm.max}`}
+                            </span>
+                          </button>
+                        ))}
+                      </div>,
+                      document.body
+                    )}
                 </div>
 
                 {/* Relative Modulation Mode Readout */}
@@ -1606,7 +1687,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                     className="h-5 px-1.5 rounded bg-[var(--daw-accent)]/10 border border-[var(--daw-accent)]/25 text-[9px] font-mono text-[var(--daw-accent)] flex items-center whitespace-nowrap tabular-nums"
                     title="Zero-center dashed 0% baseline modulates relative to the live knob or track automation"
                   >
-                    Relative ±100%
+                    {activeLane.paramId === 'midi:pitch_bend' ? 'Pitch ±12 st' : 'Relative ±100%'}
                   </span>
                 )}
               </div>
@@ -1614,7 +1695,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
 
             {/* Pro Curve Tools: Breakpoint / Pencil (B), Segment Curve, Grid, Rhythmic Shape Stamps */}
             {isCurveTab && (
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex flex-wrap items-center gap-1 shrink-0">
                 <div className="flex items-center bg-black/25 p-0.5 rounded border border-[var(--daw-border)] text-[9.5px] font-mono">
                   <button
                     type="button"
@@ -1675,7 +1756,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                   <option value="linear">Linear</option>
                   <option value="scurve">S-Curve</option>
                   <option value="exp">Exp</option>
-                  <option value="step">Step</option>
+                  <option value="step">Step / Hold</option>
                 </select>
 
                 <select
@@ -1706,9 +1787,20 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                       key={s.id}
                       type="button"
                       data-testid={`envelope-stamp-${s.id}`}
-                      onClick={() => handleStampShape(s.id)}
+                      onMouseEnter={() => {
+                        setHoveredStampShape(s.id);
+                        setHoverReadout(`Ghost: ${s.label}`);
+                      }}
+                      onMouseLeave={() => {
+                        setHoveredStampShape(null);
+                        setHoverReadout(null);
+                      }}
+                      onClick={() => {
+                        setHoveredStampShape(null);
+                        handleStampShape(s.id);
+                      }}
                       className="px-1.5 py-0.5 rounded text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] hover:bg-white/[0.06] cursor-pointer whitespace-nowrap"
-                      title={`Stamp ${s.label} across ${activeLane.loopEnabled ? 'envelope loop' : 'clip range'}`}
+                      title={`Preview & stamp ${s.label} across ${activeLane.loopEnabled ? 'envelope loop' : 'clip range'}`}
                     >
                       {s.shortLabel}
                     </button>
@@ -1870,8 +1962,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
           {/* INDEPENDENT ENVELOPE LOOP BRACE RULER (Polyrhythmic Clip Modulation) */}
           {isCurveTab && (
             <div className="h-[19px] flex border-b border-[var(--daw-border)] shrink-0 bg-black/25">
-              {/* Left 64px sticky label & Sync to Clip button */}
-              <div className="w-16 sticky left-0 z-30 bg-[var(--daw-surface-alt)]/95 border-r border-[var(--daw-border)] px-1 flex items-center justify-between shrink-0">
+              {/* Left 64px label & Sync to Clip button */}
+              <div className="w-16 bg-[var(--daw-surface-alt)]/95 border-r border-[var(--daw-border)] px-1 flex items-center justify-between shrink-0">
                 <button
                   type="button"
                   data-testid="envelope-loop-toggle-btn"
@@ -1910,18 +2002,11 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                 </button>
               </div>
 
-              {/* Sticky Viewport-Sized Loop Brace Track */}
+              {/* Viewport-Sized Loop Brace Track */}
               <div
                 ref={rulerBoxRef}
                 data-testid="envelope-loop-ruler"
-                className={`${
-                  contextKind === 'midi' ? 'sticky left-16' : 'flex-1'
-                } relative h-full overflow-hidden`}
-                style={
-                  contextKind === 'midi'
-                    ? { width: `${Math.max(240, viewportWidthPx - 64)}px` }
-                    : undefined
-                }
+                className="flex-1 relative h-full overflow-hidden"
               >
                 {/* Interactive Loop Brace Bar */}
                 <div
@@ -1932,8 +2017,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                       : 'bg-white/[0.04] border-white/15'
                   }`}
                   style={{
-                    left: `${Math.max(0, loopStartX)}px`,
-                    width: `${Math.max(18, loopEndX - Math.max(0, loopStartX))}px`,
+                    left: `${loopStartX}px`,
+                    width: `${Math.max(18, loopEndX - loopStartX)}px`,
                   }}
                 >
                   <button
@@ -2015,8 +2100,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
 
           {/* MAIN CONTENT ROW: Sticky 64px Left Scale Sidebar + 60 FPS Viewport-Culled Canvas */}
           <div className="flex-1 flex min-h-0">
-            {/* Sticky Left 64px Sidebar (Aligned 1:1 with Piano Keys column) */}
-            <div className="w-16 sticky left-0 z-30 bg-[var(--daw-surface)]/92 border-r border-[var(--daw-border)] px-1.5 py-1 flex flex-col justify-between shrink-0 overflow-hidden">
+            {/* Left 64px Sidebar (Aligned 1:1 with Piano Keys column) */}
+            <div className="w-16 bg-[var(--daw-surface)]/92 border-r border-[var(--daw-border)] px-1.5 py-1 flex flex-col justify-between shrink-0 overflow-hidden">
               {activeTab === 'velocity_chance' ? (
                 <>
                   <div className="flex items-center justify-between text-[8.5px] font-mono leading-none">
@@ -2068,6 +2153,18 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                     {mpeSubLane === 'pitch' ? '-24 st' : '0%'}
                   </span>
                 </>
+              ) : activeLane.paramId === 'midi:pitch_bend' ? (
+                <>
+                  <span className="text-[8px] font-mono text-[var(--daw-text-muted)] tabular-nums">
+                    +12 st
+                  </span>
+                  <span className="text-[8px] font-mono text-[var(--daw-accent)] font-bold tabular-nums">
+                    0 st
+                  </span>
+                  <span className="text-[8px] font-mono text-[var(--daw-text-muted)] tabular-nums">
+                    -12 st
+                  </span>
+                </>
               ) : (
                 <>
                   <span className="text-[8px] font-mono text-[var(--daw-text-muted)] tabular-nums">
@@ -2089,14 +2186,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
               data-testid={activeTab === 'velocity_chance' ? 'velocity-canvas' : 'envelope-canvas-container'}
               onContextMenu={(e) => e.preventDefault()}
               onMouseDown={handleCanvasMouseDown}
-              className={`${
-                contextKind === 'midi' ? 'sticky left-16' : 'flex-1'
-              } relative cursor-crosshair overflow-hidden min-h-0`}
-              style={
-                contextKind === 'midi'
-                  ? { width: `${Math.max(240, viewportWidthPx - 64)}px` }
-                  : undefined
-              }
+              className="flex-1 relative cursor-crosshair overflow-hidden min-h-0"
             >
               <canvas
                 ref={canvasRef}

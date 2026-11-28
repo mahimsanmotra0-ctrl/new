@@ -4346,11 +4346,17 @@ export default function App() {
             await audioEngine.playFromBeat(beat, () => projectRef.current.tracks);
             setIsPlaying(true);
           }}
-          onSetLoopRange={(start, end) => {
+          onSetLoopRange={(start, end, enableLoop) => {
             const startBeat = Math.max(0, Math.min(start, end));
             const endBeat = Math.max(startBeat + 0.5, Math.max(start, end));
-            audioEngine.setLoop(startBeat, endBeat, project.isLooping);
-            setProject((p) => ({ ...p, loopStartBeat: startBeat, loopEndBeat: endBeat }));
+            const nextLooping = enableLoop ?? projectRef.current.isLooping;
+            audioEngine.setLoop(startBeat, endBeat, nextLooping);
+            setProject((p) => ({
+              ...p,
+              loopStartBeat: startBeat,
+              loopEndBeat: endBeat,
+              isLooping: enableLoop ?? p.isLooping,
+            }));
           }}
           onOpenPianoRoll={(trkId, forcePianoRoll) => {
             setSelectedTrackIds([trkId]);
@@ -4430,6 +4436,23 @@ export default function App() {
           onOpenMasterLimiter={() => setIsMasterLimiterOpen(true)}
           onReverseSelectedClip={handleReverseSelectedClipOrTarget}
           onSelectedClipChange={setSelectedTimelineClip}
+          projectKeyRoot={project.musicalKey?.root ?? 0}
+          timelineMarkers={project.timelineMarkers || []}
+          markerJumpQuantize={project.markerJumpQuantize || '1bar'}
+          markerGuidesVisible={Boolean(project.markerGuidesVisible)}
+          onUpdateTimelineMarkers={(nextMarkers) =>
+            setProject((p) => ({ ...p, timelineMarkers: nextMarkers }))
+          }
+          onChangeMarkerJumpQuantize={(mode) =>
+            setProject((p) => ({ ...p, markerJumpQuantize: mode }))
+          }
+          onToggleMarkerGuides={() =>
+            setProject((p) => ({ ...p, markerGuidesVisible: !p.markerGuidesVisible }))
+          }
+          onToggleLooping={(enabled) => {
+            audioEngine.setLoop(project.loopStartBeat, project.loopEndBeat, enabled);
+            setProject((p) => ({ ...p, isLooping: enabled }));
+          }}
         />
 
         {/* Floating Frosted Bottom Dock: Piano Roll, Sequencer, Instruments, Drum Rack, FX Strip, Docked Spectrum */}
@@ -4476,6 +4499,7 @@ export default function App() {
           isSequencerFloating={isSequencerFloating}
           onToggleSequencerFloating={() => setIsSequencerFloating((v) => !v)}
           universalKnobs={project.universalKnobs}
+          onSyncProjectBpmFromClip={handleSyncProjectBpmFromClip}
         />
 
         {/* Bottom-Right Side-by-Side Spectrum Analyzer (Live alongside Instrument / Piano Roll / Clips) */}

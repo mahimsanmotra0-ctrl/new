@@ -32,6 +32,7 @@ interface CanvasWaveformProps {
   gridLines?: number; // Explicit vertical grid line count (e.g. inside Simpler / Drum Rack)
   showChannelLabels?: boolean;
   reverse?: boolean;
+  gainScale?: number;
 }
 
 const EMPTY_PEAKS: number[] = [];
@@ -52,6 +53,7 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
   gridLines = 0,
   showChannelLabels = false,
   reverse = false,
+  gainScale = 1,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastDrawSigRef = useRef<string>('');
@@ -90,7 +92,8 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
       const pcm = engine.getWaveformChannels(bufferId, drumPad, isReversed);
       const pcmLen = pcm?.channels[0]?.length ?? 0;
 
-      const drawSig = `${rawNextW}|${nextH}|${bufferId ?? ''}|${drumPad?.id ?? ''}|${drumPad?.bufferId ?? ''}|${isReversed ? 1 : 0}|${pcmLen}|${peaks.length}|${color}|${safeTrimStart.toFixed(6)}|${safeTrimEnd.toFixed(6)}|${safeViewStart.toFixed(7)}|${safeViewEnd.toFixed(7)}|${sliceView ? 1 : 0}|${beats}|${gridLines}`;
+      const safeGainScale = Math.max(0, Math.min(1.5, Number.isFinite(gainScale) ? gainScale : 1));
+      const drawSig = `${rawNextW}|${nextH}|${bufferId ?? ''}|${drumPad?.id ?? ''}|${drumPad?.bufferId ?? ''}|${isReversed ? 1 : 0}|${safeGainScale.toFixed(3)}|${pcmLen}|${peaks.length}|${color}|${safeTrimStart.toFixed(6)}|${safeTrimEnd.toFixed(6)}|${safeViewStart.toFixed(7)}|${safeViewEnd.toFixed(7)}|${sliceView ? 1 : 0}|${beats}|${gridLines}`;
       if (!forceRedraw && lastDrawSigRef.current === drawSig && canvas.width === rawNextW && canvas.height === nextH) {
         return;
       }
@@ -138,7 +141,7 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
           const channelData = mergedMono;
           const laneTop = 0;
           const midY = laneH / 2;
-          const ampScale = laneH * 0.45;
+          const ampScale = laneH * 0.45 * safeGainScale;
 
           const sampleFrom = safeViewStart * channelData.length;
           const sampleTo = safeViewEnd * channelData.length;
@@ -274,12 +277,12 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
         ctx.beginPath();
         ctx.moveTo(0, midY);
         for (let i = 0; i < count; i++) {
-          const val = Math.max(0.02, Math.min(1, slice[i]));
-          ctx.lineTo(i * step, midY - val * (h * 0.44));
+          const val = Math.max(0.01, Math.min(1, slice[i])) * safeGainScale;
+          ctx.lineTo(i * step, midY - Math.min(0.49 * h, val * (h * 0.44)));
         }
         for (let i = count - 1; i >= 0; i--) {
-          const val = Math.max(0.02, Math.min(1, slice[i]));
-          ctx.lineTo(i * step, midY + val * (h * 0.44));
+          const val = Math.max(0.01, Math.min(1, slice[i])) * safeGainScale;
+          ctx.lineTo(i * step, midY + Math.min(0.49 * h, val * (h * 0.44)));
         }
         ctx.closePath();
         ctx.fillStyle = `${color}e0`;
@@ -359,6 +362,7 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
     gridLines,
     showChannelLabels,
     reverse,
+    gainScale,
   ]);
 
   return (

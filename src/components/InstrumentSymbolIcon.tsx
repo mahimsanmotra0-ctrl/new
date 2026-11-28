@@ -8,13 +8,13 @@ interface InstrumentSymbolIconProps {
 
 export const InstrumentSymbolIcon: React.FC<InstrumentSymbolIconProps> = ({
   symbolId,
-  className = 'w-3.5 h-3.5',
+  className = 'w-4 h-4',
 }) => {
   const shared = {
     viewBox: '0 0 24 24',
     fill: 'none',
     stroke: 'currentColor',
-    strokeWidth: 1.75,
+    strokeWidth: 2,
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
     className,
