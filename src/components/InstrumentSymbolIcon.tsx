@@ -14,7 +14,7 @@ export const InstrumentSymbolIcon: React.FC<InstrumentSymbolIconProps> = ({
     viewBox: '0 0 24 24',
     fill: 'none',
     stroke: 'currentColor',
-    strokeWidth: 2,
+    strokeWidth: 2.15,
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
     className,

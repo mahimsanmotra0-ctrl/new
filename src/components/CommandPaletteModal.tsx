@@ -141,9 +141,12 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
         {/* Footer Hint */}
         <div className="px-3 py-1.5 border-t border-white/[0.08] bg-black/30 flex items-center justify-between text-[9px] font-mono text-[var(--daw-text-subtle)]">
-          <span className="flex items-center gap-1">
+          <span className="flex items-center gap-1.5">
             <Command className="w-3 h-3 text-[var(--daw-accent)]" />
             <span>Quick Command Palette</span>
+            <span className="px-1 py-0.2 rounded bg-white/[0.06] text-[var(--daw-text-muted)] tabular-nums">
+              {filtered.length}/{actions.length}
+            </span>
           </span>
           <span>↑↓ Navigate · Enter Run · Esc Close</span>
         </div>

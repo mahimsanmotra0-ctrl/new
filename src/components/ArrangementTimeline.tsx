@@ -49,6 +49,12 @@ import { scaleClipTempoMultiplier, upsertWarpMarker, WARP_ALGORITHMS } from '../
 import { WaveformFadeOverlay } from './WaveformFadeOverlay';
 import { TimelineMarkerControlsBar, TimelineMarkerGuideLines, TimelineMarkerLane } from './TimelineMarkerStrip';
 import {
+  clearCompactHud,
+  formatHudBarBeat,
+  formatHudDbFromLinear,
+  publishCompactHud,
+} from '../utils/workspaceManager';
+import {
   computeMarkerSectionLoopRange,
   computeQuantizedJumpTiming,
   createTimelineMarker,
@@ -281,6 +287,9 @@ interface ArrangementTimelineProps {
   onUpdateTimelineMarkers?: (next: TimelineMarker[]) => void;
   onChangeMarkerJumpQuantize?: (mode: MarkerJumpQuantize) => void;
   onToggleMarkerGuides?: () => void;
+  isTrackControlsMinimized?: boolean;
+  onSetTrackControlsMinimized?: (minimized: boolean) => void;
+  autoHideTrackControls?: boolean;
 }
 
 const GRID_DIVISIONS: Array<{ id: GridDivision; label: string }> = [
@@ -372,6 +381,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   onOpenMasterLimiter,
   onReverseSelectedClip,
   onSelectedClipChange,
+  isTrackControlsMinimized: controlledTrackControlsMinimized,
+  onSetTrackControlsMinimized,
+  autoHideTrackControls = false,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const timelineCanvasRef = useRef<HTMLDivElement | null>(null);
@@ -426,12 +438,83 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   const [isGridSnapEnabled, setIsGridSnapEnabled] = useState<boolean>(true);
   const [zeroCrossingSnapEnabled, setZeroCrossingSnapEnabled] = useState<boolean>(true);
   const [rulerMode, setRulerMode] = useState<'both' | 'seconds' | 'bars'>('both');
-  const [isTrackControlsMinimized, setIsTrackControlsMinimized] = useState<boolean>(false);
+  const [localTrackControlsMinimized, setLocalTrackControlsMinimized] = useState<boolean>(false);
+  const isTrackControlsMinimized =
+    controlledTrackControlsMinimized !== undefined
+      ? controlledTrackControlsMinimized
+      : localTrackControlsMinimized;
+  const setIsTrackControlsMinimized = useCallback(
+    (next: boolean) => {
+      onSetTrackControlsMinimized?.(next);
+      if (controlledTrackControlsMinimized === undefined) {
+        setLocalTrackControlsMinimized(next);
+      }
+    },
+    [controlledTrackControlsMinimized, onSetTrackControlsMinimized]
+  );
+  const [overviewHeightPx, setOverviewHeightPx] = useState<number>(32);
+  const [isResizingOverview, setIsResizingOverview] = useState<boolean>(false);
+  const overviewResizeRef = useRef<{ startY: number; startH: number }>({ startY: 0, startH: 32 });
+  const trackControlsHideTimerRef = useRef<number | null>(null);
   const [returnsExpanded, setReturnsExpanded] = useState<boolean>(true);
   const [scrollLeftPx, setScrollLeftPx] = useState<number>(0);
   const [scrollTopPx, setScrollTopPx] = useState<number>(0);
   const [viewportWidthPx, setViewportWidthPx] = useState<number>(1100);
   const [viewportHeightPx, setViewportHeightPx] = useState<number>(600);
+
+  const clearTrackControlsAutoHide = useCallback(() => {
+    if (trackControlsHideTimerRef.current !== null) {
+      window.clearTimeout(trackControlsHideTimerRef.current);
+      trackControlsHideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleTrackControlsAutoHide = useCallback(
+    (e?: React.MouseEvent) => {
+      clearTrackControlsAutoHide();
+      if (!autoHideTrackControls || isTrackControlsMinimized) return;
+      if (e && e.buttons !== 0) return;
+      trackControlsHideTimerRef.current = window.setTimeout(() => {
+        trackControlsHideTimerRef.current = null;
+        const active = document.activeElement;
+        if (
+          active &&
+          active.closest('[data-track-controls="true"]') &&
+          (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')
+        ) {
+          return;
+        }
+        setIsTrackControlsMinimized(true);
+      }, 1150);
+    },
+    [autoHideTrackControls, clearTrackControlsAutoHide, isTrackControlsMinimized, setIsTrackControlsMinimized]
+  );
+
+  useEffect(() => {
+    if (!autoHideTrackControls) {
+      clearTrackControlsAutoHide();
+    }
+    return () => clearTrackControlsAutoHide();
+  }, [autoHideTrackControls, clearTrackControlsAutoHide]);
+
+  useEffect(() => {
+    if (!isResizingOverview) return;
+    const onMove = (e: MouseEvent) => {
+      const nextH = Math.max(28, Math.min(76, Math.round(overviewResizeRef.current.startH + (e.clientY - overviewResizeRef.current.startY))));
+      setOverviewHeightPx(nextH);
+      publishCompactHud({ label: 'Overview', value: `${nextH} px`, x: e.clientX, y: e.clientY });
+    };
+    const onUp = () => {
+      setIsResizingOverview(false);
+      clearCompactHud();
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [isResizingOverview]);
   const [appearancePopover, setAppearancePopover] = useState<{
     trackId: string;
     rect: DOMRect;
@@ -842,18 +925,22 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     bpm,
   ]);
 
+  const onSelectedClipChangeRef = useRef(onSelectedClipChange);
+  onSelectedClipChangeRef.current = onSelectedClipChange;
+
   useEffect(() => {
-    if (!onSelectedClipChange) return;
+    const cb = onSelectedClipChangeRef.current;
+    if (!cb) return;
     if (!selectedClip) {
-      onSelectedClipChange(null);
+      cb(null);
       return;
     }
-    onSelectedClipChange({
+    cb({
       trackId: selectedClip.trackId,
       clipId: selectedClip.clipId,
       clipKind: selectedClip.clipKind,
     });
-  }, [selectedClip, onSelectedClipChange]);
+  }, [selectedClip?.trackId, selectedClip?.clipId, selectedClip?.clipKind]);
 
   const resolveActiveClipTargets = useCallback((): SelectedClipRef[] => {
     if (selectedClips.length > 0) return selectedClips;
@@ -1454,6 +1541,14 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
               }
             : null
         );
+        if (movedEnough) {
+          publishCompactHud({
+            label: 'Clip Start',
+            value: formatHudBarBeat(nextBeat),
+            x: e.clientX,
+            y: e.clientY,
+          });
+        }
       } else if (draggingSelection) {
         const deltaX = e.clientX - draggingSelection.startX;
         const deltaY = e.clientY - draggingSelection.startY;
@@ -1647,6 +1742,12 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 }
               : null
           );
+          publishCompactHud({
+            label: 'Clip Length',
+            value: `${nextDur.toFixed(2)}b`,
+            x: e.clientX,
+            y: e.clientY,
+          });
         } else {
           const maxStart = resizingClip.initialStartBeat + resizingClip.initialDurationBeats - 0.25;
           const rawStartBeat = Math.max(0, resizingClip.initialStartBeat + deltaX / pixelsPerBeat);
@@ -1715,6 +1816,12 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 }
               : null
           );
+          publishCompactHud({
+            label: 'Clip In',
+            value: `${formatHudBarBeat(nextStart)} (${nextDur.toFixed(2)}b)`,
+            x: e.clientX,
+            y: e.clientY,
+          });
         }
       }
     };
@@ -1844,6 +1951,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
         );
         setResizingClip(null);
       }
+      clearCompactHud();
     };
 
     if (draggingClip || draggingSelection || selectingRange || marqueeDrag || resizingClip) {
@@ -2391,6 +2499,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           } else {
             onScrubTimeline(rulerInteract.clickedBeat);
           }
+          publishCompactHud({
+            label: 'Playhead',
+            value: formatHudBarBeat(rulerInteract.clickedBeat),
+          });
         }
         setRulerInteract(null);
       }
@@ -2688,28 +2800,58 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       data-testid="arrangement-timeline-root"
       className="relative z-0 flex-1 flex flex-col overflow-hidden select-none bg-[var(--daw-bg)] text-[var(--daw-text)] min-w-0"
     >
-      {/* 1. ABLETON ARRANGEMENT OVERVIEW BAR + GRID DENSITY + ZOOM */}
-      <div className="h-7 bg-[var(--daw-surface-alt)] border-b border-[var(--daw-border)] flex items-center px-2 shrink-0 relative select-none gap-2 overflow-x-auto no-scrollbar">
+      {/* 1. ABLETON ARRANGEMENT OVERVIEW BAR + GRID DENSITY + ZOOM (Vertically Resizable) */}
+      <div
+        data-testid="arrangement-overview-bar"
+        className="bg-[var(--daw-surface-alt)] border-b border-[var(--daw-border)] flex items-center px-2 shrink-0 relative select-none gap-2 overflow-x-auto no-scrollbar"
+        style={{ height: `${overviewHeightPx}px` }}
+      >
         <div className="flex items-center gap-1.5 text-[9px] font-mono text-[var(--daw-text-subtle)] shrink-0">
           <MoveHorizontal className="w-3 h-3 text-[var(--daw-accent)]" />
           <span className="hidden lg:inline uppercase font-bold tracking-wider">Overview</span>
         </div>
 
-        {/* Overview Scrubber Canvas */}
+        {/* Overview Scrubber Canvas with Proportional Track Clip Previews */}
         <div
           ref={overviewRef}
+          data-testid="overview-scrubber-canvas"
           onMouseDown={handleOverviewMouseDown}
-          className="flex-1 min-w-[100px] h-3.5 bg-[var(--daw-well-bg)] border border-[var(--daw-border)] rounded-xs relative cursor-pointer overflow-hidden"
-          title="Drag lens or click to navigate arrangement"
+          className="flex-1 min-w-[100px] bg-[var(--daw-well-bg)] border border-[var(--daw-border)] rounded-xs relative cursor-pointer overflow-hidden"
+          style={{ height: `${Math.max(16, overviewHeightPx - 10)}px` }}
+          title="Drag lens or click to navigate arrangement • Drag bottom edge of bar to resize"
         >
-          <div className="absolute inset-0 flex flex-col justify-around py-0.5 opacity-45 pointer-events-none">
-            {tracks.slice(0, 4).map((t) => (
-              <div
-                key={t.id}
-                className="h-0.5 mx-0.5 rounded-full"
-                style={{ backgroundColor: t.color, width: t.notes.length > 0 ? '70%' : '50%' }}
-              />
-            ))}
+          <div className="absolute inset-0 flex flex-col justify-evenly py-0.5 opacity-65 pointer-events-none">
+            {tracks.slice(0, overviewHeightPx >= 48 ? 8 : 5).map((t) => {
+              const totalOverviewBeats = Math.max(1, totalBars * 4);
+              const aClips = getTrackAudioClips(t);
+              const mClips = getTrackMidiClips(t);
+              const clipSpans = [
+                ...aClips.map((c) => ({ s: c.startBeat, d: c.durationBeats })),
+                ...mClips.map((c) => ({ s: c.startBeat, d: c.durationBeats })),
+              ];
+              return (
+                <div key={t.id} className="relative h-[2px] mx-0.5 rounded-full bg-white/[0.03] overflow-hidden">
+                  {clipSpans.length > 0 ? (
+                    clipSpans.slice(0, 12).map((span, idx) => (
+                      <div
+                        key={idx}
+                        className="absolute top-0 bottom-0 rounded-full"
+                        style={{
+                          backgroundColor: t.color,
+                          left: `${Math.min(99, (span.s / totalOverviewBeats) * 100)}%`,
+                          width: `${Math.max(1.2, Math.min(100, (span.d / totalOverviewBeats) * 100))}%`,
+                        }}
+                      />
+                    ))
+                  ) : t.notes.length > 0 ? (
+                    <div
+                      className="h-full rounded-full"
+                      style={{ backgroundColor: t.color, width: '45%' }}
+                    />
+                  ) : null}
+                </div>
+              );
+            })}
           </div>
           {isLooping && (
             <div
@@ -2904,13 +3046,30 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             <span>Paste (Ctrl+V)</span>
           </button>
         )}
+
+        {/* Bottom Resize Handle for Overview Bar */}
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize Arrangement Overview Bar"
+          data-testid="overview-resize-handle"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            overviewResizeRef.current = { startY: e.clientY, startH: overviewHeightPx };
+            setIsResizingOverview(true);
+          }}
+          className="absolute left-0 right-0 bottom-0 h-1.5 cursor-ns-resize hover:bg-[var(--daw-accent)]/40 transition-colors z-20"
+          title="Drag vertically to resize Arrangement Overview Bar"
+        />
       </div>
 
-      {/* Active Selection / Multi-Clip / Highlighted Range Strip (point-clicks render only the sleek column line) */}
+      {/* Active Selection / Multi-Clip / Highlighted Range Floating Bar (Anchored cleanly bottom-center, zero shift over Overview/Markers) */}
       {(selection || selectedClip || selectedClips.length > 0 || (gridHighlight && !gridHighlight.isPointClick)) && (
         <div
           data-testid="clip-selection-bar"
-          className="absolute top-0 left-0 right-0 z-40 h-7 bg-[var(--daw-surface-elevated)] border-b border-[var(--daw-border-strong)] px-3 flex items-center justify-between text-[10px] font-mono text-[var(--daw-text-muted)] shrink-0 shadow-sm"
+          style={{ bottom: `${Math.max(10, bottomClearancePx + 10)}px` }}
+          className="absolute left-1/2 -translate-x-1/2 z-40 max-w-[95%] min-h-[30px] rounded-[8px] bg-[var(--daw-surface-elevated)]/92 backdrop-blur-xl border border-white/[0.14] px-3 py-1 flex items-center justify-between gap-2.5 text-[10px] font-mono text-[var(--daw-text-muted)] shadow-[0_12px_32px_rgba(0,0,0,0.48)] overflow-x-auto no-scrollbar"
         >
           <div className="flex items-center gap-2 truncate">
             <span className="px-1.5 py-0.2 rounded bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold shrink-0">
@@ -3830,15 +3989,20 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
 
             {isTrackControlsMinimized ? (
               <div
-                data-testid="track-controls-header"
+                data-testid={autoHideTrackControls ? 'track-controls-autohide-wake' : 'track-controls-header'}
                 data-track-controls="true"
                 data-timeline-cursor-allow="true"
+                onMouseEnter={() => {
+                  clearTrackControlsAutoHide();
+                  if (autoHideTrackControls) setIsTrackControlsMinimized(false);
+                }}
                 className="sticky right-0 w-9 border-l border-[var(--daw-lane-divider)] liquid-glass-track-controls shrink-0 z-40 shadow-[-1px_0_0_var(--daw-lane-divider)] flex items-center justify-center"
               >
                 <button
                   onClick={() => setIsTrackControlsMinimized(false)}
                   className="w-full h-full flex items-center justify-center text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] cursor-pointer liquid-glass-interactive"
-                  title="Expand Track Controls"
+                  title={autoHideTrackControls ? 'Hover edge or click to open Track Controls' : 'Expand Track Controls'}
+                  aria-label="Expand Track Controls"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -3848,6 +4012,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 data-testid="track-controls-header"
                 data-track-controls="true"
                 data-timeline-cursor-allow="true"
+                onMouseEnter={clearTrackControlsAutoHide}
+                onMouseLeave={scheduleTrackControlsAutoHide}
                 className="sticky right-0 w-64 border-l border-[var(--daw-lane-divider)] px-2 flex items-center justify-between text-[10px] font-bold uppercase text-[var(--daw-text-muted)] liquid-glass-track-controls shrink-0 z-40 shadow-[-1px_0_0_var(--daw-lane-divider)]"
               >
                 <div className="flex items-center gap-1.5">
@@ -3855,6 +4021,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     onClick={() => setIsTrackControlsMinimized(true)}
                     className="p-1 rounded-[4px] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)] liquid-glass-interactive cursor-pointer"
                     title="Minimize Track Controls"
+                    aria-label="Minimize Track Controls"
                   >
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
@@ -4770,6 +4937,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                   fadeOutBeats: clamped.fadeOutBeats,
                                 });
                                 onUpdateTrack(track.id, { audioClips: nextTrack.audioClips });
+                                publishCompactHud({
+                                  label: changedEdge === 'in' ? 'Fade In' : 'Fade Out',
+                                  value: `${(changedEdge === 'in' ? clamped.fadeInBeats : clamped.fadeOutBeats).toFixed(2)}b`,
+                                });
                               }}
                               onChangeFadeCurve={(edge, nextCurve) => {
                                 const nextTrack = updateAudioClipProperties(
@@ -4786,6 +4957,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                   volume: nextGain,
                                 });
                                 onUpdateTrack(track.id, { audioClips: nextTrack.audioClips });
+                                publishCompactHud({
+                                  label: 'Clip Gain',
+                                  value: formatHudDbFromLinear(nextGain),
+                                });
                               }}
                             />
                           )}
@@ -5424,6 +5599,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         data-track-controls="true"
                         data-selected={isSelected ? 'true' : 'false'}
                         data-timeline-cursor-allow="true"
+                        onMouseEnter={() => {
+                          clearTrackControlsAutoHide();
+                          if (autoHideTrackControls) setIsTrackControlsMinimized(false);
+                        }}
                         onMouseDown={(e) => {
                           if ((e.ctrlKey || e.metaKey) && onSelectTracks) {
                             onSelectTracks([], track.id);
@@ -5450,6 +5629,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           role="button"
                           tabIndex={0}
                           data-track-appearance-trigger="true"
+                          data-testid={`track-logo-badge-${track.id}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             openAppearancePopover(track.id, e.currentTarget);
@@ -5461,7 +5641,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               openAppearancePopover(track.id, e.currentTarget);
                             }
                           }}
-                          className="w-5 h-5 rounded-[4px] border shrink-0 mt-0.5 flex items-center justify-center cursor-pointer liquid-glass-interactive"
+                          className="w-7 h-7 rounded-[5px] border shrink-0 mt-0.5 flex items-center justify-center cursor-pointer liquid-glass-interactive ring-1 ring-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_1px_3px_rgba(0,0,0,0.38)]"
                           style={{
                             backgroundColor: ctrlTokens.badgeFill,
                             borderColor: ctrlTokens.badgeBorder,
@@ -5469,7 +5649,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           }}
                           title={`${track.name} — Customize color & instrument symbol`}
                         >
-                          <InstrumentSymbolIcon symbolId={symbolId} className="w-3 h-3" />
+                          <InstrumentSymbolIcon symbolId={symbolId} className="w-4 h-4" />
                         </span>
                         <LiveTrackStereoMeter
                           track={track}
@@ -5545,6 +5725,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       data-track-controls="true"
                       data-selected={isSelected ? 'true' : 'false'}
                       data-timeline-cursor-allow="true"
+                      onMouseEnter={clearTrackControlsAutoHide}
+                      onMouseLeave={scheduleTrackControlsAutoHide}
                       onMouseDown={(e) => {
                         if ((e.ctrlKey || e.metaKey) && onSelectTracks) {
                           onSelectTracks([], track.id);
@@ -5610,7 +5792,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 openAppearancePopover(track.id, e.currentTarget);
                               }
                             }}
-                            className="w-5 h-5 rounded-[4px] border shrink-0 flex items-center justify-center cursor-pointer liquid-glass-interactive shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
+                            className="w-8 h-8 rounded-[6px] border shrink-0 flex items-center justify-center cursor-pointer liquid-glass-interactive ring-1 ring-white/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.26),0_2px_6px_rgba(0,0,0,0.42)]"
                             style={{
                               backgroundColor: ctrlTokens.badgeFill,
                               borderColor: ctrlTokens.badgeBorder,
@@ -5618,7 +5800,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             }}
                             title="Tap to customize infinite track color & major instrument symbol"
                           >
-                            <InstrumentSymbolIcon symbolId={symbolId} className="w-3 h-3" />
+                            <InstrumentSymbolIcon symbolId={symbolId} className="w-[18px] h-[18px]" />
                           </span>
                           {editingTrackId === track.id ? (
                             <input

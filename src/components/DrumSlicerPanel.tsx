@@ -5,6 +5,7 @@ import {
   ChevronDown,
   CopyPlus,
   FolderSearch,
+  Headphones,
   Layers,
   ListMusic,
   Play,
@@ -75,6 +76,7 @@ import {
   computeTimelineRulerTicks,
   computeZoomViewport,
 } from '../utils/waveformGeometry';
+import { publishCompactHud } from '../utils/workspaceManager';
 
 interface DrumSlicerPanelProps {
   track: Track;
@@ -140,6 +142,9 @@ export const DrumSlicerPanel: React.FC<DrumSlicerPanelProps> = ({
   const [userSamples, setUserSamples] = useState<UserCustomSample[]>(() => getUserCustomSamples());
   const [auditioningEntryId, setAuditioningEntryId] = useState<string | null>(null);
   const previewSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const [hoveredSliceIdx, setHoveredSliceIdx] = useState<number | null>(null);
+  const [hoverPreviewEnabled, setHoverPreviewEnabled] = useState<boolean>(true);
+  const hoverSliceSourceRef = useRef<AudioBufferSourceNode | null>(null);
 
   const slices = slicer?.slices || [];
   const activeSliceIndex = useMemo(() => {
@@ -209,12 +214,65 @@ export const DrumSlicerPanel: React.FC<DrumSlicerPanelProps> = ({
     setIsLoopAuditioning(false);
   }, []);
 
+  const stopHoverSliceAudio = useCallback(() => {
+    if (hoverSliceSourceRef.current) {
+      try {
+        hoverSliceSourceRef.current.stop();
+        hoverSliceSourceRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      hoverSliceSourceRef.current = null;
+    }
+  }, []);
+
+  const triggerHoverSlicePreview = useCallback(
+    (idx: number, sl: DrumSliceItem, durationSec: number) => {
+      setHoveredSliceIdx(idx);
+      const sMs = Math.round(sl.startNorm * durationSec * 1000);
+      const eMs = Math.round(sl.endNorm * durationSec * 1000);
+      publishCompactHud({
+        label: `Slice #${idx + 1} Ghost`,
+        value: `${sMs}–${eMs} ms`,
+        accent: SLICE_COLORS[idx % SLICE_COLORS.length],
+      });
+      if (!hoverPreviewEnabled || !slicer?.sourceBufferId) return;
+      const engine = AudioEngine.getInstance();
+      const ctx = engine.getContext();
+      const buf = engine.getAudioBuffer(slicer.sourceBufferId);
+      if (!ctx || !buf || ctx.state !== 'running') return;
+      stopHoverSliceAudio();
+      try {
+        const startOffset = Math.max(0, Math.min(buf.duration - 0.02, sl.startNorm * buf.duration));
+        const sliceLen = Math.max(0.03, Math.min(0.45, (sl.endNorm - sl.startNorm) * buf.duration));
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, ctx.currentTime);
+        g.gain.linearRampToValueAtTime(0.28, ctx.currentTime + 0.006);
+        g.gain.setValueAtTime(0.28, ctx.currentTime + Math.max(0.01, sliceLen - 0.025));
+        g.gain.linearRampToValueAtTime(0.0001, ctx.currentTime + sliceLen);
+        src.connect(g);
+        g.connect(ctx.destination);
+        src.onended = () => {
+          if (hoverSliceSourceRef.current === src) hoverSliceSourceRef.current = null;
+        };
+        hoverSliceSourceRef.current = src;
+        src.start(ctx.currentTime, startOffset, sliceLen);
+      } catch {
+        stopHoverSliceAudio();
+      }
+    },
+    [hoverPreviewEnabled, slicer?.sourceBufferId, stopHoverSliceAudio]
+  );
+
   useEffect(() => {
     return () => {
       stopPreviewAudio();
       stopLoopAudition();
+      stopHoverSliceAudio();
     };
-  }, [stopPreviewAudio, stopLoopAudition]);
+  }, [stopPreviewAudio, stopLoopAudition, stopHoverSliceAudio]);
 
   // Build searchable catalog from Library Loops + One-Shots + User Custom Samples
   const allBrowserEntries = useMemo<InternalBrowserItem[]>(() => {
@@ -1170,6 +1228,22 @@ export const DrumSlicerPanel: React.FC<DrumSlicerPanelProps> = ({
 
               <button
                 type="button"
+                data-testid="slicer-hover-preview-toggle"
+                aria-pressed={hoverPreviewEnabled}
+                onClick={() => setHoverPreviewEnabled((v) => !v)}
+                className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[8.5px] font-mono cursor-pointer transition-colors ${
+                  hoverPreviewEnabled
+                    ? 'bg-[#57d99f]/15 border-[#57d99f]/45 text-[#57d99f]'
+                    : 'bg-black/35 border-white/[0.08] text-[#7e9187] hover:text-white'
+                }`}
+                title="Lightly preview sample slices on hover before committing"
+              >
+                <Headphones className="w-2.5 h-2.5" />
+                <span>Hover</span>
+              </button>
+
+              <button
+                type="button"
                 data-testid="slicer-audition-loop-btn"
                 onClick={() => void toggleLoopAudition()}
                 className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[9px] font-bold cursor-pointer transition-colors ${
@@ -1252,9 +1326,16 @@ export const DrumSlicerPanel: React.FC<DrumSlicerPanelProps> = ({
               const atkPct = Math.min(45, (sl.attack / sliceDurationSec) * 100);
               const relPct = Math.min(45, (sl.release / sliceDurationSec) * 100);
 
+              const isHoveredSlice = hoveredSliceIdx === idx && !isSel;
               return (
                 <div
                   key={sl.id}
+                  data-testid={`slicer-slice-band-${idx}`}
+                  onMouseEnter={() => triggerHoverSlicePreview(idx, sl, durSec)}
+                  onMouseLeave={() => {
+                    setHoveredSliceIdx((prev) => (prev === idx ? null : prev));
+                    stopHoverSliceAudio();
+                  }}
                   onMouseDown={(ev) => {
                     if (ev.button === 0 && !ev.altKey) {
                       onSelectPad(idx);
@@ -1273,11 +1354,26 @@ export const DrumSlicerPanel: React.FC<DrumSlicerPanelProps> = ({
                       ? `${col}30`
                       : isSel
                       ? `${col}22`
+                      : isHoveredSlice
+                      ? `${col}1d`
                       : `${col}09`,
-                    borderTop: isSel ? `2px solid ${col}` : '2px solid transparent',
+                    borderTop: isSel
+                      ? `2px solid ${col}`
+                      : isHoveredSlice
+                      ? `2px dashed ${col}`
+                      : '2px solid transparent',
                   }}
                   className="absolute inset-y-0 transition-colors overflow-hidden"
                 >
+                  {hoveredSliceIdx === idx && (
+                    <div
+                      data-testid="slicer-slice-hover-ghost"
+                      className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/75 border border-dashed text-[7.5px] font-mono text-white whitespace-nowrap pointer-events-none z-20"
+                      style={{ borderColor: col }}
+                    >
+                      Ghost #{idx + 1} · {Math.round(sliceDurationSec * 1000)}ms
+                    </div>
+                  )}
                   {isSel && (atkPct > 0.6 || relPct > 0.6) && (
                     <svg
                       className="absolute inset-0 w-full h-full pointer-events-none"

@@ -1,7 +1,7 @@
 import { ProjectState } from '../types/daw';
 import { CATEGORIZED_SAMPLE_LIBRARY, SampleItem } from './sampleLibrary';
 import { MASTER_FX_CATALOG, MasterFxCatalogItem } from './masterFxRack';
-import { PIANO_KEYS_SET_1, PianoKeysSet1Item } from './pianoKeysStage';
+import { PIANO_KEYS_SET_1, PianoKeysSet1Preset } from './pianoKeysStage';
 import { MY_VST_PLUGINS } from './vstPlugins';
 import { UserCustomSample } from './customSampleStorage';
 import { AETHER_WAVE_CATALOG_ITEM } from './aetherWave';
@@ -166,7 +166,7 @@ export type BrowserSearchResultGroup =
       id: string;
       name: string;
       subtitle: string;
-      item: PianoKeysSet1Item;
+      item: PianoKeysSet1Preset;
     }
   | {
       kind: 'sample';

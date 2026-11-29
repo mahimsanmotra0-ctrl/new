@@ -55,6 +55,7 @@ import {
   computeSemitonesToProjectKey,
   estimateMusicalKeyLabel,
 } from '../utils/drumSlicer';
+import { publishCompactHud } from '../utils/workspaceManager';
 
 interface SimplerDeckProps {
   selectedTrack: Track;
@@ -93,6 +94,7 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
   const [auditionPlayheadNorm, setAuditionPlayheadNorm] = useState<number | null>(null);
   const auditionAnimRef = useRef<number | null>(null);
   const [isDropHover, setIsDropHover] = useState<boolean>(false);
+  const [hoverWaveformNorm, setHoverWaveformNorm] = useState<number | null>(null);
 
   // Smooth zoom [1..64] and normalized horizontal window [viewStart .. viewStart + 1/zoomLevel]
   const [zoomLevel, setZoomLevel] = useState<number>(1);
@@ -1136,6 +1138,16 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
               hasDragged: false,
             });
           }}
+          onMouseMove={(e) => {
+            if (!waveformRef.current) return;
+            const norm = clientXToBufferNorm(e.clientX, waveformRef.current);
+            setHoverWaveformNorm(norm);
+            publishCompactHud({
+              label: 'Slice Pos',
+              value: `${Math.round(norm * durationSec * 1000)} ms`,
+            }, 900);
+          }}
+          onMouseLeave={() => setHoverWaveformNorm(null)}
           className="flex-1 min-h-0 relative bg-[var(--daw-well-bg)] border-x border-b border-[var(--daw-border)] rounded-b cursor-pointer overflow-hidden select-none"
           title="Click anywhere to play • Drag to select portion • Ctrl+Wheel zoom / Middle or Alt+drag pan"
         >
@@ -1272,6 +1284,27 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
               style={{ left: `${playheadPct}%` }}
             />
           )}
+
+          {/* Hover Ghost Slice Cursor & Millisecond Readout */}
+          {hoverWaveformNorm !== null && (() => {
+            const hoverPct = ((hoverWaveformNorm - clampedViewStart) / viewSpan) * 100;
+            if (hoverPct < 0 || hoverPct > 100) return null;
+            return (
+              <div
+                data-testid="simpler-hover-ghost"
+                className="absolute top-0 bottom-0 border-l border-dashed border-[#6ee7b7]/70 pointer-events-none z-25"
+                style={{ left: `${hoverPct}%` }}
+              >
+                <span
+                  className={`absolute top-1.5 px-1 py-0.2 rounded bg-black/80 border border-[#57d99f]/45 text-[7.5px] font-mono text-[#6ee7b7] whitespace-nowrap ${
+                    hoverPct > 84 ? 'right-1' : 'left-1'
+                  }`}
+                >
+                  {Math.round(hoverWaveformNorm * durationSec * 1000)}ms
+                </span>
+              </div>
+            );
+          })()}
 
           {/* Subtle Drop Hint (centered away from corner fade handles) */}
           <div className="hidden md:block absolute top-1.5 left-1/2 -translate-x-1/2 text-[8px] font-mono text-[#7e8f86]/90 bg-[#141816]/80 px-2 py-0.5 rounded border border-[#232c26] pointer-events-none whitespace-nowrap">

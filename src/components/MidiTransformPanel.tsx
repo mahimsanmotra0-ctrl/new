@@ -38,6 +38,7 @@ interface MidiTransformPanelProps {
   scaleMode: string;
   onApplyNotes: (nextNotes: MidiNote[]) => void;
   onHoverPreviewNotes?: (previewNotes: MidiNote[] | null, label?: string) => void;
+  onHoverAuditionNotes?: (previewNotes: MidiNote[]) => void;
   onClose: () => void;
 }
 
@@ -49,6 +50,7 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
   scaleMode,
   onApplyNotes,
   onHoverPreviewNotes,
+  onHoverAuditionNotes,
   onClose,
 }) => {
   const [strumOffset, setStrumOffset] = useState<number>(0.08);
@@ -75,7 +77,11 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
     onApplyNotes(next);
   };
 
-  const previewTransform = (label: string, fn: (subset: MidiNote[]) => MidiNote[]) => {
+  const previewTransform = (
+    label: string,
+    fn: (subset: MidiNote[]) => MidiNote[],
+    audition: boolean = false
+  ) => {
     const next = applyTransformToSelection(notes, selectedNoteIds, fn);
     const pitches = Array.from(new Set(next.slice(0, 6).map((n) => formatMidiPitchName(n.pitch))));
     setHoverPreviewInfo({
@@ -83,6 +89,9 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
       summary: pitches.length > 0 ? pitches.join(' · ') : `${next.length} notes`,
     });
     onHoverPreviewNotes?.(next, label);
+    if (audition && next.length > 0) {
+      onHoverAuditionNotes?.(next);
+    }
   };
 
   const clearPreview = () => {
@@ -171,6 +180,17 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
         <button
           type="button"
           data-testid="transform-strum-btn"
+          onMouseEnter={() =>
+            previewTransform('Strum', (sub) =>
+              strumNotes(sub, {
+                startOffsetBeats: strumOffset,
+                tension: strumTension,
+                velocityRampPct: strumVelRamp,
+                direction: strumDir,
+              })
+            )
+          }
+          onMouseLeave={clearPreview}
           onClick={() =>
             runTransform((sub) =>
               strumNotes(sub, {
@@ -299,6 +319,18 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
         <button
           type="button"
           data-testid="transform-arp-btn"
+          onMouseEnter={() =>
+            previewTransform('Arpeggiate', (sub) =>
+              arpeggiateNotes(sub, {
+                mode: arpMode,
+                rateBeats: arpRate,
+                gatePct: arpGate,
+                octaves: arpOctaves,
+                swingPct: arpSwing,
+              })
+            )
+          }
+          onMouseLeave={clearPreview}
           onClick={() =>
             runTransform((sub) =>
               arpeggiateNotes(sub, {
@@ -339,8 +371,10 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
         <button
           type="button"
           onMouseEnter={() =>
-            previewTransform(`${chordType} Stack`, (sub) =>
-              buildChordStackFromNotes(sub, chordType, scaleRoot, scaleMode, true)
+            previewTransform(
+              `${chordType} Stack`,
+              (sub) => buildChordStackFromNotes(sub, chordType, scaleRoot, scaleMode, true),
+              true
             )
           }
           onMouseLeave={clearPreview}
@@ -355,7 +389,7 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
           <button
             type="button"
             onMouseEnter={() =>
-              previewTransform('Invert +1 Oct', (sub) => invertChordNotes(sub, 'invert_up'))
+              previewTransform('Invert +1 Oct', (sub) => invertChordNotes(sub, 'invert_up'), true)
             }
             onMouseLeave={clearPreview}
             onClick={() => runTransform((sub) => invertChordNotes(sub, 'invert_up'))}
@@ -366,7 +400,7 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
           <button
             type="button"
             onMouseEnter={() =>
-              previewTransform('Invert -1 Oct', (sub) => invertChordNotes(sub, 'invert_down'))
+              previewTransform('Invert -1 Oct', (sub) => invertChordNotes(sub, 'invert_down'), true)
             }
             onMouseLeave={clearPreview}
             onClick={() => runTransform((sub) => invertChordNotes(sub, 'invert_down'))}
@@ -377,7 +411,7 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
           <button
             type="button"
             onMouseEnter={() =>
-              previewTransform('Drop-2 Voicing', (sub) => invertChordNotes(sub, 'drop2'))
+              previewTransform('Drop-2 Voicing', (sub) => invertChordNotes(sub, 'drop2'), true)
             }
             onMouseLeave={clearPreview}
             onClick={() => runTransform((sub) => invertChordNotes(sub, 'drop2'))}
@@ -480,6 +514,8 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
           <button
             type="button"
             data-testid="transform-retrograde-btn"
+            onMouseEnter={() => previewTransform('Retrograde', retrogradeNotes)}
+            onMouseLeave={clearPreview}
             onClick={() => runTransform(retrogradeNotes)}
             className="flex items-center justify-center gap-1 py-1 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 font-bold cursor-pointer"
           >
@@ -488,6 +524,8 @@ export const MidiTransformPanel: React.FC<MidiTransformPanelProps> = ({
           </button>
           <button
             type="button"
+            onMouseEnter={() => previewTransform('Mirror Pitch', (sub) => pitchMirrorNotes(sub))}
+            onMouseLeave={clearPreview}
             onClick={() => runTransform((sub) => pitchMirrorNotes(sub))}
             className="flex items-center justify-center gap-1 py-1 rounded bg-purple-500/20 border border-purple-400/40 text-purple-200 font-bold cursor-pointer"
           >

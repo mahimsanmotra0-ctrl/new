@@ -25,7 +25,13 @@ import {
   BookOpen,
   ShieldCheck,
   Sliders,
+  EyeOff,
+  Maximize2,
+  Minimize2,
+  Command,
+  History,
 } from 'lucide-react';
+import { WORKSPACE_PRESETS, WorkspacePresetId } from '../utils/workspaceManager';
 import type { AutomationRecordMode } from '../types/daw';
 import { WebMidiDevice, MidiActivityEvent } from '../utils/midiManager';
 import {
@@ -108,6 +114,17 @@ interface TopBarProps {
   // Studio Welcome & 36-Card Flashcard Guide
   onOpenTutorial?: () => void;
   onOpenWelcome?: () => void;
+  // Workspace Ergonomics: Auto-Hide, Focus Mode, Presets, Command Palette & History
+  autoHidePanels?: boolean;
+  onToggleAutoHidePanels?: () => void;
+  isFocusMode?: boolean;
+  onToggleFocusMode?: () => void;
+  activeWorkspacePreset?: WorkspacePresetId;
+  onSelectWorkspacePreset?: (presetId: WorkspacePresetId) => void;
+  onOpenCommandPalette?: () => void;
+  onOpenHistoryDrawer?: () => void;
+  undoHistoryCount?: number;
+  snapshotCount?: number;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -170,6 +187,16 @@ export const TopBar: React.FC<TopBarProps> = ({
   onAddSequencerTrack,
   onOpenTutorial,
   onOpenWelcome,
+  autoHidePanels = false,
+  onToggleAutoHidePanels,
+  isFocusMode = false,
+  onToggleFocusMode,
+  activeWorkspacePreset = 'compose',
+  onSelectWorkspacePreset,
+  onOpenCommandPalette,
+  onOpenHistoryDrawer,
+  undoHistoryCount = 0,
+  snapshotCount = 0,
 }) => {
   const [isAutoSaveOpen, setIsAutoSaveOpen] = useState<boolean>(false);
   const [isThemeMenuOpen, setIsThemeMenuOpen] = useState<boolean>(false);
@@ -344,11 +371,88 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <Redo2 className="w-3 h-3" />
               </button>
             </div>
+
+            {/* Saved Workspace Layout Presets */}
+            {onSelectWorkspacePreset && (
+              <div
+                className="hidden md:flex items-center rounded-[4px] border border-white/[0.08] bg-black/25 overflow-hidden shrink-0 ml-1"
+                role="group"
+                aria-label="Workspace Layout Presets"
+              >
+                {WORKSPACE_PRESETS.map((preset) => {
+                  const active = !isFocusMode && activeWorkspacePreset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      data-testid={`workspace-preset-${preset.id}`}
+                      aria-pressed={active}
+                      onClick={() => onSelectWorkspacePreset(preset.id)}
+                      className={`px-2 py-0.5 text-[10px] font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[var(--daw-accent-soft)] text-[var(--daw-accent)]'
+                          : 'text-[var(--daw-text-muted)] hover:text-white hover:bg-white/[0.06]'
+                      }`}
+                      title={`${preset.label}: ${preset.description}`}
+                    >
+                      {preset.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Right side: Studio Guide, Auto-Save Status & Render Audio */}
-        <div className="flex items-center gap-2 relative">
+        {/* Right side: Ergonomics (Auto-Hide, History, Command Palette), Studio Guide, Auto-Save Status & Render Audio */}
+        <div className="flex items-center gap-1.5 relative">
+          {onToggleAutoHidePanels && (
+            <button
+              type="button"
+              data-testid="topbar-autohide-btn"
+              aria-pressed={autoHidePanels}
+              onClick={onToggleAutoHidePanels}
+              className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                autoHidePanels
+                  ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
+                  : 'bg-[#1c221f] hover:bg-[#26302a] border-[#29352e] text-[#a5b5ad] hover:text-white'
+              }`}
+              title="Auto-Hide Side Browser, Track Controls & Bottom Deck (Hover near edges to wake, stays open during dwell)"
+            >
+              <EyeOff className="w-3 h-3" />
+              <span>Auto-Hide</span>
+            </button>
+          )}
+          {onOpenHistoryDrawer && (
+            <button
+              type="button"
+              data-testid="topbar-history-btn"
+              onClick={onOpenHistoryDrawer}
+              className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[10.5px] text-[#dbe6e0] hover:text-[#57d99f] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              title="Undo History & Timeline Snapshots"
+            >
+              <History className="w-3 h-3 text-[#57d99f]" />
+              <span>History</span>
+              {(snapshotCount > 0 || undoHistoryCount > 0) && (
+                <span className="text-[9px] font-mono text-[#88bba3]">
+                  {snapshotCount > 0 ? snapshotCount : undoHistoryCount}
+                </span>
+              )}
+            </button>
+          )}
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              data-testid="topbar-command-palette-btn"
+              onClick={onOpenCommandPalette}
+              className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[10.5px] text-[#dbe6e0] hover:text-[#57d99f] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              title="Open Quick Command Palette (Ctrl/Cmd + K)"
+            >
+              <Command className="w-3 h-3 text-[#57d99f]" />
+              <span>Palette</span>
+              <span className="text-[9px] font-mono opacity-65">⌘K</span>
+            </button>
+          )}
           {onOpenTutorial && (
             <button
               type="button"
@@ -358,7 +462,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               title="Open 36-Card Interactive Studio Guide"
             >
               <BookOpen className="w-3 h-3 text-[#57d99f]" />
-              <span>Studio Guide</span>
+              <span className="hidden xl:inline">Studio Guide</span>
             </button>
           )}
           {/* Best-in-class Auto Save Status Pill & Settings */}
@@ -681,6 +785,25 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Activity className="w-3.5 h-3.5 text-[var(--daw-accent)]" />
             <span>SPAN</span>
           </button>
+
+          {/* Distraction-Free Focus Mode */}
+          {onToggleFocusMode && (
+            <button
+              type="button"
+              data-testid="topbar-focus-btn"
+              aria-pressed={isFocusMode}
+              onClick={onToggleFocusMode}
+              className={`flex items-center gap-1 px-2 h-7 rounded-[5px] border text-[11px] font-semibold transition-colors cursor-pointer liquid-glass-interactive whitespace-nowrap shrink-0 ${
+                isFocusMode
+                  ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-[var(--daw-accent)]'
+                  : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
+              }`}
+              title="Distraction-Free Focus Mode (Tab) — Collapse browser, track controls & bottom deck"
+            >
+              {isFocusMode ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+              <span>Focus</span>
+            </button>
+          )}
 
           {/* Single-Logo Whole-DAW Theme Button (Glass/Frost slider lives inside Theme Popover) */}
           <button

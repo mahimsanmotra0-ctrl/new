@@ -82,6 +82,8 @@ interface DrumRackDeckProps {
   projectBpm?: number;
   projectKeyRoot?: number;
   onCreateMidiPatternClip?: (notes: MidiNote[], clipName: string) => void;
+  selectedPadId?: number;
+  onSelectPad?: (padId: number) => void;
 }
 
 export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
@@ -97,8 +99,15 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
   projectBpm = 120,
   projectKeyRoot = 0,
   onCreateMidiPatternClip,
+  selectedPadId: controlledSelectedPadId,
+  onSelectPad,
 }) => {
-  const [selectedPadId, setSelectedPadId] = useState<number>(0);
+  const [localSelectedPadId, setLocalSelectedPadId] = useState<number>(0);
+  const selectedPadId = controlledSelectedPadId !== undefined ? controlledSelectedPadId : localSelectedPadId;
+  const setSelectedPadId = (padId: number) => {
+    setLocalSelectedPadId(padId);
+    onSelectPad?.(padId);
+  };
   const [gridSize, setGridSize] = useState<'4x4' | '6x6'>('4x4');
   const [activePadAnimation, setActivePadAnimation] = useState<number | null>(null);
   const [isExpandedWaveform, setIsExpandedWaveform] = useState<boolean>(false);
@@ -2110,6 +2119,44 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                 />
               </div>
 
+              {/* Pad Choke Group + Quick Slicer Toggle */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-[9px] text-[#8e9e95] leading-none">Choke</span>
+                  <select
+                    data-testid="drum-pad-choke-select"
+                    aria-label="Pad Choke Group"
+                    value={currentPad.chokeGroup || ''}
+                    onChange={(e) =>
+                      updateCurrentPad({
+                        chokeGroup: (e.target.value as import('../types/daw').SlicerChokeGroup) || undefined,
+                      })
+                    }
+                    className="h-5 px-1 rounded bg-[#111513] border border-[#28362e] text-[9.5px] text-[#57d99f] font-bold focus:outline-none focus:border-[#57d99f] cursor-pointer"
+                    title="Assign Choke Group so pads cut each other cleanly (e.g., Closed Hat chokes Open Hat)"
+                  >
+                    <option value="">Off</option>
+                    <option value="A">Grp A</option>
+                    <option value="B">Grp B</option>
+                    <option value="C">Grp C</option>
+                    <option value="D">Grp D</option>
+                  </select>
+                </div>
+
+                {selectedTrack && onUpdateTrack && (
+                  <button
+                    type="button"
+                    data-testid="drum-pad-quick-slicer-btn"
+                    onClick={() => initializeSlicerFromPad(currentPad, true)}
+                    className="h-7 px-2 rounded bg-[#18241e] hover:bg-[#57d99f] text-[#57d99f] hover:text-stone-950 border border-[#2d4a3a] text-[9.5px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                    title="Open Pad Sample Slicer / Chopper Controls"
+                  >
+                    <Scissors className="w-3 h-3" />
+                    <span>Slicer</span>
+                  </button>
+                )}
+              </div>
+
               {/* Reset Trim Button */}
               <button
                 onClick={() =>
@@ -2119,10 +2166,11 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                     pitchSemitones: 0,
                     volume: 1.0,
                     reverse: false,
+                    chokeGroup: undefined,
                   })
                 }
                 className="p-1 rounded text-[#6c7d74] hover:text-[#57d99f] hover:bg-[#202723] transition-colors"
-                title="Reset Trim, Pitch, Reverse, and Volume"
+                title="Reset Trim, Pitch, Reverse, Choke, and Volume"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>

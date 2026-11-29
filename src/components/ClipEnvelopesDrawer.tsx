@@ -24,6 +24,7 @@ import type {
   UniversalMacroKnob,
 } from '../types/daw';
 import { clamp01, upsertAutomationPoint } from '../utils/automationEngine';
+import { publishCompactHud } from '../utils/workspaceManager';
 import {
   CLIP_ENVELOPE_GRID_OPTIONS,
   CLIP_ENVELOPE_STAMP_SHAPES,
@@ -1790,6 +1791,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                       onMouseEnter={() => {
                         setHoveredStampShape(s.id);
                         setHoverReadout(`Ghost: ${s.label}`);
+                        publishCompactHud({ label: 'Shape Stamp', value: s.label });
                       }}
                       onMouseLeave={() => {
                         setHoveredStampShape(null);

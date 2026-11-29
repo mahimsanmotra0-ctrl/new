@@ -42,7 +42,9 @@ import {
   createReturnTrack,
 } from './utils/defaults';
 import { getRandomDarkTrackColor } from './utils/trackAppearance';
-import { createMasterFxCard } from './utils/masterFxRack';
+import { MASTER_FX_CATALOG, createMasterFxCard } from './utils/masterFxRack';
+import { AETHER_WAVE_CATALOG_ITEM } from './utils/aetherWave';
+import { createDefaultKeyInstrumentSettings } from './utils/keyInstruments';
 import { TopBar } from './components/TopBar';
 import { SideDashboard } from './components/SideDashboard';
 import {
@@ -64,7 +66,11 @@ import { AudioExporter } from './components/AudioExporter';
 import { MidiSettingsModal } from './components/MidiSettingsModal';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { AudioSettingsState, DEFAULT_WARPING_SETTINGS } from './utils/audioDriverSettings';
-import { isPianoKeysSet1Track } from './utils/pianoKeysStage';
+import {
+  PIANO_KEYS_SET_1,
+  buildTrackPresetForPianoSkin,
+  isPianoKeysSet1Track,
+} from './utils/pianoKeysStage';
 import { VstPluginWindow } from './components/VstPluginWindow';
 import { SpecularCursorGlow } from './components/SpecularCursorGlow';
 import { BUILTIN_VST_PLUGINS, createVstInstance } from './utils/vstPlugins';
@@ -148,6 +154,26 @@ import {
   ungroupTracks,
   wrapTracksInGroup,
 } from './utils/trackGrouping';
+import { CompactHudPill } from './components/CompactHudPill';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
+import { HistorySnapshotsDrawer } from './components/HistorySnapshotsDrawer';
+import {
+  BottomDeckTabId,
+  CommandPaletteAction,
+  FocusModeSnapshot,
+  LabeledHistoryEntry,
+  ProjectTimelineSnapshot,
+  WorkspaceLayoutState,
+  WorkspacePresetId,
+  createNamedSnapshot,
+  enterFocusModeState,
+  exitFocusModeState,
+  getWorkspacePresetById,
+  resolveAdaptiveBottomTabForClip,
+  trimNamedSnapshots,
+} from './utils/workspaceManager';
+
+const TIMELINE_SNAPSHOTS_STORAGE_KEY = 'ablemini_timeline_snapshots_v1';
 
 export default function App() {
   const [project, setProject] = useState<ProjectState>(() => {
@@ -196,9 +222,45 @@ export default function App() {
     });
   }, [dawThemeId, colorMode, glassBlend, highContrast, highContrastLevel, displaySettings]);
 
-  // Undo / Redo History Stacks
+  // Undo / Redo History Stacks & Timeline Snapshots
   const [historyStack, setHistoryStack] = useState<ProjectState[]>([]);
   const [redoStack, setRedoStack] = useState<ProjectState[]>([]);
+  const [labeledHistoryEntries, setLabeledHistoryEntries] = useState<LabeledHistoryEntry[]>([]);
+  const [namedSnapshots, setNamedSnapshots] = useState<ProjectTimelineSnapshot[]>(() => {
+    try {
+      const raw = localStorage.getItem(TIMELINE_SNAPSHOTS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore storage failure
+    }
+    return [];
+  });
+
+  // Workspace Ergonomics: Auto-Hide Proximity Wake, Focus Mode, Presets, Pin Lock, Palette & History Drawer
+  const [autoHidePanels, setAutoHidePanels] = useState<boolean>(true);
+  const [isBrowserMinimized, setIsBrowserMinimized] = useState<boolean>(false);
+  const [isTrackControlsMinimized, setIsTrackControlsMinimized] = useState<boolean>(false);
+  const [isDeckMinimized, setIsDeckMinimized] = useState<boolean>(false);
+  const [isDeckPinned, setIsDeckPinned] = useState<boolean>(false);
+  const [preferredDeckTab, setPreferredDeckTab] = useState<BottomDeckTabId | undefined>(undefined);
+  const [activeWorkspacePreset, setActiveWorkspacePreset] = useState<WorkspacePresetId>('compose');
+  const [focusModeSnapshot, setFocusModeSnapshot] = useState<FocusModeSnapshot>({
+    active: false,
+    restoreLayout: null,
+  });
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
+  const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TIMELINE_SNAPSHOTS_STORAGE_KEY, JSON.stringify(namedSnapshots));
+    } catch {
+      // quota
+    }
+  }, [namedSnapshots]);
 
   // Auto-Save State & Timers
   const [autoSaveIntervalSec, setAutoSaveIntervalSec] = useState<number>(30);
@@ -420,9 +482,32 @@ export default function App() {
   const projectRef = useRef(project);
 
   // Helper to push state onto undo stack before modifying
-  const pushUndoSnapshot = () => {
+  const pushUndoSnapshot = (label: string = 'Edit Project') => {
+    const snap = projectRef.current;
+    setHistoryStack((prev) => [...prev.slice(-25), snap]);
+    setRedoStack([]);
+    setLabeledHistoryEntries((prev) => [
+      ...prev.slice(-25),
+      {
+        id: `hist_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        label,
+        timestamp: Date.now(),
+        project: snap,
+      },
+    ]);
+  };
+
+  const handleRestoreProjectSnapshot = (nextProject: ProjectState) => {
+    const normalized = normalizeLoadedProjectState(JSON.parse(JSON.stringify(nextProject)));
     setHistoryStack((prev) => [...prev.slice(-25), projectRef.current]);
     setRedoStack([]);
+    projectRef.current = normalized;
+    setProject(normalized);
+  };
+
+  const handleCreateNamedSnapshot = (name: string) => {
+    const created = createNamedSnapshot(name, projectRef.current);
+    setNamedSnapshots((prev) => trimNamedSnapshots([...prev, created], 16));
   };
 
   const handleUndo = () => {
@@ -431,6 +516,7 @@ export default function App() {
     const currentSnapshot = projectRef.current;
     setRedoStack((prev) => [...prev, currentSnapshot]);
     setHistoryStack((prev) => prev.slice(0, -1));
+    setLabeledHistoryEntries((prev) => prev.slice(0, -1));
     projectRef.current = previous;
     setProject(previous);
   };
@@ -443,6 +529,15 @@ export default function App() {
     const currentSnapshot = projectRef.current;
     setHistoryStack((prev) => [...prev, currentSnapshot]);
     setRedoStack((prev) => prev.slice(0, -1));
+    setLabeledHistoryEntries((prev) => [
+      ...prev.slice(-25),
+      {
+        id: `hist_${Date.now().toString(36)}_redo`,
+        label: 'Redo State',
+        timestamp: Date.now(),
+        project: currentSnapshot,
+      },
+    ]);
     projectRef.current = next;
     setProject(next);
   };
@@ -653,12 +748,25 @@ export default function App() {
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Always allow Ctrl/Cmd+K to open or close the Command Palette
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        setIsCommandPaletteOpen((open) => !open);
+        return;
+      }
+
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLSelectElement ||
         (e.target instanceof HTMLElement && e.target.isContentEditable)
       ) {
+        return;
+      }
+
+      if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        handleToggleFocusModeRef.current();
         return;
       }
 
@@ -3854,6 +3962,556 @@ export default function App() {
     isRecordingRef.current = isRecording;
   }, [isRecording]);
 
+  const applyWorkspaceLayout = (layout: WorkspaceLayoutState) => {
+    setIsBrowserMinimized(layout.isBrowserMinimized);
+    setIsTrackControlsMinimized(layout.isTrackControlsMinimized);
+    setIsDeckMinimized(layout.isDeckMinimized);
+    setIsSpectrumDeckOpen(layout.isSpectrumOpen);
+    setIsUniversalKnobsOpen(layout.isUniversalKnobsOpen);
+    if (layout.preferredDeckTab) {
+      setPreferredDeckTab(layout.preferredDeckTab);
+      const targetId = activeTrackRef.current?.id || projectRef.current.selectedTrackId || '__master__';
+      setOpenPianoRollSignal((prev) => ({
+        trackId: targetId,
+        openTab: layout.preferredDeckTab,
+        seq: prev.seq + 1,
+      }));
+    }
+  };
+
+  const handleToggleFocusMode = () => {
+    const current: WorkspaceLayoutState = {
+      isBrowserMinimized,
+      isTrackControlsMinimized,
+      isDeckMinimized,
+      isSpectrumOpen: isSpectrumDeckOpen,
+      isUniversalKnobsOpen,
+      preferredDeckTab,
+    };
+    if (focusModeSnapshot.active) {
+      const { nextLayout, snapshot } = exitFocusModeState(current, focusModeSnapshot);
+      setFocusModeSnapshot(snapshot);
+      applyWorkspaceLayout(nextLayout);
+    } else {
+      const { nextLayout, snapshot } = enterFocusModeState(current);
+      setFocusModeSnapshot(snapshot);
+      applyWorkspaceLayout(nextLayout);
+    }
+  };
+  const handleToggleFocusModeRef = useRef(handleToggleFocusMode);
+  handleToggleFocusModeRef.current = handleToggleFocusMode;
+
+  const handleSelectWorkspacePreset = (presetId: WorkspacePresetId) => {
+    const preset = getWorkspacePresetById(presetId);
+    setFocusModeSnapshot({ active: false, restoreLayout: null });
+    setActiveWorkspacePreset(preset.id);
+    applyWorkspaceLayout(preset.layout);
+  };
+
+  const handleToggleAutoHidePanels = () => {
+    setAutoHidePanels((prev) => {
+      const next = !prev;
+      if (!next) {
+        setIsBrowserMinimized(false);
+        setIsTrackControlsMinimized(false);
+        setIsDeckMinimized(false);
+      }
+      return next;
+    });
+  };
+
+  const handleSelectedTimelineClipChange = (
+    target: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' } | null
+  ) => {
+    const prev = selectedTimelineClipRef.current;
+    const same =
+      (prev === null && target === null) ||
+      (prev !== null &&
+        target !== null &&
+        prev.trackId === target.trackId &&
+        prev.clipId === target.clipId &&
+        prev.clipKind === target.clipKind);
+    if (same) return;
+    setSelectedTimelineClip(target);
+    if (!target || isDeckPinned) return;
+    const trk = projectRef.current.tracks.find((t) => t.id === target.trackId);
+    if (!trk) return;
+    const nextTab = resolveAdaptiveBottomTabForClip({
+      clipKind: target.clipKind,
+      isSequencerTrack: Boolean(trk.isSequencerTrack),
+      isDrumTrack:
+        trk.instrumentType === 'drums' || Boolean(trk.drumPads && trk.drumPads.length > 0),
+    });
+    setPreferredDeckTab(nextTab);
+    setOpenPianoRollSignal((prevSig) => ({
+      trackId: trk.id,
+      openTab: nextTab,
+      seq: prevSig.seq + 1,
+    }));
+    if (!focusModeSnapshot.active) {
+      setIsDeckMinimized(false);
+    }
+  };
+
+  // Centralized Edge Proximity Wake + Forgiving Dwell Auto-Hide Manager
+  const anyModalBlockingAutoHide =
+    isCommandPaletteOpen ||
+    isHistoryDrawerOpen ||
+    isExportOpen ||
+    isMidiModalOpen ||
+    isAudioSettingsModalOpen ||
+    isTutorialOpen ||
+    isWelcomeOpen ||
+    isMasterLimiterOpen ||
+    Boolean(activeVstModal);
+
+  useEffect(() => {
+    if (!autoHidePanels || focusModeSnapshot.active || anyModalBlockingAutoHide) return;
+
+    const DWELL_MS = 1150;
+    let browserTimer: number | null = null;
+    let trackControlsTimer: number | null = null;
+    let deckTimer: number | null = null;
+
+    const clearTimer = (kind: 'browser' | 'tracks' | 'deck') => {
+      if (kind === 'browser' && browserTimer !== null) {
+        window.clearTimeout(browserTimer);
+        browserTimer = null;
+      } else if (kind === 'tracks' && trackControlsTimer !== null) {
+        window.clearTimeout(trackControlsTimer);
+        trackControlsTimer = null;
+      } else if (kind === 'deck' && deckTimer !== null) {
+        window.clearTimeout(deckTimer);
+        deckTimer = null;
+      }
+    };
+
+    const isFocusedInputInside = (selector: string): boolean => {
+      const el = document.activeElement;
+      if (!el) return false;
+      if (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' && el.tagName !== 'SELECT') {
+        return false;
+      }
+      return Boolean(el.closest(selector));
+    };
+
+    const isTargetInsideOrInRect = (
+      target: EventTarget | null,
+      selector: string,
+      clientX: number,
+      clientY: number,
+      padPx: number = 10
+    ): boolean => {
+      const nodes = document.querySelectorAll(selector);
+      for (let i = 0; i < nodes.length; i++) {
+        const el = nodes[i];
+        if (target instanceof Node && el.contains(target)) return true;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue;
+        if (
+          clientX >= r.left - padPx &&
+          clientX <= r.right + padPx &&
+          clientY >= r.top - padPx &&
+          clientY <= r.bottom + padPx
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (e.buttons !== 0) {
+        clearTimer('browser');
+        clearTimer('tracks');
+        clearTimer('deck');
+        return;
+      }
+
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const x = e.clientX;
+      const y = e.clientY;
+      const inWorkspaceVerticalBand = y >= 68;
+
+      // 1. Left Studio Browser proximity wake (x <= 42) or inside open browser
+      const nearLeftEdge = inWorkspaceVerticalBand && x <= 42;
+      const insideBrowser =
+        isTargetInsideOrInRect(e.target, '[data-testid="studio-browser"]', x, y, 8) ||
+        isTargetInsideOrInRect(e.target, '[data-testid="studio-browser-autohide-wake"]', x, y, 8);
+
+      if (nearLeftEdge || insideBrowser) {
+        clearTimer('browser');
+        setIsBrowserMinimized(false);
+      } else if (browserTimer === null) {
+        browserTimer = window.setTimeout(() => {
+          browserTimer = null;
+          if (!isFocusedInputInside('[data-testid="studio-browser"]')) {
+            setIsBrowserMinimized(true);
+          }
+        }, DWELL_MS);
+      }
+
+      // 2. Right Track Controls proximity wake (x >= vw - 46) or inside open track controls
+      const nearRightEdge = inWorkspaceVerticalBand && x >= vw - 46;
+      const insideTrackControls =
+        isTargetInsideOrInRect(e.target, '[data-track-controls="true"]', x, y, 10) ||
+        isTargetInsideOrInRect(e.target, '[data-testid="track-controls-autohide-wake"]', x, y, 10);
+
+      if (nearRightEdge || insideTrackControls) {
+        clearTimer('tracks');
+        setIsTrackControlsMinimized(false);
+      } else if (trackControlsTimer === null) {
+        trackControlsTimer = window.setTimeout(() => {
+          trackControlsTimer = null;
+          if (!isFocusedInputInside('[data-track-controls="true"]')) {
+            setIsTrackControlsMinimized(true);
+          }
+        }, DWELL_MS);
+      }
+
+      // 3. Bottom Piano Roll / Clip Deck proximity wake (y >= vh - 58) or inside open deck
+      const nearBottomEdge = y >= vh - 58;
+      const insideDeck =
+        isTargetInsideOrInRect(e.target, '[data-testid="piano-roll-deck"]', x, y, 10) ||
+        isTargetInsideOrInRect(e.target, '[data-testid="piano-roll-autohide-wake"]', x, y, 10);
+
+      if (isDeckPinned) {
+        clearTimer('deck');
+      } else if (nearBottomEdge || insideDeck) {
+        clearTimer('deck');
+        setIsDeckMinimized(false);
+      } else if (deckTimer === null) {
+        deckTimer = window.setTimeout(() => {
+          deckTimer = null;
+          if (!isFocusedInputInside('[data-testid="piano-roll-deck"]')) {
+            setIsDeckMinimized(true);
+          }
+        }, DWELL_MS);
+      }
+    };
+
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      clearTimer('browser');
+      clearTimer('tracks');
+      clearTimer('deck');
+    };
+  }, [autoHidePanels, focusModeSnapshot.active, anyModalBlockingAutoHide, isDeckPinned]);
+
+  const commandPaletteActions: CommandPaletteAction[] = [
+    {
+      id: 'transport_toggle',
+      label: isPlaying ? 'Pause Playback' : 'Play Arrangement',
+      category: 'Transport',
+      shortcut: 'Space',
+      keywords: ['play', 'pause', 'start', 'audio'],
+      onExecute: () => {
+        void handleTogglePlay();
+      },
+    },
+    {
+      id: 'transport_stop',
+      label: 'Stop & Rewind Playhead',
+      category: 'Transport',
+      keywords: ['stop', 'rewind', 'beginning'],
+      onExecute: handleStop,
+    },
+    {
+      id: 'focus_mode',
+      label: focusModeSnapshot.active ? 'Exit Distraction-Free Focus Mode' : 'Enter Distraction-Free Focus Mode',
+      category: 'Workspace',
+      shortcut: 'Tab',
+      keywords: ['focus', 'zen', 'collapse', 'hide'],
+      onExecute: handleToggleFocusMode,
+    },
+    {
+      id: 'toggle_autohide',
+      label: autoHidePanels ? 'Disable Panel Auto-Hide' : 'Enable Panel Auto-Hide (Hover Edges)',
+      category: 'Workspace',
+      keywords: ['auto hide', 'hover', 'minimize', 'panels'],
+      onExecute: handleToggleAutoHidePanels,
+    },
+    {
+      id: 'toggle_pin_deck',
+      label: isDeckPinned ? 'Unpin Bottom Editor Dock' : 'Pin Bottom Editor Dock Open',
+      category: 'Workspace',
+      keywords: ['pin', 'lock', 'dock', 'piano roll'],
+      onExecute: () => {
+        setIsDeckPinned((p) => !p);
+        setIsDeckMinimized(false);
+      },
+    },
+    {
+      id: 'preset_compose',
+      label: 'Workspace Preset: Compose',
+      category: 'Workspace',
+      keywords: ['preset', 'layout', 'compose', 'piano'],
+      onExecute: () => handleSelectWorkspacePreset('compose'),
+    },
+    {
+      id: 'preset_beat',
+      label: 'Workspace Preset: Beat / Sequencer',
+      category: 'Workspace',
+      keywords: ['preset', 'layout', 'beat', 'sequencer', 'drums'],
+      onExecute: () => handleSelectWorkspacePreset('beat'),
+    },
+    {
+      id: 'preset_vocal',
+      label: 'Workspace Preset: Vocal / Pitch',
+      category: 'Workspace',
+      keywords: ['preset', 'layout', 'vocal', 'simpler', 'pitch'],
+      onExecute: () => handleSelectWorkspacePreset('vocal'),
+    },
+    {
+      id: 'preset_mix',
+      label: 'Workspace Preset: Mix / Master',
+      category: 'Workspace',
+      keywords: ['preset', 'layout', 'mix', 'master', 'fx', 'spectrum'],
+      onExecute: () => handleSelectWorkspacePreset('mix'),
+    },
+    {
+      id: 'open_history',
+      label: 'Open Undo History & Timeline Snapshots',
+      category: 'Project',
+      keywords: ['history', 'undo', 'snapshot', 'restore'],
+      onExecute: () => setIsHistoryDrawerOpen(true),
+    },
+    {
+      id: 'quick_snapshot',
+      label: 'Save Quick Timeline Snapshot',
+      category: 'Project',
+      keywords: ['snapshot', 'checkpoint', 'save'],
+      onExecute: () => handleCreateNamedSnapshot(`Quick Snapshot ${namedSnapshots.length + 1}`),
+    },
+    {
+      id: 'undo',
+      label: 'Undo Last Action',
+      category: 'Edit',
+      shortcut: 'Ctrl+Z',
+      disabled: historyStack.length === 0,
+      keywords: ['undo', 'revert'],
+      onExecute: handleUndo,
+    },
+    {
+      id: 'redo',
+      label: 'Redo Action',
+      category: 'Edit',
+      shortcut: 'Ctrl+Y',
+      disabled: redoStack.length === 0,
+      keywords: ['redo'],
+      onExecute: handleRedo,
+    },
+    {
+      id: 'toggle_automation',
+      label: project.automationVisible ? 'Hide Automation Lanes' : 'Show Automation Lanes',
+      category: 'Arrangement',
+      shortcut: 'A',
+      keywords: ['automation', 'lanes', 'envelope'],
+      onExecute: () => setProject((p) => ({ ...p, automationVisible: !p.automationVisible })),
+    },
+    {
+      id: 'toggle_macros',
+      label: isUniversalKnobsOpen ? 'Hide Universal Macro Knobs' : 'Show Universal Macro Knobs',
+      category: 'Mix',
+      keywords: ['macro', 'universal', 'knobs'],
+      onExecute: () => setIsUniversalKnobsOpen((v) => !v),
+    },
+    {
+      id: 'open_spectrum',
+      label: 'Open Master Spectrum Analyzer (SPAN)',
+      category: 'Mix',
+      keywords: ['spectrum', 'span', 'analyzer', 'eq'],
+      onExecute: () => handleOpenSpectrumAnalyzer('master'),
+    },
+    {
+      id: 'add_midi_track',
+      label: 'Add MIDI / Synth Track',
+      category: 'Create',
+      keywords: ['add', 'new', 'midi', 'track'],
+      onExecute: handleAddMidiTrack,
+    },
+    {
+      id: 'add_audio_track',
+      label: 'Add Audio Track',
+      category: 'Create',
+      keywords: ['add', 'new', 'audio', 'track'],
+      onExecute: handleAddAudioTrack,
+    },
+    {
+      id: 'add_sequencer_track',
+      label: 'Add Step Sequencer Track',
+      category: 'Create',
+      keywords: ['sequencer', 'step', 'beat', 'pattern'],
+      onExecute: handleAddSequencerTrack,
+    },
+    {
+      id: 'add_simpler_track',
+      label: 'Add Simpler Sampler Track',
+      category: 'Preset',
+      keywords: ['simpler', 'sampler', 'chop', 'slice', 'pitch', 'warp'],
+      onExecute: () =>
+        handleAddInstrumentTrack({
+          name: 'Simpler',
+          type: 'midi',
+          instrumentType: 'sampler',
+          color: '#284a40',
+        }),
+    },
+    {
+      id: 'add_drumrack_track',
+      label: 'Add Drum Rack (16/36 Pad Kit & Slicer)',
+      category: 'Preset',
+      keywords: ['drum', 'rack', 'pads', '808', '909', 'slicer', 'choke'],
+      onExecute: () =>
+        handleAddInstrumentTrack({
+          name: 'Drum Rack',
+          type: 'midi',
+          instrumentType: 'drums',
+          color: '#592e37',
+        }),
+    },
+    {
+      id: 'add_aether_wave_track',
+      label: `Add Synth: ${AETHER_WAVE_CATALOG_ITEM.name}`,
+      category: 'Preset',
+      keywords: ['aether', 'wave', 'wavetable', 'synth', 'lead', 'pad', 'bass'],
+      onExecute: () =>
+        handleAddInstrumentTrack({
+          name: AETHER_WAVE_CATALOG_ITEM.name,
+          type: 'midi',
+          instrumentType: 'synth',
+          keyInstrumentId: AETHER_WAVE_CATALOG_ITEM.id,
+          instrumentSettings: createDefaultKeyInstrumentSettings(AETHER_WAVE_CATALOG_ITEM.id),
+          waveform: AETHER_WAVE_CATALOG_ITEM.waveform,
+          attack: AETHER_WAVE_CATALOG_ITEM.attack,
+          release: AETHER_WAVE_CATALOG_ITEM.release,
+          filterCutoff: AETHER_WAVE_CATALOG_ITEM.filterCutoff,
+          color: AETHER_WAVE_CATALOG_ITEM.color,
+        }),
+    },
+    ...PIANO_KEYS_SET_1.map((keyPreset) => ({
+      id: `preset_key_${keyPreset.skinId}`,
+      label: `Add Instrument Preset: ${keyPreset.name}`,
+      category: 'Preset',
+      keywords: ['instrument', 'preset', 'keys', 'piano', keyPreset.subtitle, keyPreset.gmLabel],
+      onExecute: () => handleAddInstrumentTrack(buildTrackPresetForPianoSkin(keyPreset.skinId)),
+    })),
+    ...MASTER_FX_CATALOG.map((fxItem) => ({
+      id: `add_fx_${fxItem.id}`,
+      label: `Add Effect: ${fxItem.name}`,
+      category: 'Effect',
+      keywords: ['fx', 'effect', 'insert', fxItem.category, fxItem.subtitle],
+      onExecute: () => handleAddMasterFxEffect(fxItem.id),
+    })),
+    ...BUILTIN_VST_PLUGINS.filter((v) => v.type === 'effect').map((vst) => ({
+      id: `add_vst_fx_${vst.id}`,
+      label: `Add Effect Plugin: ${vst.name}`,
+      category: 'Effect',
+      keywords: ['vst', 'effect', 'fx', vst.category, vst.vendor],
+      onExecute: () => {
+        const targetId = project.selectedTrackId || project.tracks[0]?.id;
+        if (targetId) handleAddVstEffectToTrack(targetId, vst);
+      },
+    })),
+    {
+      id: 'toggle_metronome',
+      label: isMetronomeOn ? 'Turn Metronome Off' : 'Turn Metronome On',
+      category: 'Setting',
+      keywords: ['metronome', 'click', 'tempo', 'count'],
+      onExecute: handleToggleMetronome,
+    },
+    {
+      id: 'toggle_loop',
+      label: project.isLooping ? 'Disable Arrangement Loop' : 'Enable Arrangement Loop',
+      category: 'Transport',
+      shortcut: 'L',
+      keywords: ['loop', 'cycle', 'brace'],
+      onExecute: () => setProject((p) => ({ ...p, isLooping: !p.isLooping })),
+    },
+    {
+      id: 'toggle_browser_panel',
+      label: isBrowserMinimized ? 'Show Left Studio Browser' : 'Minimize Left Studio Browser',
+      category: 'Workspace',
+      keywords: ['browser', 'library', 'samples', 'left', 'panel'],
+      onExecute: () => setIsBrowserMinimized((v) => !v),
+    },
+    {
+      id: 'toggle_track_controls_panel',
+      label: isTrackControlsMinimized ? 'Expand Right Track Controls' : 'Minimize Right Track Controls',
+      category: 'Workspace',
+      keywords: ['track', 'controls', 'mixer', 'right', 'panel'],
+      onExecute: () => setIsTrackControlsMinimized((v) => !v),
+    },
+    {
+      id: 'open_audio_settings',
+      label: 'Open Audio Engine & Driver Settings (ASIO / Buffer / Sample Rate)',
+      category: 'Setting',
+      keywords: ['audio', 'settings', 'asio', 'driver', 'buffer', 'latency', 'sample rate', 'device'],
+      onExecute: () => setIsAudioSettingsModalOpen(true),
+    },
+    {
+      id: 'open_midi_settings',
+      label: 'Open MIDI Mapping Matrix & Controller Setup',
+      category: 'Setting',
+      keywords: ['midi', 'controller', 'learn', 'mapping', 'keyboard', 'settings'],
+      onExecute: () => setIsMidiModalOpen(true),
+    },
+    {
+      id: 'toggle_color_mode',
+      label: colorMode === 'dark' ? 'Switch DAW Theme Mode to Light' : 'Switch DAW Theme Mode to Dark',
+      category: 'Setting',
+      keywords: ['theme', 'color', 'dark', 'light', 'appearance', 'glass'],
+      onExecute: () => setColorMode((m) => (m === 'dark' ? 'light' : 'dark')),
+    },
+    {
+      id: 'open_export_audio',
+      label: 'Render & Export Audio (WAV)',
+      category: 'Project',
+      keywords: ['export', 'render', 'bounce', 'wav', 'mixdown'],
+      onExecute: () => setIsExportOpen(true),
+    },
+    {
+      id: 'open_studio_guide',
+      label: 'Open Studio Guide & Keyboard Shortcuts',
+      category: 'Shortcut',
+      keywords: ['help', 'guide', 'tutorial', 'shortcuts', 'keys'],
+      onExecute: () => setIsTutorialOpen(true),
+    },
+    {
+      id: 'reverse_selected',
+      label: 'Reverse Selected Clip / Pad',
+      category: 'Edit',
+      shortcut: 'R',
+      keywords: ['reverse', 'flip', 'audio'],
+      onExecute: () => handleReverseSelectedClipOrTargetRef.current(),
+    },
+    ...project.tracks.map((trk) => ({
+      id: `select_track_${trk.id}`,
+      label: `Select Track: ${trk.name}`,
+      category: 'Track',
+      keywords: ['track', trk.instrumentType, trk.type],
+      onExecute: () => {
+        setSelectedTrackIds([trk.id]);
+        setProject((p) => ({ ...p, selectedTrackId: trk.id }));
+      },
+    })),
+    ...(project.timelineMarkers || []).map((mk) => ({
+      id: `jump_marker_${mk.id}`,
+      label: `Jump to Marker: ${mk.name}`,
+      category: 'Marker',
+      keywords: ['marker', 'checkpoint', 'jump', mk.type],
+      onExecute: () => {
+        if (audioEngine.isRunning()) {
+          void audioEngine.playFromBeat(mk.beat, () => projectRef.current.tracks);
+        } else {
+          audioEngine.setPlayheadBeat(mk.beat);
+        }
+      },
+    })),
+  ];
+
   // Hardware MIDI Subsystem Initialization
   useEffect(() => {
     midiManager.init().then(() => {
@@ -4166,6 +4824,16 @@ export default function App() {
           setIsTutorialOpen(false);
           setIsWelcomeOpen(true);
         }}
+        autoHidePanels={autoHidePanels}
+        onToggleAutoHidePanels={handleToggleAutoHidePanels}
+        isFocusMode={focusModeSnapshot.active}
+        onToggleFocusMode={handleToggleFocusMode}
+        activeWorkspacePreset={activeWorkspacePreset}
+        onSelectWorkspacePreset={handleSelectWorkspacePreset}
+        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+        onOpenHistoryDrawer={() => setIsHistoryDrawerOpen(true)}
+        undoHistoryCount={labeledHistoryEntries.length}
+        snapshotCount={namedSnapshots.length}
       />
 
       {/* Collapsible Universal Knobs Macro & Character Bay */}
@@ -4292,6 +4960,9 @@ export default function App() {
           bottomClearancePx={
             activeTrack || (isSpectrumDeckOpen && spectrumPlacement === 'dock') ? dockOverlayPx : 0
           }
+          isMinimized={isBrowserMinimized}
+          onSetMinimized={setIsBrowserMinimized}
+          autoHideEnabled={autoHidePanels && !focusModeSnapshot.active}
         />
 
         {/* Center Arrangement Timeline: Track controls next to each lane, real waveforms, no clutter */}
@@ -4363,6 +5034,7 @@ export default function App() {
             setProject((p) => ({ ...p, selectedTrackId: trkId }));
             if (isMasterSelected && spectrumPlacement === 'dock') setIsSpectrumDeckOpen(false);
             if (forcePianoRoll) {
+              setIsDeckMinimized(false);
               setOpenPianoRollSignal((prev) => ({
                 trackId: trkId,
                 openTab: 'piano',
@@ -4435,7 +5107,7 @@ export default function App() {
           onAddReturnTrack={handleAddReturnTrack}
           onOpenMasterLimiter={() => setIsMasterLimiterOpen(true)}
           onReverseSelectedClip={handleReverseSelectedClipOrTarget}
-          onSelectedClipChange={setSelectedTimelineClip}
+          onSelectedClipChange={handleSelectedTimelineClipChange}
           projectKeyRoot={project.musicalKey?.root ?? 0}
           timelineMarkers={project.timelineMarkers || []}
           markerJumpQuantize={project.markerJumpQuantize || '1bar'}
@@ -4453,6 +5125,9 @@ export default function App() {
             audioEngine.setLoop(project.loopStartBeat, project.loopEndBeat, enabled);
             setProject((p) => ({ ...p, isLooping: enabled }));
           }}
+          isTrackControlsMinimized={isTrackControlsMinimized}
+          onSetTrackControlsMinimized={setIsTrackControlsMinimized}
+          autoHideTrackControls={autoHidePanels && !focusModeSnapshot.active}
         />
 
         {/* Floating Frosted Bottom Dock: Piano Roll, Sequencer, Instruments, Drum Rack, FX Strip, Docked Spectrum */}
@@ -4500,6 +5175,12 @@ export default function App() {
           onToggleSequencerFloating={() => setIsSequencerFloating((v) => !v)}
           universalKnobs={project.universalKnobs}
           onSyncProjectBpmFromClip={handleSyncProjectBpmFromClip}
+          isMinimized={isDeckMinimized}
+          onSetMinimized={setIsDeckMinimized}
+          autoHideEnabled={autoHidePanels && !focusModeSnapshot.active}
+          isPinned={isDeckPinned}
+          onTogglePin={() => setIsDeckPinned((p) => !p)}
+          preferredTab={preferredDeckTab}
         />
 
         {/* Bottom-Right Side-by-Side Spectrum Analyzer (Live alongside Instrument / Piano Roll / Clips) */}
@@ -4777,6 +5458,42 @@ export default function App() {
           </button>
         </div>
       )}
+
+      {/* Translucent Compact Hover HUD Pill */}
+      <CompactHudPill />
+
+      {/* Quick Command Palette (Ctrl/Cmd + K) */}
+      <CommandPaletteModal
+        isOpen={isCommandPaletteOpen}
+        actions={commandPaletteActions}
+        onClose={() => setIsCommandPaletteOpen(false)}
+      />
+
+      {/* Undo History & Timeline Snapshots Drawer */}
+      <HistorySnapshotsDrawer
+        isOpen={isHistoryDrawerOpen}
+        historyEntries={labeledHistoryEntries}
+        snapshots={namedSnapshots}
+        onClose={() => setIsHistoryDrawerOpen(false)}
+        onRestoreHistoryIndex={(idx) => {
+          const entry = labeledHistoryEntries[idx];
+          if (entry) {
+            handleRestoreProjectSnapshot(entry.project);
+            setIsHistoryDrawerOpen(false);
+          }
+        }}
+        onCreateSnapshot={handleCreateNamedSnapshot}
+        onRestoreSnapshot={(snapId) => {
+          const snap = namedSnapshots.find((s) => s.id === snapId);
+          if (snap) {
+            handleRestoreProjectSnapshot(snap.project);
+            setIsHistoryDrawerOpen(false);
+          }
+        }}
+        onDeleteSnapshot={(snapId) =>
+          setNamedSnapshots((prev) => prev.filter((s) => s.id !== snapId))
+        }
+      />
     </div>
   );
 }

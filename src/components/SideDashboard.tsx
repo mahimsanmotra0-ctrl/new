@@ -31,6 +31,9 @@ import {
   Activity,
   ShieldCheck,
   Grid,
+  Search,
+  X,
+  Headphones,
 } from 'lucide-react';
 import {
   KeyInstrumentId,
@@ -74,6 +77,10 @@ import {
 } from '../utils/pianoKeysStage';
 import { MY_VST_PLUGINS } from '../utils/vstPlugins';
 import { createDefaultUltimateSequencer } from '../utils/ultimateSequencer';
+import {
+  BrowserSearchResultGroup,
+  searchStudioBrowserItems,
+} from '../utils/workspaceManager';
 
 interface SideDashboardProps {
   selectedTrack?: Track;
@@ -110,6 +117,9 @@ interface SideDashboardProps {
   onFocusTrackKnobAutomation?: (trackId: string, paramId: string, currentDomainVal?: number) => void;
   onEndTrackKnobAutomation?: (trackId: string, paramId: string) => void;
   bottomClearancePx?: number;
+  isMinimized?: boolean;
+  onSetMinimized?: (minimized: boolean) => void;
+  autoHideEnabled?: boolean;
 }
 
 function flattenTrackFxCards(chain?: MasterFxChainNode[]): Array<{ card: MasterFxCardNode; rackName?: string }> {
@@ -174,12 +184,29 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   onFocusTrackKnobAutomation,
   onEndTrackKnobAutomation,
   bottomClearancePx = 0,
+  isMinimized: controlledMinimized,
+  onSetMinimized,
+  autoHideEnabled = false,
 }) => {
-  const [isMinimized, setIsMinimized] = useState<boolean>(false);
+  const [localMinimized, setLocalMinimized] = useState<boolean>(false);
+  const isMinimized = controlledMinimized !== undefined ? controlledMinimized : localMinimized;
+  const setIsMinimized = (next: boolean) => {
+    onSetMinimized?.(next);
+    if (controlledMinimized === undefined) {
+      setLocalMinimized(next);
+    }
+  };
+
+  const browserAsideRef = useRef<HTMLElement | null>(null);
+  const autoHideTimerRef = useRef<number | null>(null);
+  const hoverPreviewTimerRef = useRef<number | null>(null);
+  const hoverPreviewActiveIdRef = useRef<string | null>(null);
 
   // 4 Primary Library Sections: Instruments, Loops & Sounds, FX Effects, My Library
   const [libraryTab, setLibraryTab] = useState<'instruments' | 'samples' | 'fx' | 'mylibrary'>('instruments');
   const [sampleCategoryFilter, setSampleCategoryFilter] = useState<string>('Loops');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [hoverPreviewEnabled, setHoverPreviewEnabled] = useState<boolean>(false);
 
   // Permanent User Custom Samples state (unlimited-length via IndexedDB)
   const [userSamples, setUserSamples] = useState<UserCustomSample[]>(() => getUserCustomSamples());
@@ -194,6 +221,44 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   const userSampleInputRef = useRef<HTMLInputElement | null>(null);
 
   const audioEngine = AudioEngine.getInstance();
+
+  const clearAutoHideTimer = () => {
+    if (autoHideTimerRef.current !== null) {
+      window.clearTimeout(autoHideTimerRef.current);
+      autoHideTimerRef.current = null;
+    }
+  };
+
+  const scheduleAutoHide = (e?: React.MouseEvent) => {
+    clearAutoHideTimer();
+    if (!autoHideEnabled || isMinimized) return;
+    if (e && e.buttons !== 0) return;
+    autoHideTimerRef.current = window.setTimeout(() => {
+      autoHideTimerRef.current = null;
+      const activeEl = document.activeElement;
+      if (
+        activeEl &&
+        browserAsideRef.current?.contains(activeEl) &&
+        (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      setIsMinimized(true);
+    }, 1150);
+  };
+
+  useEffect(() => {
+    if (!autoHideEnabled) {
+      clearAutoHideTimer();
+    }
+    return () => {
+      clearAutoHideTimer();
+      if (hoverPreviewTimerRef.current !== null) {
+        window.clearTimeout(hoverPreviewTimerRef.current);
+        hoverPreviewTimerRef.current = null;
+      }
+    };
+  }, [autoHideEnabled]);
 
   useEffect(() => {
     setUserSamples(getUserCustomSamples());
@@ -312,6 +377,123 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
     });
   };
 
+  const cancelHoverPreview = (id?: string) => {
+    if (hoverPreviewTimerRef.current !== null) {
+      window.clearTimeout(hoverPreviewTimerRef.current);
+      hoverPreviewTimerRef.current = null;
+    }
+    if (hoverPreviewActiveIdRef.current && (!id || hoverPreviewActiveIdRef.current === id)) {
+      hoverPreviewActiveIdRef.current = null;
+      stopAudition();
+    }
+  };
+
+  const scheduleHoverPreviewSample = (sample: SampleItem) => {
+    if (!hoverPreviewEnabled) return;
+    cancelHoverPreview();
+    hoverPreviewTimerRef.current = window.setTimeout(async () => {
+      hoverPreviewTimerRef.current = null;
+      hoverPreviewActiveIdRef.current = sample.id;
+      stopAudition();
+      try {
+        await audioEngine.initContext();
+        const ctx = audioEngine.getContext();
+        if (!ctx) return;
+        if (ctx.state === 'suspended') await ctx.resume();
+        const buffer = generateSampleAudioBuffer(ctx, sample);
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        const gain = ctx.createGain();
+        gain.gain.value = 0.5;
+        source.connect(gain);
+        gain.connect(ctx.destination);
+        source.onended = () => {
+          if (activeAuditionSourceRef.current === source) {
+            activeAuditionSourceRef.current = null;
+            setAuditioningSampleId(null);
+            hoverPreviewActiveIdRef.current = null;
+          }
+        };
+        activeAuditionSourceRef.current = source;
+        setAuditioningSampleId(sample.id);
+        source.start();
+      } catch {
+        hoverPreviewActiveIdRef.current = null;
+      }
+    }, 140);
+  };
+
+  const scheduleHoverPreviewUserSample = (smp: UserCustomSample) => {
+    if (!hoverPreviewEnabled) return;
+    cancelHoverPreview();
+    hoverPreviewTimerRef.current = window.setTimeout(async () => {
+      hoverPreviewTimerRef.current = null;
+      hoverPreviewActiveIdRef.current = smp.id;
+      stopAudition();
+      try {
+        await audioEngine.initContext();
+        const ctx = audioEngine.getContext();
+        if (!ctx) return;
+        if (ctx.state === 'suspended') await ctx.resume();
+        const buffer = await ensureUserCustomSampleBuffer(smp);
+        if (!buffer) return;
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        const gain = ctx.createGain();
+        gain.gain.value = 0.5;
+        source.connect(gain);
+        gain.connect(ctx.destination);
+        source.onended = () => {
+          if (activeAuditionSourceRef.current === source) {
+            activeAuditionSourceRef.current = null;
+            setAuditioningSampleId(null);
+            hoverPreviewActiveIdRef.current = null;
+          }
+        };
+        activeAuditionSourceRef.current = source;
+        setAuditioningSampleId(smp.id);
+        source.start();
+      } catch {
+        hoverPreviewActiveIdRef.current = null;
+      }
+    }, 140);
+  };
+
+  const executeSearchItemAdd = (entry: BrowserSearchResultGroup) => {
+    if (entry.kind === 'core_instrument') {
+      if (entry.instrumentPresetId === 'blank_midi') {
+        onAddMidiTrack();
+      } else if (entry.instrumentPresetId === 'simpler') {
+        onAddInstrumentTrack?.({ name: 'Simpler', type: 'midi', instrumentType: 'sampler', color: '#284a40' });
+      } else if (entry.instrumentPresetId === 'drumrack') {
+        onAddInstrumentTrack?.({ name: 'Drum Rack', type: 'midi', instrumentType: 'drums', color: '#592e37' });
+      } else if (entry.instrumentPresetId === 'sequencer') {
+        onAddInstrumentTrack?.({
+          name: 'Ultimate Sequencer',
+          type: 'midi',
+          instrumentType: 'drums',
+          color: '#34614d',
+          isSequencerTrack: true,
+          sequencer: createDefaultUltimateSequencer(),
+        });
+      } else if (entry.instrumentPresetId === 'aether_wave') {
+        handleAddAetherWaveTrack();
+      }
+    } else if (entry.kind === 'key_instrument') {
+      onAddInstrumentTrack?.(buildTrackPresetForPianoSkin(entry.item.skinId));
+    } else if (entry.kind === 'sample') {
+      onAddSampleItemTrack?.(entry.sample);
+    } else if (entry.kind === 'fx') {
+      onAddMasterFxEffect?.(entry.fx.id);
+    } else if (entry.kind === 'modulator') {
+      onAddModulator?.(entry.modKind);
+    } else if (entry.kind === 'vst') {
+      onAddVstPlugin?.(entry.vst.id);
+    } else if (entry.kind === 'user_sample') {
+      onAddUserSampleTrack?.(entry.userSample);
+    }
+  };
+
   // Upload unlimited-length audio file to Permanent My Library
   const handleUploadUserCustomSample = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -339,24 +521,45 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
   if (isMinimized) {
     return (
-      <div className="relative z-0 w-7 liquid-glass-surface border-r border-white/[0.08] flex flex-col items-center py-2 select-none shrink-0">
+      <div
+        data-testid={autoHideEnabled ? 'studio-browser-autohide-wake' : 'studio-browser-minimized'}
+        onMouseEnter={() => {
+          clearAutoHideTimer();
+          if (autoHideEnabled) setIsMinimized(false);
+        }}
+        className="relative z-0 w-7 liquid-glass-surface border-r border-white/[0.08] flex flex-col items-center py-2 select-none shrink-0"
+      >
         <button
           onClick={() => setIsMinimized(false)}
           className="text-[#8fa197] hover:text-white p-1 rounded-[4px] liquid-glass-interactive cursor-pointer"
-          title="Open Studio Browser"
+          title={autoHideEnabled ? 'Hover edge or click to open Studio Browser' : 'Open Studio Browser'}
+          aria-label="Open Studio Browser"
         >
           <ChevronRight className="w-4 h-4" />
         </button>
+        {autoHideEnabled && (
+          <span
+            className="mt-3 text-[8px] font-mono uppercase tracking-[0.2em] text-[#7f9489] opacity-80"
+            style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
+          >
+            Browser
+          </span>
+        )}
       </div>
     );
   }
 
   const sampleCategories = Object.keys(CATEGORIZED_SAMPLE_LIBRARY);
   const currentSamples = CATEGORIZED_SAMPLE_LIBRARY[sampleCategoryFilter] || [];
+  const searchMatches = searchStudioBrowserItems(searchQuery, userSamples);
+  const hasActiveSearch = searchQuery.trim().length > 0;
 
   return (
     <aside
+      ref={browserAsideRef}
       data-testid="studio-browser"
+      onMouseEnter={clearAutoHideTimer}
+      onMouseLeave={scheduleAutoHide}
       className="relative z-0 w-72 liquid-glass-surface border-r border-white/[0.08] flex flex-col select-none text-xs text-[#a5b5ad] shrink-0 h-full min-h-0 overflow-hidden"
     >
       {/* Side Bar Header with Minimize Button */}
@@ -419,14 +622,64 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
           }}
         />
 
+        {/* UNIFIED STUDIO SEARCH + HOVER PREVIEW TOGGLE */}
+        <div className="space-y-1.5 pt-1 border-t border-white/[0.07]">
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-3 h-3 text-[#7b9085] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                data-testid="studio-browser-search"
+                aria-label="Search Instruments, Loops, FX & Samples"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search synths, loops, FX..."
+                className="w-full h-7 pl-6 pr-6 rounded-[5px] bg-black/35 border border-white/[0.1] text-[10px] text-[#e6ece9] placeholder:text-[#6f8378] focus:outline-none focus:border-[var(--daw-accent-ring)]"
+              />
+              {hasActiveSearch && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear studio browser search"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-[#82968b] hover:text-white cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              data-testid="browser-hover-preview-toggle"
+              onClick={() => {
+                setHoverPreviewEnabled((prev) => {
+                  if (prev) cancelHoverPreview();
+                  return !prev;
+                });
+              }}
+              className={`h-7 px-1.5 rounded-[5px] border text-[8.5px] font-mono font-bold flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+                hoverPreviewEnabled
+                  ? 'bg-[#284a40] border-[var(--daw-accent-ring)] text-[#e7f3ed]'
+                  : 'bg-white/[0.03] border-white/[0.08] text-[#83958b] hover:text-white hover:bg-white/[0.07]'
+              }`}
+              title="Ghost / Hover Preview: lightly audition samples when hovering"
+            >
+              <Headphones className="w-3 h-3 shrink-0" />
+              <span>Hover</span>
+            </button>
+          </div>
+        </div>
+
         {/* 4 CLEAN LIBRARY TABS: INSTRUMENTS, LOOPS & SOUNDS, FX EFFECTS, MY LIBRARY */}
         <div className="space-y-2 pt-1.5 border-t border-white/[0.07]">
           <div className="grid grid-cols-2 gap-1 bg-black/30 p-1 rounded-[6px] border border-white/[0.08] text-[8.5px] font-mono backdrop-blur-md">
             <button
               data-testid="browser-tab-instruments"
-              onClick={() => setLibraryTab('instruments')}
+              onClick={() => {
+                setSearchQuery('');
+                setLibraryTab('instruments');
+              }}
               className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive cursor-pointer ${
-                libraryTab === 'instruments'
+                !hasActiveSearch && libraryTab === 'instruments'
                   ? 'bg-[#284a40] border border-white/[0.16] text-[#e7f3ed] shadow-xs'
                   : 'text-[#84958c] hover:text-[#dce7e1] hover:bg-white/[0.04]'
               }`}
@@ -435,9 +688,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
             </button>
             <button
               data-testid="browser-tab-samples"
-              onClick={() => setLibraryTab('samples')}
+              onClick={() => {
+                setSearchQuery('');
+                setLibraryTab('samples');
+              }}
               className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive cursor-pointer ${
-                libraryTab === 'samples'
+                !hasActiveSearch && libraryTab === 'samples'
                   ? 'bg-[#284a40] border border-white/[0.16] text-[#e7f3ed] shadow-xs'
                   : 'text-[#84958c] hover:text-[#dce7e1] hover:bg-white/[0.04]'
               }`}
@@ -446,9 +702,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
             </button>
             <button
               data-testid="browser-tab-fx"
-              onClick={() => setLibraryTab('fx')}
+              onClick={() => {
+                setSearchQuery('');
+                setLibraryTab('fx');
+              }}
               className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive flex items-center justify-center gap-1 cursor-pointer ${
-                libraryTab === 'fx'
+                !hasActiveSearch && libraryTab === 'fx'
                   ? 'bg-[#284a40] border border-white/[0.16] text-[#e7f3ed] shadow-xs'
                   : 'text-[#84958c] hover:text-[#dce7e1] hover:bg-white/[0.04]'
               }`}
@@ -459,9 +718,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
             </button>
             <button
               data-testid="browser-tab-mylibrary"
-              onClick={() => setLibraryTab('mylibrary')}
+              onClick={() => {
+                setSearchQuery('');
+                setLibraryTab('mylibrary');
+              }}
               className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive flex items-center justify-center gap-1 cursor-pointer ${
-                libraryTab === 'mylibrary'
+                !hasActiveSearch && libraryTab === 'mylibrary'
                   ? 'bg-[#28405c] border border-white/[0.16] text-[#e4eef9] shadow-xs'
                   : 'text-[#84958c] hover:text-[#dce7e1] hover:bg-white/[0.04]'
               }`}
@@ -472,6 +734,111 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
             </button>
           </div>
 
+          {hasActiveSearch ? (
+            <div data-testid="studio-browser-search-results" className="space-y-2.5 liquid-tab-enter">
+              <div className="flex items-center justify-between text-[8.5px] font-mono text-[#84978d] px-0.5">
+                <span>Cross-Tab Search Results</span>
+                <span className="tabular-nums font-bold text-[#a4d4bc]">{searchMatches.totalCount} found</span>
+              </div>
+              {searchMatches.totalCount === 0 ? (
+                <div className="p-3 rounded-[6px] liquid-glass-card text-center text-[9px] text-[#7f9288]">
+                  No instruments, loops, FX, or user samples match "{searchQuery.trim()}".
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {[
+                    { title: 'Instruments & Keys', items: searchMatches.instruments },
+                    { title: 'Loops & Sounds', items: searchMatches.samples },
+                    { title: 'FX & Modulators', items: searchMatches.fx },
+                    { title: 'My Library', items: searchMatches.userSamples },
+                  ]
+                    .filter((g) => g.items.length > 0)
+                    .map((group) => (
+                      <div key={group.title} className="p-2 rounded-[6px] liquid-glass-card space-y-1">
+                        <div className="flex items-center justify-between text-[8.5px] font-bold uppercase tracking-wider text-[#9db6a8]">
+                          <span>{group.title}</span>
+                          <span className="font-mono text-[#768a80]">{group.items.length}</span>
+                        </div>
+                        <div className="space-y-1">
+                          {group.items.slice(0, 12).map((entry) => {
+                            const isSample = entry.kind === 'sample';
+                            const isUserSample = entry.kind === 'user_sample';
+                            const isAuditioning =
+                              (isSample && auditioningSampleId === entry.sample.id) ||
+                              (isUserSample && auditioningSampleId === entry.userSample.id);
+                            return (
+                              <div
+                                key={`${entry.kind}_${entry.id}`}
+                                data-testid={`browser-search-item-${entry.id}`}
+                                draggable
+                                onMouseEnter={() => {
+                                  if (entry.kind === 'sample') scheduleHoverPreviewSample(entry.sample);
+                                  else if (entry.kind === 'user_sample') scheduleHoverPreviewUserSample(entry.userSample);
+                                }}
+                                onMouseLeave={() => {
+                                  if (entry.kind === 'sample') cancelHoverPreview(entry.sample.id);
+                                  else if (entry.kind === 'user_sample') cancelHoverPreview(entry.userSample.id);
+                                }}
+                                onDragStart={(e) => {
+                                  if (entry.kind === 'sample') {
+                                    e.dataTransfer.setData('application/json', JSON.stringify({ ...entry.sample, dragKind: 'sample' }));
+                                  } else if (entry.kind === 'user_sample') {
+                                    e.dataTransfer.setData('application/json', JSON.stringify({ ...entry.userSample, dragKind: 'userSample', category: 'User Custom' }));
+                                  } else if (entry.kind === 'fx') {
+                                    e.dataTransfer.setData('application/json', JSON.stringify({ dragKind: 'masterFx', effectId: entry.fx.id, name: entry.fx.name }));
+                                  } else if (entry.kind === 'modulator') {
+                                    e.dataTransfer.setData('application/json', JSON.stringify({ dragKind: 'modulator', modulatorKind: entry.modKind, name: entry.name }));
+                                  } else if (entry.kind === 'vst') {
+                                    e.dataTransfer.setData('application/json', JSON.stringify({ dragKind: 'vst', pluginId: entry.vst.id, vstId: entry.vst.id, name: entry.vst.name }));
+                                  } else if (entry.kind === 'key_instrument') {
+                                    e.dataTransfer.setData('application/json', JSON.stringify({ dragKind: 'instrument', ...buildTrackPresetForPianoSkin(entry.item.skinId) }));
+                                  } else if (entry.kind === 'core_instrument') {
+                                    e.dataTransfer.setData('application/json', JSON.stringify({ dragKind: 'instrument', name: entry.name, type: 'midi', instrumentType: entry.instrumentPresetId === 'simpler' ? 'sampler' : entry.instrumentPresetId === 'drumrack' || entry.instrumentPresetId === 'sequencer' ? 'drums' : 'synth' }));
+                                  }
+                                  e.dataTransfer.setData('text/plain', entry.name);
+                                }}
+                                className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing"
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  {(isSample || isUserSample) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (entry.kind === 'sample') void handleToggleAuditionSample(entry.sample);
+                                        else if (entry.kind === 'user_sample') void handleToggleAuditionUserSample(entry.userSample);
+                                      }}
+                                      aria-label={`Audition ${entry.name}`}
+                                      className={`w-5 h-5 rounded-[4px] flex items-center justify-center shrink-0 cursor-pointer ${
+                                        isAuditioning ? 'bg-[#284a40] text-white' : 'bg-white/[0.06] text-[#7e8f86] hover:text-[#a4d4bc]'
+                                      }`}
+                                    >
+                                      {isAuditioning ? <Square className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5" />}
+                                    </button>
+                                  )}
+                                  <div className="min-w-0">
+                                    <div className="text-[9px] font-semibold text-[#e6ece9] truncate">{entry.name}</div>
+                                    <div className="text-[7.5px] font-mono text-[#7a8b82] truncate">{entry.subtitle}</div>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => executeSearchItemAdd(entry)}
+                                  className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 shrink-0 cursor-pointer"
+                                >
+                                  <Plus className="w-2.5 h-2.5" />
+                                  <span>Add</span>
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
           {/* TAB 1: ALL REAL INSTRUMENTS & SYNTHS (Instruments section maintained, items cleared per instruction) */}
           {libraryTab === 'instruments' && (
             <div className="space-y-2.5 liquid-tab-enter">
@@ -753,6 +1120,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     <div
                       key={smp.id}
                       draggable
+                      onMouseEnter={() => scheduleHoverPreviewSample(smp)}
+                      onMouseLeave={() => cancelHoverPreview(smp.id)}
                       onDragStart={(e) => {
                         e.dataTransfer.setData(
                           'application/json',
@@ -1133,6 +1502,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       <div
                         key={smp.id}
                         draggable
+                        onMouseEnter={() => scheduleHoverPreviewUserSample(smp)}
+                        onMouseLeave={() => cancelHoverPreview(smp.id)}
                         onDragStart={(e) => {
                           e.dataTransfer.setData(
                             'application/json',
@@ -1198,6 +1569,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               )}
             </div>
           )}
+            </>
+          )}
         </div>
 
         {/* -------------------- SELECTED TRACK INSPECTOR & 10+ QUICK SOUND KNOBS -------------------- */}
@@ -1225,14 +1598,15 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 <div className="p-2 rounded-[6px] liquid-glass-card space-y-1">
                   <div className="flex items-center gap-2">
                     <span
-                      className="w-5 h-5 rounded-[4px] border shrink-0 flex items-center justify-center"
+                      data-testid="selected-track-logo-badge"
+                      className="w-7 h-7 rounded-[5px] border shrink-0 flex items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
                       style={{
                         backgroundColor: selTokens.badgeFill,
                         borderColor: selTokens.badgeBorder,
                         color: selTokens.badgeIconColor,
                       }}
                     >
-                      <InstrumentSymbolIcon symbolId={selSymbol} className="w-3 h-3" />
+                      <InstrumentSymbolIcon symbolId={selSymbol} className="w-4 h-4" />
                     </span>
                     <input
                       type="text"
