@@ -64,6 +64,25 @@ describe('trackAppearance dark palette & infinite color math', () => {
     assert.ok(getRelativeLuminance(tokens.headerInkColor) > 0.35);
     assert.ok(getRelativeLuminance(tokens.waveformColor) > 0.18);
     assert.ok(getRelativeLuminance(tokens.badgeIconColor) > 0.4);
+    assert.ok(tokens.clipBodyBg.includes('linear-gradient'));
+    assert.ok(tokens.clipHeaderBg.includes('linear-gradient'));
+  });
+
+  it('derives sunlit frosted-crystal tokens with deep legible jewel ink in Light Mode', () => {
+    for (const swatch of DARK_TRACK_PALETTE) {
+      const lightTokens = deriveTrackVisualTokens(swatch.hex, true, 'light');
+      assert.ok(
+        getRelativeLuminance(lightTokens.headerInkColor) < 0.25,
+        `Expected deep legible header ink on sunlit pearl clip for ${swatch.name}, got ${lightTokens.headerInkColor}`
+      );
+      assert.ok(
+        getRelativeLuminance(lightTokens.waveformColor) < 0.35,
+        `Expected rich saturated waveform ink on sunlit pearl clip for ${swatch.name}, got ${lightTokens.waveformColor}`
+      );
+      assert.ok(lightTokens.clipBodyBg.includes('linear-gradient'));
+      assert.ok(lightTokens.clipHeaderBg.includes('linear-gradient'));
+      assert.ok(lightTokens.badgeFill.includes('linear-gradient'));
+    }
   });
 
   it('includes 24 major & studio instrument symbols and resolves defaults + explicit overrides', () => {

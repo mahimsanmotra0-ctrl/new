@@ -5109,6 +5109,7 @@ export default function App() {
           onReverseSelectedClip={handleReverseSelectedClipOrTarget}
           onSelectedClipChange={handleSelectedTimelineClipChange}
           projectKeyRoot={project.musicalKey?.root ?? 0}
+          colorMode={colorMode}
           timelineMarkers={project.timelineMarkers || []}
           markerJumpQuantize={project.markerJumpQuantize || '1bar'}
           markerGuidesVisible={Boolean(project.markerGuidesVisible)}

@@ -13,7 +13,6 @@ import {
   Download,
   Plus,
   Zap,
-  SlidersHorizontal,
   Undo2,
   Redo2,
   Save,
@@ -24,14 +23,11 @@ import {
   Activity,
   BookOpen,
   ShieldCheck,
-  Sliders,
   EyeOff,
-  Maximize2,
-  Minimize2,
   Command,
   History,
 } from 'lucide-react';
-import { WORKSPACE_PRESETS, WorkspacePresetId } from '../utils/workspaceManager';
+import type { WorkspacePresetId } from '../utils/workspaceManager';
 import type { AutomationRecordMode } from '../types/daw';
 import { WebMidiDevice, MidiActivityEvent } from '../utils/midiManager';
 import {
@@ -181,18 +177,18 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleAutomation,
   automationRecordMode = 'off',
   onChangeAutomationRecordMode,
-  isUniversalKnobsOpen = false,
-  onToggleUniversalKnobs,
+  isUniversalKnobsOpen: _isUniversalKnobsOpen = false,
+  onToggleUniversalKnobs: _onToggleUniversalKnobs,
   onOpenMasterLimiter,
   onAddSequencerTrack,
   onOpenTutorial,
   onOpenWelcome,
   autoHidePanels = false,
   onToggleAutoHidePanels,
-  isFocusMode = false,
-  onToggleFocusMode,
-  activeWorkspacePreset = 'compose',
-  onSelectWorkspacePreset,
+  isFocusMode: _isFocusMode = false,
+  onToggleFocusMode: _onToggleFocusMode,
+  activeWorkspacePreset: _activeWorkspacePreset = 'compose',
+  onSelectWorkspacePreset: _onSelectWorkspacePreset,
   onOpenCommandPalette,
   onOpenHistoryDrawer,
   undoHistoryCount = 0,
@@ -371,36 +367,6 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <Redo2 className="w-3 h-3" />
               </button>
             </div>
-
-            {/* Saved Workspace Layout Presets */}
-            {onSelectWorkspacePreset && (
-              <div
-                className="hidden md:flex items-center rounded-[4px] border border-white/[0.08] bg-black/25 overflow-hidden shrink-0 ml-1"
-                role="group"
-                aria-label="Workspace Layout Presets"
-              >
-                {WORKSPACE_PRESETS.map((preset) => {
-                  const active = !isFocusMode && activeWorkspacePreset === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      data-testid={`workspace-preset-${preset.id}`}
-                      aria-pressed={active}
-                      onClick={() => onSelectWorkspacePreset(preset.id)}
-                      className={`px-2 py-0.5 text-[10px] font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                        active
-                          ? 'bg-[var(--daw-accent-soft)] text-[var(--daw-accent)]'
-                          : 'text-[var(--daw-text-muted)] hover:text-white hover:bg-white/[0.06]'
-                      }`}
-                      title={`${preset.label}: ${preset.description}`}
-                    >
-                      {preset.shortLabel}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
           </div>
         </div>
 
@@ -746,24 +712,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             </div>
           )}
 
-          {/* Universal Knobs Bay Toggle */}
-          {onToggleUniversalKnobs && (
-            <button
-              type="button"
-              data-testid="top-bar-macros-btn"
-              onClick={onToggleUniversalKnobs}
-              className={`flex items-center gap-1 px-2 h-7 rounded-[5px] border text-[11px] font-semibold transition-colors cursor-pointer liquid-glass-interactive whitespace-nowrap shrink-0 ${
-                isUniversalKnobsOpen
-                  ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
-                  : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
-              }`}
-              title="Toggle Universal Macro & Mix Character Knobs"
-            >
-              <Sliders className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Macros</span>
-            </button>
-          )}
-
           {/* Built-in Spectrum Analyzer (Click for Master, or Drag & Drop onto any Track / Master) */}
           <button
             type="button"
@@ -785,25 +733,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Activity className="w-3.5 h-3.5 text-[var(--daw-accent)]" />
             <span>SPAN</span>
           </button>
-
-          {/* Distraction-Free Focus Mode */}
-          {onToggleFocusMode && (
-            <button
-              type="button"
-              data-testid="topbar-focus-btn"
-              aria-pressed={isFocusMode}
-              onClick={onToggleFocusMode}
-              className={`flex items-center gap-1 px-2 h-7 rounded-[5px] border text-[11px] font-semibold transition-colors cursor-pointer liquid-glass-interactive whitespace-nowrap shrink-0 ${
-                isFocusMode
-                  ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-[var(--daw-accent)]'
-                  : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
-              }`}
-              title="Distraction-Free Focus Mode (Tab) — Collapse browser, track controls & bottom deck"
-            >
-              {isFocusMode ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
-              <span>Focus</span>
-            </button>
-          )}
 
           {/* Single-Logo Whole-DAW Theme Button (Glass/Frost slider lives inside Theme Popover) */}
           <button
@@ -903,15 +832,6 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             <Zap className={`w-3 h-3 ${isMidiLearning ? 'fill-current text-white' : 'text-purple-400'}`} />
             <span>MIDI</span>
-          </button>
-
-          {/* MIDI Mapping Studio & Settings Button */}
-          <button
-            onClick={onOpenMidiSettings}
-            className="p-1.5 rounded bg-[#252b28] hover:bg-[#303834] border border-[#2f3833] text-[#a5b5ad] hover:text-[#57d99f] transition-colors cursor-pointer"
-            title="Open MIDI Mapping Matrix & Controller Setup"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
           </button>
 
           {/* Audio Engine & Driver Hardware Settings (Gear Icon) */}

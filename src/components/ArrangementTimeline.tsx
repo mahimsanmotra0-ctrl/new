@@ -44,6 +44,7 @@ import { AnimatedSelectionTrace } from './AnimatedSelectionTrace';
 import { AutomationLanesOverlay } from './AutomationLanesOverlay';
 import { LiveMasterStereoMeter, LiveMasterTruePeakBadge, LiveTrackStereoMeter } from './LiveEngineMeters';
 import { deriveTrackVisualTokens, resolveTrackSymbolId } from '../utils/trackAppearance';
+import { DawColorMode } from '../utils/dawTheme';
 import { createDefaultAutomationLane } from '../utils/automationEngine';
 import { scaleClipTempoMultiplier, upsertWarpMarker, WARP_ALGORITHMS } from '../utils/clipWarping';
 import { WaveformFadeOverlay } from './WaveformFadeOverlay';
@@ -281,6 +282,7 @@ interface ArrangementTimelineProps {
   onReverseSelectedClip?: (target: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' }) => void;
   onSelectedClipChange?: (target: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' } | null) => void;
   projectKeyRoot?: number;
+  colorMode?: DawColorMode;
   timelineMarkers?: TimelineMarker[];
   markerJumpQuantize?: MarkerJumpQuantize;
   markerGuidesVisible?: boolean;
@@ -361,6 +363,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   bottomClearancePx = 0,
   bpm = 120,
   projectKeyRoot = 0,
+  colorMode = 'dark',
   timelineMarkers = [],
   markerJumpQuantize = '1bar',
   markerGuidesVisible = false,
@@ -2751,7 +2754,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       ? Math.max(4, Math.min(8, Math.floor((laneHeightPx - 16) / Math.max(4, span))))
       : Math.max(3, Math.min(7, Math.floor((laneHeightPx - 14) / Math.max(8, maxP - minP))));
 
-    const tokens = deriveTrackVisualTokens(track.color);
+    const tokens = deriveTrackVisualTokens(clip.color || track.color, false, colorMode);
 
     return (
       <>
@@ -2773,12 +2776,12 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             color = track.drumPads?.[padIdx]?.color || tokens.noteColor;
           }
 
-          const opacity = 0.65 + 0.35 * ((n.velocity ?? 100) / 127);
+          const opacity = 0.72 + 0.28 * ((n.velocity ?? 100) / 127);
 
           return (
             <div
               key={n.id}
-              className="absolute rounded-[1px] pointer-events-none"
+              className="absolute rounded-[2px] pointer-events-none"
               style={{
                 left: `${noteLeft}px`,
                 width: `${noteWidth}px`,
@@ -2786,7 +2789,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 height: `${noteH}px`,
                 backgroundColor: color,
                 opacity,
-                boxShadow: '0 0 1px rgba(0,0,0,0.65)',
+                boxShadow:
+                  colorMode === 'light'
+                    ? 'inset 0 1px 0 rgba(255,255,255,0.45), 0 1px 2px rgba(10,24,18,0.16)'
+                    : 'inset 0 1px 0 rgba(255,255,255,0.25), 0 1px 2px rgba(0,0,0,0.45)',
               }}
             />
           );
@@ -4267,8 +4273,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                   isExternalDropHover || isInternalDragTarget
                     ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] ring-1 ring-inset ring-[var(--daw-accent)]'
                     : isSelected
-                    ? 'bg-[color-mix(in_srgb,var(--daw-accent)_2.4%,transparent)]'
-                    : 'bg-transparent hover:bg-[var(--daw-surface-alt)]/30'
+                    ? 'bg-[color-mix(in_srgb,var(--daw-accent)_5.5%,transparent)]'
+                    : trackIdx % 2 === 1
+                    ? 'bg-[color-mix(in_srgb,var(--daw-surface-alt)_22%,transparent)] hover:bg-[var(--daw-surface-alt)]/38'
+                    : 'bg-transparent hover:bg-[var(--daw-surface-alt)]/32'
                 }`}
                 style={{
                   height: `${rowTotalH}px`,
@@ -4278,7 +4286,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       : 'var(--daw-lane-divider)',
                   boxShadow:
                     isSelected && !isExternalDropHover && !isInternalDragTarget
-                      ? 'inset 2px 0 0 color-mix(in srgb, var(--daw-accent) 38%, transparent)'
+                      ? 'inset 3px 0 0 var(--daw-accent)'
                       : undefined,
                 }}
               >
@@ -4535,7 +4543,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
 
                     const audioTokens = deriveTrackVisualTokens(
                       track.color,
-                      isMergeTarget || isWholeClipSelected || isExternalDropHover
+                      isMergeTarget || isWholeClipSelected || isExternalDropHover,
+                      colorMode
                     );
 
                     return (
@@ -4557,20 +4566,26 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           onSelectTrack(track.id);
                           onOpenPianoRoll(track.id, true);
                         }}
-                        className={`absolute rounded-[2px] border overflow-hidden flex flex-col justify-between group select-none liquid-clip-shell z-20 ${
-                          hasBothKinds ? 'top-[1px] h-[calc(50%-2px)]' : 'top-[1px] bottom-[1px]'
+                        className={`absolute rounded-[6px] border overflow-hidden flex flex-col justify-between group select-none liquid-clip-shell z-20 ${
+                          hasBothKinds ? 'top-[2px] h-[calc(50%-4px)]' : 'top-[2px] bottom-[2px]'
                         } ${isMergeTarget || isWholeClipSelected || isExternalDropHover ? 'ring-1 ring-[var(--daw-accent)]' : ''}`}
                         style={{
                           left: `${clipDomLeft}px`,
                           width: `${clipDomWidth}px`,
-                          backgroundColor: `color-mix(in srgb, ${audioTokens.baseColor} 20%, var(--daw-bg) 84%)`,
+                          backgroundColor: 'transparent',
+                          backgroundImage: audioTokens.clipBodyBg,
                           borderColor:
                             isMergeTarget || isWholeClipSelected || isExternalDropHover
                               ? 'var(--daw-accent)'
-                              : audioTokens.outlineColor,
-                          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.05)',
+                              : audioTokens.clipBorderColor,
+                          boxShadow: audioTokens.clipShadow,
                         }}
                       >
+                        {/* Left Instrument/Track Accent Rail */}
+                        <div
+                          className="absolute left-0 top-0 bottom-0 w-[3px] pointer-events-none z-[16]"
+                          style={{ backgroundColor: audioTokens.railColor }}
+                        />
                         {/* Integrated timeline-aligned grid lines continuous across full Audio clip (header + body) */}
                         <div
                           data-testid={`clip-grid-${clip.id}`}
@@ -4644,10 +4659,14 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               hasMoved: false,
                             });
                           }}
-                          className="relative z-[14] flex items-center justify-between px-1.5 py-0.5 border-b border-white/[0.08] text-[9px] font-semibold truncate shrink-0 cursor-move"
+                          className="relative z-[14] flex items-center justify-between pl-2 pr-1.5 py-0.5 border-b text-[9px] font-semibold truncate shrink-0 cursor-move backdrop-blur-[6px]"
                           style={{
                             color: audioTokens.headerInkColor,
-                            backgroundColor: `color-mix(in srgb, ${audioTokens.baseColor} 38%, transparent)`,
+                            backgroundImage: audioTokens.clipHeaderBg,
+                            borderBottomColor:
+                              colorMode === 'light'
+                                ? 'rgba(15, 36, 26, 0.10)'
+                                : 'rgba(255, 255, 255, 0.08)',
                           }}
                           title="Click to select clip (Shift/Ctrl+Click for multi-select) • Drag header to move anywhere • Double-click to open Piano Roll"
                         >
@@ -4675,7 +4694,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                   }
                                 }}
                                 onBlur={commitClipRename}
-                                className="min-w-[60px] max-w-[160px] px-1 py-0 rounded bg-black/55 border border-[var(--daw-accent)] text-[9px] font-semibold text-white focus:outline-none"
+                                className="min-w-[60px] max-w-[160px] px-1 py-0 rounded bg-[var(--daw-surface-elevated)] border border-[var(--daw-accent)] text-[9px] font-semibold text-[var(--daw-text)] focus:outline-none"
                               />
                             ) : (
                               <span
@@ -4693,7 +4712,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                   });
                                   setEditingClipDraft(orig);
                                 }}
-                                className="truncate cursor-text hover:underline decoration-white/35 underline-offset-2"
+                                className="truncate cursor-text hover:underline decoration-current/35 underline-offset-2"
                                 title="Double-click clip name to rename"
                               >
                                 {clip.name || track.name}
@@ -4712,7 +4731,14 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                     clipKind: 'audio',
                                   });
                                 }}
-                                className="px-1 py-0.2 rounded bg-white/10 text-white font-mono text-[7.5px] font-bold hover:bg-white/20 cursor-pointer"
+                                className="px-1 py-0.2 rounded font-mono text-[7.5px] font-bold hover:brightness-110 cursor-pointer"
+                                style={{
+                                  backgroundColor:
+                                    colorMode === 'light'
+                                      ? 'rgba(15, 34, 24, 0.08)'
+                                      : 'rgba(255, 255, 255, 0.12)',
+                                  color: audioTokens.headerInkColor,
+                                }}
                                 title="Copy clip (Ctrl+C)"
                               >
                                 Copy
@@ -4740,7 +4766,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             {clip.reverse && (
                               <span
                                 data-testid={`clip-rev-pill-${clip.id}`}
-                                className="text-[7px] font-mono font-bold px-1 rounded-[3px] bg-[#57d99f]/25 text-[#57d99f]"
+                                className={`text-[7px] font-mono font-bold px-1 rounded-[3px] ${
+                                  colorMode === 'light'
+                                    ? 'bg-emerald-600/15 text-emerald-800 border border-emerald-600/30'
+                                    : 'bg-[#57d99f]/25 text-[#57d99f]'
+                                }`}
                                 title="Clip reversed"
                               >
                                 REV
@@ -4749,7 +4779,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             {clip.fxChain && clip.fxChain.length > 0 && (
                               <span
                                 data-testid={`clip-fx-badge-${clip.id}`}
-                                className="text-[7px] font-mono font-bold px-1 rounded-[3px] bg-amber-500/20 border border-amber-400/40 text-amber-300"
+                                className={`text-[7px] font-mono font-bold px-1 rounded-[3px] border ${
+                                  colorMode === 'light'
+                                    ? 'bg-amber-500/20 border-amber-600/40 text-amber-800'
+                                    : 'bg-amber-500/20 border-amber-400/40 text-amber-300'
+                                }`}
                                 title={clip.fxChain
                                   .map((f) =>
                                     f.kind === 'effect'
@@ -4767,6 +4801,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 className={`text-[7.5px] font-mono px-1 rounded-[3px] tabular-nums ${
                                   clip.warpToProjectBpm
                                     ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
+                                    : colorMode === 'light'
+                                    ? 'bg-black/10 text-[#283c32]'
                                     : 'bg-black/35 text-[#a9bab1]'
                                 }`}
                                 title={
@@ -4778,7 +4814,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 {Math.round(clip.sourceBpm ?? clip.detectedBpm ?? bpm)} BPM
                               </span>
                             )}
-                            <span className="text-[7.5px] font-mono text-[#7e8f86]">
+                            <span
+                              className="text-[7.5px] font-mono tabular-nums"
+                              style={{ color: audioTokens.metaMutedColor }}
+                            >
                               {clipDur.toFixed(1)}b
                             </span>
                           </div>
@@ -5035,9 +5074,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               startX: e.clientX,
                             });
                           }}
-                          className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 z-30"
+                          className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center z-30 group/trim"
                           title="Trim Start (extends & merges if brought into contact with nearby clip)"
-                        />
+                        >
+                          <span className="w-[2px] h-5 rounded-full bg-current opacity-0 group-hover:opacity-65 group-hover/trim:opacity-100 transition-opacity" style={{ color: audioTokens.railColor }} />
+                        </div>
 
                         {/* Right Trim Handle */}
                         <div
@@ -5061,9 +5102,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               startX: e.clientX,
                             });
                           }}
-                          className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 z-30"
+                          className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center z-30 group/trim"
                           title="Resize End (extends & merges if brought into contact with nearby clip)"
-                        />
+                        >
+                          <span className="w-[2px] h-5 rounded-full bg-current opacity-0 group-hover:opacity-65 group-hover/trim:opacity-100 transition-opacity" style={{ color: audioTokens.railColor }} />
+                        </div>
                       </div>
                     );
                   })}
@@ -5127,7 +5170,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
 
                     const midiTokens = deriveTrackVisualTokens(
                       clip.color || track.color,
-                      isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover
+                      isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover,
+                      colorMode
                     );
 
                     return (
@@ -5149,20 +5193,26 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           onSelectTrack(track.id);
                           onOpenPianoRoll(track.id, true);
                         }}
-                        className={`absolute rounded-[2px] border overflow-hidden flex flex-col justify-between group select-none liquid-clip-shell z-20 ${
-                          hasBothKinds ? 'bottom-[1px] h-[calc(50%-2px)]' : 'top-[1px] bottom-[1px]'
+                        className={`absolute rounded-[6px] border overflow-hidden flex flex-col justify-between group select-none liquid-clip-shell z-20 ${
+                          hasBothKinds ? 'bottom-[2px] h-[calc(50%-4px)]' : 'top-[2px] bottom-[2px]'
                         } ${isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover ? 'ring-1 ring-[var(--daw-accent)]' : ''}`}
                         style={{
                           left: `${midiClipLeftPx + midiRenderStart - windowOriginPx}px`,
                           width: `${Math.max(4, midiRenderEnd - midiRenderStart)}px`,
-                          backgroundColor: `color-mix(in srgb, ${midiTokens.baseColor} 20%, var(--daw-bg) 84%)`,
+                          backgroundColor: 'transparent',
+                          backgroundImage: midiTokens.clipBodyBg,
                           borderColor:
                             isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover
                               ? 'var(--daw-accent)'
-                              : midiTokens.outlineColor,
-                          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.05)',
+                              : midiTokens.clipBorderColor,
+                          boxShadow: midiTokens.clipShadow,
                         }}
                       >
+                        {/* Left Instrument/Track Accent Rail */}
+                        <div
+                          className="absolute left-0 top-0 bottom-0 w-[3px] pointer-events-none z-[16]"
+                          style={{ backgroundColor: midiTokens.railColor }}
+                        />
                         {/* Integrated timeline-aligned grid lines continuous across full MIDI clip (header + body) */}
                         <div
                           data-testid={`clip-grid-${clip.id}`}
@@ -5232,10 +5282,14 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               hasMoved: false,
                             });
                           }}
-                          className="relative z-[14] flex items-center justify-between gap-1.5 px-1.5 py-0.5 border-b border-white/[0.08] text-[9px] font-semibold truncate shrink-0 cursor-move"
+                          className="relative z-[14] flex items-center justify-between gap-1.5 pl-2 pr-1.5 py-0.5 border-b text-[9px] font-semibold truncate shrink-0 cursor-move backdrop-blur-[6px]"
                           style={{
                             color: midiTokens.headerInkColor,
-                            backgroundColor: `color-mix(in srgb, ${midiTokens.baseColor} 38%, transparent)`,
+                            backgroundImage: midiTokens.clipHeaderBg,
+                            borderBottomColor:
+                              colorMode === 'light'
+                                ? 'rgba(15, 36, 26, 0.10)'
+                                : 'rgba(255, 255, 255, 0.08)',
                           }}
                           title="Click to select clip (Shift/Ctrl+Click for multi-select) • Drag header to move MIDI clip anywhere • Double-click to open Piano Roll"
                         >
@@ -5263,7 +5317,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                   }
                                 }}
                                 onBlur={commitClipRename}
-                                className="min-w-[60px] max-w-[160px] px-1 py-0 rounded bg-black/55 border border-[var(--daw-accent)] text-[9px] font-semibold text-white focus:outline-none"
+                                className="min-w-[60px] max-w-[160px] px-1 py-0 rounded bg-[var(--daw-surface-elevated)] border border-[var(--daw-accent)] text-[9px] font-semibold text-[var(--daw-text)] focus:outline-none"
                               />
                             ) : (
                               <>
@@ -5281,7 +5335,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                     });
                                     setEditingClipDraft(midiClipDisplayName);
                                   }}
-                                  className="truncate cursor-text hover:underline decoration-white/35 underline-offset-2"
+                                  className="truncate cursor-text hover:underline decoration-current/35 underline-offset-2"
                                   title="Double-click clip name to rename"
                                 >
                                   {midiClipDisplayName}
@@ -5310,7 +5364,14 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                     clipKind: 'midi',
                                   });
                                 }}
-                                className="px-1 py-0.2 rounded bg-white/10 text-white font-mono text-[7.5px] font-bold hover:bg-white/20 cursor-pointer"
+                                className="px-1 py-0.2 rounded font-mono text-[7.5px] font-bold hover:brightness-110 cursor-pointer"
+                                style={{
+                                  backgroundColor:
+                                    colorMode === 'light'
+                                      ? 'rgba(15, 34, 24, 0.08)'
+                                      : 'rgba(255, 255, 255, 0.12)',
+                                  color: midiTokens.headerInkColor,
+                                }}
                                 title="Copy clip (Ctrl+C)"
                               >
                                 Copy
@@ -5338,7 +5399,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             {clip.fxChain && clip.fxChain.length > 0 && (
                               <span
                                 data-testid={`clip-fx-badge-${clip.id}`}
-                                className="text-[7px] font-mono font-bold px-1 rounded-[3px] bg-amber-500/20 border border-amber-400/40 text-amber-300"
+                                className={`text-[7px] font-mono font-bold px-1 rounded-[3px] border ${
+                                  colorMode === 'light'
+                                    ? 'bg-amber-500/20 border-amber-600/40 text-amber-800'
+                                    : 'bg-amber-500/20 border-amber-400/40 text-amber-300'
+                                }`}
                                 title={clip.fxChain
                                   .map((f) =>
                                     f.kind === 'effect'
@@ -5350,7 +5415,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 FX {clip.fxChain.length}
                               </span>
                             )}
-                            <span className="text-[7.5px] font-mono text-[#7e8f86]">
+                            <span
+                              className="text-[7.5px] font-mono tabular-nums"
+                              style={{ color: midiTokens.metaMutedColor }}
+                            >
                               {clipDur.toFixed(1)}b
                             </span>
                           </div>
@@ -5525,9 +5593,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               startX: e.clientX,
                             });
                           }}
-                          className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 z-30"
+                          className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center z-30 group/trim"
                           title="Trim Start (extends & merges if brought into contact with nearby clip)"
-                        />
+                        >
+                          <span className="w-[2px] h-5 rounded-full bg-current opacity-0 group-hover:opacity-65 group-hover/trim:opacity-100 transition-opacity" style={{ color: midiTokens.railColor }} />
+                        </div>
 
                         {/* Right Stretch Handle */}
                         <div
@@ -5549,9 +5619,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               startX: e.clientX,
                             });
                           }}
-                          className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 z-30"
+                          className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize flex items-center justify-center z-30 group/trim"
                           title="Stretch End (extends & merges if brought into contact with nearby clip)"
-                        />
+                        >
+                          <span className="w-[2px] h-5 rounded-full bg-current opacity-0 group-hover:opacity-65 group-hover/trim:opacity-100 transition-opacity" style={{ color: midiTokens.railColor }} />
+                        </div>
                       </div>
                     );
                   })}
@@ -5588,7 +5660,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     { left: 0, right: 0 },
                     isEffectivelyMuted
                   );
-                  const ctrlTokens = deriveTrackVisualTokens(track.color, isSelected);
+                  const ctrlTokens = deriveTrackVisualTokens(track.color, isSelected, colorMode);
                   const symbolId = resolveTrackSymbolId(track);
                   const groupColorBar = parentGroupTrack?.color;
 
@@ -5618,9 +5690,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         className="sticky right-0 w-9 border-l border-[var(--daw-lane-divider)] py-1 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 shadow-[-1px_0_0_var(--daw-lane-divider)] overflow-hidden"
                         style={{
                           borderLeft: groupColorBar ? `3px solid ${groupColorBar}` : undefined,
-                          borderRight: `3px solid ${ctrlTokens.outlineColor}`,
+                          borderRight: `3px solid ${ctrlTokens.railColor}`,
                           outline: isSelected
-                            ? '1px solid color-mix(in srgb, var(--daw-accent) 22%, transparent)'
+                            ? '1px solid color-mix(in srgb, var(--daw-accent) 26%, transparent)'
                             : undefined,
                           outlineOffset: isSelected ? '-1px' : undefined,
                         }}
@@ -5641,11 +5713,15 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               openAppearancePopover(track.id, e.currentTarget);
                             }
                           }}
-                          className="w-7 h-7 rounded-[5px] border shrink-0 mt-0.5 flex items-center justify-center cursor-pointer liquid-glass-interactive ring-1 ring-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_1px_3px_rgba(0,0,0,0.38)]"
+                          className="w-7 h-7 rounded-[6px] border shrink-0 mt-0.5 flex items-center justify-center cursor-pointer liquid-glass-interactive"
                           style={{
-                            backgroundColor: ctrlTokens.badgeFill,
+                            background: ctrlTokens.badgeFill,
                             borderColor: ctrlTokens.badgeBorder,
                             color: ctrlTokens.badgeIconColor,
+                            boxShadow:
+                              colorMode === 'light'
+                                ? 'inset 0 1px 0 rgba(255,255,255,0.9), 0 2px 5px rgba(15,34,24,0.10)'
+                                : 'inset 0 1px 0 rgba(255,255,255,0.24), 0 1px 3px rgba(0,0,0,0.38)',
                           }}
                           title={`${track.name} — Customize color & instrument symbol`}
                         >
@@ -5744,9 +5820,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       }`}
                       style={{
                         borderLeft: groupColorBar ? `4px solid ${groupColorBar}` : undefined,
-                        borderRight: `3px solid ${ctrlTokens.outlineColor}`,
+                        borderRight: `3px solid ${ctrlTokens.railColor}`,
                         outline: isSelected
-                          ? '1px solid color-mix(in srgb, var(--daw-accent) 22%, transparent)'
+                          ? '1px solid color-mix(in srgb, var(--daw-accent) 26%, transparent)'
                           : undefined,
                         outlineOffset: isSelected ? '-1px' : undefined,
                       }}
@@ -5792,11 +5868,15 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 openAppearancePopover(track.id, e.currentTarget);
                               }
                             }}
-                            className="w-8 h-8 rounded-[6px] border shrink-0 flex items-center justify-center cursor-pointer liquid-glass-interactive ring-1 ring-white/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.26),0_2px_6px_rgba(0,0,0,0.42)]"
+                            className="w-8 h-8 rounded-[7px] border shrink-0 flex items-center justify-center cursor-pointer liquid-glass-interactive"
                             style={{
-                              backgroundColor: ctrlTokens.badgeFill,
+                              background: ctrlTokens.badgeFill,
                               borderColor: ctrlTokens.badgeBorder,
                               color: ctrlTokens.badgeIconColor,
+                              boxShadow:
+                                colorMode === 'light'
+                                  ? 'inset 0 1px 0 rgba(255,255,255,0.92), 0 2px 6px rgba(15,34,24,0.10)'
+                                  : 'inset 0 1px 0 rgba(255,255,255,0.26), 0 2px 6px rgba(0,0,0,0.42)',
                             }}
                             title="Tap to customize infinite track color & major instrument symbol"
                           >
@@ -6427,29 +6507,29 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 {/* ABLETON-STYLE MASTER RETURNS / SEND FX DRAWER (Lives directly inside Master Track Section) */}
                 <div
                   data-testid="master-returns-drawer"
-                  className="flex flex-col shrink-0 bg-[#0d1311]/85 border-b border-[var(--daw-lane-divider)]"
+                  className="flex flex-col shrink-0 bg-[var(--daw-surface-alt)]/80 border-b border-[var(--daw-lane-divider)]"
                 >
                   {/* Sub-header Bar for Send & Return FX Inside Master */}
-                  <div className="flex items-stretch h-7 border-b border-white/[0.06] bg-[#101815]/90">
+                  <div className="flex items-stretch h-7 border-b border-[var(--daw-border)] bg-[var(--daw-surface)]/88">
                     <div
-                      className="flex items-center px-4 shrink-0 text-[9px] font-mono text-[#7c9288]"
+                      className="flex items-center px-4 shrink-0 text-[9px] font-mono text-[var(--daw-text-subtle)]"
                       style={{ width: `${timelinePixelWidth}px` }}
                     >
                       <button
                         type="button"
                         onClick={() => setReturnsExpanded((prev) => !prev)}
-                        className="sticky left-4 flex items-center gap-1.5 hover:text-[#e6ece9] cursor-pointer"
+                        className="sticky left-4 flex items-center gap-1.5 hover:text-[var(--daw-text)] cursor-pointer"
                       >
                         {returnsExpanded ? (
-                          <ChevronDown className="w-3 h-3 text-[#38bdf8]" />
+                          <ChevronDown className="w-3 h-3 text-[#0284c7] dark:text-[#38bdf8]" />
                         ) : (
-                          <ChevronRight className="w-3 h-3 text-[#38bdf8]" />
+                          <ChevronRight className="w-3 h-3 text-[#0284c7] dark:text-[#38bdf8]" />
                         )}
-                        <Sliders className="w-3 h-3 text-[#38bdf8]" />
-                        <span className="font-bold uppercase tracking-wider text-[#9db6aa]">
+                        <Sliders className="w-3 h-3 text-[#0284c7] dark:text-[#38bdf8]" />
+                        <span className="font-bold uppercase tracking-wider text-[var(--daw-text-muted)]">
                           Master Send &amp; Return Buses ({returnTracks.length})
                         </span>
-                        <span className="text-[8.5px] opacity-70 hidden sm:inline">
+                        <span className="text-[8.5px] opacity-75 hidden sm:inline">
                           · Drop Reverb, Delay, Chorus or VST FX onto any Return bus below
                         </span>
                       </button>
@@ -6460,7 +6540,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       }`}
                     >
                       {!isTrackControlsMinimized && (
-                        <span className="text-[8.5px] font-mono text-[#7a9085] uppercase tracking-wider">
+                        <span className="text-[8.5px] font-mono text-[var(--daw-text-subtle)] uppercase tracking-wider">
                           Aux Returns (A–L)
                         </span>
                       )}
@@ -6473,7 +6553,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             setReturnsExpanded(true);
                             onAddReturnTrack();
                           }}
-                          className="px-1.5 py-0.5 rounded-[4px] border border-[#38bdf8]/40 bg-[#38bdf8]/12 hover:bg-[#38bdf8] hover:text-[#05141c] text-[#7dd3fc] text-[8.5px] font-mono font-bold flex items-center gap-1 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
+                          className="px-1.5 py-0.5 rounded-[4px] border border-[#38bdf8]/45 bg-[#38bdf8]/15 hover:bg-[#38bdf8] hover:text-[#05141c] text-[#0369a1] dark:text-[#7dd3fc] text-[8.5px] font-mono font-bold flex items-center gap-1 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
                           title="Add Return / Aux Bus inside Master Track (Slots A–L)"
                         >
                           <Plus className="w-2.5 h-2.5" />
@@ -6494,7 +6574,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       );
                       const retBaseH = Math.max(58, ret.trackHeight || 58);
                       const retTotalH = retBaseH + retAutoH;
-                      const retTokens = deriveTrackVisualTokens(ret.color || '#284a40', isRetSelected);
+                      const retTokens = deriveTrackVisualTokens(ret.color || '#284a40', isRetSelected, colorMode);
                       const retMuted = evaluateGroupAndTrackMute(ret, tracks);
                       const retPanRouting = describePanAudioRouting(ret.pan, { left: 0, right: 0 }, retMuted);
 

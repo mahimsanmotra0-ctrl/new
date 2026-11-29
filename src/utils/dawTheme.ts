@@ -145,20 +145,20 @@ export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
     meshGlowA: '#235943',
     meshGlowB: '#283f52',
     light: {
-      bg: '#d7deda',
-      surface: '#e4e9e6',
-      surfaceAlt: '#ccd5d0',
-      surfaceElevated: '#eef2ef',
-      border: '#aab7b0',
-      borderStrong: '#88988f',
-      accent: '#158258',
-      accent2: '#2d7a47',
-      accentInk: '#f4faf7',
-      text: '#141c18',
-      textMuted: '#3b4942',
-      textSubtle: '#586760',
-      meshGlowA: '#94c9b0',
-      meshGlowB: '#9bb8cc',
+      bg: '#e5eee9',
+      surface: '#eef5f1',
+      surfaceAlt: '#dbe7e0',
+      surfaceElevated: '#f6faf7',
+      border: '#b8cac0',
+      borderStrong: '#8ca699',
+      accent: '#0f7e54',
+      accent2: '#238251',
+      accentInk: '#f5fbf8',
+      text: '#13201a',
+      textMuted: '#384c43',
+      textSubtle: '#586d63',
+      meshGlowA: '#a4e6c7',
+      meshGlowB: '#bee4f5',
     },
   },
   {
@@ -180,20 +180,20 @@ export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
     meshGlowA: '#2a2d36',
     meshGlowB: '#1c1e24',
     light: {
-      bg: '#d8dadc',
-      surface: '#e5e7e9',
-      surfaceAlt: '#cdcfd3',
-      surfaceElevated: '#eff1f2',
-      border: '#adb1b8',
-      borderStrong: '#878c96',
-      accent: '#272a30',
-      accent2: '#4b505c',
-      accentInk: '#f5f6f7',
-      text: '#141619',
-      textMuted: '#3f444d',
-      textSubtle: '#5d636e',
-      meshGlowA: '#b4bac4',
-      meshGlowB: '#c2c7d1',
+      bg: '#e8eaee',
+      surface: '#f1f3f6',
+      surfaceAlt: '#dfe2e8',
+      surfaceElevated: '#f7f8fa',
+      border: '#c2c7d0',
+      borderStrong: '#989fa9',
+      accent: '#1e242b',
+      accent2: '#464e5a',
+      accentInk: '#f7f8fa',
+      text: '#14171c',
+      textMuted: '#3e444f',
+      textSubtle: '#5f6673',
+      meshGlowA: '#c9d7ea',
+      meshGlowB: '#e8e0cf',
     },
   },
   {
@@ -215,20 +215,20 @@ export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
     meshGlowA: '#3a4250',
     meshGlowB: '#2b323d',
     light: {
-      bg: '#d4d8de',
-      surface: '#e1e4e9',
-      surfaceAlt: '#c9cfd7',
-      surfaceElevated: '#ebedf1',
-      border: '#a5aeb9',
-      borderStrong: '#828d9b',
-      accent: '#334155',
-      accent2: '#475569',
-      accentInk: '#f1f5f9',
-      text: '#161b22',
-      textMuted: '#3f4a59',
-      textSubtle: '#5c6878',
-      meshGlowA: '#aebacc',
-      meshGlowB: '#bbc4d4',
+      bg: '#e4e9f0',
+      surface: '#eef2f6',
+      surfaceAlt: '#dae1eb',
+      surfaceElevated: '#f5f7fa',
+      border: '#bcc6d4',
+      borderStrong: '#91a0b5',
+      accent: '#27405c',
+      accent2: '#425d7d',
+      accentInk: '#f4f7fb',
+      text: '#141c26',
+      textMuted: '#3c4a5c',
+      textSubtle: '#5c6c80',
+      meshGlowA: '#bfd4ee',
+      meshGlowB: '#d9e1f0',
     },
   },
   {
@@ -250,20 +250,20 @@ export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
     meshGlowA: '#1c3b6b',
     meshGlowB: '#16455c',
     light: {
-      bg: '#d4dce7',
-      surface: '#e1e7f0',
-      surfaceAlt: '#c8d2e0',
-      surfaceElevated: '#ebf0f6',
-      border: '#a4b2c7',
-      borderStrong: '#7e91ad',
-      accent: '#1d56a8',
-      accent2: '#0f749c',
-      accentInk: '#f2f7fd',
-      text: '#121a27',
-      textMuted: '#394860',
-      textSubtle: '#566884',
-      meshGlowA: '#9ab6df',
-      meshGlowB: '#97c4d8',
+      bg: '#e2ebf5',
+      surface: '#ecf2fa',
+      surfaceAlt: '#d6e3f2',
+      surfaceElevated: '#f5f8fd',
+      border: '#b6c7de',
+      borderStrong: '#8aa2c4',
+      accent: '#1a56b0',
+      accent2: '#0e78a4',
+      accentInk: '#f3f8fe',
+      text: '#111b2a',
+      textMuted: '#374863',
+      textSubtle: '#556988',
+      meshGlowA: '#a3cdfa',
+      meshGlowB: '#b4e4ef',
     },
   },
   {
@@ -285,20 +285,20 @@ export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
     meshGlowA: '#4a3d2e',
     meshGlowB: '#2f2d2a',
     light: {
-      bg: '#dcd8d2',
-      surface: '#e7e4de',
-      surfaceAlt: '#d1ccc4',
-      surfaceElevated: '#f0ede9',
-      border: '#b5afa5',
-      borderStrong: '#91897d',
-      accent: '#6e5739',
-      accent2: '#856c4c',
-      accentInk: '#faf7f2',
-      text: '#1c1915',
-      textMuted: '#4a433b',
-      textSubtle: '#696056',
-      meshGlowA: '#cbbba4',
-      meshGlowB: '#c2bdb5',
+      bg: '#ede8df',
+      surface: '#f4f0e9',
+      surfaceAlt: '#e3dcd0',
+      surfaceElevated: '#faf7f2',
+      border: '#cbc2b4',
+      borderStrong: '#a69a88',
+      accent: '#745633',
+      accent2: '#8d6c45',
+      accentInk: '#fcf9f4',
+      text: '#1d1813',
+      textMuted: '#4c4339',
+      textSubtle: '#6c6256',
+      meshGlowA: '#eed9b7',
+      meshGlowB: '#d8e6dd',
     },
   },
   {
@@ -320,20 +320,20 @@ export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
     meshGlowA: '#543b18',
     meshGlowB: '#3b2b1a',
     light: {
-      bg: '#ded8ce',
-      surface: '#e9e4db',
-      surfaceAlt: '#d2cbbd',
-      surfaceElevated: '#f1ede6',
-      border: '#b8ae9c',
-      borderStrong: '#948872',
-      accent: '#9c5f14',
-      accent2: '#824916',
-      accentInk: '#fbf8f3',
-      text: '#1c1710',
-      textMuted: '#4c4234',
-      textSubtle: '#6c5f4c',
-      meshGlowA: '#d4b887',
-      meshGlowB: '#c9b399',
+      bg: '#efe8db',
+      surface: '#f6f1e7',
+      surfaceAlt: '#e6dcc9',
+      surfaceElevated: '#fbf8f1',
+      border: '#cfc3ad',
+      borderStrong: '#aa9b7f',
+      accent: '#9f5d0f',
+      accent2: '#864915',
+      accentInk: '#fcf9f3',
+      text: '#1e170e',
+      textMuted: '#4f4332',
+      textSubtle: '#6f604a',
+      meshGlowA: '#f5d292',
+      meshGlowB: '#f2e3b8',
     },
   },
   {
@@ -355,20 +355,20 @@ export const DAW_THEMES: ReadonlyArray<DawThemeDefinition> = [
     meshGlowA: '#4d2740',
     meshGlowB: '#33244a',
     light: {
-      bg: '#ddd6dc',
-      surface: '#e8e2e7',
-      surfaceAlt: '#d1c8d0',
-      surfaceElevated: '#f0ecf0',
-      border: '#b5a7b4',
-      borderStrong: '#8f7d8e',
-      accent: '#8c3b55',
-      accent2: '#6b4782',
-      accentInk: '#fbf5f8',
-      text: '#1c141b',
-      textMuted: '#4a3c48',
-      textSubtle: '#695867',
-      meshGlowA: '#cfa6b8',
-      meshGlowB: '#bca8cf',
+      bg: '#eee6ed',
+      surface: '#f5eff4',
+      surfaceAlt: '#e4d9e3',
+      surfaceElevated: '#faf6f9',
+      border: '#cbbcc9',
+      borderStrong: '#a38fa1',
+      accent: '#923757',
+      accent2: '#6e4588',
+      accentInk: '#fcf6f9',
+      text: '#1e141c',
+      textMuted: '#4c3c49',
+      textSubtle: '#6c5968',
+      meshGlowA: '#efc2d4',
+      meshGlowB: '#d9c8ef',
     },
   },
 ];
@@ -451,16 +451,16 @@ export function computeAppleLiquidGlassVars(
   let resolvedTextSubtle: string;
 
   if (isLight) {
-    // Sculpted mineral-stone Contrast in Light Mode: deeper crisp edges & ink without glaring pure white
-    const hcLightBg = mixHexColors('#c2cbc6', palette.bg, 0.35);
-    const hcLightSurfaceAlt = mixHexColors('#b4c0ba', palette.surfaceAlt, 0.35);
-    const hcLightSurface = mixHexColors('#e9eeeb', palette.surface, 0.45);
-    const hcLightSurfaceElev = mixHexColors('#f2f5f3', palette.surfaceElevated, 0.5);
-    const hcLightBorder = mixHexColors('#5b6a62', palette.border, 0.35);
-    const hcLightBorderStrong = mixHexColors('#3d4a43', palette.borderStrong, 0.35);
-    const hcLightText = '#0a0f0c';
-    const hcLightTextMuted = '#26322c';
-    const hcLightTextSubtle = '#425049';
+    // Sunlit Frosted Crystal Contrast in Light Mode: bright airy daylight + crisp deep ink & sculpted edges
+    const hcLightBg = mixHexColors('#dae4de', palette.bg, 0.72);
+    const hcLightSurfaceAlt = mixHexColors('#cfdcd4', palette.surfaceAlt, 0.66);
+    const hcLightSurface = mixHexColors('#f2f7f4', palette.surface, 0.65);
+    const hcLightSurfaceElev = mixHexColors('#f8fbf9', palette.surfaceElevated, 0.65);
+    const hcLightBorder = mixHexColors('#73887d', palette.border, 0.50);
+    const hcLightBorderStrong = mixHexColors('#4d6257', palette.borderStrong, 0.45);
+    const hcLightText = '#0f1a15';
+    const hcLightTextMuted = '#2b3e35';
+    const hcLightTextSubtle = '#4b5f55';
 
     resolvedBg = hcAmount > 0 ? mixHexColors(palette.bg, hcLightBg, hcAmount) : palette.bg;
     resolvedSurface = hcAmount > 0 ? mixHexColors(palette.surface, hcLightSurface, hcAmount) : palette.surface;
@@ -500,71 +500,66 @@ export function computeAppleLiquidGlassVars(
   const bgRgb = hexToRgb(resolvedBg);
   const borderRgb = hexToRgb(resolvedBorderStrong);
 
-  // Clean neutral Apple frosted glass base (never washes dock or glass panels with theme colors)
-  const glassBaseRgb = isLight ? { r: 242, g: 244, b: 247 } : { r: 22, g: 24, b: 27 };
-  const glassDeepRgb = isLight ? { r: 230, g: 234, b: 239 } : { r: 15, g: 17, b: 20 };
-  const glassCardRgb = isLight ? { r: 248, g: 250, b: 252 } : { r: 30, g: 32, b: 36 };
+  // Sunlit pearl frosted glass in Light mode; deep smoked obsidian glass in Dark mode
+  const glassBaseRgb = isLight ? hexToRgb(mixHexColors('#fafcfb', palette.surface, 0.24)) : { r: 22, g: 24, b: 27 };
+  const glassDeepRgb = isLight ? hexToRgb(mixHexColors('#eef3f0', palette.bg, 0.32)) : { r: 15, g: 17, b: 20 };
+  const glassCardRgb = isLight ? hexToRgb(mixHexColors('#fcfdfd', palette.surfaceElevated, 0.16)) : { r: 30, g: 32, b: 36 };
 
-  // Surface opacity & blur calibrated for real Apple iOS/macOS frosted translucency
-  // blend = 0 (Left = Frost 100%): slightly more translucent see-through glass across DAW surfaces
-  // blend = 1 (Right = Solid Studio): higher opacity for traditional opaque studio panels
   const hcOpacityLift = lerp(0.025, 0.08, blend) * hcAmount;
-  const dockTopAlpha = Number(Math.min(0.94, lerp(isLight ? 0.36 : 0.30, isLight ? 0.90 : 0.88, blend) + hcOpacityLift).toFixed(3));
-  const dockBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.43 : 0.37, isLight ? 0.94 : 0.93, blend) + hcOpacityLift).toFixed(3));
-  const surfaceTopAlpha = Number(Math.min(0.95, lerp(isLight ? 0.35 : 0.28, isLight ? 0.88 : 0.86, blend) + hcOpacityLift).toFixed(3));
-  const surfaceBotAlpha = Number(Math.min(0.97, lerp(isLight ? 0.46 : 0.39, isLight ? 0.93 : 0.92, blend) + hcOpacityLift).toFixed(3));
-  const trackCtrlTopAlpha = Number(Math.min(0.86, lerp(isLight ? 0.22 : 0.13, isLight ? 0.70 : 0.56, blend) + hcOpacityLift * 0.55).toFixed(3));
-  const trackCtrlBotAlpha = Number(Math.min(0.90, lerp(isLight ? 0.30 : 0.20, isLight ? 0.78 : 0.66, blend) + hcOpacityLift * 0.55).toFixed(3));
-  const cardTopAlpha = Number(Math.min(0.92, lerp(isLight ? 0.29 : 0.18, isLight ? 0.78 : 0.64, blend) + hcOpacityLift).toFixed(3));
-  const cardBotAlpha = Number(Math.min(0.95, lerp(isLight ? 0.40 : 0.27, isLight ? 0.86 : 0.76, blend) + hcOpacityLift).toFixed(3));
-  const itemTopAlpha = Number(Math.min(0.90, lerp(isLight ? 0.27 : 0.16, isLight ? 0.76 : 0.58, blend) + hcOpacityLift).toFixed(3));
-  const itemBotAlpha = Number(Math.min(0.94, lerp(isLight ? 0.38 : 0.24, isLight ? 0.84 : 0.72, blend) + hcOpacityLift).toFixed(3));
-  const itemHoverTopAlpha = Number(Math.min(0.95, lerp(isLight ? 0.43 : 0.28, isLight ? 0.85 : 0.74, blend) + hcOpacityLift).toFixed(3));
-  const itemHoverBotAlpha = Number(Math.min(0.97, lerp(isLight ? 0.54 : 0.38, isLight ? 0.92 : 0.84, blend) + hcOpacityLift).toFixed(3));
-  const popoverTopAlpha = Number(Math.min(0.96, lerp(isLight ? 0.48 : 0.40, isLight ? 0.92 : 0.88, blend) + hcOpacityLift).toFixed(3));
-  const popoverBotAlpha = Number(Math.min(0.98, lerp(isLight ? 0.60 : 0.52, isLight ? 0.96 : 0.94, blend) + hcOpacityLift).toFixed(3));
+  const dockTopAlpha = Number(Math.min(0.94, lerp(isLight ? 0.56 : 0.30, isLight ? 0.90 : 0.88, blend) + hcOpacityLift).toFixed(3));
+  const dockBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.66 : 0.37, isLight ? 0.94 : 0.93, blend) + hcOpacityLift).toFixed(3));
+  const surfaceTopAlpha = Number(Math.min(0.95, lerp(isLight ? 0.54 : 0.28, isLight ? 0.88 : 0.86, blend) + hcOpacityLift).toFixed(3));
+  const surfaceBotAlpha = Number(Math.min(0.97, lerp(isLight ? 0.66 : 0.39, isLight ? 0.93 : 0.92, blend) + hcOpacityLift).toFixed(3));
+  const trackCtrlTopAlpha = Number(Math.min(0.88, lerp(isLight ? 0.44 : 0.13, isLight ? 0.78 : 0.56, blend) + hcOpacityLift * 0.5).toFixed(3));
+  const trackCtrlBotAlpha = Number(Math.min(0.92, lerp(isLight ? 0.54 : 0.20, isLight ? 0.86 : 0.66, blend) + hcOpacityLift * 0.5).toFixed(3));
+  const cardTopAlpha = Number(Math.min(0.93, lerp(isLight ? 0.52 : 0.18, isLight ? 0.84 : 0.64, blend) + hcOpacityLift).toFixed(3));
+  const cardBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.62 : 0.27, isLight ? 0.90 : 0.76, blend) + hcOpacityLift).toFixed(3));
+  const itemTopAlpha = Number(Math.min(0.92, lerp(isLight ? 0.48 : 0.16, isLight ? 0.82 : 0.58, blend) + hcOpacityLift).toFixed(3));
+  const itemBotAlpha = Number(Math.min(0.95, lerp(isLight ? 0.58 : 0.24, isLight ? 0.88 : 0.72, blend) + hcOpacityLift).toFixed(3));
+  const itemHoverTopAlpha = Number(Math.min(0.96, lerp(isLight ? 0.68 : 0.28, isLight ? 0.90 : 0.74, blend) + hcOpacityLift).toFixed(3));
+  const itemHoverBotAlpha = Number(Math.min(0.98, lerp(isLight ? 0.78 : 0.38, isLight ? 0.95 : 0.84, blend) + hcOpacityLift).toFixed(3));
+  const popoverTopAlpha = Number(Math.min(0.96, lerp(isLight ? 0.68 : 0.40, isLight ? 0.94 : 0.88, blend) + hcOpacityLift).toFixed(3));
+  const popoverBotAlpha = Number(Math.min(0.98, lerp(isLight ? 0.78 : 0.52, isLight ? 0.97 : 0.94, blend) + hcOpacityLift).toFixed(3));
 
   const blurSurfacePx = Math.round(lerp(24, 12, blend));
   const blurTrackControlsPx = Math.round(lerp(120, 64, blend));
   const blurCardPx = Math.round(lerp(20, 10, blend));
   const blurPopoverPx = Math.round(lerp(28, 18, blend));
-  const saturatePct = Math.round(lerp(185, 125, blend));
+  const saturatePct = Math.round(lerp(isLight ? 195 : 185, isLight ? 135 : 125, blend));
 
-  // Dedicated Piano Roll frost tokens: slightly higher frosted translucency while remaining legible
   const pianoRollTopAlpha = Number(
-    Math.min(0.95, lerp(isLight ? 0.67 : 0.63, isLight ? 0.91 : 0.90, blend) + hcOpacityLift * 0.45).toFixed(3)
+    Math.min(0.95, lerp(isLight ? 0.72 : 0.63, isLight ? 0.92 : 0.90, blend) + hcOpacityLift * 0.45).toFixed(3)
   );
   const pianoRollBotAlpha = Number(
-    Math.min(0.97, lerp(isLight ? 0.77 : 0.73, isLight ? 0.95 : 0.94, blend) + hcOpacityLift * 0.45).toFixed(3)
+    Math.min(0.97, lerp(isLight ? 0.82 : 0.73, isLight ? 0.96 : 0.94, blend) + hcOpacityLift * 0.45).toFixed(3)
   );
   const blurPianoRollPx = Math.round(lerp(30, 18, blend));
-  const pianoRollSaturatePct = Math.round(lerp(165, 120, blend));
+  const pianoRollSaturatePct = Math.round(lerp(isLight ? 175 : 165, 120, blend));
 
   const hcEdgeDamp = isLight ? 1 : 1 - 0.42 * hcAmount;
   const specularAlpha = Number(
-    (isLight ? lerp(0.75, 0.45, blend) : lerp(0.20, 0.08, blend) * hcEdgeDamp).toFixed(3)
+    (isLight ? lerp(0.88, 0.62, blend) : lerp(0.20, 0.08, blend) * hcEdgeDamp).toFixed(3)
   );
   const specularHoverAlpha = Number(
-    (isLight ? lerp(0.88, 0.62, blend) : lerp(0.28, 0.13, blend) * hcEdgeDamp).toFixed(3)
+    (isLight ? lerp(0.95, 0.74, blend) : lerp(0.28, 0.13, blend) * hcEdgeDamp).toFixed(3)
   );
   const borderAlpha = Number(
     (isLight
-      ? Math.min(0.45, lerp(0.18, 0.24, blend) + 0.14 * hcAmount)
+      ? Math.min(0.42, lerp(0.18, 0.24, blend) + 0.12 * hcAmount)
       : lerp(0.14, 0.08, blend) * (1 - 0.48 * hcAmount)).toFixed(3)
   );
-  const refractionAlpha = Number((lerp(0.085, 0.02, blend) * (isLight ? 1.35 : 1 - 0.25 * hcAmount)).toFixed(3));
-  const meshOpacity = Number((lerp(isLight ? 0.36 : 0.58, isLight ? 0.20 : 0.20, blend) * (1 - 0.25 * hcAmount)).toFixed(3));
+  const refractionAlpha = Number((lerp(0.085, 0.02, blend) * (isLight ? 3.2 : 1 - 0.25 * hcAmount)).toFixed(3));
+  const meshOpacity = Number((lerp(isLight ? 0.60 : 0.58, isLight ? 0.34 : 0.20, blend) * (1 - 0.18 * hcAmount)).toFixed(3));
 
-  // Keep timeline & clip gridlines minimal, cohesive, and crisp; give Piano Roll & Drum Lanes stronger defined grid intensity
   const scaleAlpha = (base: number) => Number(Math.max(0.01, Math.min(0.95, base * gridVis)).toFixed(3));
-  const gridBeatColor = mixHexColors(palette.bg, palette.accent, isLight ? 0.18 : 0.16);
-  const gridBarColor = mixHexColors(palette.bg, palette.accent, isLight ? 0.36 : 0.34);
+  const gridBeatColor = mixHexColors(palette.bg, palette.accent, isLight ? 0.16 : 0.16);
+  const gridBarColor = mixHexColors(palette.bg, palette.accent, isLight ? 0.34 : 0.34);
   const gridLineBaseHex = isLight
-    ? mixHexColors(palette.borderStrong, palette.textSubtle, 0.45)
+    ? mixHexColors(palette.borderStrong, palette.textSubtle, 0.38)
     : mixHexColors(palette.borderStrong, palette.textSubtle, 0.38);
-  const majorBarLineHex = mixHexColors(gridLineBaseHex, palette.accent, isLight ? 0.52 : 0.42);
+  const majorBarLineHex = mixHexColors(gridLineBaseHex, palette.accent, isLight ? 0.48 : 0.42);
   const laneDividerHex = isLight
-    ? mixHexColors(resolvedBorderStrong, palette.textSubtle, 0.3)
+    ? mixHexColors(resolvedBorderStrong, palette.textSubtle, 0.22)
     : mixHexColors(palette.border, palette.textSubtle, 0.26);
 
   return {
@@ -575,52 +570,52 @@ export function computeAppleLiquidGlassVars(
     '--daw-surface-elevated': resolvedSurfaceElevated,
     '--daw-border': resolvedBorder,
     '--daw-border-strong': resolvedBorderStrong,
-    '--daw-lane-divider': hexToRgba(laneDividerHex, isLight ? 0.56 : 0.64),
+    '--daw-lane-divider': hexToRgba(laneDividerHex, isLight ? 0.48 : 0.64),
     '--daw-accent': palette.accent,
     '--daw-accent-2': palette.accent2,
     '--daw-accent-ink': palette.accentInk,
-    '--daw-accent-soft': hexToRgba(palette.accent, isLight ? 0.12 + 0.05 * hcAmount : 0.14 + 0.06 * hcAmount),
-    '--daw-accent-ring': hexToRgba(palette.accent, 0.35),
+    '--daw-accent-soft': hexToRgba(palette.accent, isLight ? 0.14 + 0.04 * hcAmount : 0.14 + 0.06 * hcAmount),
+    '--daw-accent-ring': hexToRgba(palette.accent, isLight ? 0.42 : 0.35),
     '--daw-text': resolvedText,
     '--daw-text-muted': resolvedTextMuted,
     '--daw-text-subtle': resolvedTextSubtle,
     '--daw-grid-beat': hexToRgba(gridBeatColor, isLight ? 0.42 : 0.45),
     '--daw-grid-bar': hexToRgba(gridBarColor, isLight ? 0.65 : 0.72),
-    '--daw-grid-major-bar': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.54 : 0.56)),
-    '--daw-grid-bar-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.40 : 0.46)),
-    '--daw-grid-beat-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.22 : 0.25)),
-    '--daw-grid-sub-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.11 : 0.125)),
-    '--daw-clip-grid-major': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.44 : 0.46)),
-    '--daw-clip-grid-bar': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.32 : 0.36)),
-    '--daw-clip-grid-beat': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.17 : 0.20)),
-    '--daw-clip-grid-sub': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.085 : 0.10)),
-    '--daw-piano-grid-bar': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.50 : 0.54)),
-    '--daw-piano-grid-beat': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.29 : 0.34)),
-    '--daw-piano-grid-sub': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.15 : 0.18)),
-    '--daw-piano-row-black': isLight ? 'rgba(0, 0, 0, 0.07)' : 'rgba(0, 0, 0, 0.22)',
-    '--daw-piano-row-c': isLight ? 'rgba(255, 255, 255, 0.26)' : 'rgba(255, 255, 255, 0.062)',
-    '--daw-piano-row-white': isLight ? 'rgba(255, 255, 255, 0.07)' : 'rgba(255, 255, 255, 0.02)',
-    '--daw-drum-grid-bar': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.52 : 0.56)),
-    '--daw-drum-grid-beat': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.31 : 0.36)),
-    '--daw-drum-grid-sub': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.16 : 0.19)),
-    '--daw-drum-grid-alt': hexToRgba(gridLineBaseHex, isLight ? 0.045 : 0.042),
+    '--daw-grid-major-bar': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.44 : 0.56)),
+    '--daw-grid-bar-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.32 : 0.46)),
+    '--daw-grid-beat-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.17 : 0.25)),
+    '--daw-grid-sub-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.085 : 0.125)),
+    '--daw-clip-grid-major': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.36 : 0.46)),
+    '--daw-clip-grid-bar': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.24 : 0.36)),
+    '--daw-clip-grid-beat': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.13 : 0.20)),
+    '--daw-clip-grid-sub': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.065 : 0.10)),
+    '--daw-piano-grid-bar': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.44 : 0.54)),
+    '--daw-piano-grid-beat': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.24 : 0.34)),
+    '--daw-piano-grid-sub': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.12 : 0.18)),
+    '--daw-piano-row-black': isLight ? 'rgba(18, 34, 26, 0.065)' : 'rgba(0, 0, 0, 0.22)',
+    '--daw-piano-row-c': isLight ? 'rgba(255, 255, 255, 0.46)' : 'rgba(255, 255, 255, 0.062)',
+    '--daw-piano-row-white': isLight ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.02)',
+    '--daw-drum-grid-bar': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.44 : 0.56)),
+    '--daw-drum-grid-beat': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.24 : 0.36)),
+    '--daw-drum-grid-sub': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.12 : 0.19)),
+    '--daw-drum-grid-alt': hexToRgba(gridLineBaseHex, isLight ? 0.038 : 0.042),
     '--daw-mesh-a': hexToRgba(palette.meshGlowA, meshOpacity),
-    '--daw-mesh-b': hexToRgba(palette.meshGlowB, meshOpacity * 0.85),
+    '--daw-mesh-b': hexToRgba(palette.meshGlowB, meshOpacity * 0.90),
     '--daw-apple-amount': String(Number(appleAmount.toFixed(3))),
     '--daw-hc-amount': String(Number(hcAmount.toFixed(3))),
 
     // Semantic control tokens for Light & Dark dual-theme fidelity
     '--daw-control-bg': isLight
-      ? `rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${lerp(0.62, 0.82, blend).toFixed(3)})`
+      ? `rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${lerp(0.68, 0.88, blend).toFixed(3)})`
       : `rgba(255, 255, 255, ${lerp(0.06, 0.04, blend).toFixed(3)})`,
     '--daw-control-hover-bg': isLight
-      ? `rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${lerp(0.84, 0.96, blend).toFixed(3)})`
+      ? `rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${lerp(0.90, 0.98, blend).toFixed(3)})`
       : `rgba(255, 255, 255, ${lerp(0.115, 0.085, blend).toFixed(3)})`,
     '--daw-control-border': isLight
-      ? `rgba(${borderRgb.r}, ${borderRgb.g}, ${borderRgb.b}, ${(0.28 + 0.22 * hcAmount).toFixed(3)})`
+      ? `rgba(${borderRgb.r}, ${borderRgb.g}, ${borderRgb.b}, ${(0.24 + 0.18 * hcAmount).toFixed(3)})`
       : `rgba(255, 255, 255, ${(0.095 * hcEdgeDamp).toFixed(3)})`,
     '--daw-well-bg': isLight
-      ? `rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, 0.78)`
+      ? `rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, 0.66)`
       : 'rgba(0, 0, 0, 0.24)',
     '--daw-hover-glow': 'transparent',
 
@@ -632,7 +627,7 @@ export function computeAppleLiquidGlassVars(
     '--glass-item-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${itemTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${itemBotAlpha}) 100%)`,
     '--glass-item-hover-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${itemHoverTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${itemHoverBotAlpha}) 100%)`,
     '--glass-popover-bg': `linear-gradient(155deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${popoverTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${popoverBotAlpha}) 100%)`,
-    '--glass-topbar-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${Number(Math.min(0.98, lerp(isLight ? 0.39 : 0.31, isLight ? 0.90 : 0.92, blend) + hcOpacityLift).toFixed(3))}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${Number(Math.min(0.99, lerp(isLight ? 0.50 : 0.40, isLight ? 0.94 : 0.95, blend) + hcOpacityLift).toFixed(3))}) 100%)`,
+    '--glass-topbar-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${Number(Math.min(0.98, lerp(isLight ? 0.56 : 0.31, isLight ? 0.90 : 0.92, blend) + hcOpacityLift).toFixed(3))}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${Number(Math.min(0.99, lerp(isLight ? 0.68 : 0.40, isLight ? 0.94 : 0.95, blend) + hcOpacityLift).toFixed(3))}) 100%)`,
 
     '--glass-blur-surface': `${blurSurfacePx}px`,
     '--glass-blur-track-controls': `${blurTrackControlsPx}px`,
@@ -643,15 +638,17 @@ export function computeAppleLiquidGlassVars(
     '--glass-piano-roll-saturate': `${pianoRollSaturatePct}%`,
     '--glass-specular': `rgba(255, 255, 255, ${specularAlpha})`,
     '--glass-specular-hover': isLight
-      ? `rgba(${borderRgb.r}, ${borderRgb.g}, ${borderRgb.b}, ${(0.38 + 0.16 * hcAmount).toFixed(3)})`
+      ? `rgba(${borderRgb.r}, ${borderRgb.g}, ${borderRgb.b}, ${(0.36 + 0.14 * hcAmount).toFixed(3)})`
       : `rgba(255, 255, 255, ${specularHoverAlpha})`,
     '--glass-border': isLight
       ? `rgba(${borderRgb.r}, ${borderRgb.g}, ${borderRgb.b}, ${borderAlpha})`
       : `rgba(255, 255, 255, ${borderAlpha})`,
     '--glass-inner-rim': isLight
-      ? `rgba(255, 255, 255, ${lerp(0.68, 0.42, blend).toFixed(3)})`
+      ? `rgba(255, 255, 255, ${lerp(0.84, 0.58, blend).toFixed(3)})`
       : `rgba(255, 255, 255, ${(lerp(0.11, 0.035, blend) * hcEdgeDamp).toFixed(3)})`,
-    '--glass-refraction': `linear-gradient(135deg, rgba(255, 255, 255, ${refractionAlpha}) 0%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, ${(refractionAlpha * 0.45).toFixed(3)}) 100%)`,
+    '--glass-refraction': isLight
+      ? `linear-gradient(135deg, rgba(255, 255, 255, ${refractionAlpha}) 0%, rgba(255, 255, 255, 0.04) 44%, rgba(255, 252, 240, ${(refractionAlpha * 0.55).toFixed(3)}) 100%)`
+      : `linear-gradient(135deg, rgba(255, 255, 255, ${refractionAlpha}) 0%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, ${(refractionAlpha * 0.45).toFixed(3)}) 100%)`,
   };
 }
 

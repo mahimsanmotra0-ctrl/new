@@ -255,19 +255,79 @@ export interface TrackVisualTokens {
   badgeFill: string;
   badgeBorder: string;
   badgeIconColor: string;
+  railColor: string;
+  clipBodyBg: string;
+  clipHeaderBg: string;
+  clipBorderColor: string;
+  clipSpecularColor: string;
+  clipShadow: string;
+  metaMutedColor: string;
 }
 
 /**
  * Derives crisp, legible, non-neon outline, glass tint, and high-contrast ink tokens
- * from any arbitrary user-selected track hex color (dark or light).
+ * from any arbitrary user-selected track hex color in either Dark or Sunlit Light mode.
  */
-export function deriveTrackVisualTokens(baseHex: string, isSelected: boolean = false): TrackVisualTokens {
+export function deriveTrackVisualTokens(
+  baseHex: string,
+  isSelected: boolean = false,
+  colorMode: 'dark' | 'light' = 'dark'
+): TrackVisualTokens {
   const base = normalizeHexColor(baseHex, '#284a40');
   const lum = getRelativeLuminance(base);
-
   const { h: baseHue, s: baseSat, v: baseVal } = hexToHsv(base);
+  const isLight = colorMode === 'light';
 
-  // Ensure dark base colors still show a razor-sharp outline on #111513 timeline canvas
+  if (isLight) {
+    // Sunlit frosted crystal tokens: airy tinted pearl glass + deep crisp jewel ink
+    const deepHueInk = hsvToHex(
+      baseHue,
+      baseSat < 8 ? 8 : Math.min(72, Math.max(32, baseSat * 1.12)),
+      Math.min(34, Math.max(18, baseVal * 0.56))
+    );
+    const vibrantWave = hsvToHex(
+      baseHue,
+      baseSat < 8 ? 10 : Math.min(82, Math.max(38, baseSat * 1.18)),
+      Math.min(44, Math.max(26, baseVal * 0.76))
+    );
+    const railHex = hsvToHex(
+      baseHue,
+      baseSat < 8 ? 14 : Math.min(78, Math.max(42, baseSat * 1.16)),
+      Math.min(54, Math.max(36, baseVal * 0.88))
+    );
+    const pearlTintTop = mixHexColors('#fafcfb', base, isSelected ? 0.18 : 0.12);
+    const pearlTintBot = mixHexColors('#eef3f0', base, isSelected ? 0.24 : 0.16);
+    const headerTop = mixHexColors('#f6f9f7', base, isSelected ? 0.30 : 0.22);
+    const headerBot = mixHexColors('#edf2ef', base, isSelected ? 0.22 : 0.15);
+
+    const outlineColor = railHex;
+    const selectedOutlineColor = mixHexColors(railHex, '#0c1f17', 0.22);
+
+    return {
+      baseColor: base,
+      outlineColor,
+      selectedOutlineColor,
+      headerBg: hexToRgba(base, 0.18),
+      bodyBg: hexToRgba(base, 0.08),
+      headerInkColor: deepHueInk,
+      waveformColor: vibrantWave,
+      noteColor: vibrantWave,
+      badgeFill: `linear-gradient(145deg, ${hexToRgba(pearlTintTop, 0.94)} 0%, ${hexToRgba(base, 0.22)} 100%)`,
+      badgeBorder: hexToRgba(railHex, 0.52),
+      badgeIconColor: deepHueInk,
+      railColor: railHex,
+      clipBodyBg: `linear-gradient(180deg, ${hexToRgba(pearlTintTop, 0.90)} 0%, ${hexToRgba(pearlTintBot, 0.82)} 100%)`,
+      clipHeaderBg: `linear-gradient(90deg, ${hexToRgba(headerTop, 0.94)} 0%, ${hexToRgba(headerBot, 0.86)} 100%)`,
+      clipBorderColor: isSelected ? selectedOutlineColor : hexToRgba(railHex, 0.44),
+      clipSpecularColor: 'rgba(255, 255, 255, 0.88)',
+      clipShadow: isSelected
+        ? `inset 0 1px 0 rgba(255,255,255,0.92), 0 6px 18px ${hexToRgba(railHex, 0.20)}, 0 1px 4px rgba(15,28,22,0.08)`
+        : `inset 0 1px 0 rgba(255,255,255,0.82), 0 3px 10px rgba(15,28,22,0.08)`,
+      metaMutedColor: hexToRgba(deepHueInk, 0.66),
+    };
+  }
+
+  // Dark mode: deep jewel-tinted obsidian frosted glass with crisp specular rim
   const outlineColor =
     lum < 0.08
       ? hsvToHex(baseHue, Math.max(12, baseSat * 0.85), Math.max(58, baseVal + 20))
@@ -277,7 +337,6 @@ export function deriveTrackVisualTokens(baseHex: string, isSelected: boolean = f
 
   const selectedOutlineColor = mixHexColors(outlineColor, '#eef5f1', isSelected ? 0.28 : 0.20);
 
-  // Keep clip header text & waveform crisp and hue-faithful regardless of track color depth
   const headerInkColor =
     lum < 0.16
       ? mixHexColors(base, '#f3f7f5', 0.62)
@@ -306,6 +365,16 @@ export function deriveTrackVisualTokens(baseHex: string, isSelected: boolean = f
       ? '#0d1411'
       : mixHexColors(base, '#ffffff', 0.65);
 
+  const railColor =
+    baseSat < 8
+      ? mixHexColors(base, '#dce6e0', 0.48)
+      : hsvToHex(baseHue, Math.min(72, Math.max(28, baseSat * 1.08)), Math.max(74, baseVal + 22));
+
+  const bodyTintTop = mixHexColors('#151a18', base, isSelected ? 0.28 : 0.22);
+  const bodyTintBot = mixHexColors('#101412', base, isSelected ? 0.18 : 0.13);
+  const headerTintLeft = mixHexColors('#1c2420', base, isSelected ? 0.48 : 0.38);
+  const headerTintRight = mixHexColors('#171e1b', base, isSelected ? 0.30 : 0.22);
+
   return {
     baseColor: base,
     outlineColor,
@@ -318,6 +387,15 @@ export function deriveTrackVisualTokens(baseHex: string, isSelected: boolean = f
     badgeFill: hexToRgba(base, lum < 0.14 ? 0.42 : 0.28),
     badgeBorder: hexToRgba(outlineColor, 0.78),
     badgeIconColor,
+    railColor,
+    clipBodyBg: `linear-gradient(180deg, ${hexToRgba(bodyTintTop, 0.88)} 0%, ${hexToRgba(bodyTintBot, 0.84)} 100%)`,
+    clipHeaderBg: `linear-gradient(90deg, ${hexToRgba(headerTintLeft, 0.92)} 0%, ${hexToRgba(headerTintRight, 0.82)} 100%)`,
+    clipBorderColor: isSelected ? selectedOutlineColor : hexToRgba(outlineColor, 0.64),
+    clipSpecularColor: 'rgba(255, 255, 255, 0.14)',
+    clipShadow: isSelected
+      ? `inset 0 1px 0 rgba(255,255,255,0.16), 0 6px 20px rgba(0,0,0,0.42)`
+      : `inset 0 1px 0 rgba(255,255,255,0.09), 0 3px 10px rgba(0,0,0,0.28)`,
+    metaMutedColor: 'rgba(220, 234, 227, 0.62)',
   };
 }
 
