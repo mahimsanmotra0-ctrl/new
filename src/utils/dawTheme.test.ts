@@ -74,7 +74,7 @@ test('dawTheme catalog, Light/Dark modes, Display Settings & Apple Liquid Glass'
     );
     assert.ok(mintDockVars['--glass-dock-bg'].includes('0.3)'), 'Expected lighter see-through frosted dock dark top alpha');
     const lightMintDockVars = computeAppleLiquidGlassVars(getDawThemeById('mint_mocha'), 0, false, 1, 'light');
-    assert.ok(lightMintDockVars['--glass-dock-bg'].includes('0.36)'), 'Expected lighter see-through frosted dock light top alpha');
+    assert.ok(lightMintDockVars['--glass-dock-bg'].includes('0.58)'), 'Expected sunlit crystal frosted dock light top alpha');
     assert.ok(!mintDockVars['--glass-refraction'].includes('radial-gradient'));
     assert.equal(clampGlassBlend(-1), 0);
     assert.equal(clampGlassBlend(3), 1);
@@ -112,7 +112,7 @@ test('dawTheme catalog, Light/Dark modes, Display Settings & Apple Liquid Glass'
 
     assert.ok(getRelativeLuminance(lightHc['--daw-text']) <= getRelativeLuminance(lightNormal['--daw-text']));
     assert.ok(getRelativeLuminance(lightHc['--daw-border']) < getRelativeLuminance(lightNormal['--daw-border']));
-    assert.ok(getRelativeLuminance(lightHc['--daw-surface']) < 0.9, 'Light surface must stay mineral-toned, not pure white');
+    assert.ok(getRelativeLuminance(lightHc['--daw-surface']) < 0.96, 'Light surface must stay crystal-tinted, not pure #ffffff white');
     assert.equal(lightHc['--daw-grid-beat'], lightNormal['--daw-grid-beat']);
     assert.equal(lightHc['--daw-grid-bar'], lightNormal['--daw-grid-bar']);
   });
@@ -193,7 +193,8 @@ test('dawTheme catalog, Light/Dark modes, Display Settings & Apple Liquid Glass'
         extractAlpha(defaultGrid['--daw-piano-grid-beat']) > extractAlpha(defaultGrid['--daw-grid-beat-line']),
       'Piano Roll gridlines should be better defined than outer arrangement gridlines'
     );
-    assert.equal(defaultGrid['--daw-hover-glow'], 'transparent');
+    assert.ok(defaultGrid['--daw-hover-glow'].startsWith('rgba('));
+    assert.ok(defaultGrid['--daw-subtle-glow'].includes('0 0 10px'));
 
     // Light mode scaling too
     const lightBright = computeAppleLiquidGlassVars(theme, 0.25, true, 0.5, 'light', 1.8);

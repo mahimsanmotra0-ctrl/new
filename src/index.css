@@ -56,7 +56,9 @@
   --daw-control-hover-bg: rgba(255, 255, 255, 0.1);
   --daw-control-border: rgba(255, 255, 255, 0.09);
   --daw-well-bg: rgba(0, 0, 0, 0.28);
-  --daw-hover-glow: transparent;
+  --daw-hover-glow: rgba(87, 217, 159, 0.24);
+  --daw-subtle-glow: 0 0 10px rgba(87, 217, 159, 0.22);
+  --daw-text-glow: 0 0 8px rgba(87, 217, 159, 0.16);
 
   --glass-dock-bg: linear-gradient(180deg, rgba(22, 24, 27, 0.56) 0%, rgba(15, 17, 20, 0.66) 100%);
   --glass-piano-roll-bg: linear-gradient(180deg, rgba(22, 24, 27, 0.84) 0%, rgba(15, 17, 20, 0.90) 100%);
@@ -766,6 +768,14 @@
 [data-color-mode="light"] [class*="bg-[#2b3530]"],
 [data-color-mode="light"] [class*="bg-[#2e3732]"],
 [data-color-mode="light"] [class*="bg-[#303834]"],
+[data-color-mode="light"] [class*="bg-[#0a0f0c]"],
+[data-color-mode="light"] [class*="bg-[#0b0e0d]"],
+[data-color-mode="light"] [class*="bg-[#0d110f]"],
+[data-color-mode="light"] [class*="bg-[#101312]"],
+[data-color-mode="light"] [class*="bg-[#111613]"],
+[data-color-mode="light"] [class*="bg-[#131815]"],
+[data-color-mode="light"] [class*="bg-[#19201c]"],
+[data-color-mode="light"] [class*="bg-[#202a24]"],
 [data-color-mode="light"] [class*="bg-[#314037]"],
 [data-color-mode="light"] [class*="bg-[#14231b]"] {
   background-color: var(--daw-surface-elevated);
@@ -953,7 +963,9 @@
 [data-color-mode="light"] :not([data-testid^="clip-body-"] *):not([data-testid^="clip-header-"] *)[class*="bg-black/2"],
 [data-color-mode="light"] :not([data-testid^="clip-body-"] *):not([data-testid^="clip-header-"] *)[class*="bg-black/3"],
 [data-color-mode="light"] :not([data-testid^="clip-body-"] *):not([data-testid^="clip-header-"] *)[class*="bg-black/4"],
-[data-color-mode="light"] :not([data-testid^="clip-body-"] *):not([data-testid^="clip-header-"] *)[class*="bg-black/5"] {
+[data-color-mode="light"] :not([data-testid^="clip-body-"] *):not([data-testid^="clip-header-"] *)[class*="bg-black/5"],
+[data-color-mode="light"] :not([class*="fixed"][class*="inset-0"]):not([data-testid^="clip-body-"] *):not([data-testid^="clip-header-"] *)[class*="bg-black/6"],
+[data-color-mode="light"] :not([class*="fixed"][class*="inset-0"]):not([data-testid^="clip-body-"] *):not([data-testid^="clip-header-"] *)[class*="bg-black/7"] {
   background-color: var(--daw-well-bg);
 }
 
@@ -963,6 +975,19 @@
 
 [data-color-mode="light"] :not([data-testid^="clip-body-"] *):not([data-testid^="clip-header-"] *)[class*="border-white/[0."] {
   border-color: var(--daw-control-border);
+}
+
+/* Restrained theme-reactive micro-glow for waveforms, MIDI chips & active theme accents */
+.daw-waveform-glow {
+  filter: drop-shadow(0 0 4px var(--daw-hover-glow));
+}
+
+.daw-accent-glow {
+  box-shadow: var(--daw-subtle-glow);
+}
+
+.daw-text-glow {
+  text-shadow: var(--daw-text-glow);
 }
 
 /* Minimal calm circularly-moving dotted selection trace (dash period 7.5, -45 offset = zero jump) */

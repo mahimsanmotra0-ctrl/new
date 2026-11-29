@@ -101,6 +101,14 @@ import {
   moveSelectedNotesBatch,
   resolveNotesToDeleteOnRightClick,
 } from '../utils/pianoRollSelection';
+import {
+  DEFAULT_RIFF_MACHINE_OPTIONS,
+  RiffMachineOptions,
+  RiffPatternDirection,
+  generateRiffMachineNotes,
+} from '../utils/riffMachine';
+import { dumpScoreLogToMidiNotes, globalScoreLog } from '../utils/scoreLog';
+import { snapMidiNotesToScale } from '../utils/midiWorkflows';
 
 const MIN_PIANO_STEP_PX = 6;
 const DEFAULT_PIANO_STEP_PX = 24;
@@ -157,6 +165,14 @@ interface PianoRollDeckProps {
   isPinned?: boolean;
   onTogglePin?: () => void;
   preferredTab?: 'piano' | 'sequencer' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'modulators' | 'spectrum';
+  trackControlsPlacement?: 'timeline' | 'bottom';
+  onToggleTrackControlsPlacement?: () => void;
+  onSplitTrackByChannel?: (trackId: string) => void;
+  onAutoRouteTrackMixer?: (trackId: string) => void;
+  isMasterSelected?: boolean;
+  onSelectMaster?: () => void;
+  masterVolume?: number;
+  onMasterVolumeChange?: (vol: number) => void;
 }
 
 export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
@@ -204,6 +220,14 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   isPinned = false,
   onTogglePin,
   preferredTab,
+  trackControlsPlacement = 'timeline',
+  onToggleTrackControlsPlacement,
+  onSplitTrackByChannel,
+  onAutoRouteTrackMixer,
+  isMasterSelected = false,
+  onSelectMaster,
+  masterVolume = 0.85,
+  onMasterVolumeChange,
 }) => {
   const [localMinimized, setLocalMinimized] = useState<boolean>(false);
   const isMinimized = controlledMinimized !== undefined ? controlledMinimized : localMinimized;
@@ -221,6 +245,11 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   const [activeTab, setActiveTab] = useState<'piano' | 'sequencer' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'modulators' | 'spectrum'>('piano');
   const [selectedDrumPadId, setSelectedDrumPadId] = useState<number>(0);
   const [isTransformPanelOpen, setIsTransformPanelOpen] = useState<boolean>(false);
+  const [isRiffMachineOpen, setIsRiffMachineOpen] = useState<boolean>(false);
+  const [riffOptions, setRiffOptions] = useState<RiffMachineOptions>(() => ({
+    ...DEFAULT_RIFF_MACHINE_OPTIONS,
+  }));
+  const [riffFeedback, setRiffFeedback] = useState<string | null>(null);
   const [ghostTransformNotes, setGhostTransformNotes] = useState<MidiNote[] | null>(null);
   const lastTransformHoverAuditionRef = useRef<number>(0);
   const deckRootRef = useRef<HTMLDivElement | null>(null);
@@ -231,10 +260,10 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   );
   const [focusedFxInstanceId, setFocusedFxInstanceId] = useState<string | null>(null);
   const [lastNoteActivity, setLastNoteActivity] = useState<NoteActivityPing | null>(null);
-  const [customDeckHeight, setCustomDeckHeight] = useState<number>(330);
+  const [customDeckHeight, setCustomDeckHeight] = useState<number>(360);
   const [isDraggingDeckHeight, setIsDraggingDeckHeight] = useState<boolean>(false);
   const [dragStartY, setDragStartY] = useState<number>(0);
-  const [startDeckHeight, setStartDeckHeight] = useState<number>(330);
+  const [startDeckHeight, setStartDeckHeight] = useState<number>(360);
   const [customKits, setCustomKits] = useState<CustomDrumKitPreset[]>(() => getCustomDrumPresets());
   const [showCustomKitMenu, setShowCustomKitMenu] = useState<boolean>(false);
 
@@ -248,16 +277,6 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     };
   }, []);
 
-  useLayoutEffect(() => {
-    const isDockSpectrum = isSpectrumOpen && spectrumPlacement === 'dock';
-    const canShowDock = Boolean(selectedTrack || isDockSpectrum || activeTab === 'spectrum');
-    if (!canShowDock) {
-      onOverlayHeightChange?.(0);
-      return;
-    }
-    onOverlayHeightChange?.(isFullScreen ? 0 : (isMinimized ? 46 : customDeckHeight));
-  }, [selectedTrack, isSpectrumOpen, spectrumPlacement, activeTab, isFullScreen, isMinimized, customDeckHeight, onOverlayHeightChange]);
-
   // Ghost Notes State (FL Studio Alt+V & Ableton Multi-Clip reference overlay)
   const [showGhostNotes, setShowGhostNotes] = useState<boolean>(true);
   const [showGhostMenu, setShowGhostMenu] = useState<boolean>(false);
@@ -266,6 +285,24 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   // Clip Envelopes & Velocity/Chance Drawer State
   const [showVelocityLane, setShowVelocityLane] = useState<boolean>(true);
   const [velocityLaneHeight, setVelocityLaneHeight] = useState<number>(128);
+
+  const effectiveDeckHeight =
+    !isFullScreen &&
+    !isMinimized &&
+    (activeTab === 'piano' || activeTab === 'drumlanes') &&
+    showVelocityLane
+      ? Math.max(customDeckHeight, trackControlsPlacement === 'bottom' ? 416 : 390)
+      : customDeckHeight;
+
+  useLayoutEffect(() => {
+    const isDockSpectrum = isSpectrumOpen && spectrumPlacement === 'dock';
+    const canShowDock = Boolean(selectedTrack || isDockSpectrum || activeTab === 'spectrum');
+    if (!canShowDock) {
+      onOverlayHeightChange?.(0);
+      return;
+    }
+    onOverlayHeightChange?.(isFullScreen ? 0 : (isMinimized ? 46 : effectiveDeckHeight));
+  }, [selectedTrack, isSpectrumOpen, spectrumPlacement, activeTab, isFullScreen, isMinimized, effectiveDeckHeight, onOverlayHeightChange]);
   const [isResizingVelocityLane, setIsResizingVelocityLane] = useState<boolean>(false);
   const [velResizeStartY, setVelResizeStartY] = useState<number>(0);
   const [velStartHeight, setVelStartHeight] = useState<number>(128);
@@ -1263,6 +1300,44 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
         e.preventDefault();
         setShowGhostNotes((prev) => !prev);
         return;
+      }
+
+      // Alt + K: Snap selected (or all) notes cleanly to active musical scale
+      if (e.altKey && (e.key === 'k' || e.key === 'K')) {
+        if ((activeTab === 'piano' || activeTab === 'drumlanes') && selectedTrack && onUpdateTrack) {
+          e.preventDefault();
+          const selSet =
+            selectedNoteIds.size > 0
+              ? selectedNoteIds
+              : selectedNoteId
+              ? new Set([selectedNoteId])
+              : undefined;
+          const snapped = snapMidiNotesToScale({
+            notes: selectedTrack.notes || [],
+            rootSemitone: sketchRootSemitone,
+            scaleId: sketchScaleId,
+            selectedNoteIds: selSet,
+          });
+          onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+          onUpdateTrack(selectedTrack.id, { notes: snapped });
+          setIsScaleLockEnabled(true);
+          setRiffFeedback('Snapped notes to active scale (Alt+K)');
+          window.setTimeout(() => setRiffFeedback((prev) => (prev?.includes('Alt+K') ? null : prev)), 1800);
+          return;
+        }
+      }
+
+      // Alt + E: Toggle FL-style Riff Machine generator
+      if (e.altKey && (e.key === 'e' || e.key === 'E')) {
+        if ((activeTab === 'piano' || activeTab === 'drumlanes') && selectedTrack) {
+          e.preventDefault();
+          setIsRiffMachineOpen((prev) => {
+            const next = !prev;
+            if (!next) setGhostTransformNotes(null);
+            return next;
+          });
+          return;
+        }
       }
 
       if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'q' || e.key === 'Q')) {
@@ -2543,7 +2618,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       style={
         !isFullScreen
           ? {
-              height: isMinimized ? undefined : `${customDeckHeight}px`,
+              height: isMinimized ? undefined : `${effectiveDeckHeight}px`,
               right: sideSpectrumWidthPx > 0 ? `${sideSpectrumWidthPx}px` : '0px',
             }
           : {}
@@ -3292,7 +3367,9 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
           {/* Clip Envelopes / Velocity Drawer Toggle */}
           {!isMinimized && (activeTab === 'piano' || activeTab === 'drumlanes') && (
             <button
+              type="button"
               data-testid="velocity-lane-toggle"
+              aria-pressed={showVelocityLane}
               onClick={() => setShowVelocityLane((v) => !v)}
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] font-mono text-[10px] border whitespace-nowrap shrink-0 transition-colors liquid-glass-interactive ${
                 showVelocityLane
@@ -3402,6 +3479,35 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 title="Scale Lock — Tint in-scale rows and snap click, drag & arrow moves strictly to the active scale"
               >
                 Scale Lock
+              </button>
+              <button
+                type="button"
+                data-testid="piano-roll-snap-scale-btn"
+                disabled={!selectedTrack || selectedTrack.notes.length === 0}
+                onClick={() => {
+                  if (!selectedTrack || !onUpdateTrack) return;
+                  const selSet =
+                    selectedNoteIds.size > 0
+                      ? selectedNoteIds
+                      : selectedNoteId
+                      ? new Set([selectedNoteId])
+                      : undefined;
+                  const snapped = snapMidiNotesToScale({
+                    notes: selectedTrack.notes,
+                    rootSemitone: sketchRootSemitone,
+                    scaleId: sketchScaleId,
+                    selectedNoteIds: selSet,
+                  });
+                  onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                  onUpdateTrack(selectedTrack.id, { notes: snapped });
+                  setIsScaleLockEnabled(true);
+                  setRiffFeedback('Snapped notes to active scale (Alt+K)');
+                  window.setTimeout(() => setRiffFeedback((prev) => (prev?.includes('Alt+K') ? null : prev)), 1800);
+                }}
+                className="px-1.5 py-0.5 rounded bg-white/[0.06] hover:bg-[#57d99f] hover:text-stone-950 text-[#cfdad4] font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-35 disabled:pointer-events-none"
+                title="Snap selected (or all) notes into active scale (Alt+K)"
+              >
+                Snap (Alt+K)
               </button>
             </div>
           )}
@@ -3544,6 +3650,67 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <Wand2 className="w-3 h-3" />
                 <span>Transform</span>
               </button>
+
+              {/* FL-Style Riff Machine (Alt+E) */}
+              <button
+                type="button"
+                data-testid="piano-roll-riff-machine-btn"
+                aria-pressed={isRiffMachineOpen}
+                onClick={() => {
+                  setIsRiffMachineOpen((v) => {
+                    const next = !v;
+                    if (!next) setGhostTransformNotes(null);
+                    return next;
+                  });
+                }}
+                className={`ml-0.5 px-2 py-0.5 rounded border font-bold transition-colors flex items-center gap-1 cursor-pointer ${
+                  isRiffMachineOpen
+                    ? 'bg-[#57d99f] text-stone-950 border-[#8cf5c7]'
+                    : 'bg-white/[0.04] text-[#d6ded9] hover:text-white border-white/[0.1]'
+                }`}
+                title="Riff Machine (Alt+E) — turn chords/notes into arpeggios, chopped gates, and rhythmic variations"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Riff (Alt+E)</span>
+              </button>
+
+              {/* FL-Style Dump Score Log (Last 30 min buffer) */}
+              <button
+                type="button"
+                data-testid="piano-roll-dump-score-log-btn"
+                onClick={() => {
+                  if (!selectedTrack || !onUpdateTrack) return;
+                  const entries = globalScoreLog.getEntries();
+                  const dumped = dumpScoreLogToMidiNotes({
+                    entries,
+                    bpm,
+                    windowMinutes: 30,
+                    quantizeBeats: noteDuration || 0.25,
+                  });
+                  if (dumped.length === 0) {
+                    setRiffFeedback('Score Log empty — play notes on your keyboard or MIDI controller first');
+                    window.setTimeout(() => setRiffFeedback((prev) => (prev?.includes('Score Log') ? null : prev)), 2400);
+                    return;
+                  }
+                  onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                  const existing = selectedTrack.notes || [];
+                  const maxBeat = existing.reduce((m, n) => Math.max(m, n.startBeat + n.durationBeats), 0);
+                  const offsetBeat = existing.length > 0 ? Math.ceil(maxBeat / 4) * 4 : 0;
+                  const shifted = dumped.map((n, idx) => ({
+                    ...n,
+                    id: `slog_${Date.now().toString(36)}_${idx}`,
+                    startBeat: Number((n.startBeat + offsetBeat).toFixed(4)),
+                  }));
+                  onUpdateTrack(selectedTrack.id, { notes: [...existing, ...shifted] });
+                  setRiffFeedback(`Dumped ${shifted.length} live note${shifted.length > 1 ? 's' : ''} from Score Log`);
+                  window.setTimeout(() => setRiffFeedback((prev) => (prev?.includes('Dumped') ? null : prev)), 2200);
+                }}
+                className="ml-0.5 px-2 py-0.5 rounded border bg-white/[0.04] hover:bg-[var(--daw-accent-soft)] text-[#d6ded9] hover:text-[var(--daw-accent)] border-white/[0.1] font-semibold transition-colors flex items-center gap-1 cursor-pointer"
+                title="Dump Score Log — drop notes you played live in the last 30 minutes straight into this Piano Roll"
+              >
+                <Disc className="w-3 h-3 text-[#57d99f]" />
+                <span>Dump Log</span>
+              </button>
             </div>
           )}
 
@@ -3626,6 +3793,29 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             >
               <Trash2 className="w-3 h-3" />
               <span>Clear</span>
+            </button>
+          )}
+
+          {/* Track Controls Placement Toggle (Timeline Right <-> Bottom Deck Strip) */}
+          {onToggleTrackControlsPlacement && (
+            <button
+              type="button"
+              data-testid="deck-track-controls-toggle"
+              aria-pressed={trackControlsPlacement === 'bottom'}
+              onClick={onToggleTrackControlsPlacement}
+              className={`px-2 py-1 rounded-[7px] border flex items-center gap-1 text-[10px] font-mono transition-colors cursor-pointer whitespace-nowrap ${
+                trackControlsPlacement === 'bottom'
+                  ? 'bg-[#57d99f] border-[#57d99f] text-stone-950 font-bold'
+                  : 'bg-white/[0.04] border-white/[0.09] text-[#8e9e95] hover:text-white'
+              }`}
+              title={
+                trackControlsPlacement === 'bottom'
+                  ? 'Track Controls pinned to Bottom Deck — Click to restore on Timeline Right Bay'
+                  : 'Shift Track Controls into this Bottom Deck (Ableton Live Style)'
+              }
+            >
+              <SlidersHorizontal className="w-3 h-3 shrink-0" />
+              <span>{trackControlsPlacement === 'bottom' ? 'Ctrls: Bottom' : 'Ctrls: Timeline'}</span>
             </button>
           )}
 
@@ -4917,9 +5107,10 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                               }}
                               className={`w-full h-full flex items-center justify-between px-2 text-[8.5px] font-mono transition-colors select-none active:translate-x-0.5 ${
                                 k.isBlack
-                                  ? 'bg-gradient-to-r from-[#262c28] via-[#171a18] to-[#0d0f0e] text-[#9caea4] hover:text-white border-y border-[#343e38] border-r-2 border-r-[#0a0c0b] shadow-[2px_1px_3px_rgba(0,0,0,0.7)] w-13 rounded-r-xs z-20'
+                                  ? 'bg-gradient-to-r from-[#262c28] via-[#171a18] to-[#0d0f0e] text-[#dbe6e0] hover:text-white border-y border-[#343e38] border-r-2 border-r-[#0a0c0b] shadow-[2px_1px_3px_rgba(0,0,0,0.7)] w-13 rounded-r-xs z-20'
                                   : 'bg-gradient-to-r from-[#fbfcfb] to-[#e1e7e2] text-[#141816] hover:bg-white border-b border-[#bcc8bf] shadow-[inset_0_-2px_0_#b2c0b7] z-10'
                               }`}
+                              style={{ color: k.isBlack ? '#dbe6e0' : '#141816' }}
                               title={`Audition ${k.name} (Key ${k.pitch})`}
                             >
                               <span className={isC ? 'text-[#047857] font-black' : k.isBlack ? 'font-medium' : 'font-bold'}>
@@ -4975,24 +5166,24 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                   Math.max(4, stepPixelWidth - 2),
                                   (gn.note.durationBeats / 0.25) * stepPixelWidth - 2
                                 );
-                                return (
-                                  <div
-                                    key={`ghost_${gn.trackId}_${gn.note.id}`}
-                                    data-testid={`ghost-note-${gn.trackId}-${gn.note.id}`}
-                                    className="absolute top-0.5 bottom-0.5 rounded-xs pointer-events-none z-10 flex items-center px-1"
-                                    style={{
-                                      left: `${leftPx}px`,
-                                      width: `${widthPx}px`,
-                                      backgroundColor: `${gn.color}28`,
-                                      border: `1px dashed ${gn.color}88`,
-                                    }}
-                                  >
-                                    <span className="text-[7px] font-mono text-white/45 truncate">
-                                      {gn.trackName}
-                                    </span>
-                                  </div>
-                                );
-                              })}
+                                  return (
+                                    <div
+                                      key={`ghost_${gn.trackId}_${gn.note.id}`}
+                                      data-testid={`ghost-note-${gn.trackId}-${gn.note.id}`}
+                                      className="absolute top-0.5 bottom-0.5 rounded-xs pointer-events-none z-10 flex items-center px-1"
+                                      style={{
+                                        left: `${leftPx}px`,
+                                        width: `${widthPx}px`,
+                                        backgroundColor: `${gn.color}28`,
+                                        border: `1px dashed ${gn.color}88`,
+                                      }}
+                                    >
+                                      <span className="text-[7px] font-mono text-[var(--daw-text)] opacity-60 truncate">
+                                        {gn.trackName}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
 
                             {/* Ghost Transform Preview Notes when hovering MidiTransformPanel buttons */}
                             {ghostTransformNotes &&
@@ -5095,7 +5286,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                         selectNoteSet(next);
                                       }
                                     }}
-                                    className={`piano-note-chip absolute top-0.5 bottom-0.5 rounded-xs flex items-center justify-between z-20 border cursor-grab active:cursor-grabbing ${
+                                    className={`piano-note-chip absolute top-0.5 bottom-0.5 rounded-xs flex items-center justify-between z-20 border cursor-grab active:cursor-grabbing daw-accent-glow ${
                                       isSelected
                                         ? 'bg-[#70f2b6] border-white ring-1 ring-white/95'
                                         : isMicro
@@ -5253,6 +5444,379 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Subtle Transient Action Notification */}
+      {riffFeedback && (
+        <div
+          data-testid="piano-roll-feedback-toast"
+          className="absolute right-4 top-14 z-50 px-3 py-1 rounded-[7px] liquid-glass-popover text-[10px] font-mono font-semibold text-[var(--daw-accent)] shadow-lg pointer-events-none"
+        >
+          {riffFeedback}
+        </div>
+      )}
+
+      {/* FL Studio-Style Riff Machine Floating Popover (Alt+E) */}
+      {isRiffMachineOpen && selectedTrack && (
+        <div
+          data-testid="riff-machine-panel"
+          className="absolute right-4 top-14 z-50 w-[330px] rounded-[11px] liquid-glass-popover p-3 text-[10.5px] font-mono text-[var(--daw-text)] shadow-2xl flex flex-col gap-2.5"
+        >
+          <div className="flex items-center justify-between border-b border-[var(--daw-border)] pb-1.5">
+            <div className="flex items-center gap-1.5 font-bold text-[var(--daw-accent)]">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Riff Machine (Alt+E)</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setGhostTransformNotes(null);
+                setIsRiffMachineOpen(false);
+              }}
+              className="p-0.5 rounded hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-text-muted)] cursor-pointer"
+              aria-label="Close Riff Machine"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <label className="flex flex-col gap-1">
+              <span className="text-[9px] uppercase text-[var(--daw-text-subtle)]">Pattern</span>
+              <select
+                data-testid="riff-direction-select"
+                value={riffOptions.direction}
+                onChange={(e) =>
+                  setRiffOptions((prev) => ({
+                    ...prev,
+                    direction: e.target.value as RiffPatternDirection,
+                  }))
+                }
+                className="bg-[var(--daw-control-bg)] border border-[var(--daw-border)] rounded px-1.5 py-1 text-[10px] text-[var(--daw-text)]"
+              >
+                <option value="updown">Arp Up/Down</option>
+                <option value="up">Arp Up</option>
+                <option value="down">Arp Down</option>
+                <option value="chord_chop">Chord Chop</option>
+                <option value="random">Random Motif</option>
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-[9px] uppercase text-[var(--daw-text-subtle)]">Step Rate</span>
+              <select
+                data-testid="riff-step-select"
+                value={riffOptions.stepBeats}
+                onChange={(e) =>
+                  setRiffOptions((prev) => ({ ...prev, stepBeats: Number(e.target.value) }))
+                }
+                className="bg-[var(--daw-control-bg)] border border-[var(--daw-border)] rounded px-1.5 py-1 text-[10px] text-[var(--daw-text)]"
+              >
+                <option value={0.125}>1/32</option>
+                <option value={0.25}>1/16</option>
+                <option value={0.5}>1/8</option>
+                <option value={1}>1/4</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            <label className="flex flex-col gap-1">
+              <span className="text-[9px] uppercase text-[var(--daw-text-subtle)]">
+                Octaves: {riffOptions.octaveRange}
+              </span>
+              <input
+                type="range"
+                min={1}
+                max={3}
+                step={1}
+                value={riffOptions.octaveRange}
+                onChange={(e) =>
+                  setRiffOptions((prev) => ({ ...prev, octaveRange: Number(e.target.value) }))
+                }
+                className="accent-[var(--daw-accent)]"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[9px] uppercase text-[var(--daw-text-subtle)] tabular-nums">
+                Gate: {riffOptions.gatePct}%
+              </span>
+              <input
+                type="range"
+                min={20}
+                max={100}
+                step={5}
+                value={riffOptions.gatePct}
+                onChange={(e) =>
+                  setRiffOptions((prev) => ({ ...prev, gatePct: Number(e.target.value) }))
+                }
+                className="accent-[var(--daw-accent)]"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[9px] uppercase text-[var(--daw-text-subtle)] tabular-nums">
+                Swing: {riffOptions.swingPct}%
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={60}
+                step={2}
+                value={riffOptions.swingPct}
+                onChange={(e) =>
+                  setRiffOptions((prev) => ({ ...prev, swingPct: Number(e.target.value) }))
+                }
+                className="accent-[var(--daw-accent)]"
+              />
+            </label>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <label className="flex items-center gap-1.5 cursor-pointer text-[9.5px]">
+              <input
+                type="checkbox"
+                checked={riffOptions.fitToScale}
+                onChange={(e) =>
+                  setRiffOptions((prev) => ({ ...prev, fitToScale: e.target.checked }))
+                }
+                className="accent-[var(--daw-accent)]"
+              />
+              <span>
+                Scale Lock ({NOTE_ROOT_NAMES[sketchRootSemitone]}{' '}
+                {MUSICAL_SCALES.find((s) => s.id === sketchScaleId)?.name ?? ''})
+              </span>
+            </label>
+            <button
+              type="button"
+              data-testid="riff-shuffle-btn"
+              onClick={() => {
+                const nextSeed = (riffOptions.seed ?? 1) + 1;
+                const nextOpts = {
+                  ...riffOptions,
+                  rootSemitone: sketchRootSemitone,
+                  scaleId: sketchScaleId,
+                  seed: nextSeed,
+                };
+                setRiffOptions(nextOpts);
+                setGhostTransformNotes(generateRiffMachineNotes(selectedTrack.notes, nextOpts));
+              }}
+              className="px-2 py-0.5 rounded bg-[var(--daw-control-bg)] border border-[var(--daw-border)] hover:border-[var(--daw-accent)] text-[9.5px] cursor-pointer"
+            >
+              Shuffle #{riffOptions.seed ?? 1}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-end gap-1.5 border-t border-[var(--daw-border)] pt-2">
+            <button
+              type="button"
+              data-testid="riff-preview-btn"
+              onClick={() => {
+                const nextOpts = {
+                  ...riffOptions,
+                  rootSemitone: sketchRootSemitone,
+                  scaleId: sketchScaleId,
+                };
+                setGhostTransformNotes(generateRiffMachineNotes(selectedTrack.notes, nextOpts));
+              }}
+              className="px-2.5 py-1 rounded-[6px] bg-[var(--daw-control-bg)] border border-[var(--daw-border)] hover:border-[var(--daw-accent)] text-[10px] font-semibold cursor-pointer"
+            >
+              Preview
+            </button>
+            <button
+              type="button"
+              data-testid="riff-apply-btn"
+              onClick={() => {
+                if (!onUpdateTrack) return;
+                const nextOpts = {
+                  ...riffOptions,
+                  rootSemitone: sketchRootSemitone,
+                  scaleId: sketchScaleId,
+                };
+                const nextNotes = generateRiffMachineNotes(selectedTrack.notes, nextOpts);
+                onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                onUpdateTrack(selectedTrack.id, { notes: nextNotes });
+                setGhostTransformNotes(null);
+                setIsRiffMachineOpen(false);
+                setRiffFeedback(`Applied Riff Machine (${nextNotes.length} notes)`);
+                window.setTimeout(() => setRiffFeedback((prev) => (prev?.includes('Riff') ? null : prev)), 2000);
+              }}
+              className="px-3 py-1 rounded-[6px] bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold text-[10px] hover:brightness-110 cursor-pointer"
+            >
+              Apply Riff
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ABLETON-STYLE BOTTOM TRACK SWITCHER & CONTROL STRIP (Docked along Deck Bottom when trackControlsPlacement === 'bottom') */}
+      {!isMinimized && trackControlsPlacement === 'bottom' && (
+        <div
+          data-testid="bottom-track-controls-bar"
+          className="h-[34px] w-full bg-[var(--daw-surface-alt)] border-t border-[var(--daw-border)] px-2.5 flex items-center justify-between gap-2 text-[10px] font-mono shrink-0"
+        >
+          {/* Left: Restore button + Scrollable Track Tabs + Master Tab */}
+          <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar">
+            {onToggleTrackControlsPlacement && (
+              <button
+                type="button"
+                data-testid="bottom-controls-undock-btn"
+                onClick={onToggleTrackControlsPlacement}
+                className="px-1.5 py-0.5 rounded-[5px] bg-[var(--daw-control-bg)] border border-[var(--daw-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] hover:border-[var(--daw-accent)] shrink-0 cursor-pointer"
+                title="Move Track Controls back to Timeline Right Bay"
+              >
+                Timeline ↗
+              </button>
+            )}
+            {allTracks.map((trk) => {
+              const active = !isMasterSelected && trk.id === selectedTrack?.id;
+              return (
+                <button
+                  key={trk.id}
+                  type="button"
+                  data-testid={`bottom-track-tab-${trk.id}`}
+                  onClick={() => onSelectTrack?.(trk.id)}
+                  className={`flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] border transition-colors shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-text)] font-bold daw-accent-glow'
+                      : 'bg-[var(--daw-control-bg)] border-[var(--daw-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                  }`}
+                >
+                  <span
+                    className="w-1.5 h-3 rounded-full shrink-0"
+                    style={{ backgroundColor: trk.color || '#57d99f' }}
+                  />
+                  <span className="max-w-[92px] truncate">{trk.name}</span>
+                  {typeof trk.mixerChannel === 'number' && (
+                    <span className="text-[8px] px-1 rounded bg-[var(--daw-accent)]/20 text-[var(--daw-accent)] font-bold tabular-nums">
+                      M{trk.mixerChannel}
+                    </span>
+                  )}
+                  {trk.mute && (
+                    <span className="text-[8px] px-1 rounded bg-red-500/80 text-white font-bold">M</span>
+                  )}
+                  {trk.solo && (
+                    <span className="text-[8px] px-1 rounded bg-blue-400 text-stone-950 font-bold">S</span>
+                  )}
+                </button>
+              );
+            })}
+            {onSelectMaster && (
+              <button
+                type="button"
+                data-testid="bottom-track-tab-master"
+                onClick={onSelectMaster}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded-[6px] border transition-colors shrink-0 cursor-pointer ${
+                  isMasterSelected
+                    ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-text)] font-bold daw-accent-glow'
+                    : 'bg-[var(--daw-control-bg)] border-[var(--daw-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                }`}
+              >
+                <span className="w-1.5 h-3 rounded-full bg-[var(--daw-accent)] shrink-0" />
+                <span>Master</span>
+              </button>
+            )}
+          </div>
+
+          {/* Right: Inline Controls for Active Track or Master */}
+          {isMasterSelected ? (
+            <div className="flex items-center gap-2 shrink-0 pl-2 border-l border-[var(--daw-border)]">
+              <span className="text-[9px] uppercase font-bold text-[var(--daw-accent)]">Master Out</span>
+              <input
+                type="range"
+                aria-label="Master Volume"
+                min={0}
+                max={1.2}
+                step={0.01}
+                value={masterVolume}
+                onChange={(e) => onMasterVolumeChange?.(Number(e.target.value))}
+                className="w-24 h-1.5 accent-[var(--daw-accent)] cursor-pointer"
+              />
+              <span className="text-[9.5px] tabular-nums w-9 text-right text-[var(--daw-text)]">
+                {Math.round(masterVolume * 100)}%
+              </span>
+            </div>
+          ) : selectedTrack ? (
+            <div className="flex items-center gap-1.5 shrink-0 pl-2 border-l border-[var(--daw-border)]">
+              <button
+                type="button"
+                data-testid="bottom-track-solo-btn"
+                onClick={() => onUpdateTrack?.(selectedTrack.id, { solo: !selectedTrack.solo })}
+                className={`w-5 h-5 rounded-[4px] border text-[9px] font-bold cursor-pointer ${
+                  selectedTrack.solo
+                    ? 'bg-blue-400 border-blue-300 text-stone-950'
+                    : 'bg-[var(--daw-control-bg)] border-[var(--daw-border)] text-[var(--daw-text-muted)]'
+                }`}
+                title="Solo Selected Track"
+              >
+                S
+              </button>
+              <button
+                type="button"
+                data-testid="bottom-track-mute-btn"
+                onClick={() => onUpdateTrack?.(selectedTrack.id, { mute: !selectedTrack.mute })}
+                className={`w-5 h-5 rounded-[4px] border text-[9px] font-bold cursor-pointer ${
+                  selectedTrack.mute
+                    ? 'bg-red-500 border-red-400 text-white'
+                    : 'bg-[var(--daw-control-bg)] border-[var(--daw-border)] text-[var(--daw-text-muted)]'
+                }`}
+                title="Mute Selected Track"
+              >
+                M
+              </button>
+              <span className="text-[8.5px] text-[var(--daw-text-subtle)] ml-1">Vol</span>
+              <input
+                type="range"
+                aria-label="Selected Track Volume"
+                min={0}
+                max={1.2}
+                step={0.01}
+                value={selectedTrack.volume}
+                onChange={(e) =>
+                  onUpdateTrack?.(selectedTrack.id, { volume: Number(e.target.value) })
+                }
+                className="w-16 h-1.5 accent-[var(--daw-accent)] cursor-pointer"
+              />
+              <span className="text-[9px] tabular-nums w-8 text-[var(--daw-text)]">
+                {Math.round(selectedTrack.volume * 100)}%
+              </span>
+              <span className="text-[8.5px] text-[var(--daw-text-subtle)]">Pan</span>
+              <input
+                type="range"
+                aria-label="Selected Track Pan"
+                min={-1}
+                max={1}
+                step={0.02}
+                value={selectedTrack.pan}
+                onChange={(e) =>
+                  onUpdateTrack?.(selectedTrack.id, { pan: Number(e.target.value) })
+                }
+                className="w-12 h-1.5 accent-[var(--daw-accent)] cursor-pointer"
+              />
+              {onSplitTrackByChannel && (selectedTrack.notes?.length || 0) > 0 && (
+                <button
+                  type="button"
+                  data-testid="bottom-split-channel-btn"
+                  onClick={() => onSplitTrackByChannel(selectedTrack.id)}
+                  className="px-1.5 py-0.5 rounded-[5px] bg-[var(--daw-control-bg)] border border-[var(--daw-border)] hover:border-[var(--daw-accent)] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] font-semibold cursor-pointer"
+                  title="Split by Channel"
+                >
+                  Split Ch
+                </button>
+              )}
+              {onAutoRouteTrackMixer && (
+                <button
+                  type="button"
+                  data-testid="bottom-auto-route-btn"
+                  onClick={() => onAutoRouteTrackMixer(selectedTrack.id)}
+                  className="px-1.5 py-0.5 rounded-[5px] bg-[var(--daw-control-bg)] border border-[var(--daw-border)] hover:border-[var(--daw-accent)] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] font-semibold cursor-pointer"
+                  title="Instant Mixer Routing (Ctrl+L)"
+                >
+                  Mix ^L
+                </button>
+              )}
+            </div>
+          ) : null}
         </div>
       )}
     </div>

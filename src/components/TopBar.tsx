@@ -26,6 +26,7 @@ import {
   EyeOff,
   Command,
   History,
+  VolumeX,
 } from 'lucide-react';
 import type { WorkspacePresetId } from '../utils/workspaceManager';
 import type { AutomationRecordMode } from '../types/daw';
@@ -44,6 +45,7 @@ import {
 } from '../utils/dawTheme';
 import { DawThemePopover } from './DawThemePopover';
 import { LiveTransportCounter } from './LiveEngineMeters';
+import { MasterOutputMonitor } from './MasterOutputMonitor';
 
 interface TopBarProps {
   bpm: number;
@@ -121,6 +123,7 @@ interface TopBarProps {
   onOpenHistoryDrawer?: () => void;
   undoHistoryCount?: number;
   snapshotCount?: number;
+  onKillLingeringTails?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -193,6 +196,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenHistoryDrawer,
   undoHistoryCount = 0,
   snapshotCount = 0,
+  onKillLingeringTails,
 }) => {
   const [isAutoSaveOpen, setIsAutoSaveOpen] = useState<boolean>(false);
   const [isThemeMenuOpen, setIsThemeMenuOpen] = useState<boolean>(false);
@@ -370,15 +374,15 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
 
-        {/* Right side: Ergonomics (Auto-Hide, History, Command Palette), Studio Guide, Auto-Save Status & Render Audio */}
-        <div className="flex items-center gap-1.5 relative">
+        {/* Right side: Ergonomics, Theme, MIDI/Audio, Studio Guide, Auto-Save Status & Render Audio */}
+        <div className="flex items-center gap-1 relative min-w-0 shrink">
           {onToggleAutoHidePanels && (
             <button
               type="button"
               data-testid="topbar-autohide-btn"
               aria-pressed={autoHidePanels}
               onClick={onToggleAutoHidePanels}
-              className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1 px-1.5 h-[22px] rounded border text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 autoHidePanels
                   ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
                   : 'bg-[#1c221f] hover:bg-[#26302a] border-[#29352e] text-[#a5b5ad] hover:text-white'
@@ -386,7 +390,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               title="Auto-Hide Side Browser, Track Controls & Bottom Deck (Hover near edges to wake, stays open during dwell)"
             >
               <EyeOff className="w-3 h-3" />
-              <span>Auto-Hide</span>
+              <span className="hidden xl:inline">Auto-Hide</span>
             </button>
           )}
           {onOpenHistoryDrawer && (
@@ -394,13 +398,13 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               data-testid="topbar-history-btn"
               onClick={onOpenHistoryDrawer}
-              className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[10.5px] text-[#dbe6e0] hover:text-[#57d99f] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="flex items-center gap-1 px-1.5 h-[22px] rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[10px] text-[#dbe6e0] hover:text-[#57d99f] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               title="Undo History & Timeline Snapshots"
             >
               <History className="w-3 h-3 text-[#57d99f]" />
-              <span>History</span>
+              <span className="hidden lg:inline">History</span>
               {(snapshotCount > 0 || undoHistoryCount > 0) && (
-                <span className="text-[9px] font-mono text-[#88bba3]">
+                <span className="text-[9px] font-mono text-[#88bba3] tabular-nums">
                   {snapshotCount > 0 ? snapshotCount : undoHistoryCount}
                 </span>
               )}
@@ -411,11 +415,11 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               data-testid="topbar-command-palette-btn"
               onClick={onOpenCommandPalette}
-              className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[10.5px] text-[#dbe6e0] hover:text-[#57d99f] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="flex items-center gap-1 px-1.5 h-[22px] rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[10px] text-[#dbe6e0] hover:text-[#57d99f] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               title="Open Quick Command Palette (Ctrl/Cmd + K)"
             >
               <Command className="w-3 h-3 text-[#57d99f]" />
-              <span>Palette</span>
+              <span className="hidden 2xl:inline">Palette</span>
               <span className="text-[9px] font-mono opacity-65">⌘K</span>
             </button>
           )}
@@ -424,18 +428,130 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               data-testid="topbar-tutorial-btn"
               onClick={onOpenTutorial}
-              className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[11px] text-[#dbe6e0] hover:text-[#57d99f] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="flex items-center gap-1 px-1.5 h-[22px] rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[10px] text-[#dbe6e0] hover:text-[#57d99f] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               title="Open 36-Card Interactive Studio Guide"
             >
               <BookOpen className="w-3 h-3 text-[#57d99f]" />
-              <span className="hidden xl:inline">Studio Guide</span>
+              <span className="hidden 2xl:inline">Studio Guide</span>
             </button>
           )}
+
+          {/* Theme Trigger + Popover (Row 1) */}
+          <button
+            ref={themeButtonRef}
+            type="button"
+            data-testid="daw-theme-trigger"
+            data-daw-theme-trigger="true"
+            onClick={handleToggleThemePopover}
+            aria-expanded={isThemeMenuOpen}
+            className={`relative w-[22px] h-[22px] rounded border flex items-center justify-center liquid-glass-interactive cursor-pointer shrink-0 ${
+              isThemeMenuOpen
+                ? 'bg-white/[0.16] border-white/30 text-white'
+                : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
+            }`}
+            title={`Whole-DAW Color Theme & Sunlit Light Mode: ${activeTheme.name}`}
+          >
+            <Palette className="w-3 h-3" style={{ color: activeTheme.accent }} />
+            <span
+              className="absolute bottom-0.5 right-0.5 w-1 h-1 rounded-full"
+              style={{ backgroundColor: activeTheme.accent }}
+            />
+          </button>
+
+          <DawThemePopover
+            isOpen={isThemeMenuOpen}
+            anchorRect={themeAnchorRect}
+            activeThemeId={dawThemeId}
+            colorMode={colorMode}
+            onChangeColorMode={onChangeColorMode}
+            glassBlend={glassBlend}
+            onChangeGlassBlend={onChangeGlassBlend}
+            highContrast={highContrast}
+            highContrastLevel={highContrastLevel}
+            onToggleHighContrast={onToggleHighContrast}
+            onChangeHighContrastLevel={(lvl) => {
+              onSetHighContrast?.(true);
+              onChangeHighContrastLevel?.(lvl);
+            }}
+            display={displaySettings}
+            onChangeDisplay={onChangeDisplaySettings}
+            onSelectTheme={(id) => {
+              onChangeDawTheme?.(id);
+            }}
+            onClose={() => setIsThemeMenuOpen(false)}
+          />
+
+          {/* Active MIDI Learn Alert Pill */}
+          {isMidiLearning && (
+            <div className="flex items-center gap-1 px-1.5 h-[22px] rounded bg-purple-900/70 border border-purple-500 text-purple-200 text-[10px] animate-pulse shrink-0">
+              <Zap className="w-2.5 h-2.5 fill-current text-purple-300" />
+              <span className="font-semibold">LEARN</span>
+            </div>
+          )}
+
+          {/* MIDI Activity & Connected Device Status Badge (Row 1) */}
+          <button
+            type="button"
+            onClick={onOpenMidiSettings}
+            className={`flex items-center gap-1 px-1.5 h-[22px] rounded border text-[10px] font-mono transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              isMidiActive
+                ? 'bg-[#1b2b23] border-[#57d99f] text-[#57d99f] shadow-sm shadow-[#57d99f]/30'
+                : 'bg-[#252b28] hover:bg-[#2e3732] border-[#2f3833] text-[#a5b5ad] hover:text-white'
+            }`}
+            title="External Hardware MIDI Controllers & Zero-Delay Engine (Click to Configure)"
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full transition-all ${
+                isMidiActive
+                  ? 'bg-[#57d99f] shadow-[0_0_8px_#57d99f] scale-125'
+                  : midiDevices && midiDevices.length > 0
+                  ? 'bg-[#57d99f]/70'
+                  : 'bg-[#404c45]'
+              }`}
+            />
+            <span className="font-bold tracking-wide">
+              {midiDevices && midiDevices.length > 0
+                ? midiDevices[0].name.replace(/launchkey/i, 'Launchkey').substring(0, 12)
+                : 'MIDI In'}
+            </span>
+            {lastMidiActivity && isMidiActive && (
+              <span className="text-[9px] text-[#57d99f] font-mono hidden 2xl:inline tabular-nums">
+                {lastMidiActivity.latencyMs}ms
+              </span>
+            )}
+          </button>
+
+          {/* MIDI Learn Toggle Button (Row 1) */}
+          <button
+            type="button"
+            onClick={onToggleMidiLearn}
+            className={`flex items-center gap-1 px-1.5 h-[22px] rounded border text-[10px] font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              isMidiLearning
+                ? 'bg-purple-600 text-white border-purple-400 shadow-md shadow-purple-500/50 animate-pulse'
+                : 'bg-[#252b28] hover:bg-[#303834] border-[#2f3833] text-[#a5b5ad] hover:text-purple-300'
+            }`}
+            title="Toggle MIDI Learn Mode (Assign hardware knobs/faders to any control)"
+          >
+            <Zap className={`w-2.5 h-2.5 ${isMidiLearning ? 'fill-current text-white' : 'text-purple-400'}`} />
+            <span>MIDI</span>
+          </button>
+
+          {/* Audio Engine & Driver Hardware Settings Gear Icon (Row 1) */}
+          <button
+            type="button"
+            onClick={onOpenAudioSettings}
+            className="w-[22px] h-[22px] rounded bg-[#252b28] hover:bg-[#303834] border border-[#2f3833] text-[#a5b5ad] hover:text-[#57d99f] transition-colors cursor-pointer flex items-center justify-center shrink-0"
+            title="Audio Engine & Driver Settings (ASIO, Buffer Size, Sample Rate, Latency)"
+            data-testid="audio-settings-gear-button"
+          >
+            <Settings className="w-3 h-3" />
+          </button>
+
           {/* Best-in-class Auto Save Status Pill & Settings */}
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               onClick={() => setIsAutoSaveOpen(!isAutoSaveOpen)}
-              className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[10px] text-[#a5b5ad] transition-colors"
+              className="flex items-center gap-1 px-1.5 h-[22px] rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[10px] text-[#a5b5ad] transition-colors whitespace-nowrap"
               title="Click to configure Auto-Save & Standalone project backup"
             >
               <span
@@ -443,7 +559,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   autoSaveStatus.enabled ? 'bg-[#57d99f] animate-pulse' : 'bg-stone-500'
                 }`}
               />
-              <span className="font-semibold text-white">Auto-Save:</span>
+              <span className="font-semibold text-[var(--daw-text)] hidden xl:inline">Auto-Save:</span>
               <span className="text-[#57d99f] font-mono">{autoSaveStatus.lastSavedText}</span>
             </button>
 
@@ -522,11 +638,12 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           <button
             onClick={onRenderWav}
-            className="flex items-center gap-1 px-2.5 py-0.5 rounded bg-[#202623] hover:bg-[#2b332f] border border-[#303a35] text-[11px] text-[#57d99f] transition-colors"
+            className="flex items-center gap-1 px-2 h-[22px] rounded bg-[#202623] hover:bg-[#2b332f] border border-[#303a35] text-[10.5px] text-[#57d99f] transition-colors whitespace-nowrap shrink-0"
             title="Render and Export Audio to WAV"
           >
             <Download className="w-3 h-3" />
-            <span>Render Audio (WAV)</span>
+            <span className="hidden lg:inline">Render Audio</span>
+            <span className="lg:hidden">WAV</span>
           </button>
         </div>
       </div>
@@ -623,6 +740,19 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Square className="w-3 h-3 fill-current" />
           </button>
 
+          {/* Kill Lingering Reverb / Delay Tails (Ctrl + H) */}
+          {onKillLingeringTails && (
+            <button
+              type="button"
+              data-testid="topbar-kill-tails-btn"
+              onClick={onKillLingeringTails}
+              className="w-7 h-7 rounded-[5px] bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.08] flex items-center justify-center text-[var(--daw-text-muted)] hover:text-amber-400 liquid-glass-interactive cursor-pointer"
+              title="Kill Lingering Reverb & Delay Tails Immediately (Ctrl+H)"
+            >
+              <VolumeX className="w-3.5 h-3.5" />
+            </button>
+          )}
+
           {/* Record Button */}
           <button
             onClick={onToggleRecord}
@@ -659,16 +789,17 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
 
-        {/* Right Section: Automation, Macros, Limiter, SPAN, Theme, MIDI & Audio */}
+        {/* Right Section: Symbol-only Automation, SPAN, and FL Studio Toolbar Output Monitor */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Automation Lane Toggle (Shortcut: A) + Mode */}
+          {/* Automation Lane Toggle (Symbol-Only, Shortcut: A) + Record Mode */}
           {onToggleAutomation && (
             <div className="flex items-center rounded-[5px] border border-white/[0.08] overflow-hidden bg-white/[0.04] shrink-0">
               <button
                 type="button"
                 data-testid="top-bar-automation-btn"
+                aria-label="Toggle Automation Lanes (A)"
                 onClick={onToggleAutomation}
-                className={`flex items-center gap-1.5 px-2.5 h-7 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`flex items-center justify-center w-7 h-7 shrink-0 transition-colors cursor-pointer ${
                   automationVisible
                     ? 'bg-[var(--daw-accent)] text-[#0a130f]'
                     : 'text-[var(--daw-text-muted)] hover:text-white hover:bg-white/[0.08]'
@@ -691,7 +822,6 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <circle cx="8" cy="4.5" r="1.4" fill="currentColor" />
                   <circle cx="14" cy="9.5" r="1.4" fill="currentColor" />
                 </svg>
-                <span>Automation</span>
               </button>
               {onChangeAutomationRecordMode && (
                 <select
@@ -734,115 +864,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span>SPAN</span>
           </button>
 
-          {/* Single-Logo Whole-DAW Theme Button (Glass/Frost slider lives inside Theme Popover) */}
-          <button
-            ref={themeButtonRef}
-            type="button"
-            data-testid="daw-theme-trigger"
-            data-daw-theme-trigger="true"
-            onClick={handleToggleThemePopover}
-            aria-expanded={isThemeMenuOpen}
-            className={`relative w-7 h-7 rounded-[5px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
-              isThemeMenuOpen
-                ? 'bg-white/[0.16] border-white/30 text-white'
-                : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
-            }`}
-            title={`Whole-DAW Color Theme: ${activeTheme.name}`}
-          >
-            <Palette className="w-3.5 h-3.5" style={{ color: activeTheme.accent }} />
-            <span
-              className="absolute bottom-0.5 right-0.5 w-1.5 h-1.5 rounded-full border border-black/60"
-              style={{ backgroundColor: activeTheme.accent }}
-            />
-          </button>
-
-          <DawThemePopover
-            isOpen={isThemeMenuOpen}
-            anchorRect={themeAnchorRect}
-            activeThemeId={dawThemeId}
-            colorMode={colorMode}
-            onChangeColorMode={onChangeColorMode}
-            glassBlend={glassBlend}
-            onChangeGlassBlend={onChangeGlassBlend}
-            highContrast={highContrast}
-            highContrastLevel={highContrastLevel}
-            onToggleHighContrast={onToggleHighContrast}
-            onChangeHighContrastLevel={(lvl) => {
-              onSetHighContrast?.(true);
-              onChangeHighContrastLevel?.(lvl);
-            }}
-            display={displaySettings}
-            onChangeDisplay={onChangeDisplaySettings}
-            onSelectTheme={(id) => {
-              onChangeDawTheme?.(id);
-            }}
-            onClose={() => setIsThemeMenuOpen(false)}
-          />
-
-          {/* Active MIDI Learn Alert Pill */}
-          {isMidiLearning && (
-            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-purple-900/70 border border-purple-500 text-purple-200 text-[11px] animate-pulse">
-              <Zap className="w-3 h-3 fill-current text-purple-300" />
-              <span className="font-semibold">LEARN:</span>
-              <span className="hidden xl:inline text-white">Move any Knob / Fader / Pad</span>
-            </div>
-          )}
-
-          {/* MIDI Activity & Connected Device Status Badge */}
-          <button
-            onClick={onOpenMidiSettings}
-            className={`flex items-center gap-1.5 px-2 py-1 rounded border text-xs font-mono transition-all ${
-              isMidiActive
-                ? 'bg-[#1b2b23] border-[#57d99f] text-[#57d99f] shadow-sm shadow-[#57d99f]/30'
-                : 'bg-[#252b28] hover:bg-[#2e3732] border-[#2f3833] text-[#a5b5ad] hover:text-white'
-            }`}
-            title="External Hardware MIDI Controllers & Zero-Delay Engine (Click to Configure)"
-          >
-            {/* Blinking Activity LED */}
-            <span
-              className={`w-2 h-2 rounded-full transition-all ${
-                isMidiActive
-                  ? 'bg-[#57d99f] shadow-[0_0_8px_#57d99f] scale-125'
-                  : midiDevices && midiDevices.length > 0
-                  ? 'bg-[#57d99f]/70'
-                  : 'bg-[#404c45]'
-              }`}
-            />
-            <span className="font-bold text-[11px] tracking-wide">
-              {midiDevices && midiDevices.length > 0
-                ? midiDevices[0].name.replace(/launchkey/i, 'Launchkey').substring(0, 15)
-                : 'MIDI In'}
-            </span>
-            {lastMidiActivity && isMidiActive && (
-              <span className="text-[10px] text-[#57d99f] font-mono hidden sm:inline">
-                {lastMidiActivity.latencyMs}ms
-              </span>
-            )}
-          </button>
-
-          {/* MIDI Learn Toggle Button */}
-          <button
-            onClick={onToggleMidiLearn}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded border text-xs font-bold transition-all ${
-              isMidiLearning
-                ? 'bg-purple-600 text-white border-purple-400 shadow-md shadow-purple-500/50 animate-pulse'
-                : 'bg-[#252b28] hover:bg-[#303834] border-[#2f3833] text-[#a5b5ad] hover:text-purple-300'
-            }`}
-            title="Toggle MIDI Learn Mode (Assign hardware knobs/faders to any control)"
-          >
-            <Zap className={`w-3 h-3 ${isMidiLearning ? 'fill-current text-white' : 'text-purple-400'}`} />
-            <span>MIDI</span>
-          </button>
-
-          {/* Audio Engine & Driver Hardware Settings (Gear Icon) */}
-          <button
-            onClick={onOpenAudioSettings}
-            className="p-1.5 rounded bg-[#252b28] hover:bg-[#303834] border border-[#2f3833] text-[#a5b5ad] hover:text-[#57d99f] transition-colors cursor-pointer flex items-center justify-center"
-            title="Audio Engine & Driver Settings (ASIO, Buffer Size, Sample Rate, Latency)"
-            data-testid="audio-settings-gear-button"
-          >
-            <Settings className="w-3.5 h-3.5" />
-          </button>
+          {/* Main Output Monitor (Oscilloscope / Spectrogram + Stereo L/R Peak Meters) */}
+          <MasterOutputMonitor isPlaying={isPlaying} colorMode={colorMode} />
         </div>
       </div>
     </header>

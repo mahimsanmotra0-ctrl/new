@@ -700,18 +700,39 @@ test('resolveUnifiedDragSelection unifies up/down/left/right marquee selection a
   assert.equal(emptyMulti.gridSelection?.endBeat, 5);
   assert.equal(emptyMulti.gridSelection?.isPointClick, false);
 
-  // Drag onto clip m0 selects clip and clears gridSelection so there is no two-color conflict
-  const clipHit = resolveUnifiedDragSelection({
+  // Drag from empty grid onto part of clip m0 [8,12] returns partialSelection [8,10] instead of grabbing the whole clip
+  const partialHit = resolveUnifiedDragSelection({
     tracks: [t0, t1],
     startRowIdx: 0,
-    currentRowIdx: 1,
+    currentRowIdx: 0,
     startBeat: 7,
     currentBeat: 10,
     snapStepBeats: 0.5,
     hasMoved: true,
   });
+  assert.equal(partialHit.selectedClips.length, 0);
+  assert.equal(partialHit.gridSelection, null);
+  assert.deepEqual(partialHit.partialSelection, {
+    trackId: 't0',
+    clipId: 'm0',
+    clipKind: 'midi',
+    startBeat: 8,
+    endBeat: 10,
+  });
+
+  // Drag completely across clip m0 selects the whole clip cleanly
+  const clipHit = resolveUnifiedDragSelection({
+    tracks: [t0, t1],
+    startRowIdx: 0,
+    currentRowIdx: 1,
+    startBeat: 7,
+    currentBeat: 13,
+    snapStepBeats: 0.5,
+    hasMoved: true,
+  });
   assert.deepEqual(clipHit.selectedClips.map((c) => c.clipId), ['m0']);
   assert.equal(clipHit.gridSelection, null);
+  assert.equal(clipHit.partialSelection, null);
 });
 
 test('reorderTracksInList moves tracks up, down, clamps boundaries, and preserves immutability', () => {

@@ -222,7 +222,7 @@ interface ArrangementTimelineProps {
     targetTrackId: string | '__new__',
     targetStartBeat: number,
     copyOnly?: boolean
-  ) => void;
+  ) => TimelineSelection | null | void;
   onSplitSelectionInPlace?: (
     selection: TimelineSelection,
     options?: { zeroCrossingSnap?: boolean }
@@ -292,6 +292,10 @@ interface ArrangementTimelineProps {
   isTrackControlsMinimized?: boolean;
   onSetTrackControlsMinimized?: (minimized: boolean) => void;
   autoHideTrackControls?: boolean;
+  trackControlsPlacement?: 'timeline' | 'bottom';
+  onToggleTrackControlsPlacement?: () => void;
+  onSplitTrackByChannel?: (trackId: string) => void;
+  onAutoRouteTrackMixer?: (trackId: string) => void;
 }
 
 const GRID_DIVISIONS: Array<{ id: GridDivision; label: string }> = [
@@ -387,6 +391,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   isTrackControlsMinimized: controlledTrackControlsMinimized,
   onSetTrackControlsMinimized,
   autoHideTrackControls = false,
+  trackControlsPlacement = 'timeline',
+  onToggleTrackControlsPlacement,
+  onSplitTrackByChannel,
+  onAutoRouteTrackMixer,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const timelineCanvasRef = useRef<HTMLDivElement | null>(null);
@@ -455,6 +463,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     },
     [controlledTrackControlsMinimized, onSetTrackControlsMinimized]
   );
+  const hideRightTrackControls = trackControlsPlacement === 'bottom';
   const [overviewHeightPx, setOverviewHeightPx] = useState<number>(32);
   const [isResizingOverview, setIsResizingOverview] = useState<boolean>(false);
   const overviewResizeRef = useRef<{ startY: number; startH: number }>({ startY: 0, startH: 32 });
@@ -1438,6 +1447,40 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           e.key === 'ArrowRight' ||
           e.key === 'ArrowUp' ||
           e.key === 'ArrowDown') &&
+        selection &&
+        onExtractSelection
+      ) {
+        e.preventDefault();
+        const moveStep = e.shiftKey ? 4 : Math.max(0.25, Math.min(1, gridStepBeats));
+        const deltaBeats =
+          e.key === 'ArrowLeft' ? -moveStep : e.key === 'ArrowRight' ? moveStep : 0;
+        const deltaTrackIdx =
+          e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+        const dur = Math.max(0.05, selection.endBeat - selection.startBeat);
+        const nextStartBeat = Math.max(0, Number((selection.startBeat + deltaBeats).toFixed(4)));
+        let nextTrackId = selection.trackId;
+        if (deltaTrackIdx !== 0 && visibleArrangementTracks.length > 0) {
+          const curIdx = visibleArrangementTracks.findIndex((t) => t.id === selection.trackId);
+          if (curIdx >= 0) {
+            const clampedIdx = Math.max(
+              0,
+              Math.min(visibleArrangementTracks.length - 1, curIdx + deltaTrackIdx)
+            );
+            nextTrackId = visibleArrangementTracks[clampedIdx].id;
+          }
+        }
+        const movedSel = onExtractSelection(selection, nextTrackId, nextStartBeat, false);
+        setSelectedClips([]);
+        setSelectedClip(null);
+        setSelection(movedSel ?? null);
+        return;
+      }
+
+      if (
+        (e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight' ||
+          e.key === 'ArrowUp' ||
+          e.key === 'ArrowDown') &&
         activeTargets.length > 0 &&
         onMoveSelectedClips
       ) {
@@ -1508,6 +1551,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     onDuplicateClips,
     onDuplicateTrack,
     onMoveSelectedClips,
+    onExtractSelection,
+    visibleArrangementTracks,
     onDeleteClips,
     onSplitSelectionInPlace,
     onDeleteClipSelection,
@@ -1932,7 +1977,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
         });
         setSelectedClips(resolved.selectedClips);
         setGridHighlight(resolved.gridSelection);
-        if (!marqueeDrag.additive) {
+        if (resolved.partialSelection && !marqueeDrag.additive) {
+          setSelectedClip(null);
+          setSelection(resolved.partialSelection);
+        } else if (!marqueeDrag.additive) {
           setSelectedClip(null);
           setSelection(null);
         }
@@ -2791,8 +2839,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 opacity,
                 boxShadow:
                   colorMode === 'light'
-                    ? 'inset 0 1px 0 rgba(255,255,255,0.45), 0 1px 2px rgba(10,24,18,0.16)'
-                    : 'inset 0 1px 0 rgba(255,255,255,0.25), 0 1px 2px rgba(0,0,0,0.45)',
+                    ? `inset 0 1px 0 rgba(255,255,255,0.62), 0 0 6px ${color}42`
+                    : `inset 0 1px 0 rgba(255,255,255,0.28), 0 0 7px ${color}55`,
               }}
             />
           );
@@ -2800,6 +2848,81 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       </>
     );
   };
+
+  const nearbySelectionBarCoords = useMemo(() => {
+    const scroller = scrollContainerRef.current;
+    const rootEl = scroller?.parentElement;
+    if (!scroller || !rootEl) return null;
+
+    let targetStartBeat: number | null = null;
+    let targetEndBeat: number | null = null;
+    let targetTrackId: string | null = null;
+
+    if (selection) {
+      targetStartBeat = selection.startBeat;
+      targetEndBeat = selection.endBeat;
+      targetTrackId = selection.trackId;
+    } else if (selectedClip) {
+      targetStartBeat = selectedClip.startBeat;
+      targetEndBeat = selectedClip.startBeat + selectedClip.durationBeats;
+      targetTrackId = selectedClip.trackId;
+    } else if (gridHighlight && !gridHighlight.isPointClick) {
+      targetStartBeat = gridHighlight.startBeat;
+      targetEndBeat = gridHighlight.endBeat;
+      targetTrackId = gridHighlight.primaryTrackId || gridHighlight.trackIds[0] || null;
+    }
+
+    if (targetStartBeat === null || targetEndBeat === null || !targetTrackId) {
+      return null;
+    }
+
+    const trackIdx = visibleArrangementTracks.findIndex((t) => t.id === targetTrackId);
+    if (trackIdx < 0) return null;
+
+    let rowTopInScroll = 60;
+    for (let i = 0; i < trackIdx; i++) {
+      rowTopInScroll += trackHeights[i] ?? globalTrackHeight;
+    }
+    const rowH = trackHeights[trackIdx] ?? globalTrackHeight;
+    const scrollerOffsetTop = scroller.offsetTop;
+    const visibleRowTop = scrollerOffsetTop + rowTopInScroll - scrollTopPx;
+    const visibleRowBottom = visibleRowTop + rowH;
+
+    const centerWorldX = (targetStartBeat + targetEndBeat) * 0.5 * pixelsPerBeat - windowOriginPx;
+    const visibleCenterX = centerWorldX - scrollLeftPx;
+
+    const rootW = rootEl.clientWidth || viewportWidthPx || 900;
+    const rootH = rootEl.clientHeight || viewportHeightPx + scrollerOffsetTop || 520;
+    const approxBarW = Math.min(480, Math.max(280, rootW - 32));
+    const clampedLeft = Math.max(
+      12,
+      Math.min(rootW - approxBarW - 12, visibleCenterX - approxBarW * 0.5)
+    );
+
+    const minTop = scrollerOffsetTop + 62;
+    const maxBottom = Math.max(minTop + 36, rootH - Math.max(10, bottomClearancePx + 10) - 38);
+    let top = visibleRowTop - 40;
+    if (top < minTop) {
+      top = Math.min(maxBottom, visibleRowBottom + 6);
+    }
+    top = Math.max(minTop, Math.min(maxBottom, top));
+
+    return { left: Math.round(clampedLeft), top: Math.round(top) };
+  }, [
+    selection,
+    selectedClip,
+    gridHighlight,
+    visibleArrangementTracks,
+    trackHeights,
+    globalTrackHeight,
+    scrollTopPx,
+    scrollLeftPx,
+    pixelsPerBeat,
+    windowOriginPx,
+    viewportWidthPx,
+    viewportHeightPx,
+    bottomClearancePx,
+  ]);
 
   return (
     <div
@@ -3053,6 +3176,27 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           </button>
         )}
 
+        {onToggleTrackControlsPlacement && (
+          <button
+            type="button"
+            data-testid="toggle-track-controls-placement-btn"
+            onClick={onToggleTrackControlsPlacement}
+            className={`px-2 py-0.5 rounded border text-[8.5px] font-mono font-bold flex items-center gap-1 shrink-0 transition-colors cursor-pointer whitespace-nowrap ${
+              hideRightTrackControls
+                ? 'bg-[var(--daw-accent)] border-[var(--daw-accent)] text-[var(--daw-accent-ink)]'
+                : 'bg-[var(--daw-well-bg)] border-[var(--daw-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] hover:border-[var(--daw-accent)]'
+            }`}
+            title={
+              hideRightTrackControls
+                ? 'Track controls docked on Bottom Deck — Click to move back to Timeline Right Bay'
+                : 'Shift Track Controls onto the Bottom Deck (Ableton Style)'
+            }
+          >
+            <Sliders className="w-2.5 h-2.5" />
+            <span>{hideRightTrackControls ? 'Ctrls: Bottom' : 'Ctrls: Timeline'}</span>
+          </button>
+        )}
+
         {/* Bottom Resize Handle for Overview Bar */}
         <div
           role="separator"
@@ -3070,12 +3214,23 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
         />
       </div>
 
-      {/* Active Selection / Multi-Clip / Highlighted Range Floating Bar (Anchored cleanly bottom-center, zero shift over Overview/Markers) */}
+      {/* Active Selection / Multi-Clip / Highlighted Range Floating Bar (Anchored right near the active selection or fallback bottom-center) */}
       {(selection || selectedClip || selectedClips.length > 0 || (gridHighlight && !gridHighlight.isPointClick)) && (
         <div
           data-testid="clip-selection-bar"
-          style={{ bottom: `${Math.max(10, bottomClearancePx + 10)}px` }}
-          className="absolute left-1/2 -translate-x-1/2 z-40 max-w-[95%] min-h-[30px] rounded-[8px] bg-[var(--daw-surface-elevated)]/92 backdrop-blur-xl border border-white/[0.14] px-3 py-1 flex items-center justify-between gap-2.5 text-[10px] font-mono text-[var(--daw-text-muted)] shadow-[0_12px_32px_rgba(0,0,0,0.48)] overflow-x-auto no-scrollbar"
+          style={
+            nearbySelectionBarCoords
+              ? {
+                  left: `${nearbySelectionBarCoords.left}px`,
+                  top: `${nearbySelectionBarCoords.top}px`,
+                }
+              : {
+                  bottom: `${Math.max(10, bottomClearancePx + 10)}px`,
+                }
+          }
+          className={`absolute ${
+            nearbySelectionBarCoords ? '' : 'left-1/2 -translate-x-1/2'
+          } z-40 max-w-[95%] min-h-[30px] rounded-[9px] liquid-glass-popover px-3 py-1 flex items-center justify-between gap-2.5 text-[10px] font-mono text-[var(--daw-text-muted)] shadow-[0_12px_32px_rgba(0,0,0,0.36)] overflow-x-auto no-scrollbar`}
         >
           <div className="flex items-center gap-2 truncate">
             <span className="px-1.5 py-0.2 rounded bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold shrink-0">
@@ -3216,7 +3371,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 <Copy className="w-3 h-3" />
                 <span>Duplicate (Ctrl+D)</span>
               </button>
-            ) : !isMasterSelected && selectedTrackId && onDuplicateTrack ? (
+            ) : !selection && !isMasterSelected && selectedTrackId && onDuplicateTrack ? (
               <button
                 type="button"
                 data-testid="duplicate-track-toolbar-btn"
@@ -3807,7 +3962,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
         <div
           className="flex flex-col relative min-h-full"
           style={{
-            width: `${timelinePixelWidth + (isTrackControlsMinimized ? 36 : 256)}px`,
+            width: `${timelinePixelWidth + (hideRightTrackControls ? 0 : isTrackControlsMinimized ? 36 : 256)}px`,
             minWidth: '100%',
           }}
         >
@@ -3993,70 +4148,72 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             </div>
             </div>
 
-            {isTrackControlsMinimized ? (
-              <div
-                data-testid={autoHideTrackControls ? 'track-controls-autohide-wake' : 'track-controls-header'}
-                data-track-controls="true"
-                data-timeline-cursor-allow="true"
-                onMouseEnter={() => {
-                  clearTrackControlsAutoHide();
-                  if (autoHideTrackControls) setIsTrackControlsMinimized(false);
-                }}
-                className="sticky right-0 w-9 border-l border-[var(--daw-lane-divider)] liquid-glass-track-controls shrink-0 z-40 shadow-[-1px_0_0_var(--daw-lane-divider)] flex items-center justify-center"
-              >
-                <button
-                  onClick={() => setIsTrackControlsMinimized(false)}
-                  className="w-full h-full flex items-center justify-center text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] cursor-pointer liquid-glass-interactive"
-                  title={autoHideTrackControls ? 'Hover edge or click to open Track Controls' : 'Expand Track Controls'}
-                  aria-label="Expand Track Controls"
+            {!hideRightTrackControls && (
+              isTrackControlsMinimized ? (
+                <div
+                  data-testid={autoHideTrackControls ? 'track-controls-autohide-wake' : 'track-controls-header'}
+                  data-track-controls="true"
+                  data-timeline-cursor-allow="true"
+                  onMouseEnter={() => {
+                    clearTrackControlsAutoHide();
+                    if (autoHideTrackControls) setIsTrackControlsMinimized(false);
+                  }}
+                  className="sticky right-0 w-9 border-l border-[var(--daw-lane-divider)] liquid-glass-track-controls shrink-0 z-40 shadow-[-1px_0_0_var(--daw-lane-divider)] flex items-center justify-center"
                 >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-              </div>
-            ) : (
-              <div
-                data-testid="track-controls-header"
-                data-track-controls="true"
-                data-timeline-cursor-allow="true"
-                onMouseEnter={clearTrackControlsAutoHide}
-                onMouseLeave={scheduleTrackControlsAutoHide}
-                className="sticky right-0 w-64 border-l border-[var(--daw-lane-divider)] px-2 flex items-center justify-between text-[10px] font-bold uppercase text-[var(--daw-text-muted)] liquid-glass-track-controls shrink-0 z-40 shadow-[-1px_0_0_var(--daw-lane-divider)]"
-              >
-                <div className="flex items-center gap-1.5">
                   <button
-                    onClick={() => setIsTrackControlsMinimized(true)}
-                    className="p-1 rounded-[4px] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)] liquid-glass-interactive cursor-pointer"
-                    title="Minimize Track Controls"
-                    aria-label="Minimize Track Controls"
+                    onClick={() => setIsTrackControlsMinimized(false)}
+                    className="w-full h-full flex items-center justify-center text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] cursor-pointer liquid-glass-interactive"
+                    title={autoHideTrackControls ? 'Hover edge or click to open Track Controls' : 'Expand Track Controls'}
+                    aria-label="Expand Track Controls"
                   >
-                    <ChevronRight className="w-3.5 h-3.5" />
+                    <ChevronLeft className="w-4 h-4" />
                   </button>
-                  <span className="tracking-wider">Track Controls</span>
                 </div>
-                <div className="flex items-center gap-1 font-mono text-[9px] lowercase">
-                  <span className="text-[#697a70] uppercase text-[8px] mr-0.5 hidden sm:inline">H:</span>
-                  {[
-                    { label: 'S', h: 58 },
-                    { label: 'M', h: 96 },
-                    { label: 'L', h: 140 },
-                  ].map((z) => (
+              ) : (
+                <div
+                  data-testid="track-controls-header"
+                  data-track-controls="true"
+                  data-timeline-cursor-allow="true"
+                  onMouseEnter={clearTrackControlsAutoHide}
+                  onMouseLeave={scheduleTrackControlsAutoHide}
+                  className="sticky right-0 w-64 border-l border-[var(--daw-lane-divider)] px-2 flex items-center justify-between text-[10px] font-bold uppercase text-[var(--daw-text-muted)] liquid-glass-track-controls shrink-0 z-40 shadow-[-1px_0_0_var(--daw-lane-divider)]"
+                >
+                  <div className="flex items-center gap-1.5">
                     <button
-                      key={z.label}
-                      onClick={() => {
-                        setGlobalTrackHeight(z.h);
-                        tracks.forEach((t) => onUpdateTrack(t.id, { trackHeight: z.h }));
-                      }}
-                      className={`px-1.5 py-0.2 rounded-[4px] liquid-glass-interactive uppercase font-bold cursor-pointer ${
-                        globalTrackHeight === z.h
-                          ? 'bg-[#2c4e41] border border-white/[0.16] text-[#e6f2ec]'
-                          : 'bg-white/[0.04] border border-white/[0.06] text-[#8e9e95] hover:text-white hover:bg-white/[0.09]'
-                      }`}
+                      onClick={() => setIsTrackControlsMinimized(true)}
+                      className="p-1 rounded-[4px] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)] liquid-glass-interactive cursor-pointer"
+                      title="Minimize Track Controls"
+                      aria-label="Minimize Track Controls"
                     >
-                      {z.label}
+                      <ChevronRight className="w-3.5 h-3.5" />
                     </button>
-                  ))}
+                    <span className="tracking-wider">Track Controls</span>
+                  </div>
+                  <div className="flex items-center gap-1 font-mono text-[9px] lowercase">
+                    <span className="text-[#697a70] uppercase text-[8px] mr-0.5 hidden sm:inline">H:</span>
+                    {[
+                      { label: 'S', h: 58 },
+                      { label: 'M', h: 96 },
+                      { label: 'L', h: 140 },
+                    ].map((z) => (
+                      <button
+                        key={z.label}
+                        onClick={() => {
+                          setGlobalTrackHeight(z.h);
+                          tracks.forEach((t) => onUpdateTrack(t.id, { trackHeight: z.h }));
+                        }}
+                        className={`px-1.5 py-0.2 rounded-[4px] liquid-glass-interactive uppercase font-bold cursor-pointer ${
+                          globalTrackHeight === z.h
+                            ? 'bg-[#2c4e41] border border-white/[0.16] text-[#e6f2ec]'
+                            : 'bg-white/[0.04] border border-white/[0.06] text-[#8e9e95] hover:text-white hover:bg-white/[0.09]'
+                        }`}
+                      >
+                        {z.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )
             )}
           </div>
 
@@ -4566,9 +4723,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           onSelectTrack(track.id);
                           onOpenPianoRoll(track.id, true);
                         }}
-                        className={`absolute rounded-[6px] border overflow-hidden flex flex-col justify-between group select-none liquid-clip-shell z-20 ${
+                        className={`absolute rounded-[7px] border backdrop-blur-[8px] overflow-hidden flex flex-col justify-between group select-none liquid-clip-shell z-20 ${
                           hasBothKinds ? 'top-[2px] h-[calc(50%-4px)]' : 'top-[2px] bottom-[2px]'
-                        } ${isMergeTarget || isWholeClipSelected || isExternalDropHover ? 'ring-1 ring-[var(--daw-accent)]' : ''}`}
+                        } ${isMergeTarget || isWholeClipSelected || isExternalDropHover ? 'ring-1 ring-[var(--daw-accent)] daw-accent-glow' : ''}`}
                         style={{
                           left: `${clipDomLeft}px`,
                           width: `${clipDomWidth}px`,
@@ -4927,7 +5084,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         >
                           {bucket.hasWindow && (
                             <div
-                              className="absolute top-0 bottom-0 overflow-hidden z-[5]"
+                              className="absolute top-0 bottom-0 overflow-hidden z-[5] daw-waveform-glow"
                               style={{
                                 left: `${bucket.startPx - renderStartInClip}px`,
                                 width: `${Math.max(8, bucket.endPx - bucket.startPx)}px`,
@@ -5193,9 +5350,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           onSelectTrack(track.id);
                           onOpenPianoRoll(track.id, true);
                         }}
-                        className={`absolute rounded-[6px] border overflow-hidden flex flex-col justify-between group select-none liquid-clip-shell z-20 ${
+                        className={`absolute rounded-[7px] border backdrop-blur-[8px] overflow-hidden flex flex-col justify-between group select-none liquid-clip-shell z-20 ${
                           hasBothKinds ? 'bottom-[2px] h-[calc(50%-4px)]' : 'top-[2px] bottom-[2px]'
-                        } ${isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover ? 'ring-1 ring-[var(--daw-accent)]' : ''}`}
+                        } ${isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover ? 'ring-1 ring-[var(--daw-accent)] daw-accent-glow' : ''}`}
                         style={{
                           left: `${midiClipLeftPx + midiRenderStart - windowOriginPx}px`,
                           width: `${Math.max(4, midiRenderEnd - midiRenderStart)}px`,
@@ -5664,6 +5821,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                   const symbolId = resolveTrackSymbolId(track);
                   const groupColorBar = parentGroupTrack?.color;
 
+                  if (hideRightTrackControls) {
+                    return null;
+                  }
+
                   if (isTrackControlsMinimized) {
                     return (
                       <div
@@ -6113,6 +6274,43 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           onVolumeInteractStart={() => onFocusTrackVolumeAutomation?.(track.id, track.volume)}
                           onVolumeInteractEnd={() => onEndTrackVolumeAutomation?.(track.id)}
                         />
+                        {typeof track.mixerChannel === 'number' && (
+                          <span
+                            data-testid={`track-mixer-badge-${track.id}`}
+                            className="text-[7.5px] font-mono font-bold px-1 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] tabular-nums shrink-0"
+                            title={`Routed to Mixer Insert ${track.mixerChannel}`}
+                          >
+                            M{track.mixerChannel}
+                          </span>
+                        )}
+                        {onSplitTrackByChannel && !isTrackGroup && !isReturnTrack(track) && (track.notes?.length || 0) > 0 && (
+                          <button
+                            type="button"
+                            data-testid={`split-channel-btn-${track.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSplitTrackByChannel(track.id);
+                            }}
+                            className="px-1 py-0.5 rounded-[4px] text-[7.5px] font-mono font-bold bg-[var(--daw-control-bg)] hover:bg-[var(--daw-accent-soft)] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] border border-[var(--daw-control-border)] cursor-pointer shrink-0"
+                            title="Split by Channel — separate each drum/voice lane into its own track"
+                          >
+                            Split
+                          </button>
+                        )}
+                        {onAutoRouteTrackMixer && !isTrackGroup && !isReturnTrack(track) && (
+                          <button
+                            type="button"
+                            data-testid={`auto-route-mixer-btn-${track.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onAutoRouteTrackMixer(track.id);
+                            }}
+                            className="px-1 py-0.5 rounded-[4px] text-[7.5px] font-mono font-bold bg-[var(--daw-control-bg)] hover:bg-[var(--daw-accent-soft)] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] border border-[var(--daw-control-border)] cursor-pointer shrink-0"
+                            title="Auto-Route to Next Free Mixer Track (Ctrl+L)"
+                          >
+                            Mix
+                          </button>
+                        )}
                       </div>
 
                     {!isCompact && (
@@ -6345,7 +6543,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                   </div>
 
                   {/* Sticky Right Master Track Controls */}
-                  {isTrackControlsMinimized ? (
+                  {!hideRightTrackControls && (isTrackControlsMinimized ? (
                     <div
                       data-testid="master-track-controls"
                       data-track-controls="true"
@@ -6501,7 +6699,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         <LiveMasterTruePeakBadge />
                       </div>
                     </div>
-                  )}
+                  ))}
                 </div>
 
                 {/* ABLETON-STYLE MASTER RETURNS / SEND FX DRAWER (Lives directly inside Master Track Section) */}
@@ -6534,6 +6732,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         </span>
                       </button>
                     </div>
+                    {!hideRightTrackControls && (
                     <div
                       className={`sticky right-0 border-l border-[var(--daw-lane-divider)] px-2 flex items-center justify-between shrink-0 liquid-glass-track-controls z-30 ${
                         isTrackControlsMinimized ? 'w-9 justify-center px-0' : 'w-64'
@@ -6561,6 +6760,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         </button>
                       )}
                     </div>
+                    )}
                   </div>
 
                   {/* Nested Return Bus Sub-Rows */}
@@ -6666,7 +6866,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           </div>
 
                           {/* Return Sticky Right Controls */}
-                          {isTrackControlsMinimized ? (
+                          {!hideRightTrackControls && (isTrackControlsMinimized ? (
                             <div
                               data-testid={`track-controls-${ret.id}`}
                               data-track-controls="true"
@@ -6800,7 +7000,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 />
                               </div>
                             </div>
-                          )}
+                          ))}
                         </div>
                       );
                     })}

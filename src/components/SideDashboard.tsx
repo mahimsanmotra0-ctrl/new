@@ -24,6 +24,8 @@ import {
   SlidersHorizontal,
   Volume2,
   Play,
+  Pause,
+  SkipBack,
   Square,
   Bookmark,
   FolderOpen,
@@ -79,8 +81,31 @@ import { MY_VST_PLUGINS } from '../utils/vstPlugins';
 import { createDefaultUltimateSequencer } from '../utils/ultimateSequencer';
 import {
   BrowserSearchResultGroup,
+  StudioBrowserFilterCategory,
   searchStudioBrowserItems,
 } from '../utils/workspaceManager';
+
+function extractAuditionPeaks(buffer: AudioBuffer, bars: number = 64): number[] {
+  const ch = buffer.getChannelData(0);
+  const len = ch.length;
+  if (len === 0) return new Array(bars).fill(0.15);
+  const step = Math.max(1, Math.floor(len / bars));
+  const peaks: number[] = new Array(bars);
+  let maxPeak = 0.001;
+  for (let i = 0; i < bars; i++) {
+    const start = i * step;
+    const end = Math.min(len, start + step);
+    let pk = 0;
+    const stride = Math.max(1, Math.floor((end - start) / 24));
+    for (let j = start; j < end; j += stride) {
+      const a = Math.abs(ch[j]);
+      if (a > pk) pk = a;
+    }
+    peaks[i] = pk;
+    if (pk > maxPeak) maxPeak = pk;
+  }
+  return peaks.map((p) => Math.max(0.06, Math.min(1, p / maxPeak)));
+}
 
 interface SideDashboardProps {
   selectedTrack?: Track;
@@ -205,6 +230,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   // 4 Primary Library Sections: Instruments, Loops & Sounds, FX Effects, My Library
   const [libraryTab, setLibraryTab] = useState<'instruments' | 'samples' | 'fx' | 'mylibrary'>('instruments');
   const [sampleCategoryFilter, setSampleCategoryFilter] = useState<string>('Loops');
+  const [browserCategoryFilter, setBrowserCategoryFilter] = useState<StudioBrowserFilterCategory>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [hoverPreviewEnabled, setHoverPreviewEnabled] = useState<boolean>(false);
 
@@ -213,9 +239,23 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   const [isUploadingUserSample, setIsUploadingUserSample] = useState<boolean>(false);
   const [uploadErrorMessage, setUploadErrorMessage] = useState<string | null>(null);
 
-  // Sample audition state
+  // Sample audition & docked bottom waveform player state
   const [auditioningSampleId, setAuditioningSampleId] = useState<string | null>(null);
+  const [auditionTrack, setAuditionTrack] = useState<{
+    id: string;
+    name: string;
+    durationSec: number;
+    peaks: number[];
+    buffer: AudioBuffer;
+  } | null>(null);
+  const [auditionProgressSec, setAuditionProgressSec] = useState<number>(0);
+  const [auditionVolume, setAuditionVolume] = useState<number>(0.85);
   const activeAuditionSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const activeAuditionGainRef = useRef<GainNode | null>(null);
+  const auditionStartCtxTimeRef = useRef<number>(0);
+  const auditionOffsetSecRef = useRef<number>(0);
+  const auditionRafRef = useRef<number | null>(null);
+  const auditionCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const userSampleInputRef = useRef<HTMLInputElement | null>(null);
@@ -269,9 +309,14 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   };
 
   // Stop any playing audition
-  const stopAudition = () => {
+  const stopAudition = (resetProgress: boolean = false) => {
+    if (auditionRafRef.current !== null) {
+      cancelAnimationFrame(auditionRafRef.current);
+      auditionRafRef.current = null;
+    }
     if (activeAuditionSourceRef.current) {
       try {
+        activeAuditionSourceRef.current.onended = null;
         activeAuditionSourceRef.current.stop();
         activeAuditionSourceRef.current.disconnect();
       } catch {
@@ -279,17 +324,29 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
       }
       activeAuditionSourceRef.current = null;
     }
+    if (activeAuditionGainRef.current) {
+      try {
+        activeAuditionGainRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      activeAuditionGainRef.current = null;
+    }
+    if (resetProgress) {
+      auditionOffsetSecRef.current = 0;
+      setAuditionProgressSec(0);
+    }
     setAuditioningSampleId(null);
   };
 
-  // Sample Audition Player (Factory sample)
-  const handleToggleAuditionSample = async (sample: SampleItem) => {
-    if (auditioningSampleId === sample.id) {
-      stopAudition();
-      return;
-    }
-
-    stopAudition();
+  const startBufferAudition = async (
+    id: string,
+    name: string,
+    buffer: AudioBuffer,
+    offsetSec: number = 0,
+    gainMultiplier: number = 1
+  ) => {
+    stopAudition(false);
     await audioEngine.initContext();
     const ctx = audioEngine.getContext();
     if (!ctx) return;
@@ -297,68 +354,167 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
       await ctx.resume();
     }
 
-    try {
-      const buffer = generateSampleAudioBuffer(ctx, sample);
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      const gain = ctx.createGain();
-      gain.gain.value = 0.85;
-      source.connect(gain);
-      gain.connect(ctx.destination);
+    const clampedOffset = Math.max(0, Math.min(Math.max(0.01, buffer.duration - 0.02), offsetSec));
+    const peaks = extractAuditionPeaks(buffer, 64);
+    setAuditionTrack({
+      id,
+      name,
+      durationSec: buffer.duration,
+      peaks,
+      buffer,
+    });
 
-      source.onended = () => {
-        if (activeAuditionSourceRef.current === source) {
-          activeAuditionSourceRef.current = null;
-          setAuditioningSampleId(null);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const gain = ctx.createGain();
+    gain.gain.value = Math.max(0, Math.min(1, auditionVolume * gainMultiplier));
+    source.connect(gain);
+    gain.connect(ctx.destination);
+
+    auditionStartCtxTimeRef.current = ctx.currentTime;
+    auditionOffsetSecRef.current = clampedOffset;
+    setAuditionProgressSec(clampedOffset);
+
+    source.onended = () => {
+      if (activeAuditionSourceRef.current === source) {
+        activeAuditionSourceRef.current = null;
+        activeAuditionGainRef.current = null;
+        if (auditionRafRef.current !== null) {
+          cancelAnimationFrame(auditionRafRef.current);
+          auditionRafRef.current = null;
         }
-      };
+        auditionOffsetSecRef.current = 0;
+        setAuditionProgressSec(0);
+        setAuditioningSampleId(null);
+      }
+    };
 
-      activeAuditionSourceRef.current = source;
-      setAuditioningSampleId(sample.id);
-      source.start();
+    activeAuditionSourceRef.current = source;
+    activeAuditionGainRef.current = gain;
+    setAuditioningSampleId(id);
+    source.start(0, clampedOffset);
+
+    const tick = () => {
+      if (activeAuditionSourceRef.current !== source) return;
+      const elapsed = Math.max(
+        0,
+        auditionOffsetSecRef.current + (ctx.currentTime - auditionStartCtxTimeRef.current)
+      );
+      setAuditionProgressSec(Math.min(buffer.duration, elapsed));
+      auditionRafRef.current = requestAnimationFrame(tick);
+    };
+    auditionRafRef.current = requestAnimationFrame(tick);
+  };
+
+  useEffect(() => {
+    if (activeAuditionGainRef.current) {
+      activeAuditionGainRef.current.gain.value = auditionVolume;
+    }
+  }, [auditionVolume]);
+
+  useEffect(() => {
+    return () => {
+      if (auditionRafRef.current !== null) {
+        cancelAnimationFrame(auditionRafRef.current);
+      }
+      if (activeAuditionSourceRef.current) {
+        try {
+          activeAuditionSourceRef.current.stop();
+          activeAuditionSourceRef.current.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, []);
+
+  // Render docked bottom audition waveform canvas
+  useEffect(() => {
+    const canvas = auditionCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(96, Math.round(rect.width || 168));
+    const h = 28;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+
+    const styles = getComputedStyle(document.documentElement);
+    const accent = styles.getPropertyValue('--daw-accent').trim() || '#57d99f';
+    const isLight = document.documentElement.getAttribute('data-color-mode') === 'light';
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.fillStyle = isLight ? 'rgba(218, 232, 224, 0.6)' : 'rgba(8, 11, 10, 0.58)';
+    ctx.fillRect(0, 0, w, h);
+
+    const peaks = auditionTrack?.peaks ?? new Array(48).fill(0.14);
+    const progressRatio =
+      auditionTrack && auditionTrack.durationSec > 0
+        ? Math.max(0, Math.min(1, auditionProgressSec / auditionTrack.durationSec))
+        : 0;
+    const colW = w / peaks.length;
+    const midY = h / 2;
+
+    for (let i = 0; i < peaks.length; i++) {
+      const ratio = i / peaks.length;
+      const amp = peaks[i];
+      const barH = Math.max(2, amp * (h - 6));
+      const played = ratio <= progressRatio && auditionTrack !== null;
+      ctx.fillStyle = played
+        ? accent
+        : isLight
+        ? 'rgba(30, 48, 39, 0.28)'
+        : 'rgba(180, 198, 188, 0.34)';
+      ctx.fillRect(i * colW + 0.4, midY - barH / 2, Math.max(1, colW - 0.9), barH);
+    }
+
+    if (auditionTrack) {
+      const playX = Math.max(1, Math.min(w - 1.5, progressRatio * w));
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(playX - 0.75, 1, 1.5, h - 2);
+    }
+    ctx.restore();
+  }, [auditionTrack, auditionProgressSec, auditioningSampleId]);
+
+  // Sample Audition Player (Factory sample)
+  const handleToggleAuditionSample = async (sample: SampleItem) => {
+    if (auditioningSampleId === sample.id) {
+      stopAudition(false);
+      return;
+    }
+
+    try {
+      await audioEngine.initContext();
+      const ctx = audioEngine.getContext();
+      if (!ctx) return;
+      const buffer = generateSampleAudioBuffer(ctx, sample);
+      await startBufferAudition(sample.id, sample.name, buffer, 0, 1);
     } catch {
-      stopAudition();
+      stopAudition(false);
     }
   };
 
   // Audition permanent user sample
   const handleToggleAuditionUserSample = async (smp: UserCustomSample) => {
     if (auditioningSampleId === smp.id) {
-      stopAudition();
+      stopAudition(false);
       return;
     }
 
-    stopAudition();
-    await audioEngine.initContext();
-    const ctx = audioEngine.getContext();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') {
-      await ctx.resume();
-    }
-
     try {
+      await audioEngine.initContext();
       const buffer = await ensureUserCustomSampleBuffer(smp);
       if (!buffer) return;
-
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      const gain = ctx.createGain();
-      gain.gain.value = 0.85;
-      source.connect(gain);
-      gain.connect(ctx.destination);
-
-      source.onended = () => {
-        if (activeAuditionSourceRef.current === source) {
-          activeAuditionSourceRef.current = null;
-          setAuditioningSampleId(null);
-        }
-      };
-
-      activeAuditionSourceRef.current = source;
-      setAuditioningSampleId(smp.id);
-      source.start();
+      await startBufferAudition(smp.id, smp.name, buffer, 0, 1);
     } catch {
-      stopAudition();
+      stopAudition(false);
     }
   };
 
@@ -384,7 +540,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
     }
     if (hoverPreviewActiveIdRef.current && (!id || hoverPreviewActiveIdRef.current === id)) {
       hoverPreviewActiveIdRef.current = null;
-      stopAudition();
+      stopAudition(false);
     }
   };
 
@@ -394,29 +550,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
     hoverPreviewTimerRef.current = window.setTimeout(async () => {
       hoverPreviewTimerRef.current = null;
       hoverPreviewActiveIdRef.current = sample.id;
-      stopAudition();
       try {
         await audioEngine.initContext();
         const ctx = audioEngine.getContext();
         if (!ctx) return;
-        if (ctx.state === 'suspended') await ctx.resume();
         const buffer = generateSampleAudioBuffer(ctx, sample);
-        const source = ctx.createBufferSource();
-        source.buffer = buffer;
-        const gain = ctx.createGain();
-        gain.gain.value = 0.5;
-        source.connect(gain);
-        gain.connect(ctx.destination);
-        source.onended = () => {
-          if (activeAuditionSourceRef.current === source) {
-            activeAuditionSourceRef.current = null;
-            setAuditioningSampleId(null);
-            hoverPreviewActiveIdRef.current = null;
-          }
-        };
-        activeAuditionSourceRef.current = source;
-        setAuditioningSampleId(sample.id);
-        source.start();
+        await startBufferAudition(sample.id, sample.name, buffer, 0, 0.65);
       } catch {
         hoverPreviewActiveIdRef.current = null;
       }
@@ -429,30 +568,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
     hoverPreviewTimerRef.current = window.setTimeout(async () => {
       hoverPreviewTimerRef.current = null;
       hoverPreviewActiveIdRef.current = smp.id;
-      stopAudition();
       try {
-        await audioEngine.initContext();
-        const ctx = audioEngine.getContext();
-        if (!ctx) return;
-        if (ctx.state === 'suspended') await ctx.resume();
         const buffer = await ensureUserCustomSampleBuffer(smp);
         if (!buffer) return;
-        const source = ctx.createBufferSource();
-        source.buffer = buffer;
-        const gain = ctx.createGain();
-        gain.gain.value = 0.5;
-        source.connect(gain);
-        gain.connect(ctx.destination);
-        source.onended = () => {
-          if (activeAuditionSourceRef.current === source) {
-            activeAuditionSourceRef.current = null;
-            setAuditioningSampleId(null);
-            hoverPreviewActiveIdRef.current = null;
-          }
-        };
-        activeAuditionSourceRef.current = source;
-        setAuditioningSampleId(smp.id);
-        source.start();
+        await startBufferAudition(smp.id, smp.name, buffer, 0, 0.65);
       } catch {
         hoverPreviewActiveIdRef.current = null;
       }
@@ -551,8 +670,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
   const sampleCategories = Object.keys(CATEGORIZED_SAMPLE_LIBRARY);
   const currentSamples = CATEGORIZED_SAMPLE_LIBRARY[sampleCategoryFilter] || [];
-  const searchMatches = searchStudioBrowserItems(searchQuery, userSamples);
-  const hasActiveSearch = searchQuery.trim().length > 0;
+  const searchMatches = searchStudioBrowserItems(searchQuery, userSamples, browserCategoryFilter);
+  const hasActiveSearch = searchQuery.trim().length > 0 || browserCategoryFilter !== 'all';
 
   return (
     <aside
@@ -584,7 +703,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
         style={{
           scrollbarGutter: 'stable',
           WebkitOverflowScrolling: 'touch',
-          paddingBottom: `${Math.max(144, bottomClearancePx + 32)}px`,
+          paddingBottom: '16px',
         }}
       >
         {/* TWO PRIMARY MAIN ACTIONS AT THE TOP */}
@@ -667,6 +786,36 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               <span>Hover</span>
             </button>
           </div>
+
+          {/* Quick Category Filter Chips: All | MIDI | Audio | Vocal */}
+          <div className="flex items-center gap-1 pt-0.5" role="group" aria-label="Studio Browser Category Filter">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'midi', label: 'MIDI' },
+                { id: 'audio', label: 'Audio' },
+                { id: 'vocal', label: 'Vocal' },
+              ] as const
+            ).map((chip) => {
+              const active = browserCategoryFilter === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  data-testid={`browser-filter-${chip.id}`}
+                  aria-pressed={active}
+                  onClick={() => setBrowserCategoryFilter(chip.id)}
+                  className={`px-2 py-0.5 rounded-full text-[9px] font-semibold transition-colors cursor-pointer border ${
+                    active
+                      ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-[var(--daw-accent)] shadow-xs'
+                      : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* 4 CLEAN LIBRARY TABS: INSTRUMENTS, LOOPS & SOUNDS, FX EFFECTS, MY LIBRARY */}
@@ -676,6 +825,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               data-testid="browser-tab-instruments"
               onClick={() => {
                 setSearchQuery('');
+                setBrowserCategoryFilter('all');
                 setLibraryTab('instruments');
               }}
               className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive cursor-pointer ${
@@ -690,6 +840,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               data-testid="browser-tab-samples"
               onClick={() => {
                 setSearchQuery('');
+                setBrowserCategoryFilter('all');
                 setLibraryTab('samples');
               }}
               className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive cursor-pointer ${
@@ -704,6 +855,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               data-testid="browser-tab-fx"
               onClick={() => {
                 setSearchQuery('');
+                setBrowserCategoryFilter('all');
                 setLibraryTab('fx');
               }}
               className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive flex items-center justify-center gap-1 cursor-pointer ${
@@ -720,6 +872,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               data-testid="browser-tab-mylibrary"
               onClick={() => {
                 setSearchQuery('');
+                setBrowserCategoryFilter('all');
                 setLibraryTab('mylibrary');
               }}
               className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive flex items-center justify-center gap-1 cursor-pointer ${
@@ -1134,6 +1287,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     >
                       <div className="flex items-center gap-1.5 truncate">
                         <button
+                          type="button"
+                          data-testid={`audition-sample-btn-${smp.id}`}
                           onClick={() => handleToggleAuditionSample(smp)}
                           className={`w-5 h-5 rounded-[4px] flex items-center justify-center liquid-glass-interactive shrink-0 cursor-pointer ${
                             isAuditioning
@@ -2180,6 +2335,101 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
         {/* GOOGLE ADSENSE MONETIZATION BANNER AT BOTTOM */}
         <AdSenseBanner className="mt-2" slotId="5678901234" />
+      </div>
+
+      {/* DOCKED BOTTOM WAVEFORM AUDITION STRIP (Scrubbable Waveform + Play/Pause + Volume) */}
+      <div
+        data-testid="browser-audition-player"
+        className="shrink-0 border-t border-[var(--daw-border)] bg-[var(--daw-surface-alt)]/95 px-2 py-1.5 flex flex-col gap-1 transition-[margin] duration-150"
+        style={{
+          marginBottom: bottomClearancePx > 0 ? `${bottomClearancePx}px` : undefined,
+        }}
+      >
+        <div className="flex items-center justify-between text-[9px] font-mono text-[var(--daw-text-muted)] px-0.5">
+          <span className="truncate font-semibold text-[var(--daw-text)]">
+            {auditionTrack ? auditionTrack.name : 'Click any sample ▶ to audition'}
+          </span>
+          {auditionTrack && (
+            <span className="tabular-nums text-[8.5px] text-[var(--daw-accent)] shrink-0 pl-1">
+              {auditionProgressSec.toFixed(1)}s / {auditionTrack.durationSec.toFixed(1)}s
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          {/* Play / Pause */}
+          <button
+            type="button"
+            data-testid="browser-audition-play-btn"
+            disabled={!auditionTrack}
+            onClick={() => {
+              if (!auditionTrack) return;
+              if (auditioningSampleId === auditionTrack.id) {
+                stopAudition(false);
+              } else {
+                const startPos =
+                  auditionProgressSec >= auditionTrack.durationSec - 0.05 ? 0 : auditionProgressSec;
+                void startBufferAudition(auditionTrack.id, auditionTrack.name, auditionTrack.buffer, startPos, 1);
+              }
+            }}
+            className="w-6 h-6 rounded-[4px] bg-white/[0.06] hover:bg-[var(--daw-accent-soft)] border border-[var(--daw-control-border)] flex items-center justify-center text-[var(--daw-text)] disabled:opacity-35 cursor-pointer shrink-0"
+            title={auditioningSampleId ? 'Pause Audition' : 'Play Audition'}
+          >
+            {auditioningSampleId ? (
+              <Pause className="w-3 h-3 text-[var(--daw-accent)]" />
+            ) : (
+              <Play className="w-3 h-3" />
+            )}
+          </button>
+
+          {/* Restart from 0s */}
+          <button
+            type="button"
+            data-testid="browser-audition-restart-btn"
+            disabled={!auditionTrack}
+            onClick={() => {
+              if (!auditionTrack) return;
+              void startBufferAudition(auditionTrack.id, auditionTrack.name, auditionTrack.buffer, 0, 1);
+            }}
+            className="w-5 h-6 rounded-[4px] bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--daw-control-border)] flex items-center justify-center text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] disabled:opacity-35 cursor-pointer shrink-0"
+            title="Restart Preview from Start"
+          >
+            <SkipBack className="w-2.5 h-2.5" />
+          </button>
+
+          {/* Clickable / Scrubbable Waveform Canvas */}
+          <div
+            data-testid="browser-audition-waveform"
+            onClick={(e) => {
+              if (!auditionTrack) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+              const seekSec = ratio * auditionTrack.durationSec;
+              void startBufferAudition(auditionTrack.id, auditionTrack.name, auditionTrack.buffer, seekSec, 1);
+            }}
+            className={`flex-1 h-7 rounded-[4px] border border-[var(--daw-control-border)] overflow-hidden relative daw-waveform-glow ${
+              auditionTrack ? 'cursor-pointer' : 'opacity-60'
+            }`}
+            title={auditionTrack ? 'Click anywhere on waveform to seek & preview' : 'Preview waveform'}
+          >
+            <canvas ref={auditionCanvasRef} className="w-full h-full block pointer-events-none" />
+          </div>
+
+          {/* Audition Volume Slider */}
+          <div className="flex items-center gap-1 shrink-0" title={`Preview Volume: ${Math.round(auditionVolume * 100)}%`}>
+            <Volume2 className="w-3 h-3 text-[var(--daw-text-muted)] shrink-0" />
+            <input
+              type="range"
+              aria-label="Browser Audition Volume"
+              data-testid="browser-audition-volume"
+              min={0}
+              max={1}
+              step={0.02}
+              value={auditionVolume}
+              onChange={(e) => setAuditionVolume(Number(e.target.value))}
+              className="w-11 accent-[var(--daw-accent)] h-1 cursor-pointer"
+            />
+          </div>
+        </div>
       </div>
     </aside>
   );

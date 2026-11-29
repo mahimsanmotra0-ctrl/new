@@ -26,6 +26,7 @@ import {
   computePeakFromSamples,
   peakToMeterPercent,
 } from '../utils/trackMetering';
+import { globalScoreLog } from '../utils/scoreLog';
 import {
   buildCosineFadeCurve,
   computeMicroFadeSec,
@@ -124,9 +125,9 @@ export class AudioEngine {
     { splitter: ChannelSplitterNode; analyserL: AnalyserNode; analyserR: AnalyserNode }
   > = new Map();
   private inspectedSpectrumTrackIds: Set<string> = new Set();
-  private masterSampleBuf: Float32Array<ArrayBuffer> = new Float32Array(256);
-  private masterPeakBufL: Float32Array<ArrayBuffer> = new Float32Array(256);
-  private masterPeakBufR: Float32Array<ArrayBuffer> = new Float32Array(256);
+  private masterSampleBuf: Float32Array<ArrayBuffer> = new Float32Array(512);
+  private masterPeakBufL: Float32Array<ArrayBuffer> = new Float32Array(512);
+  private masterPeakBufR: Float32Array<ArrayBuffer> = new Float32Array(512);
   private trackSampleBuf: Float32Array<ArrayBuffer> = new Float32Array(256);
   private wasmTrackPeaks: Float32Array = new Float32Array(32);
   private wasmPeakUpdatedAt: number = 0;
@@ -587,10 +588,10 @@ export class AudioEngine {
 
       this.masterSplitter = this.ctx.createChannelSplitter(2);
       this.masterAnalyserL = this.ctx.createAnalyser();
-      this.masterAnalyserL.fftSize = 256;
+      this.masterAnalyserL.fftSize = 512;
       this.masterAnalyserL.smoothingTimeConstant = 0.55;
       this.masterAnalyserR = this.ctx.createAnalyser();
-      this.masterAnalyserR.fftSize = 256;
+      this.masterAnalyserR.fftSize = 512;
       this.masterAnalyserR.smoothingTimeConstant = 0.55;
 
       this.masterDryGain = this.ctx.createGain();
@@ -1426,6 +1427,49 @@ export class AudioEngine {
     };
   }
 
+  /**
+   * Zero-allocation readout for FL-style Toolbar Master Output Monitor (Oscilloscope / Spectrogram + L/R Peaks).
+   */
+  public getMasterOutputMonitorData(
+    timeL: Float32Array<ArrayBuffer>,
+    timeR: Float32Array<ArrayBuffer>,
+    freqBytes: Uint8Array<ArrayBuffer>
+  ): {
+    sampleRate: number;
+    peakL: number;
+    peakR: number;
+    hasSignal: boolean;
+  } {
+    if (!this.ctx || !this.masterAnalyserL || !this.masterAnalyserR) {
+      timeL.fill(0);
+      timeR.fill(0);
+      freqBytes.fill(0);
+      return { sampleRate: 48000, peakL: 0, peakR: 0, hasSignal: false };
+    }
+
+    this.masterAnalyserL.getFloatTimeDomainData(timeL);
+    this.masterAnalyserR.getFloatTimeDomainData(timeR);
+    this.masterAnalyserL.getByteFrequencyData(freqBytes);
+
+    let peakL = 0;
+    let peakR = 0;
+    for (let i = 0; i < timeL.length; i++) {
+      const aL = Math.abs(timeL[i]);
+      if (aL > peakL) peakL = aL;
+    }
+    for (let i = 0; i < timeR.length; i++) {
+      const aR = Math.abs(timeR[i]);
+      if (aR > peakR) peakR = aR;
+    }
+
+    return {
+      sampleRate: this.ctx.sampleRate || 48000,
+      peakL,
+      peakR,
+      hasSignal: peakL > 0.0005 || peakR > 0.0005,
+    };
+  }
+
   public getTrackPeakLevels(tracks: Track[]): Record<string, StereoLevels> {
     const out: Record<string, StereoLevels> = {};
     const hasFreshWasm = performance.now() - this.wasmPeakUpdatedAt < 250;
@@ -2251,6 +2295,10 @@ export class AudioEngine {
     const dest = this.getTrackInput(track.id) || this.masterGain;
     if (!dest) return;
 
+    if (time === 0) {
+      globalScoreLog.recordNoteOn(pitch, velocity, track.id);
+    }
+
     const isMicrotonal = Math.abs(pitch - Math.round(pitch)) > 1e-4;
     const key = isMicrotonal ? `${track.id}_${pitch.toFixed(4)}` : `${track.id}_${Math.round(pitch)}`;
 
@@ -2907,6 +2955,9 @@ export class AudioEngine {
 
   public noteOff(pitch: number, trackId: string, time: number = 0, releaseTime: number = 0.15) {
     if (!this.ctx) return;
+    if (time === 0) {
+      globalScoreLog.recordNoteOff(pitch, trackId);
+    }
     const isMicrotonal = Math.abs(pitch - Math.round(pitch)) > 1e-4;
     const key = isMicrotonal ? `${trackId}_${pitch.toFixed(4)}` : `${trackId}_${Math.round(pitch)}`;
 
@@ -3091,6 +3142,12 @@ export class AudioEngine {
 
     if (pad.isEmpty && !pad.bufferId) {
       return;
+    }
+
+    if (time === 0) {
+      const midiPitch = 36 + Math.max(0, pad.id);
+      globalScoreLog.recordNoteOn(midiPitch, velocity, trackId);
+      globalScoreLog.recordNoteOff(midiPitch, trackId, Date.now() + 180);
     }
 
     // Choke Group (A-H) or Mono self-choke: smoothly fade active overlapping hits
@@ -4498,6 +4555,58 @@ export class AudioEngine {
     if (this.onPlaybackStateChange) {
       this.onPlaybackStateChange(false);
     }
+  }
+
+  /**
+   * FL Studio Ctrl+H: Immediately kill all active notes, drum pads, and lingering reverb/delay feedback tails.
+   */
+  public killLingeringTails() {
+    this.stopPlayback();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+
+    this.activeDrumPadVoices.forEach((v) => {
+      try {
+        v.gain.gain.cancelScheduledValues(now);
+        v.gain.gain.setValueAtTime(v.gain.gain.value, now);
+        v.gain.gain.linearRampToValueAtTime(0, now + 0.004);
+        v.source.stop(now + 0.006);
+      } catch {
+        // ignore
+      }
+    });
+    this.activeDrumPadVoices.clear();
+
+    this.trackNodes.forEach((nodes, trackId) => {
+      const trk = this.pendingTracks.get(trackId);
+      const restoreDelayFb = trk?.fx?.delayFeedback ?? 0.38;
+      const restoreDelayMix = trk?.fx?.delayMix ?? 0;
+      const restoreRevMix = trk?.fx?.reverbMix ?? 0;
+
+      try {
+        nodes.delayFeedback.gain.cancelScheduledValues(now);
+        nodes.delayFeedback.gain.setValueAtTime(0, now);
+        nodes.delayGain.gain.cancelScheduledValues(now);
+        nodes.delayGain.gain.setValueAtTime(0, now);
+        nodes.reverbGain.gain.cancelScheduledValues(now);
+        nodes.reverbGain.gain.setValueAtTime(0, now);
+
+        // Flush Convolver impulse memory instantaneously then restore cleanly after 60ms silence
+        if (this.impulseBuffer) {
+          nodes.reverb.buffer = null;
+          window.setTimeout(() => {
+            if (!this.ctx || !this.impulseBuffer) return;
+            nodes.reverb.buffer = this.impulseBuffer;
+            const tNow = this.ctx.currentTime;
+            nodes.delayFeedback.gain.setTargetAtTime(restoreDelayFb, tNow, 0.015);
+            nodes.delayGain.gain.setTargetAtTime(restoreDelayMix, tNow, 0.015);
+            nodes.reverbGain.gain.setTargetAtTime(restoreRevMix, tNow, 0.015);
+          }, 65);
+        }
+      } catch {
+        // ignore
+      }
+    });
   }
 
   public pausePlayback() {

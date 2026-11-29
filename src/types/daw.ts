@@ -963,6 +963,7 @@ export interface Track {
   returnSlot?: ReturnSlotLetter;
   // Send levels to Return A..L (keyed by return track id)
   sends?: Record<string, TrackSendConfig>;
+  mixerChannel?: number;
   volume: number; // 0 to 1.2
   pan: number; // -1 to 1
   mute: boolean;

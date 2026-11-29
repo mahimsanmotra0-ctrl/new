@@ -130,8 +130,10 @@ export function useClipEnvelopeDrawerState(params: {
 }
 
 interface ThemeCanvasPalette {
+  isLight: boolean;
   accent: string;
   accent2: string;
+  surface: string;
   text: string;
   textMuted: string;
   border: string;
@@ -143,8 +145,10 @@ interface ThemeCanvasPalette {
 function readThemePalette(): ThemeCanvasPalette {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return {
+      isLight: false,
       accent: '#57d99f',
       accent2: '#9be28f',
+      surface: '#191c1b',
       text: '#e6ece9',
       textMuted: '#889b91',
       border: 'rgba(255,255,255,0.08)',
@@ -155,15 +159,18 @@ function readThemePalette(): ThemeCanvasPalette {
   }
   const s = getComputedStyle(document.documentElement);
   const v = (k: string, fb: string) => s.getPropertyValue(k).trim() || fb;
+  const isLight = document.documentElement.getAttribute('data-color-mode') === 'light';
   return {
+    isLight,
     accent: v('--daw-accent', '#57d99f'),
     accent2: v('--daw-accent-2', '#9be28f'),
-    text: v('--daw-text', '#e6ece9'),
-    textMuted: v('--daw-text-muted', '#889b91'),
-    border: v('--daw-border', 'rgba(255,255,255,0.08)'),
+    surface: v('--daw-surface', isLight ? '#eef5f1' : '#191c1b'),
+    text: v('--daw-text', isLight ? '#13201a' : '#e6ece9'),
+    textMuted: v('--daw-text-muted', isLight ? '#384c43' : '#889b91'),
+    border: v('--daw-border', isLight ? 'rgba(19,32,26,0.14)' : 'rgba(255,255,255,0.08)'),
     gridBar: v('--daw-piano-grid-bar', 'rgba(255,255,255,0.14)'),
     gridBeat: v('--daw-piano-grid-beat', 'rgba(255,255,255,0.06)'),
-    wellBg: v('--daw-well-bg', 'rgba(11,15,13,0.72)'),
+    wellBg: v('--daw-well-bg', isLight ? 'rgba(235,244,239,0.58)' : 'rgba(11,15,13,0.52)'),
   };
 }
 
@@ -599,8 +606,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, w, h);
 
-      // Subtle frosted dark well
-      ctx.fillStyle = 'rgba(8, 12, 10, 0.52)';
+      // Subtle frosted well matching Light/Dark mode
+      ctx.fillStyle = palette.wellBg;
       ctx.fillRect(0, 0, w, h);
 
       const { visStartBeat, visEndBeat } = viewWindow;
@@ -628,7 +635,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
       // Draw sub-grid cues when zoomed in enough
       const stepB = gridDivisionToBeats(gridDivision);
       if (stepB * viewWindow.pxPerBeat >= 12 && stepB < 1) {
-        ctx.strokeStyle = 'rgba(255,255,255,0.025)';
+        ctx.strokeStyle = palette.isLight ? 'rgba(15, 26, 21, 0.04)' : 'rgba(255,255,255,0.025)';
         ctx.lineWidth = 0.5;
         const startSub = Math.floor(visStartBeat / stepB) * stepB;
         for (let sb = startSub; sb <= visEndBeat; sb += stepB) {
@@ -647,7 +654,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
       if (activeTab === 'velocity_chance') {
         ctx.save();
         ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+        ctx.strokeStyle = palette.isLight ? 'rgba(15, 26, 21, 0.14)' : 'rgba(255,255,255,0.12)';
         ctx.beginPath();
         ctx.moveTo(0, centerY);
         ctx.lineTo(w, centerY);
@@ -824,7 +831,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
             ctx.save();
             ctx.translate(mx, my);
             ctx.rotate(Math.PI / 4);
-            ctx.fillStyle = 'rgba(13,18,15,0.92)';
+            ctx.fillStyle = palette.surface;
             ctx.strokeStyle = palette.accent2;
             ctx.lineWidth = 1.25;
             ctx.fillRect(-3, -3, 6, 6);
@@ -839,8 +846,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
             const py = normToY(pt.value, h);
             const isSel = pt.id === selectedPointId;
             ctx.save();
-            ctx.fillStyle = isSel ? '#ffffff' : palette.accent;
-            ctx.strokeStyle = '#0a0e0c';
+            ctx.fillStyle = isSel ? palette.text : palette.accent;
+            ctx.strokeStyle = palette.surface;
             ctx.lineWidth = 1.5;
             ctx.beginPath();
             ctx.arc(px, py, isSel ? 5 : 4, 0, Math.PI * 2);
@@ -851,7 +858,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
         } else {
           // Clean center hint when lane has no envelope breakpoints yet
           ctx.save();
-          ctx.fillStyle = 'rgba(255,255,255,0.32)';
+          ctx.fillStyle = palette.textMuted;
+          ctx.globalAlpha = 0.65;
           ctx.font = '10px "JetBrains Mono", monospace';
           ctx.textAlign = 'center';
           ctx.fillText(
@@ -927,10 +935,10 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
               ctx.strokeStyle = `${palette.accent}88`;
               ctx.lineWidth = 1.1;
             } else if (st % 12 === 0) {
-              ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+              ctx.strokeStyle = palette.isLight ? 'rgba(15, 26, 21, 0.14)' : 'rgba(255,255,255,0.10)';
               ctx.lineWidth = 0.8;
             } else {
-              ctx.strokeStyle = 'rgba(255,255,255,0.035)';
+              ctx.strokeStyle = palette.isLight ? 'rgba(15, 26, 21, 0.05)' : 'rgba(255,255,255,0.035)';
               ctx.lineWidth = 0.5;
             }
             ctx.beginPath();
@@ -943,7 +951,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
           const zeroY = Math.round(normToY(0.5, h)) + 0.5;
           ctx.save();
           ctx.setLineDash([4, 4]);
-          ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+          ctx.strokeStyle = palette.isLight ? 'rgba(15, 26, 21, 0.16)' : 'rgba(255,255,255,0.12)';
           ctx.beginPath();
           ctx.moveTo(0, zeroY);
           ctx.lineTo(w, zeroY);
@@ -962,9 +970,17 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
           const isTarget = activeMpeNote?.id === n.id;
 
           // Subtle note zone backdrop & top anchor bar
-          ctx.fillStyle = isTarget ? `${palette.accent}18` : 'rgba(255,255,255,0.03)';
+          ctx.fillStyle = isTarget
+            ? `${palette.accent}1a`
+            : palette.isLight
+            ? 'rgba(15, 26, 21, 0.04)'
+            : 'rgba(255,255,255,0.03)';
           ctx.fillRect(x0, 2, nw, h - 4);
-          ctx.fillStyle = isTarget ? palette.accent : 'rgba(255,255,255,0.22)';
+          ctx.fillStyle = isTarget
+            ? palette.accent
+            : palette.isLight
+            ? 'rgba(15, 26, 21, 0.20)'
+            : 'rgba(255,255,255,0.22)';
           ctx.fillRect(x0, 2, nw, 2.5);
 
           // Sample per-note curve across [0 .. durationBeats]
@@ -996,8 +1012,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
             const py =
               mpeSubLane === 'pitch' ? semitoneToY(pt.value, h) : normToY(pt.value, h);
             ctx.save();
-            ctx.fillStyle = isTarget ? '#ffffff' : palette.accent2;
-            ctx.strokeStyle = '#090d0b';
+            ctx.fillStyle = isTarget ? palette.text : palette.accent2;
+            ctx.strokeStyle = palette.surface;
             ctx.lineWidth = 1.3;
             ctx.beginPath();
             ctx.arc(px, py, isTarget ? 4 : 3.2, 0, Math.PI * 2);
@@ -1009,7 +1025,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
 
         if (sourceNotes.length === 0) {
           ctx.save();
-          ctx.fillStyle = 'rgba(255,255,255,0.34)';
+          ctx.fillStyle = palette.textMuted;
+          ctx.globalAlpha = 0.65;
           ctx.font = '10px "JetBrains Mono", monospace';
           ctx.textAlign = 'center';
           ctx.fillText(
@@ -1550,7 +1567,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                       <div
                         ref={deviceMenuRef}
                         data-testid="envelope-device-menu"
-                        className="fixed w-[212px] max-h-64 overflow-y-auto rounded-lg border border-[var(--daw-border)] bg-[#111613]/95 backdrop-blur-xl shadow-2xl p-1 z-[9999] text-[10px] font-mono"
+                        className="fixed w-[212px] max-h-64 overflow-y-auto rounded-lg liquid-glass-popover p-1 z-[9999] text-[10px] font-mono"
                         style={{ left: `${menuAnchor.left}px`, bottom: `${menuAnchor.bottom}px` }}
                       >
                         {deviceOptions.map((dev) => (
@@ -1635,7 +1652,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                       <div
                         ref={paramMenuRef}
                         data-testid="envelope-param-menu"
-                        className="fixed w-[196px] max-h-64 overflow-y-auto rounded-lg border border-[var(--daw-border)] bg-[#111613]/95 backdrop-blur-xl shadow-2xl p-1 z-[9999] text-[10px] font-mono"
+                        className="fixed w-[196px] max-h-64 overflow-y-auto rounded-lg liquid-glass-popover p-1 z-[9999] text-[10px] font-mono"
                         style={{ left: `${menuAnchor.left}px`, bottom: `${menuAnchor.bottom}px` }}
                       >
                         {activeDevice.params.map((prm) => (

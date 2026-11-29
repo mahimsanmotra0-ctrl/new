@@ -157,6 +157,7 @@ import {
 import { CompactHudPill } from './components/CompactHudPill';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { HistorySnapshotsDrawer } from './components/HistorySnapshotsDrawer';
+import { computeAutoMixerRoute, splitTrackIntoChannelTracks } from './utils/midiWorkflows';
 import {
   BottomDeckTabId,
   CommandPaletteAction,
@@ -243,6 +244,22 @@ export default function App() {
   const [autoHidePanels, setAutoHidePanels] = useState<boolean>(true);
   const [isBrowserMinimized, setIsBrowserMinimized] = useState<boolean>(false);
   const [isTrackControlsMinimized, setIsTrackControlsMinimized] = useState<boolean>(false);
+  const [trackControlsPlacement, setTrackControlsPlacement] = useState<'timeline' | 'bottom'>(() => {
+    try {
+      const saved = localStorage.getItem('ablemini_track_controls_placement');
+      if (saved === 'bottom' || saved === 'timeline') return saved;
+    } catch {
+      // ignore
+    }
+    return 'timeline';
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('ablemini_track_controls_placement', trackControlsPlacement);
+    } catch {
+      // ignore
+    }
+  }, [trackControlsPlacement]);
   const [isDeckMinimized, setIsDeckMinimized] = useState<boolean>(false);
   const [isDeckPinned, setIsDeckPinned] = useState<boolean>(false);
   const [preferredDeckTab, setPreferredDeckTab] = useState<BottomDeckTabId | undefined>(undefined);
@@ -795,6 +812,17 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'g' || e.key === 'G')) {
         e.preventDefault();
         handleGroupSelectedTracksRef.current();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'l' || e.key === 'L')) {
+        e.preventDefault();
+        const tid = projectRef.current.selectedTrackId;
+        if (tid) handleAutoRouteTrackMixerRef.current(tid);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'h' || e.key === 'H')) {
+        e.preventDefault();
+        handleKillLingeringTailsRef.current();
         return;
       }
 
@@ -1622,6 +1650,61 @@ export default function App() {
       selectedTrackId: retTrack.id,
     }));
   };
+
+  // FL-Style Split by Channel (separates multi-pad or multi-voice MIDI pattern into separate tracks)
+  const handleSplitTrackByChannel = (trackId: string) => {
+    const cur = projectRef.current;
+    const targetIdx = cur.tracks.findIndex((t) => t.id === trackId);
+    if (targetIdx < 0) return;
+    const src = cur.tracks[targetIdx];
+    const splitTracks = splitTrackIntoChannelTracks(src, cur.tracks.length);
+    if (splitTracks.length <= 1) return;
+    pushUndoSnapshot(`Split by Channel: ${src.name}`);
+    setSelectedTrackIds([splitTracks[0].id]);
+    setProject((p) => {
+      const nextTracks = [...p.tracks];
+      nextTracks.splice(targetIdx, 1, ...splitTracks);
+      return {
+        ...p,
+        tracks: nextTracks,
+        selectedTrackId: splitTracks[0].id,
+      };
+    });
+  };
+  const handleSplitTrackByChannelRef = useRef(handleSplitTrackByChannel);
+  handleSplitTrackByChannelRef.current = handleSplitTrackByChannel;
+
+  // FL-Style Instant Mixer Routing (Ctrl+L)
+  const handleAutoRouteTrackMixer = (trackId: string) => {
+    const cur = projectRef.current;
+    const trk = cur.tracks.find((t) => t.id === trackId);
+    if (!trk || isReturnTrack(trk)) return;
+    const routed = computeAutoMixerRoute(trk, cur.tracks);
+    pushUndoSnapshot(`Route to Mixer ${routed.mixerChannel}`);
+    setProject((p) => ({
+      ...p,
+      tracks: p.tracks.map((t) =>
+        t.id === trackId
+          ? {
+              ...t,
+              mixerChannel: routed.mixerChannel,
+              color: routed.assignedColor,
+              name: routed.assignedName,
+              sends: routed.sends,
+            }
+          : t
+      ),
+    }));
+  };
+  const handleAutoRouteTrackMixerRef = useRef(handleAutoRouteTrackMixer);
+  handleAutoRouteTrackMixerRef.current = handleAutoRouteTrackMixer;
+
+  // FL-Style Kill Lingering Reverb / Delay / Voices (Ctrl+H)
+  const handleKillLingeringTails = () => {
+    audioEngine.killLingeringTails();
+  };
+  const handleKillLingeringTailsRef = useRef(handleKillLingeringTails);
+  handleKillLingeringTailsRef.current = handleKillLingeringTails;
 
   // Universal Reverse across Selected Clip, Notes, or Drum Pads (R hotkey & button)
   const handleReverseSelectedClipOrTarget = (explicitTarget?: {
@@ -2757,8 +2840,14 @@ export default function App() {
     targetTrackId: string | '__new__',
     targetStartBeat: number,
     copyOnly: boolean = false
-  ) => {
+  ): TimelineSelection | null => {
     const safeTargetBeat = Math.max(0, targetStartBeat);
+    const dur = Math.max(0.05, sel.endBeat - sel.startBeat);
+    const extractedClipId = `${sel.clipKind === 'audio' ? 'aclip' : 'mclip'}_ext_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    const newTrackId =
+      targetTrackId === '__new__'
+        ? `trk_${sel.clipKind}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`
+        : targetTrackId;
     pushUndoSnapshot();
 
     setProject((p) => {
@@ -2775,6 +2864,7 @@ export default function App() {
 
         const movedExtracted: AudioClipData = {
           ...sliced.extracted,
+          id: extractedClipId,
           startBeat: safeTargetBeat,
         };
 
@@ -2791,7 +2881,7 @@ export default function App() {
             const inPlace = srcClips
               .flatMap((c) =>
                 c.id === sel.clipId
-                  ? ([sliced.leftRemainder, sliced.extracted, sliced.rightRemainder].filter(
+                  ? ([sliced.leftRemainder, movedExtracted, sliced.rightRemainder].filter(
                       Boolean
                     ) as AudioClipData[])
                   : [c]
@@ -2816,7 +2906,7 @@ export default function App() {
         if (targetTrackId === '__new__') {
           const newTrk: Track = {
             ...src,
-            id: `trk_audio_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            id: newTrackId,
             name: `${p.tracks.length + 1} ${clip.name.replace(/\.[^/.]+$/, '')} (Slice)`,
             type: 'audio',
             notes: [],
@@ -2874,6 +2964,7 @@ export default function App() {
       const delta = safeTargetBeat - sliced.extractedClip.startBeat;
       const movedExtractedClip: MidiClipData = {
         ...sliced.extractedClip,
+        id: extractedClipId,
         startBeat: safeTargetBeat,
       };
       const movedExtractedNotes: MidiNote[] = sliced.extractedNotes.map((n) => ({
@@ -2896,7 +2987,7 @@ export default function App() {
           const inPlaceClips = srcMidiClips
             .flatMap((c) =>
               c.id === sel.clipId
-                ? ([sliced.leftClip, sliced.extractedClip, sliced.rightClip].filter(
+                ? ([sliced.leftClip, movedExtractedClip, sliced.rightClip].filter(
                     Boolean
                   ) as MidiClipData[])
                 : [c]
@@ -2942,7 +3033,7 @@ export default function App() {
       if (targetTrackId === '__new__') {
         const newTrk: Track = {
           ...src,
-          id: `trk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          id: newTrackId,
           name: `${p.tracks.length + 1} ${clip.name || src.name} (Slice)`,
           audioClip: undefined,
           audioClips: undefined,
@@ -2991,6 +3082,14 @@ export default function App() {
         selectedTrackId: targetTrackId,
       };
     });
+
+    return {
+      trackId: newTrackId,
+      clipId: extractedClipId,
+      clipKind: sel.clipKind,
+      startBeat: safeTargetBeat,
+      endBeat: Number((safeTargetBeat + dur).toFixed(4)),
+    };
   };
 
   const resolveZeroCrossingSelectionRange = (
@@ -4487,6 +4586,48 @@ export default function App() {
       keywords: ['reverse', 'flip', 'audio'],
       onExecute: () => handleReverseSelectedClipOrTargetRef.current(),
     },
+    {
+      id: 'kill_lingering_tails',
+      label: 'Kill Lingering Reverb & Audio Tails',
+      category: 'Audio',
+      shortcut: 'Ctrl+H',
+      keywords: ['kill', 'panic', 'stop', 'reverb', 'delay', 'tails', 'silence'],
+      onExecute: () => handleKillLingeringTailsRef.current(),
+    },
+    {
+      id: 'auto_route_mixer',
+      label: 'Instant Auto-Route Active Track to Mixer Channel',
+      category: 'Track',
+      shortcut: 'Ctrl+L',
+      keywords: ['mixer', 'route', 'channel', 'assign', 'send'],
+      onExecute: () => {
+        if (projectRef.current.selectedTrackId) {
+          handleAutoRouteTrackMixerRef.current(projectRef.current.selectedTrackId);
+        }
+      },
+    },
+    {
+      id: 'split_by_channel',
+      label: 'Split Active Pattern Track by Channel',
+      category: 'Track',
+      keywords: ['split', 'channel', 'drums', 'voices', 'separate'],
+      onExecute: () => {
+        if (projectRef.current.selectedTrackId) {
+          handleSplitTrackByChannelRef.current(projectRef.current.selectedTrackId);
+        }
+      },
+    },
+    {
+      id: 'toggle_bottom_track_controls',
+      label:
+        trackControlsPlacement === 'bottom'
+          ? 'Dock Track Controls to Timeline Right Bay'
+          : 'Shift Track Controls to Bottom Deck',
+      category: 'Workspace',
+      keywords: ['track', 'controls', 'bottom', 'deck', 'ableton'],
+      onExecute: () =>
+        setTrackControlsPlacement((prev) => (prev === 'timeline' ? 'bottom' : 'timeline')),
+    },
     ...project.tracks.map((trk) => ({
       id: `select_track_${trk.id}`,
       label: `Select Track: ${trk.name}`,
@@ -4834,6 +4975,7 @@ export default function App() {
         onOpenHistoryDrawer={() => setIsHistoryDrawerOpen(true)}
         undoHistoryCount={labeledHistoryEntries.length}
         snapshotCount={namedSnapshots.length}
+        onKillLingeringTails={handleKillLingeringTails}
       />
 
       {/* Collapsible Universal Knobs Macro & Character Bay */}
@@ -5129,6 +5271,12 @@ export default function App() {
           isTrackControlsMinimized={isTrackControlsMinimized}
           onSetTrackControlsMinimized={setIsTrackControlsMinimized}
           autoHideTrackControls={autoHidePanels && !focusModeSnapshot.active}
+          trackControlsPlacement={trackControlsPlacement}
+          onToggleTrackControlsPlacement={() =>
+            setTrackControlsPlacement((prev) => (prev === 'timeline' ? 'bottom' : 'timeline'))
+          }
+          onSplitTrackByChannel={handleSplitTrackByChannel}
+          onAutoRouteTrackMixer={handleAutoRouteTrackMixer}
         />
 
         {/* Floating Frosted Bottom Dock: Piano Roll, Sequencer, Instruments, Drum Rack, FX Strip, Docked Spectrum */}
@@ -5182,6 +5330,16 @@ export default function App() {
           isPinned={isDeckPinned}
           onTogglePin={() => setIsDeckPinned((p) => !p)}
           preferredTab={preferredDeckTab}
+          trackControlsPlacement={trackControlsPlacement}
+          onToggleTrackControlsPlacement={() =>
+            setTrackControlsPlacement((prev) => (prev === 'timeline' ? 'bottom' : 'timeline'))
+          }
+          onSplitTrackByChannel={handleSplitTrackByChannel}
+          onAutoRouteTrackMixer={handleAutoRouteTrackMixer}
+          isMasterSelected={isMasterSelected}
+          onSelectMaster={() => handleOpenSpectrumAnalyzer('master')}
+          masterVolume={project.masterVolume}
+          onMasterVolumeChange={handleMasterVolumeLiveChange}
         />
 
         {/* Bottom-Right Side-by-Side Spectrum Analyzer (Live alongside Instrument / Piano Roll / Clips) */}

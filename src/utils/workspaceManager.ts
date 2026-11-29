@@ -256,9 +256,31 @@ const CORE_INSTRUMENTS_SEARCH_CATALOG: Array<{
   },
 ];
 
+export type StudioBrowserFilterCategory = 'all' | 'midi' | 'audio' | 'vocal';
+
+export function matchesBrowserCategoryFilter(
+  filter: StudioBrowserFilterCategory,
+  group: 'instrument' | 'sample' | 'fx' | 'user_sample',
+  haystack: string
+): boolean {
+  if (filter === 'all') return true;
+  const h = haystack.toLowerCase();
+  if (filter === 'vocal') {
+    return /vocal|vox|choir|voice|acapella|sing|chant|harmony/.test(h);
+  }
+  if (filter === 'midi') {
+    return group === 'instrument' || /midi|synth|keys|piano|arp|bassline|chord/.test(h);
+  }
+  if (filter === 'audio') {
+    return group === 'sample' || group === 'user_sample' || /loop|drum|perc|break|audio|wav|808|fx/.test(h);
+  }
+  return true;
+}
+
 export function searchStudioBrowserItems(
   query: string,
-  userSamples: UserCustomSample[] = []
+  userSamples: UserCustomSample[] = [],
+  categoryFilter: StudioBrowserFilterCategory = 'all'
 ): StudioBrowserSearchMatches {
   const tokens = query
     .trim()
@@ -266,11 +288,12 @@ export function searchStudioBrowserItems(
     .split(/\s+/)
     .filter(Boolean);
 
-  if (tokens.length === 0) {
+  if (tokens.length === 0 && categoryFilter === 'all') {
     return { instruments: [], samples: [], fx: [], userSamples: [], totalCount: 0 };
   }
 
   const matchesTokens = (...fields: Array<string | number | undefined>) => {
+    if (tokens.length === 0) return true;
     const haystack = fields
       .filter((f) => f !== undefined && f !== null)
       .join(' ')
@@ -280,7 +303,11 @@ export function searchStudioBrowserItems(
 
   const instruments: BrowserSearchResultGroup[] = [];
   for (const core of CORE_INSTRUMENTS_SEARCH_CATALOG) {
-    if (matchesTokens(core.name, core.subtitle, core.keywords)) {
+    const hay = `${core.name} ${core.subtitle} ${core.keywords}`;
+    if (
+      matchesTokens(core.name, core.subtitle, core.keywords) &&
+      matchesBrowserCategoryFilter(categoryFilter, 'instrument', hay)
+    ) {
       instruments.push({
         kind: 'core_instrument',
         id: core.id,
@@ -291,7 +318,11 @@ export function searchStudioBrowserItems(
     }
   }
   for (const keyInst of PIANO_KEYS_SET_1) {
-    if (matchesTokens(keyInst.name, keyInst.subtitle, keyInst.gmLabel, 'keys piano')) {
+    const hay = `${keyInst.name} ${keyInst.subtitle} ${keyInst.gmLabel} keys piano`;
+    if (
+      matchesTokens(keyInst.name, keyInst.subtitle, keyInst.gmLabel, 'keys piano') &&
+      matchesBrowserCategoryFilter(categoryFilter, 'instrument', hay)
+    ) {
       instruments.push({
         kind: 'key_instrument',
         id: `key_${keyInst.skinId}`,
@@ -305,7 +336,11 @@ export function searchStudioBrowserItems(
   const samples: BrowserSearchResultGroup[] = [];
   for (const [category, list] of Object.entries(CATEGORIZED_SAMPLE_LIBRARY)) {
     for (const smp of list) {
-      if (matchesTokens(smp.name, category, smp.bpm ? `${smp.bpm} bpm` : '')) {
+      const hay = `${smp.name} ${category} ${smp.bpm ? `${smp.bpm} bpm` : ''}`;
+      if (
+        matchesTokens(smp.name, category, smp.bpm ? `${smp.bpm} bpm` : '') &&
+        matchesBrowserCategoryFilter(categoryFilter, 'sample', hay)
+      ) {
         samples.push({
           kind: 'sample',
           id: smp.id,
@@ -319,7 +354,11 @@ export function searchStudioBrowserItems(
 
   const fx: BrowserSearchResultGroup[] = [];
   for (const item of MASTER_FX_CATALOG) {
-    if (matchesTokens(item.name, item.subtitle, item.category, 'effect fx')) {
+    const hay = `${item.name} ${item.subtitle} ${item.category} effect fx`;
+    if (
+      matchesTokens(item.name, item.subtitle, item.category, 'effect fx') &&
+      matchesBrowserCategoryFilter(categoryFilter, 'fx', hay)
+    ) {
       fx.push({
         kind: 'fx',
         id: item.id,
@@ -334,7 +373,11 @@ export function searchStudioBrowserItems(
     { kind: 'env_follower', name: 'Envelope Follower', sub: 'Audio-Driven Dynamic Mapper' },
   ];
   for (const mod of modItems) {
-    if (matchesTokens(mod.name, mod.sub, 'modulator')) {
+    const hay = `${mod.name} ${mod.sub} modulator`;
+    if (
+      matchesTokens(mod.name, mod.sub, 'modulator') &&
+      matchesBrowserCategoryFilter(categoryFilter, 'fx', hay)
+    ) {
       fx.push({
         kind: 'modulator',
         id: `mod_${mod.kind}`,
@@ -345,7 +388,11 @@ export function searchStudioBrowserItems(
     }
   }
   for (const vst of MY_VST_PLUGINS.filter((p) => p.type === 'effect')) {
-    if (matchesTokens(vst.name, vst.category, vst.format, vst.vendor, 'vst effect')) {
+    const hay = `${vst.name} ${vst.category} ${vst.format} ${vst.vendor} vst effect`;
+    if (
+      matchesTokens(vst.name, vst.category, vst.format, vst.vendor, 'vst effect') &&
+      matchesBrowserCategoryFilter(categoryFilter, 'fx', hay)
+    ) {
       fx.push({
         kind: 'vst',
         id: vst.id,
@@ -358,7 +405,11 @@ export function searchStudioBrowserItems(
 
   const matchedUserSamples: BrowserSearchResultGroup[] = [];
   for (const u of userSamples) {
-    if (matchesTokens(u.name, u.category, 'my library user sample')) {
+    const hay = `${u.name} ${u.category} my library user sample`;
+    if (
+      matchesTokens(u.name, u.category, 'my library user sample') &&
+      matchesBrowserCategoryFilter(categoryFilter, 'user_sample', hay)
+    ) {
       matchedUserSamples.push({
         kind: 'user_sample',
         id: u.id,

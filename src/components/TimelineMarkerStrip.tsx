@@ -135,7 +135,7 @@ export const TimelineMarkerControlsBar: React.FC<TimelineMarkerControlsBarProps>
   return (
     <div
       data-testid="timeline-marker-controls"
-      className="h-7 px-3 bg-[rgba(13,16,15,0.78)] backdrop-blur-md border-b border-white/[0.06] flex items-center justify-between gap-2 text-[9.5px] font-mono text-[var(--daw-text-muted)] shrink-0 overflow-x-auto select-none"
+      className="h-7 px-3 liquid-glass-surface border-b border-[var(--daw-border)] flex items-center justify-between gap-2 text-[9.5px] font-mono text-[var(--daw-text-muted)] shrink-0 overflow-x-auto select-none"
     >
       <div className="flex items-center gap-1.5 shrink-0">
         <button
@@ -149,7 +149,7 @@ export const TimelineMarkerControlsBar: React.FC<TimelineMarkerControlsBarProps>
           <span>Set / + Marker</span>
         </button>
 
-        <div className="flex items-center bg-black/30 rounded-[4px] border border-white/[0.07] overflow-hidden shrink-0">
+        <div className="flex items-center bg-[var(--daw-control-bg)] rounded-[4px] border border-[var(--daw-control-border)] overflow-hidden shrink-0">
           <button
             type="button"
             data-testid="prev-marker-btn"
@@ -197,10 +197,10 @@ export const TimelineMarkerControlsBar: React.FC<TimelineMarkerControlsBarProps>
             data-testid="marker-jump-quantize-select"
             value={jumpQuantize}
             onChange={(e) => onChangeJumpQuantize(e.target.value as MarkerJumpQuantize)}
-            className="bg-black/40 border border-white/[0.09] rounded-[4px] px-1.5 py-0.5 text-[9px] text-[var(--daw-text)] font-mono focus:outline-none focus:border-[var(--daw-accent)] cursor-pointer"
+            className="bg-[var(--daw-control-bg)] border border-[var(--daw-control-border)] rounded-[4px] px-1.5 py-0.5 text-[9px] text-[var(--daw-text)] font-mono focus:outline-none focus:border-[var(--daw-accent)] cursor-pointer"
           >
             {JUMP_QUANTIZE_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id} className="bg-[#161918] text-[#e2ebe6]">
+              <option key={opt.id} value={opt.id} className="bg-[var(--daw-surface)] text-[var(--daw-text)]">
                 {opt.label}
               </option>
             ))}
@@ -213,10 +213,10 @@ export const TimelineMarkerControlsBar: React.FC<TimelineMarkerControlsBarProps>
           disabled={!targetForLoop}
           aria-pressed={isLoopingSection}
           onClick={onLoopSelectedSection}
-          className={`px-2 py-0.5 rounded-[4px] border text-[9px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-35 disabled:cursor-not-allowed ${
+          className={`px-2 py-0.5 rounded-[4px] border text-[9px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
             isLoopingSection
               ? 'bg-[var(--daw-accent)] border-[var(--daw-accent)] text-[var(--daw-accent-ink)]'
-              : 'bg-black/30 border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:border-white/[0.16]'
+              : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
           }`}
           title={
             targetForLoop
@@ -235,8 +235,8 @@ export const TimelineMarkerControlsBar: React.FC<TimelineMarkerControlsBarProps>
           onClick={onToggleGuides}
           className={`px-2 py-0.5 rounded-[4px] border text-[9px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             guidesVisible
-              ? 'bg-white/[0.1] border-[var(--daw-accent-ring)] text-[var(--daw-accent)]'
-              : 'bg-black/30 border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+              ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent-ring)] text-[var(--daw-accent)]'
+              : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
           }`}
           title="Toggle subtle vertical section guide lines across tracks"
         >
@@ -423,14 +423,14 @@ export const TimelineMarkerLane: React.FC<TimelineMarkerLaneProps> = ({
               : Number(rawBeat.toFixed(3));
           onAddMarkerAtBeat(snapped);
         }}
-        className="h-6 relative bg-[rgba(12,16,14,0.82)] backdrop-blur-md border-b border-white/[0.06] overflow-visible select-none shrink-0"
+        className="h-6 relative bg-[var(--daw-surface-alt)]/85 backdrop-blur-md border-b border-[var(--daw-border)] overflow-visible select-none shrink-0"
         style={{ width: `${timelinePixelWidth}px` }}
         title="Double-click lane to drop a Marker • Click flag to jump • Double-click flag to rename • Right-click for Checkpoint options"
       >
         {/* Subtle geometric/star lane guide dots along major 4-bar anchors */}
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
           {visibleMarkers.length === 0 && (
-            <div className="sticky left-3 h-full flex items-center gap-1.5 text-[8.5px] font-mono text-[var(--daw-text-subtle)]/75">
+            <div className="sticky left-3 h-full flex items-center gap-1.5 text-[8.5px] font-mono text-[var(--daw-text-subtle)]">
               <span>Markers & Checkpoints · Double-click here or click Set / + Marker</span>
             </div>
           )}

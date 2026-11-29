@@ -501,25 +501,25 @@ export function computeAppleLiquidGlassVars(
   const borderRgb = hexToRgb(resolvedBorderStrong);
 
   // Sunlit pearl frosted glass in Light mode; deep smoked obsidian glass in Dark mode
-  const glassBaseRgb = isLight ? hexToRgb(mixHexColors('#fafcfb', palette.surface, 0.24)) : { r: 22, g: 24, b: 27 };
-  const glassDeepRgb = isLight ? hexToRgb(mixHexColors('#eef3f0', palette.bg, 0.32)) : { r: 15, g: 17, b: 20 };
-  const glassCardRgb = isLight ? hexToRgb(mixHexColors('#fcfdfd', palette.surfaceElevated, 0.16)) : { r: 30, g: 32, b: 36 };
+  const glassBaseRgb = isLight ? hexToRgb(mixHexColors('#fcfdfb', palette.surface, 0.22)) : { r: 22, g: 24, b: 27 };
+  const glassDeepRgb = isLight ? hexToRgb(mixHexColors('#eef5f1', palette.bg, 0.28)) : { r: 15, g: 17, b: 20 };
+  const glassCardRgb = isLight ? hexToRgb(mixHexColors('#ffffff', palette.surfaceElevated, 0.16)) : { r: 30, g: 32, b: 36 };
 
   const hcOpacityLift = lerp(0.025, 0.08, blend) * hcAmount;
-  const dockTopAlpha = Number(Math.min(0.94, lerp(isLight ? 0.56 : 0.30, isLight ? 0.90 : 0.88, blend) + hcOpacityLift).toFixed(3));
-  const dockBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.66 : 0.37, isLight ? 0.94 : 0.93, blend) + hcOpacityLift).toFixed(3));
-  const surfaceTopAlpha = Number(Math.min(0.95, lerp(isLight ? 0.54 : 0.28, isLight ? 0.88 : 0.86, blend) + hcOpacityLift).toFixed(3));
-  const surfaceBotAlpha = Number(Math.min(0.97, lerp(isLight ? 0.66 : 0.39, isLight ? 0.93 : 0.92, blend) + hcOpacityLift).toFixed(3));
-  const trackCtrlTopAlpha = Number(Math.min(0.88, lerp(isLight ? 0.44 : 0.13, isLight ? 0.78 : 0.56, blend) + hcOpacityLift * 0.5).toFixed(3));
-  const trackCtrlBotAlpha = Number(Math.min(0.92, lerp(isLight ? 0.54 : 0.20, isLight ? 0.86 : 0.66, blend) + hcOpacityLift * 0.5).toFixed(3));
-  const cardTopAlpha = Number(Math.min(0.93, lerp(isLight ? 0.52 : 0.18, isLight ? 0.84 : 0.64, blend) + hcOpacityLift).toFixed(3));
-  const cardBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.62 : 0.27, isLight ? 0.90 : 0.76, blend) + hcOpacityLift).toFixed(3));
-  const itemTopAlpha = Number(Math.min(0.92, lerp(isLight ? 0.48 : 0.16, isLight ? 0.82 : 0.58, blend) + hcOpacityLift).toFixed(3));
-  const itemBotAlpha = Number(Math.min(0.95, lerp(isLight ? 0.58 : 0.24, isLight ? 0.88 : 0.72, blend) + hcOpacityLift).toFixed(3));
-  const itemHoverTopAlpha = Number(Math.min(0.96, lerp(isLight ? 0.68 : 0.28, isLight ? 0.90 : 0.74, blend) + hcOpacityLift).toFixed(3));
-  const itemHoverBotAlpha = Number(Math.min(0.98, lerp(isLight ? 0.78 : 0.38, isLight ? 0.95 : 0.84, blend) + hcOpacityLift).toFixed(3));
-  const popoverTopAlpha = Number(Math.min(0.96, lerp(isLight ? 0.68 : 0.40, isLight ? 0.94 : 0.88, blend) + hcOpacityLift).toFixed(3));
-  const popoverBotAlpha = Number(Math.min(0.98, lerp(isLight ? 0.78 : 0.52, isLight ? 0.97 : 0.94, blend) + hcOpacityLift).toFixed(3));
+  const dockTopAlpha = Number(Math.min(0.94, lerp(isLight ? 0.58 : 0.30, isLight ? 0.90 : 0.88, blend) + hcOpacityLift).toFixed(3));
+  const dockBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.68 : 0.37, isLight ? 0.94 : 0.93, blend) + hcOpacityLift).toFixed(3));
+  const surfaceTopAlpha = Number(Math.min(0.95, lerp(isLight ? 0.56 : 0.28, isLight ? 0.88 : 0.86, blend) + hcOpacityLift).toFixed(3));
+  const surfaceBotAlpha = Number(Math.min(0.97, lerp(isLight ? 0.68 : 0.39, isLight ? 0.93 : 0.92, blend) + hcOpacityLift).toFixed(3));
+  const trackCtrlTopAlpha = Number(Math.min(0.88, lerp(isLight ? 0.48 : 0.13, isLight ? 0.80 : 0.56, blend) + hcOpacityLift * 0.5).toFixed(3));
+  const trackCtrlBotAlpha = Number(Math.min(0.92, lerp(isLight ? 0.58 : 0.20, isLight ? 0.88 : 0.66, blend) + hcOpacityLift * 0.5).toFixed(3));
+  const cardTopAlpha = Number(Math.min(0.93, lerp(isLight ? 0.56 : 0.18, isLight ? 0.86 : 0.64, blend) + hcOpacityLift).toFixed(3));
+  const cardBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.66 : 0.27, isLight ? 0.92 : 0.76, blend) + hcOpacityLift).toFixed(3));
+  const itemTopAlpha = Number(Math.min(0.92, lerp(isLight ? 0.52 : 0.16, isLight ? 0.84 : 0.58, blend) + hcOpacityLift).toFixed(3));
+  const itemBotAlpha = Number(Math.min(0.95, lerp(isLight ? 0.62 : 0.24, isLight ? 0.90 : 0.72, blend) + hcOpacityLift).toFixed(3));
+  const itemHoverTopAlpha = Number(Math.min(0.96, lerp(isLight ? 0.72 : 0.28, isLight ? 0.92 : 0.74, blend) + hcOpacityLift).toFixed(3));
+  const itemHoverBotAlpha = Number(Math.min(0.98, lerp(isLight ? 0.82 : 0.38, isLight ? 0.96 : 0.84, blend) + hcOpacityLift).toFixed(3));
+  const popoverTopAlpha = Number(Math.min(0.96, lerp(isLight ? 0.72 : 0.40, isLight ? 0.94 : 0.88, blend) + hcOpacityLift).toFixed(3));
+  const popoverBotAlpha = Number(Math.min(0.98, lerp(isLight ? 0.82 : 0.52, isLight ? 0.97 : 0.94, blend) + hcOpacityLift).toFixed(3));
 
   const blurSurfacePx = Math.round(lerp(24, 12, blend));
   const blurTrackControlsPx = Math.round(lerp(120, 64, blend));
@@ -528,28 +528,28 @@ export function computeAppleLiquidGlassVars(
   const saturatePct = Math.round(lerp(isLight ? 195 : 185, isLight ? 135 : 125, blend));
 
   const pianoRollTopAlpha = Number(
-    Math.min(0.95, lerp(isLight ? 0.72 : 0.63, isLight ? 0.92 : 0.90, blend) + hcOpacityLift * 0.45).toFixed(3)
+    Math.min(0.95, lerp(isLight ? 0.74 : 0.63, isLight ? 0.92 : 0.90, blend) + hcOpacityLift * 0.45).toFixed(3)
   );
   const pianoRollBotAlpha = Number(
-    Math.min(0.97, lerp(isLight ? 0.82 : 0.73, isLight ? 0.96 : 0.94, blend) + hcOpacityLift * 0.45).toFixed(3)
+    Math.min(0.97, lerp(isLight ? 0.84 : 0.73, isLight ? 0.96 : 0.94, blend) + hcOpacityLift * 0.45).toFixed(3)
   );
   const blurPianoRollPx = Math.round(lerp(30, 18, blend));
   const pianoRollSaturatePct = Math.round(lerp(isLight ? 175 : 165, 120, blend));
 
   const hcEdgeDamp = isLight ? 1 : 1 - 0.42 * hcAmount;
   const specularAlpha = Number(
-    (isLight ? lerp(0.88, 0.62, blend) : lerp(0.20, 0.08, blend) * hcEdgeDamp).toFixed(3)
+    (isLight ? lerp(0.90, 0.66, blend) : lerp(0.20, 0.08, blend) * hcEdgeDamp).toFixed(3)
   );
   const specularHoverAlpha = Number(
-    (isLight ? lerp(0.95, 0.74, blend) : lerp(0.28, 0.13, blend) * hcEdgeDamp).toFixed(3)
+    (isLight ? lerp(0.96, 0.76, blend) : lerp(0.28, 0.13, blend) * hcEdgeDamp).toFixed(3)
   );
   const borderAlpha = Number(
     (isLight
       ? Math.min(0.42, lerp(0.18, 0.24, blend) + 0.12 * hcAmount)
       : lerp(0.14, 0.08, blend) * (1 - 0.48 * hcAmount)).toFixed(3)
   );
-  const refractionAlpha = Number((lerp(0.085, 0.02, blend) * (isLight ? 3.2 : 1 - 0.25 * hcAmount)).toFixed(3));
-  const meshOpacity = Number((lerp(isLight ? 0.60 : 0.58, isLight ? 0.34 : 0.20, blend) * (1 - 0.18 * hcAmount)).toFixed(3));
+  const refractionAlpha = Number((lerp(0.085, 0.02, blend) * (isLight ? 3.4 : 1 - 0.25 * hcAmount)).toFixed(3));
+  const meshOpacity = Number((lerp(isLight ? 0.66 : 0.58, isLight ? 0.38 : 0.20, blend) * (1 - 0.18 * hcAmount)).toFixed(3));
 
   const scaleAlpha = (base: number) => Number(Math.max(0.01, Math.min(0.95, base * gridVis)).toFixed(3));
   const gridBeatColor = mixHexColors(palette.bg, palette.accent, isLight ? 0.16 : 0.16);
@@ -606,18 +606,20 @@ export function computeAppleLiquidGlassVars(
 
     // Semantic control tokens for Light & Dark dual-theme fidelity
     '--daw-control-bg': isLight
-      ? `rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${lerp(0.68, 0.88, blend).toFixed(3)})`
+      ? `rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${lerp(0.72, 0.90, blend).toFixed(3)})`
       : `rgba(255, 255, 255, ${lerp(0.06, 0.04, blend).toFixed(3)})`,
     '--daw-control-hover-bg': isLight
-      ? `rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${lerp(0.90, 0.98, blend).toFixed(3)})`
+      ? `rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${lerp(0.92, 0.98, blend).toFixed(3)})`
       : `rgba(255, 255, 255, ${lerp(0.115, 0.085, blend).toFixed(3)})`,
     '--daw-control-border': isLight
-      ? `rgba(${borderRgb.r}, ${borderRgb.g}, ${borderRgb.b}, ${(0.24 + 0.18 * hcAmount).toFixed(3)})`
+      ? `rgba(${borderRgb.r}, ${borderRgb.g}, ${borderRgb.b}, ${(0.22 + 0.16 * hcAmount).toFixed(3)})`
       : `rgba(255, 255, 255, ${(0.095 * hcEdgeDamp).toFixed(3)})`,
     '--daw-well-bg': isLight
-      ? `rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, 0.66)`
+      ? `rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, 0.58)`
       : 'rgba(0, 0, 0, 0.24)',
-    '--daw-hover-glow': 'transparent',
+    '--daw-hover-glow': hexToRgba(palette.accent, isLight ? 0.22 : 0.28),
+    '--daw-subtle-glow': `0 0 10px ${hexToRgba(palette.accent, isLight ? 0.18 : 0.24)}`,
+    '--daw-text-glow': `0 0 8px ${hexToRgba(palette.accent, isLight ? 0.12 : 0.20)}`,
 
     '--glass-dock-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${dockTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${dockBotAlpha}) 100%)`,
     '--glass-piano-roll-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${pianoRollTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${pianoRollBotAlpha}) 100%)`,
@@ -627,7 +629,7 @@ export function computeAppleLiquidGlassVars(
     '--glass-item-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${itemTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${itemBotAlpha}) 100%)`,
     '--glass-item-hover-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${itemHoverTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${itemHoverBotAlpha}) 100%)`,
     '--glass-popover-bg': `linear-gradient(155deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${popoverTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${popoverBotAlpha}) 100%)`,
-    '--glass-topbar-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${Number(Math.min(0.98, lerp(isLight ? 0.56 : 0.31, isLight ? 0.90 : 0.92, blend) + hcOpacityLift).toFixed(3))}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${Number(Math.min(0.99, lerp(isLight ? 0.68 : 0.40, isLight ? 0.94 : 0.95, blend) + hcOpacityLift).toFixed(3))}) 100%)`,
+    '--glass-topbar-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${Number(Math.min(0.98, lerp(isLight ? 0.58 : 0.31, isLight ? 0.90 : 0.92, blend) + hcOpacityLift).toFixed(3))}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${Number(Math.min(0.99, lerp(isLight ? 0.70 : 0.40, isLight ? 0.94 : 0.95, blend) + hcOpacityLift).toFixed(3))}) 100%)`,
 
     '--glass-blur-surface': `${blurSurfacePx}px`,
     '--glass-blur-track-controls': `${blurTrackControlsPx}px`,
@@ -638,16 +640,16 @@ export function computeAppleLiquidGlassVars(
     '--glass-piano-roll-saturate': `${pianoRollSaturatePct}%`,
     '--glass-specular': `rgba(255, 255, 255, ${specularAlpha})`,
     '--glass-specular-hover': isLight
-      ? `rgba(${borderRgb.r}, ${borderRgb.g}, ${borderRgb.b}, ${(0.36 + 0.14 * hcAmount).toFixed(3)})`
+      ? `rgba(${borderRgb.r}, ${borderRgb.g}, ${borderRgb.b}, ${(0.34 + 0.14 * hcAmount).toFixed(3)})`
       : `rgba(255, 255, 255, ${specularHoverAlpha})`,
     '--glass-border': isLight
       ? `rgba(${borderRgb.r}, ${borderRgb.g}, ${borderRgb.b}, ${borderAlpha})`
       : `rgba(255, 255, 255, ${borderAlpha})`,
     '--glass-inner-rim': isLight
-      ? `rgba(255, 255, 255, ${lerp(0.84, 0.58, blend).toFixed(3)})`
+      ? `rgba(255, 255, 255, ${lerp(0.86, 0.62, blend).toFixed(3)})`
       : `rgba(255, 255, 255, ${(lerp(0.11, 0.035, blend) * hcEdgeDamp).toFixed(3)})`,
     '--glass-refraction': isLight
-      ? `linear-gradient(135deg, rgba(255, 255, 255, ${refractionAlpha}) 0%, rgba(255, 255, 255, 0.04) 44%, rgba(255, 252, 240, ${(refractionAlpha * 0.55).toFixed(3)}) 100%)`
+      ? `linear-gradient(135deg, rgba(255, 255, 255, ${refractionAlpha}) 0%, rgba(255, 255, 255, 0.06) 44%, rgba(255, 250, 224, ${(refractionAlpha * 0.65).toFixed(3)}) 100%)`
       : `linear-gradient(135deg, rgba(255, 255, 255, ${refractionAlpha}) 0%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, ${(refractionAlpha * 0.45).toFixed(3)}) 100%)`,
   };
 }

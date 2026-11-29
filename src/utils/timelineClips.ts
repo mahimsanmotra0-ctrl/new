@@ -1745,6 +1745,13 @@ export function resolveUnifiedDragSelection(params: {
 }): {
   selectedClips: SelectedClipRef[];
   gridSelection: UnifiedGridSelection | null;
+  partialSelection: {
+    trackId: string;
+    clipId: string;
+    clipKind: 'audio' | 'midi';
+    startBeat: number;
+    endBeat: number;
+  } | null;
 } {
   const {
     tracks,
@@ -1759,7 +1766,11 @@ export function resolveUnifiedDragSelection(params: {
   } = params;
 
   if (!tracks || tracks.length === 0) {
-    return { selectedClips: additive ? existingSelectedClips : [], gridSelection: null };
+    return {
+      selectedClips: additive ? existingSelectedClips : [],
+      gridSelection: null,
+      partialSelection: null,
+    };
   }
 
   const safeStep = Math.max(0.0625, snapStepBeats || 0.25);
@@ -1778,6 +1789,7 @@ export function resolveUnifiedDragSelection(params: {
         endBeat: Number((colStart + safeStep).toFixed(6)),
         isPointClick: true,
       },
+      partialSelection: null,
     };
   }
 
@@ -1787,6 +1799,38 @@ export function resolveUnifiedDragSelection(params: {
   const hiBeat = Math.max(loBeat, Math.max(startBeat, currentBeat));
 
   const matched = collectMarqueeSelectedClips(tracks, r0, r1, loBeat, hiBeat);
+  if (!additive && matched.length === 1) {
+    const ref = matched[0];
+    const trk = tracks.find((t) => t.id === ref.trackId);
+    const clipObj =
+      trk &&
+      (ref.clipKind === 'audio'
+        ? getTrackAudioClips(trk).find((c) => c.id === ref.clipId)
+        : getTrackMidiClips(trk).find((c) => c.id === ref.clipId));
+    if (clipObj) {
+      const cStart = clipObj.startBeat;
+      const cEnd = clipObj.startBeat + Math.max(0.05, clipObj.durationBeats);
+      const interStart = Math.max(cStart, loBeat);
+      const interEnd = Math.min(cEnd, hiBeat);
+      const isStrictPartial =
+        interEnd - interStart >= MIN_CLIP_SLIVER &&
+        (interStart > cStart + 0.04 || interEnd < cEnd - 0.04);
+      if (isStrictPartial) {
+        return {
+          selectedClips: [],
+          gridSelection: null,
+          partialSelection: {
+            trackId: ref.trackId,
+            clipId: ref.clipId,
+            clipKind: ref.clipKind,
+            startBeat: Number(interStart.toFixed(4)),
+            endBeat: Number(interEnd.toFixed(4)),
+          },
+        };
+      }
+    }
+  }
+
   const mergedSelectedClips = additive
     ? [
         ...existingSelectedClips,
@@ -1804,6 +1848,7 @@ export function resolveUnifiedDragSelection(params: {
     return {
       selectedClips: mergedSelectedClips,
       gridSelection: null,
+      partialSelection: null,
     };
   }
 
@@ -1820,6 +1865,7 @@ export function resolveUnifiedDragSelection(params: {
       endBeat: Number(effectiveEndBeat.toFixed(6)),
       isPointClick: false,
     },
+    partialSelection: null,
   };
 }
 
