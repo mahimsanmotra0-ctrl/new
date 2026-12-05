@@ -50,6 +50,8 @@ import { createDefaultAutomationLane } from '../utils/automationEngine';
 import { scaleClipTempoMultiplier, upsertWarpMarker, WARP_ALGORITHMS } from '../utils/clipWarping';
 import { WaveformFadeOverlay } from './WaveformFadeOverlay';
 import { TimelineMarkerControlsBar, TimelineMarkerGuideLines, TimelineMarkerLane } from './TimelineMarkerStrip';
+import { shouldClipAutoOpenPitchEditor } from '../utils/pitchEditorMath';
+import type { BottomDeckTabId } from '../utils/workspaceManager';
 import {
   clearCompactHud,
   formatHudBarBeat,
@@ -178,7 +180,7 @@ interface ArrangementTimelineProps {
   onPlayFromBeat?: (beat: number) => void;
   onSetLoopRange?: (startBeat: number, endBeat: number, enableLoop?: boolean) => void;
   onToggleLooping?: (enabled: boolean) => void;
-  onOpenPianoRoll: (trackId: string, forcePianoRoll?: boolean) => void;
+  onOpenPianoRoll: (trackId: string, forcePianoRoll?: boolean, openTab?: BottomDeckTabId, clipId?: string) => void;
   masterVolume: number;
   onMasterVolumeChange: (vol: number) => void;
   masterLevels?: { left: number; right: number };
@@ -4771,7 +4773,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         onDoubleClick={(e) => {
                           e.stopPropagation();
                           onSelectTrack(track.id);
-                          onOpenPianoRoll(track.id, true);
+                          const openPitch = shouldClipAutoOpenPitchEditor(track, 'audio', clip);
+                          onOpenPianoRoll(track.id, true, openPitch ? 'pitcheditor' : 'simpler', clip.id);
                         }}
                         className={`absolute rounded-[7px] border backdrop-blur-[8px] overflow-hidden flex flex-col justify-between group select-none liquid-clip-shell z-20 ${
                           hasBothKinds ? 'top-[2px] h-[calc(50%-4px)]' : 'top-[2px] bottom-[2px]'
@@ -4968,6 +4971,22 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 title="Render clip in place as fresh audio"
                               >
                                 Render
+                              </button>
+                            )}
+                            {clip.pitchEditorCommitted && (
+                              <button
+                                type="button"
+                                data-testid={`clip-reopen-pitch-${clip.id}`}
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSelectTrack(track.id);
+                                  onOpenPianoRoll(track.id, true, 'pitcheditor', clip.id);
+                                }}
+                                className="px-1 py-0.2 rounded bg-emerald-500/20 border border-emerald-400/45 text-[7px] font-mono font-bold text-emerald-200 hover:bg-emerald-500/35 cursor-pointer"
+                                title="Re-Open in Pitch Editor (Non-destructive pitch/vocal session saved)"
+                              >
+                                Re-Open Pitch
                               </button>
                             )}
                             {clip.reverse && (
@@ -5398,7 +5417,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         onDoubleClick={(e) => {
                           e.stopPropagation();
                           onSelectTrack(track.id);
-                          onOpenPianoRoll(track.id, true);
+                          const openPitch = shouldClipAutoOpenPitchEditor(track, 'midi', clip);
+                          onOpenPianoRoll(track.id, true, openPitch ? 'pitcheditor' : undefined, clip.id);
                         }}
                         className={`absolute rounded-[7px] border backdrop-blur-[8px] overflow-hidden flex flex-col justify-between group select-none liquid-clip-shell z-20 ${
                           hasBothKinds ? 'bottom-[2px] h-[calc(50%-4px)]' : 'top-[2px] bottom-[2px]'
@@ -5601,6 +5621,22 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 title="Render clip in place as stereo audio"
                               >
                                 Render
+                              </button>
+                            )}
+                            {clip.pitchEditorCommitted && (
+                              <button
+                                type="button"
+                                data-testid={`clip-reopen-pitch-${clip.id}`}
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSelectTrack(track.id);
+                                  onOpenPianoRoll(track.id, true, 'pitcheditor', clip.id);
+                                }}
+                                className="px-1 py-0.2 rounded bg-emerald-500/20 border border-emerald-400/45 text-[7px] font-mono font-bold text-emerald-200 hover:bg-emerald-500/35 cursor-pointer"
+                                title="Re-Open in Pitch Editor"
+                              >
+                                Re-Open Pitch
                               </button>
                             )}
                             {clip.fxChain && clip.fxChain.length > 0 && (

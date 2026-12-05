@@ -3,6 +3,7 @@
  */
 
 import type { WaveformFadeCurve } from '../utils/waveformFades';
+import type { PitchEditorSessionState } from './pitchEditor';
 
 export type TrackType = 'midi' | 'audio' | 'group' | 'return';
 
@@ -127,6 +128,8 @@ export interface AudioClipData {
   fxChain?: MasterFxChainNode[];
   clipEnvelopes?: ClipEnvelopeLane[];
   clipEnvelopeState?: ClipEnvelopeEditorState;
+  pitchEditorState?: PitchEditorSessionState;
+  pitchEditorCommitted?: boolean;
 }
 
 export type DrumPadSymbolId =
@@ -326,6 +329,8 @@ export interface MidiClipData {
   fxChain?: MasterFxChainNode[];
   clipEnvelopes?: ClipEnvelopeLane[];
   clipEnvelopeState?: ClipEnvelopeEditorState;
+  pitchEditorState?: PitchEditorSessionState;
+  pitchEditorCommitted?: boolean;
 }
 
 export type KeyInstrumentId =
@@ -636,7 +641,8 @@ export type MasterFxId =
   | 'pingpong_delay'
   | 'hyper_dimension'
   | 'chorus_phaser'
-  | 'stereo_imager';
+  | 'stereo_imager'
+  | 'graillon_vocal';
 
 export type MasterFxCategory =
   | 'Dynamics & EQ'
@@ -1021,6 +1027,9 @@ export interface Track {
   // Built-in Clip Envelopes & Expression state (per-track/clip)
   clipEnvelopes?: ClipEnvelopeLane[];
   clipEnvelopeState?: ClipEnvelopeEditorState;
+  // Built-In Pitch / Vocal Editor state
+  pitchEditorState?: PitchEditorSessionState;
+  pitchEditorCommitted?: boolean;
   // Data
   notes: MidiNote[]; // for MIDI tracks
   audioClip?: AudioClipData; // legacy single audio clip

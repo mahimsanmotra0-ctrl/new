@@ -158,6 +158,8 @@ import { CompactHudPill } from './components/CompactHudPill';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { HistorySnapshotsDrawer } from './components/HistorySnapshotsDrawer';
 import { computeAutoMixerRoute, splitTrackIntoChannelTracks } from './utils/midiWorkflows';
+import type { PitchEditorSessionState } from './types/pitchEditor';
+import type { HarmonyTrackSpec } from './utils/pitchEditorMath';
 import {
   BottomDeckTabId,
   CommandPaletteAction,
@@ -268,6 +270,7 @@ export default function App() {
     }
   }, [trackControlsPlacement]);
   const [isDeckMinimized, setIsDeckMinimized] = useState<boolean>(false);
+  const deckAutoHideGraceUntilRef = useRef<number>(0);
   const [isDeckPinned, setIsDeckPinned] = useState<boolean>(false);
   const [preferredDeckTab, setPreferredDeckTab] = useState<BottomDeckTabId | undefined>(undefined);
   const [activeWorkspacePreset, setActiveWorkspacePreset] = useState<WorkspacePresetId>('compose');
@@ -334,7 +337,8 @@ export default function App() {
   );
   const [openPianoRollSignal, setOpenPianoRollSignal] = useState<{
     trackId: string;
-    openTab?: 'piano' | 'sequencer' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'modulators' | 'spectrum';
+    openTab?: BottomDeckTabId;
+    clipId?: string;
     fxInstanceId?: string;
     seq: number;
   }>({ trackId: '', openTab: 'piano', seq: 0 });
@@ -2118,12 +2122,189 @@ export default function App() {
       tracks: [...p.tracks, newTrack],
       selectedTrackId: newTrack.id,
     }));
+    deckAutoHideGraceUntilRef.current = Date.now() + 3500;
     setPreferredDeckTab('simpler');
     setIsDeckMinimized(false);
     setOpenPianoRollSignal((prev) => ({
       trackId: newTrack.id,
       openTab: 'simpler',
       seq: prev.seq + 1,
+    }));
+  };
+
+  // Pitch Editor: Generate real Harmony / Double-Tracked audio tracks
+  const handleCreateHarmonyTracks = (
+    sourceTrack: Track,
+    specs: Array<HarmonyTrackSpec & { bufferId: string; peaks: number[]; durationBeats: number }>
+  ) => {
+    if (specs.length === 0) return;
+    pushUndoSnapshot();
+    const now = Date.now();
+    const createdTracks: Track[] = specs.map((spec, idx) => {
+      const clipId = `clip_harm_${now}_${idx}`;
+      const newClip: AudioClipData = {
+        id: clipId,
+        name: `${sourceTrack.name} (${spec.label})`,
+        bufferId: spec.bufferId,
+        startBeat: sourceTrack.audioClips?.[0]?.startBeat ?? sourceTrack.audioClip?.startBeat ?? 0,
+        durationBeats: spec.durationBeats,
+        peaks: spec.peaks,
+        trimStart: 0,
+        trimEnd: 1,
+        pitchEditorCommitted: true,
+      };
+      return {
+        id: `trk_harm_${now}_${idx}`,
+        name: `${sourceTrack.name} · ${spec.label}`,
+        type: 'audio',
+        color: sourceTrack.color || getRandomDarkTrackColor(sourceTrack.color),
+        volume: Math.max(0.45, (sourceTrack.volume ?? 0.85) * 0.78),
+        pan: spec.pan,
+        mute: false,
+        solo: false,
+        instrumentType: 'sampler',
+        waveform: 'sine',
+        attack: 0.01,
+        release: 0.15,
+        sampleBufferId: spec.bufferId,
+        sampleFileName: newClip.name,
+        samplePeaks: spec.peaks,
+        sampleDurationSeconds: spec.durationBeats * (60 / Math.max(40, projectRef.current.bpm || 120)),
+        fx: { reverbMix: sourceTrack.fx?.reverbMix ?? 0.12, filterCutoff: 16000, pitchSemitones: 0 },
+        notes: [],
+        ...buildAudioClipUpdates([newClip]),
+      };
+    });
+
+    setProject((p) => {
+      const srcIdx = p.tracks.findIndex((t) => t.id === sourceTrack.id);
+      const nextTracks = [...p.tracks];
+      if (srcIdx >= 0) {
+        nextTracks.splice(srcIdx + 1, 0, ...createdTracks);
+      } else {
+        nextTracks.push(...createdTracks);
+      }
+      return {
+        ...p,
+        tracks: nextTracks,
+      };
+    });
+  };
+
+  // Pitch Editor: Extract detected/edited blobs + MPE bends to editable MIDI track
+  const handleExtractBlobsToMidiTrack = (
+    sourceTrack: Track,
+    extractedNotes: MidiNote[],
+    clipName: string
+  ) => {
+    if (extractedNotes.length === 0) return;
+    pushUndoSnapshot();
+    const now = Date.now();
+    const maxEndBeat = extractedNotes.reduce(
+      (m, n) => Math.max(m, n.startBeat + n.durationBeats),
+      4
+    );
+    const newClip: MidiClipData = {
+      id: `mclip_ext_${now}`,
+      name: clipName,
+      startBeat: 0,
+      durationBeats: Math.max(4, Math.ceil(maxEndBeat)),
+      color: sourceTrack.color,
+    };
+    const newTrack: Track = {
+      id: `trk_midi_ext_${now}`,
+      name: `${sourceTrack.name} · MIDI`,
+      type: 'midi',
+      color: getRandomDarkTrackColor(sourceTrack.color),
+      volume: 0.85,
+      pan: 0,
+      mute: false,
+      solo: false,
+      instrumentType: 'keys',
+      keyInstrumentId: 'electric_piano',
+      instrumentSettings: createDefaultKeyInstrumentSettings('electric_piano'),
+      waveform: 'triangle',
+      attack: 0.01,
+      release: 0.25,
+      fx: { reverbMix: 0.14, filterCutoff: 14000, pitchSemitones: 0 },
+      notes: extractedNotes,
+      midiClips: [newClip],
+      clipStartBeat: 0,
+      clipDurationBeats: newClip.durationBeats,
+    };
+    setProject((p) => {
+      const srcIdx = p.tracks.findIndex((t) => t.id === sourceTrack.id);
+      const nextTracks = [...p.tracks];
+      if (srcIdx >= 0) {
+        nextTracks.splice(srcIdx + 1, 0, newTrack);
+      } else {
+        nextTracks.push(newTrack);
+      }
+      return {
+        ...p,
+        tracks: nextTracks,
+      };
+    });
+  };
+
+  // Pitch Editor: Non-Destructive Commit / Bounce to clip + Re-Open Pitch badge
+  const handleCommitPitchEditorClip = (params: {
+    trackId: string;
+    clipId: string;
+    clipKind: 'audio' | 'midi';
+    bufferId: string;
+    peaks: number[];
+    durationBeats: number;
+    sessionState: PitchEditorSessionState;
+  }) => {
+    pushUndoSnapshot();
+    setProject((p) => ({
+      ...p,
+      tracks: p.tracks.map((t) => {
+        if (t.id !== params.trackId) return t;
+        if (params.clipKind === 'audio') {
+          const curAudio = getTrackAudioClips(t);
+          const nextAudio = curAudio.map((c) =>
+            c.id === params.clipId
+              ? {
+                  ...c,
+                  bufferId: params.bufferId,
+                  peaks: params.peaks,
+                  durationBeats: Math.max(c.durationBeats, params.durationBeats),
+                  pitchEditorState: params.sessionState,
+                  pitchEditorCommitted: true,
+                }
+              : c
+          );
+          return {
+            ...t,
+            sampleBufferId: params.bufferId,
+            samplePeaks: params.peaks,
+            pitchEditorState: params.sessionState,
+            pitchEditorCommitted: true,
+            ...buildAudioClipUpdates(nextAudio),
+          };
+        }
+        const curMidi = getTrackMidiClips(t);
+        const nextMidi =
+          curMidi.length > 0
+            ? curMidi.map((c) =>
+                c.id === params.clipId
+                  ? {
+                      ...c,
+                      pitchEditorState: params.sessionState,
+                      pitchEditorCommitted: true,
+                    }
+                  : c
+              )
+            : curMidi;
+        return {
+          ...t,
+          midiClips: nextMidi,
+          pitchEditorState: params.sessionState,
+          pitchEditorCommitted: true,
+        };
+      }),
     }));
   };
 
@@ -4278,6 +4459,7 @@ export default function App() {
       seq: prevSig.seq + 1,
     }));
     if (!focusModeSnapshot.active) {
+      deckAutoHideGraceUntilRef.current = Date.now() + 2500;
       setIsDeckMinimized(false);
     }
   };
@@ -4405,7 +4587,7 @@ export default function App() {
         isTargetInsideOrInRect(e.target, '[data-testid="piano-roll-deck"]', x, y, 10) ||
         isTargetInsideOrInRect(e.target, '[data-testid="piano-roll-autohide-wake"]', x, y, 10);
 
-      if (isDeckPinned) {
+      if (isDeckPinned || Date.now() < deckAutoHideGraceUntilRef.current) {
         clearTimer('deck');
       } else if (nearBottomEdge || insideDeck) {
         clearTimer('deck');
@@ -4413,7 +4595,10 @@ export default function App() {
       } else if (deckTimer === null) {
         deckTimer = window.setTimeout(() => {
           deckTimer = null;
-          if (!isFocusedInputInside('[data-testid="piano-roll-deck"]')) {
+          if (
+            Date.now() >= deckAutoHideGraceUntilRef.current &&
+            !isFocusedInputInside('[data-testid="piano-roll-deck"]')
+          ) {
             setIsDeckMinimized(true);
           }
         }, DWELL_MS);
@@ -5303,15 +5488,19 @@ export default function App() {
               isLooping: enableLoop ?? p.isLooping,
             }));
           }}
-          onOpenPianoRoll={(trkId, forcePianoRoll) => {
+          onOpenPianoRoll={(trkId, forcePianoRoll, openTab, clipId) => {
             setSelectedTrackIds([trkId]);
             setProject((p) => ({ ...p, selectedTrackId: trkId }));
             if (isMasterSelected && spectrumPlacement === 'dock') setIsSpectrumDeckOpen(false);
             if (forcePianoRoll) {
+              const resolvedTab = openTab || 'piano';
+              deckAutoHideGraceUntilRef.current = Date.now() + 4500;
+              setPreferredDeckTab(resolvedTab);
               setIsDeckMinimized(false);
               setOpenPianoRollSignal((prev) => ({
                 trackId: trkId,
-                openTab: 'piano',
+                openTab: resolvedTab,
+                clipId,
                 seq: prev.seq + 1,
               }));
             }
@@ -5475,6 +5664,9 @@ export default function App() {
           onSelectMaster={() => handleOpenSpectrumAnalyzer('master')}
           masterVolume={project.masterVolume}
           onMasterVolumeChange={handleMasterVolumeLiveChange}
+          onCreateHarmonyTracks={handleCreateHarmonyTracks}
+          onExtractBlobsToMidiTrack={handleExtractBlobsToMidiTrack}
+          onCommitPitchEditorClip={handleCommitPitchEditorClip}
         />
 
         {/* Bottom-Right Side-by-Side Spectrum Analyzer (Live alongside Instrument / Piano Roll / Clips) */}

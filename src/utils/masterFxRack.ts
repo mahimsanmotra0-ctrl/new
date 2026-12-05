@@ -7,6 +7,11 @@ import {
   MasterFxMacroKnob,
   MasterFxRackGroup,
 } from '../types/daw';
+import {
+  DEFAULT_GRAILLON_CONFIG,
+  GRAILLON_FACTORY_PRESETS,
+  graillonConfigToFxParams,
+} from './graillonDsp';
 
 export interface MasterFxPresetDef {
   name: string;
@@ -432,6 +437,41 @@ export const MASTER_FX_CATALOG: MasterFxCatalogItem[] = [
       { name: 'Mono Sub + Wide Air', mix: 100, params: { width: 155, bassMonoHz: 140 } },
       { name: 'Mono Check (0%)', mix: 100, params: { width: 0, bassMonoHz: 250 } },
     ],
+  },
+  {
+    id: 'graillon_vocal',
+    name: 'Graillon Vocal Shifter',
+    shortName: 'GRAIL',
+    category: 'Time, Space & Modulation',
+    accentColor: '#34d399',
+    subtitle: 'G2/G3/I2 · 12-Note Matrix · PTM · Doubler · Preamp',
+    defaultMix: 100,
+    defaultParams: graillonConfigToFxParams({ ...DEFAULT_GRAILLON_CONFIG, enabled: true }),
+    numericParams: [
+      { key: 'inertiaMs', label: 'Inertia', min: 0, max: 150, defaultValue: 28, unit: 'ms' },
+      { key: 'snapAmount', label: 'Snap', min: 0, max: 100, defaultValue: 75, unit: '%' },
+      { key: 'pitchShiftSt', label: 'Shift', min: -12, max: 12, defaultValue: 0, unit: 'st' },
+      { key: 'formantShiftSt', label: 'Formant', min: -12, max: 12, defaultValue: 0, unit: 'st' },
+      { key: 'subOctaveMix', label: 'Sub-Oct', min: 0, max: 100, defaultValue: 0, unit: '%' },
+      { key: 'ptmAmount', label: 'PTM Mod', min: 0, max: 100, defaultValue: 0, unit: '%' },
+      { key: 'doublerMix', label: 'Doubler', min: 0, max: 100, defaultValue: 0, unit: '%' },
+      { key: 'chorusMix', label: 'Chorus', min: 0, max: 100, defaultValue: 0, unit: '%' },
+      { key: 'preampDrive', label: 'Preamp', min: 0, max: 100, defaultValue: 0, unit: '%' },
+      { key: 'fetOptoComp', label: 'FET/Opto', min: 0, max: 100, defaultValue: 0, unit: '%' },
+      { key: 'gateThresholdDb', label: 'Gate', min: -60, max: 0, defaultValue: -60, unit: 'dB' },
+      { key: 'lowCutHz', label: 'Low-Cut', min: 20, max: 300, defaultValue: 20, unit: 'Hz' },
+      { key: 'bitcrusherAmount', label: 'Crush', min: 0, max: 100, defaultValue: 0, unit: '%' },
+    ],
+    presets: GRAILLON_FACTORY_PRESETS.map((p) => ({
+      name: p.name,
+      mix: p.config.dryWetMix,
+      params: graillonConfigToFxParams({
+        ...DEFAULT_GRAILLON_CONFIG,
+        ...p.config,
+        enabled: true,
+        noteMatrix: p.config.noteMatrix || [...DEFAULT_GRAILLON_CONFIG.noteMatrix],
+      }),
+    })),
   },
 ];
 

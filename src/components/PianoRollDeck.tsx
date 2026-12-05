@@ -33,9 +33,13 @@ import { AudioEngine } from '../audio/AudioEngine';
 import { DrumRackDeck } from './DrumRackDeck';
 import { DrumPadSymbolIcon } from './DrumPadSymbolIcon';
 import { SimplerDeck } from './SimplerDeck';
+import { PitchVocalEditorDeck } from './PitchVocalEditorDeck';
 import { MiniClipPreviewChip } from './MiniClipPreviewChip';
 import { BottomTrackControlsBar } from './BottomTrackControlsBar';
 import { getAvailableTabsForTrack } from '../utils/workspaceLayoutMath';
+import type { BottomDeckTabId } from '../utils/workspaceManager';
+import type { PitchEditorSessionState } from '../types/pitchEditor';
+import type { HarmonyTrackSpec } from '../utils/pitchEditorMath';
 import { ClipEnvelopesDrawer, useClipEnvelopeDrawerState } from './ClipEnvelopesDrawer';
 import { SpectrumAnalyzerPanel, SpectrumPlacementMode } from './SpectrumAnalyzerPanel';
 import { KeyInstrumentFaceplate, NoteActivityPing } from './KeyInstrumentFaceplate';
@@ -147,7 +151,7 @@ interface PianoRollDeckProps {
   bpm?: number;
   projectKeyRoot?: number;
   projectScaleMode?: string;
-  openSignal?: { trackId: string; openTab?: 'piano' | 'sequencer' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'modulators' | 'spectrum'; fxInstanceId?: string; seq: number };
+  openSignal?: { trackId: string; openTab?: BottomDeckTabId; clipId?: string; fxInstanceId?: string; seq: number };
   onOverlayHeightChange?: (heightPx: number) => void;
   isSpectrumOpen?: boolean;
   spectrumTargetSource?: 'master' | 'all' | string;
@@ -167,7 +171,7 @@ interface PianoRollDeckProps {
   autoHideEnabled?: boolean;
   isPinned?: boolean;
   onTogglePin?: () => void;
-  preferredTab?: 'piano' | 'sequencer' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'modulators' | 'spectrum';
+  preferredTab?: BottomDeckTabId;
   trackControlsPlacement?: 'timeline' | 'bottom';
   onToggleTrackControlsPlacement?: () => void;
   onSplitTrackByChannel?: (trackId: string) => void;
@@ -177,6 +181,20 @@ interface PianoRollDeckProps {
   masterVolume?: number;
   onMasterVolumeChange?: (vol: number) => void;
   selectedTimelineClip?: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' } | null;
+  onCreateHarmonyTracks?: (
+    sourceTrack: Track,
+    specs: Array<HarmonyTrackSpec & { bufferId: string; peaks: number[]; durationBeats: number }>
+  ) => void;
+  onExtractBlobsToMidiTrack?: (sourceTrack: Track, notes: MidiNote[], clipName: string) => void;
+  onCommitPitchEditorClip?: (params: {
+    trackId: string;
+    clipId: string;
+    clipKind: 'audio' | 'midi';
+    bufferId: string;
+    peaks: number[];
+    durationBeats: number;
+    sessionState: PitchEditorSessionState;
+  }) => void;
 }
 
 export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
@@ -233,6 +251,9 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   masterVolume = 0.85,
   onMasterVolumeChange,
   selectedTimelineClip = null,
+  onCreateHarmonyTracks,
+  onExtractBlobsToMidiTrack,
+  onCommitPitchEditorClip,
 }) => {
   const [localMinimized, setLocalMinimized] = useState<boolean>(false);
   const isMinimized = controlledMinimized !== undefined ? controlledMinimized : localMinimized;
@@ -247,7 +268,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     [controlledMinimized, isMinimized, onSetMinimized]
   );
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'piano' | 'sequencer' | 'letsplay' | 'instrument' | 'simpler' | 'drumrack' | 'drumlanes' | 'fx' | 'modulators' | 'spectrum'>('piano');
+  const [activeTab, setActiveTab] = useState<BottomDeckTabId>('piano');
+  const [pitchEditorClipId, setPitchEditorClipId] = useState<string | null>(null);
   const [selectedDrumPadId, setSelectedDrumPadId] = useState<number>(0);
   const [isTransformPanelOpen, setIsTransformPanelOpen] = useState<boolean>(false);
   const [isRiffMachineOpen, setIsRiffMachineOpen] = useState<boolean>(false);
@@ -259,6 +281,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   const lastTransformHoverAuditionRef = useRef<number>(0);
   const deckRootRef = useRef<HTMLDivElement | null>(null);
   const deckAutoHideTimerRef = useRef<number | null>(null);
+  const lastExplicitOpenAtRef = useRef<number>(0);
   const fxLiveSignalLevel = useLiveTrackSignalLevel(
     selectedTrack,
     Boolean(isPlaying && selectedTrack && activeTab === 'fx')
@@ -292,11 +315,12 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   const [velocityLaneHeight, setVelocityLaneHeight] = useState<number>(128);
 
   const effectiveDeckHeight =
-    !isFullScreen &&
-    !isMinimized &&
-    (activeTab === 'piano' || activeTab === 'drumlanes') &&
-    showVelocityLane
-      ? Math.max(customDeckHeight, trackControlsPlacement === 'bottom' ? 416 : 390)
+    !isFullScreen && !isMinimized
+      ? activeTab === 'pitcheditor'
+        ? Math.max(customDeckHeight, trackControlsPlacement === 'bottom' ? 456 : 430)
+        : (activeTab === 'piano' || activeTab === 'drumlanes') && showVelocityLane
+        ? Math.max(customDeckHeight, trackControlsPlacement === 'bottom' ? 416 : 390)
+        : customDeckHeight
       : customDeckHeight;
 
   const effectiveCompactEmptyDock =
@@ -784,13 +808,25 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       ? selectedTrack.drumPads
       : drumPads;
 
-  // Initial tab assignment when switching track type (unless pinned or overridden by openSignal)
+  const allowedTabsForTrack = useMemo(
+    () =>
+      getAvailableTabsForTrack(selectedTrack, {
+        isSpectrumTopCeiling: isSpectrumOpen && spectrumPlacement === 'top-ceiling',
+        isPianoKeysSet1: selectedTrack ? isPianoKeysSet1Track(selectedTrack) : false,
+      }),
+    [selectedTrack, isSpectrumOpen, spectrumPlacement]
+  );
+  const allowedTabsKey = allowedTabsForTrack.join('|');
+  const lastAppliedPreferredTabRef = useRef<{ tab?: BottomDeckTabId; trackId?: string }>({});
+
+  // Initial tab assignment when switching track type (unless pinned or overridden by preferredTab/openSignal)
   useEffect(() => {
     if (!selectedTrack) {
       if (isSpectrumOpen && spectrumPlacement === 'dock' && !isPinned) setActiveTab('spectrum');
       return;
     }
     if (isPinned) return;
+    if (preferredTab && allowedTabsForTrack.includes(preferredTab)) return;
     if (selectedTrack.isSequencerTrack) {
       setActiveTab('sequencer');
     } else if (hasWaveformEditorTab) {
@@ -804,32 +840,29 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     } else {
       setActiveTab('piano');
     }
-  }, [selectedTrack?.id, selectedTrack?.isSequencerTrack, selectedTrack?.instrumentType, selectedTrack?.keyInstrumentId, selectedTrack?.soundfontInstrumentId, hasWaveformEditorTab, isDrumTrack, isKeyInstrumentTrack, isSpectrumOpen, spectrumPlacement, isPinned]);
-
-  const allowedTabsForTrack = useMemo(
-    () =>
-      getAvailableTabsForTrack(selectedTrack, {
-        isSpectrumTopCeiling: isSpectrumOpen && spectrumPlacement === 'top-ceiling',
-        isPianoKeysSet1: selectedTrack ? isPianoKeysSet1Track(selectedTrack) : false,
-      }),
-    [selectedTrack, isSpectrumOpen, spectrumPlacement]
-  );
+  }, [selectedTrack?.id, selectedTrack?.isSequencerTrack, selectedTrack?.instrumentType, selectedTrack?.keyInstrumentId, selectedTrack?.soundfontInstrumentId, hasWaveformEditorTab, isDrumTrack, isKeyInstrumentTrack, isSpectrumOpen, spectrumPlacement, isPinned, preferredTab, allowedTabsKey]);
 
   useEffect(() => {
-    if (!preferredTab) return;
+    if (!preferredTab) {
+      lastAppliedPreferredTabRef.current = { tab: undefined, trackId: selectedTrack?.id };
+      return;
+    }
+    const prev = lastAppliedPreferredTabRef.current;
+    if (prev.tab === preferredTab && prev.trackId === selectedTrack?.id) return;
+    lastAppliedPreferredTabRef.current = { tab: preferredTab, trackId: selectedTrack?.id };
     if (selectedTrack && !allowedTabsForTrack.includes(preferredTab)) {
       setActiveTab(allowedTabsForTrack[0] || 'simpler');
       return;
     }
     setActiveTab(preferredTab);
-  }, [preferredTab, selectedTrack, allowedTabsForTrack]);
+  }, [preferredTab, selectedTrack?.id, allowedTabsKey]);
 
   useEffect(() => {
     if (!selectedTrack) return;
     if (!allowedTabsForTrack.includes(activeTab)) {
       setActiveTab(allowedTabsForTrack[0] || 'simpler');
     }
-  }, [selectedTrack, allowedTabsForTrack, activeTab]);
+  }, [selectedTrack?.id, allowedTabsKey, activeTab]);
 
   const clearDeckAutoHide = useCallback(() => {
     if (deckAutoHideTimerRef.current !== null) {
@@ -842,10 +875,12 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     (e?: React.MouseEvent) => {
       clearDeckAutoHide();
       if (!autoHideEnabled || isMinimized || isFullScreen || isPinned) return;
+      if (Date.now() - lastExplicitOpenAtRef.current < 4500) return;
       if (e && e.buttons !== 0) return;
       if (draggingNote || resizingNote || isDraggingDeckHeight || marqueeBox || activeSketchPreview) return;
       deckAutoHideTimerRef.current = window.setTimeout(() => {
         deckAutoHideTimerRef.current = null;
+        if (Date.now() - lastExplicitOpenAtRef.current < 4500) return;
         const activeEl = document.activeElement;
         if (
           activeEl &&
@@ -898,8 +933,13 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   // Explicit double-click on any track/clip or click on Applied FX / Spectrum opens target tab & focuses card
   useEffect(() => {
     if (!openSignal || openSignal.seq <= 0) return;
+    clearDeckAutoHide();
+    lastExplicitOpenAtRef.current = Date.now();
     setIsMinimized(false);
     setActiveTab(openSignal.openTab || 'piano');
+    if (openSignal.clipId !== undefined) {
+      setPitchEditorClipId(openSignal.clipId || null);
+    }
     if (openSignal.fxInstanceId) {
       setFocusedFxInstanceId(openSignal.fxInstanceId);
       if (selectedTrack && selectedTrack.id === openSignal.trackId && selectedTrack.masterFxChain && onUpdateTrack) {
@@ -2803,6 +2843,22 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <Sparkles className="w-3 h-3" />
                 <span>{isAudioClipTrack ? 'Audio Waveform' : 'Simpler'}</span>
               </button>
+              <button
+                data-testid="tab-pitch-vocal-editor"
+                onClick={() => {
+                  setActiveTab('pitcheditor');
+                  if (spectrumPlacement === 'dock') onCloseSpectrum?.();
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
+                  activeTab === 'pitcheditor'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#9bd4b8] hover:text-white'
+                }`}
+                title="Built-In Pitch, Vocal & Audio-Note Blob Editor (Melodyne / NewTone / RePitch Hybrid)"
+              >
+                <Wand2 className="w-3 h-3" />
+                <span>Pitch / Vocal Editor</span>
+              </button>
               {!isAudioClipTrack && (
                 <>
                   <button
@@ -2975,6 +3031,22 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <span>Sequencer</span>
               </button>
               <button
+                data-testid="tab-pitch-vocal-editor"
+                onClick={() => {
+                  setActiveTab('pitcheditor');
+                  if (spectrumPlacement === 'dock') onCloseSpectrum?.();
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded whitespace-nowrap transition-colors ${
+                  activeTab === 'pitcheditor'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#9bd4b8] hover:text-white'
+                }`}
+                title="Pitch, Drum Fundamental & Percussion Drop Editor"
+              >
+                <Wand2 className="w-3 h-3 shrink-0" />
+                <span>Pitch / Vocal</span>
+              </button>
+              <button
                 data-testid="tab-fx-rack"
                 onClick={() => {
                   setActiveTab('fx');
@@ -3061,6 +3133,22 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               >
                 <Music className="w-3 h-3 shrink-0" />
                 <span>Piano Roll Keys</span>
+              </button>
+              <button
+                data-testid="tab-pitch-vocal-editor"
+                onClick={() => {
+                  setActiveTab('pitcheditor');
+                  if (spectrumPlacement === 'dock') onCloseSpectrum?.();
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
+                  activeTab === 'pitcheditor'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#9bd4b8] hover:text-white'
+                }`}
+                title="Built-In Pitch, Vocal & Audio-Note Blob Editor"
+              >
+                <Wand2 className="w-3 h-3 shrink-0" />
+                <span>Pitch / Vocal Editor</span>
               </button>
               <button
                 data-testid="tab-key-instrument"
@@ -3164,6 +3252,22 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               >
                 <Music className="w-3 h-3 shrink-0" />
                 <span>Piano Roll Keys</span>
+              </button>
+              <button
+                data-testid="tab-pitch-vocal-editor"
+                onClick={() => {
+                  setActiveTab('pitcheditor');
+                  if (spectrumPlacement === 'dock') onCloseSpectrum?.();
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
+                  activeTab === 'pitcheditor'
+                    ? 'bg-[#57d99f] text-stone-950 font-bold'
+                    : 'text-[#9bd4b8] hover:text-white'
+                }`}
+                title="Built-In Pitch, Vocal & Audio-Note Blob Editor"
+              >
+                <Wand2 className="w-3 h-3 shrink-0" />
+                <span>Pitch / Vocal Editor</span>
               </button>
               <button
                 data-testid="tab-lets-play"
@@ -4176,6 +4280,25 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 lastNoteEvent={lastNoteActivity}
               />
             )
+          ) : activeTab === 'pitcheditor' ? (
+            <PitchVocalEditorDeck
+              selectedTrack={selectedTrack}
+              allTracks={allTracks}
+              selectedClipId={
+                pitchEditorClipId ||
+                (selectedTimelineClip?.trackId === selectedTrack.id
+                  ? selectedTimelineClip.clipId
+                  : null)
+              }
+              bpm={bpm}
+              projectKeyRoot={projectKeyRoot}
+              projectScaleMode={projectScaleMode}
+              isPlaying={isPlaying}
+              onUpdateTrack={(trackId, updates) => onUpdateTrack?.(trackId, updates)}
+              onCreateHarmonyTracks={onCreateHarmonyTracks}
+              onExtractBlobsToMidiTrack={onExtractBlobsToMidiTrack}
+              onCommitClipAudio={onCommitPitchEditorClip}
+            />
           ) : activeTab === 'simpler' && hasWaveformEditorTab ? (
             <SimplerDeck
               selectedTrack={selectedTrack}

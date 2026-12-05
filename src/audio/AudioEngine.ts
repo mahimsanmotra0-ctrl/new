@@ -16,6 +16,12 @@ import { SoundfontManager } from './SoundfontManager';
 import { EffectNodeChain, MODULAR_EFFECTS_REGISTRY } from './ModularEffectsRack';
 import { getTrackAudioClips, getTrackMidiClips } from '../utils/timelineClips';
 import { getActiveParametricEqBands } from '../utils/masterFxRack';
+import {
+  computeGraillonConfigSignature,
+  fxParamsToGraillonConfig,
+  processGraillonPcmChannels,
+} from '../utils/graillonDsp';
+import type { GraillonVocalConfig } from '../types/pitchEditor';
 import { loadPcmBufferFromCache, savePcmBufferToCache } from '../utils/audioBufferCache';
 import { isSynthInstrumentId } from '../utils/synthInstruments';
 import { isOrchestraInstrumentId } from '../utils/orchestraInstruments';
@@ -191,6 +197,7 @@ export class AudioEngine {
 
   // Buffer cache: bufferId -> AudioBuffer
   private audioBuffers: Map<string, AudioBuffer> = new Map();
+  private graillonBufferCache: Map<string, AudioBuffer> = new Map();
 
   // Pure PCM preview channels cache (works immediately even before AudioContext is unlocked)
   private previewChannelsCache: Map<
@@ -777,6 +784,101 @@ export class AudioEngine {
         // ignore
       }
     });
+  }
+
+  public storePcmBuffer(
+    id: string,
+    channels: Float32Array[],
+    sampleRate: number
+  ): AudioBuffer | null {
+    if (!channels.length || channels[0].length === 0) return null;
+    const sr = sampleRate > 8000 ? sampleRate : 44100;
+    const duration = channels[0].length / sr;
+    const cloned = channels.map((ch) => new Float32Array(ch));
+    this.previewChannelsCache.set(id, {
+      sampleRate: sr,
+      duration,
+      channels: cloned,
+    });
+    void savePcmBufferToCache({
+      bufferId: id,
+      sampleRate: sr,
+      duration,
+      channels: cloned,
+    });
+
+    let created: AudioBuffer | null = null;
+    if (this.ctx) {
+      created = this.ctx.createBuffer(cloned.length, cloned[0].length, sr);
+      for (let c = 0; c < cloned.length; c++) {
+        created.getChannelData(c).set(cloned[c]);
+      }
+      this.audioBuffers.set(id, created);
+    }
+    this.bufferLoadedListeners.forEach((cb) => {
+      try {
+        cb(id);
+      } catch {
+        // ignore
+      }
+    });
+    return created;
+  }
+
+  public previewPitchEditorTone(params: {
+    freqHz: number;
+    durationSec?: number;
+    formantSt?: number;
+    gainDb?: number;
+    bufferId?: string;
+    offsetSec?: number;
+    semitoneShift?: number;
+    isSibilant?: boolean;
+  }) {
+    if (!this.ctx || !this.masterGain) return;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    const now = this.ctx.currentTime;
+    const dur = Math.max(0.06, Math.min(0.42, params.durationSec ?? 0.22));
+    const gainLin = Math.max(0.04, Math.min(0.9, 0.28 * Math.pow(10, (params.gainDb ?? 0) / 20)));
+    const formantRatio = Math.pow(2, (params.formantSt ?? 0) / 12);
+
+    const outGain = this.ctx.createGain();
+    outGain.gain.setValueAtTime(0.0001, now);
+    outGain.gain.linearRampToValueAtTime(gainLin, now + 0.012);
+    outGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    const formantFilter = this.ctx.createBiquadFilter();
+    formantFilter.type = 'bandpass';
+    formantFilter.frequency.setValueAtTime(
+      Math.max(220, Math.min(4800, 950 * formantRatio)),
+      now
+    );
+    formantFilter.Q.setValueAtTime(1.2, now);
+
+    formantFilter.connect(outGain);
+    outGain.connect(this.masterGain);
+
+    const buf = params.bufferId ? this.ensureSamplerAudioBuffer(params.bufferId) : undefined;
+    if (buf && params.offsetSec !== undefined && params.offsetSec >= 0 && params.offsetSec < buf.duration - 0.02) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const ratio = params.isSibilant ? 1 : Math.pow(2, (params.semitoneShift ?? 0) / 12);
+      src.playbackRate.setValueAtTime(Math.max(0.25, Math.min(4, ratio)), now);
+      src.connect(formantFilter);
+      src.start(now, Math.max(0, params.offsetSec), dur);
+      src.stop(now + dur + 0.02);
+      return;
+    }
+
+    const freq = Math.max(28, Math.min(4200, params.freqHz || 220));
+    const osc = this.ctx.createOscillator();
+    osc.type = params.isSibilant ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    osc.connect(formantFilter);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
   }
 
   public async hydrateBufferFromCache(bufferId: string): Promise<boolean> {
@@ -1941,6 +2043,8 @@ export class AudioEngine {
     let fxWidth = track.fx.chorus ?? 0;
     let fxComp = track.fx.compression ?? 0;
 
+    let fxGraillonPitchSt = 0;
+
     if (track.masterFxChain && track.masterFxChain.length > 0) {
       const flatten = (ns: MasterFxChainNode[]): MasterFxCardNode[] =>
         ns.flatMap((n) => (n.kind === 'effect' ? [n] : n.enabled ? flatten(n.children) : []));
@@ -1961,6 +2065,15 @@ export class AudioEngine {
           fxComp = Math.max(fxComp, 0.55 * wet);
         } else if (card.effectId === 'stereo_imager' || card.effectId === 'chorus_phaser' || card.effectId === 'hyper_dimension') {
           fxWidth = Math.max(fxWidth, 0.65 * wet);
+        } else if (card.effectId === 'graillon_vocal') {
+          const gCfg = fxParamsToGraillonConfig(p, card.mix ?? 100, true, card.presetName);
+          fxDrive = Math.max(fxDrive, (gCfg.preampDrive / 100) * wet * 0.85);
+          fxComp = Math.max(fxComp, (gCfg.fetOptoComp / 100) * wet * 0.8);
+          fxWidth = Math.max(fxWidth, (Math.max(gCfg.doublerMix, gCfg.chorusMix) / 100) * wet * 0.85);
+          fxGraillonPitchSt += gCfg.pitchShiftSt * wet;
+          if (gCfg.lowCutHz > 25) {
+            nodes.highpass.frequency.setTargetAtTime(Math.max(track.fx.highpassHz ?? 20, gCfg.lowCutHz), now, tc);
+          }
         }
       }
     }
@@ -1981,7 +2094,7 @@ export class AudioEngine {
     nodes.compressor.ratio.setTargetAtTime(1 + (fxComp * 12), now, tc);
 
     // Real-time modulation on actively sounding synth voices, sample voices, and playing audio clips!
-    const totalPitchOffset = (track.fx.pitchSemitones ?? 0) + ((track.fx.fineTuneCents ?? 0) / 100);
+    const totalPitchOffset = (track.fx.pitchSemitones ?? 0) + ((track.fx.fineTuneCents ?? 0) / 100) + fxGraillonPitchSt;
     this.activeVoices.forEach((v) => {
       if (v.trackId !== track.id) return;
       try {
@@ -3436,6 +3549,38 @@ export class AudioEngine {
     }
   }
 
+  private getOrProcessGraillonBuffer(
+    baseBuffer: AudioBuffer,
+    bufferId: string,
+    config: GraillonVocalConfig
+  ): AudioBuffer {
+    if (!this.ctx || !config.enabled) return baseBuffer;
+    const key = `${bufferId}::grail::${computeGraillonConfigSignature(config)}`;
+    const hit = this.graillonBufferCache.get(key);
+    if (hit) return hit;
+
+    const chs: Float32Array[] = [];
+    for (let c = 0; c < Math.min(2, baseBuffer.numberOfChannels); c++) {
+      chs.push(baseBuffer.getChannelData(c));
+    }
+    const processed = processGraillonPcmChannels({
+      channels: chs,
+      sampleRate: baseBuffer.sampleRate,
+      config,
+    });
+    const outChs = processed.length > 1 ? processed : [processed[0], processed[0]];
+    const outBuf = this.ctx.createBuffer(outChs.length, outChs[0].length, baseBuffer.sampleRate);
+    for (let c = 0; c < outChs.length; c++) {
+      outBuf.copyToChannel(new Float32Array(outChs[c]), c);
+    }
+    if (this.graillonBufferCache.size > 24) {
+      const oldestKey = this.graillonBufferCache.keys().next().value;
+      if (oldestKey) this.graillonBufferCache.delete(oldestKey);
+    }
+    this.graillonBufferCache.set(key, outBuf);
+    return outBuf;
+  }
+
   /**
    * Play decoded audio buffer with precise offset and duration clipping
    */
@@ -3463,9 +3608,13 @@ export class AudioEngine {
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
-    const buffer = reverse
+    const rawBuffer = reverse
       ? this.getReversedAudioBuffer(bufferId) || this.audioBuffers.get(bufferId)!
       : this.audioBuffers.get(bufferId)!;
+    const buffer =
+      clipFxSummary?.graillonConfig?.enabled
+        ? this.getOrProcessGraillonBuffer(rawBuffer, `${bufferId}${reverse ? '_rev' : ''}`, clipFxSummary.graillonConfig)
+        : rawBuffer;
     const dest = this.getTrackInput(trackId) || this.masterGain;
     if (!dest) return;
 

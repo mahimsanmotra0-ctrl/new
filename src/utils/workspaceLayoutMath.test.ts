@@ -25,13 +25,13 @@ test('clampBottomInspectorWidth clamps within viewport-aware bounds', () => {
   assert.equal(clampBottomInspectorWidth(Number.NaN, 1440), DEFAULT_BOTTOM_INSPECTOR_WIDTH_PX);
 });
 
-test('getAvailableTabsForTrack hides piano/sequencer/letsplay/drumrack for pure loaded audio tracks', () => {
+test('getAvailableTabsForTrack includes pitcheditor and hides piano/sequencer/letsplay/drumrack for pure loaded audio tracks', () => {
   const audioTabs = getAvailableTabsForTrack({
     type: 'audio',
     instrumentType: 'sampler',
     sampleBufferId: 'buf_123',
   });
-  assert.deepEqual(audioTabs, ['simpler', 'fx', 'spectrum']);
+  assert.deepEqual(audioTabs, ['simpler', 'pitcheditor', 'fx', 'spectrum']);
   assert.equal(audioTabs.includes('piano'), false);
   assert.equal(audioTabs.includes('sequencer'), false);
   assert.equal(audioTabs.includes('letsplay'), false);

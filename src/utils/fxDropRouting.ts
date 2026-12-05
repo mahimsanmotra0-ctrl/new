@@ -10,12 +10,13 @@ import type {
   MasterFxChainNode,
   MasterFxId,
   MidiClipData,
-  MidiNote,
   ModulatorDevice,
   ProjectState,
   Track,
   WarpAlgorithm,
 } from '../types/daw';
+import type { GraillonVocalConfig } from '../types/pitchEditor';
+import { fxParamsToGraillonConfig } from './graillonDsp';
 import { createMasterFxCard } from './masterFxRack';
 import { retrogradeNotes } from './midiTransforms';
 import { mirrorTrimRange, reversePeaksArray } from './sampleReverse';
@@ -224,6 +225,7 @@ export interface ClipFxDspSummary {
   gainMul: number;
   delayMix: number;
   delayMs: number;
+  graillonConfig?: GraillonVocalConfig | null;
 }
 
 export function summarizeClipFxForDsp(fxChain?: MasterFxChainNode[]): ClipFxDspSummary | null {
@@ -236,6 +238,7 @@ export function summarizeClipFxForDsp(fxChain?: MasterFxChainNode[]): ClipFxDspS
   let gainMul = 1;
   let delayMix = 0;
   let delayMs = 375;
+  let graillonConfig: GraillonVocalConfig | null = null;
   let anyActive = false;
 
   for (const node of fxChain) {
@@ -276,12 +279,19 @@ export function summarizeClipFxForDsp(fxChain?: MasterFxChainNode[]): ClipFxDspS
         const hc = Number(params?.highCut ?? 12000);
         highpassHz = Math.max(highpassHz, lc);
         cutoffHz = Math.min(cutoffHz, hc);
+      } else if (card.effectId === 'graillon_vocal') {
+        const cfg = fxParamsToGraillonConfig(params, card.mix ?? 100, true, card.presetName);
+        graillonConfig = cfg;
+        highpassHz = Math.max(highpassHz, cfg.lowCutHz);
+        if (cfg.preampDrive > 1) {
+          driveAmount = Math.max(driveAmount, (cfg.preampDrive / 100) * wet * 0.75);
+        }
       }
     }
   }
 
   if (!anyActive) return null;
-  return { cutoffHz, highpassHz, lowShelfDb, highShelfDb, driveAmount, gainMul, delayMix, delayMs };
+  return { cutoffHz, highpassHz, lowShelfDb, highShelfDb, driveAmount, gainMul, delayMix, delayMs, graillonConfig };
 }
 
 /**

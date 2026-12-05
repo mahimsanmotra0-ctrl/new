@@ -15,6 +15,7 @@ export type BottomDeckTabId =
   | 'letsplay'
   | 'instrument'
   | 'simpler'
+  | 'pitcheditor'
   | 'drumrack'
   | 'drumlanes'
   | 'fx'

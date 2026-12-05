@@ -42,30 +42,30 @@ export function getAvailableTabsForTrack(
   }
 
   if (track.type === 'audio') {
-    const audioTabs: BottomDeckTabId[] = ['simpler', 'fx'];
+    const audioTabs: BottomDeckTabId[] = ['simpler', 'pitcheditor', 'fx'];
     if (!isSpectrumTopCeiling) audioTabs.push('spectrum');
     return audioTabs;
   }
 
   if (track.instrumentType === 'sampler' || Boolean(track.sampleBufferId)) {
-    const samplerTabs: BottomDeckTabId[] = ['simpler', 'piano', 'letsplay', 'fx', 'modulators'];
+    const samplerTabs: BottomDeckTabId[] = ['simpler', 'pitcheditor', 'piano', 'letsplay', 'fx', 'modulators'];
     if (!isSpectrumTopCeiling) samplerTabs.push('spectrum');
     return samplerTabs;
   }
 
   if (track.instrumentType === 'drums' || Boolean(track.drumPads && track.drumPads.length > 0)) {
-    const drumTabs: BottomDeckTabId[] = ['drumlanes', 'piano', 'letsplay', 'drumrack', 'sequencer', 'fx', 'modulators'];
+    const drumTabs: BottomDeckTabId[] = ['drumlanes', 'piano', 'letsplay', 'drumrack', 'sequencer', 'pitcheditor', 'fx', 'modulators'];
     if (!isSpectrumTopCeiling) drumTabs.push('spectrum');
     return drumTabs;
   }
 
   if (track.keyInstrumentId || opts?.isPianoKeysSet1) {
-    const keyTabs: BottomDeckTabId[] = ['letsplay', 'piano', 'instrument', 'fx', 'modulators'];
+    const keyTabs: BottomDeckTabId[] = ['letsplay', 'piano', 'pitcheditor', 'instrument', 'fx', 'modulators'];
     if (!isSpectrumTopCeiling) keyTabs.push('spectrum');
     return keyTabs;
   }
 
-  const synthTabs: BottomDeckTabId[] = ['sequencer', 'piano', 'letsplay', 'fx', 'modulators'];
+  const synthTabs: BottomDeckTabId[] = ['sequencer', 'piano', 'pitcheditor', 'letsplay', 'fx', 'modulators'];
   if (!isSpectrumTopCeiling) synthTabs.push('spectrum');
   return synthTabs;
 }

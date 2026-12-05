@@ -292,8 +292,10 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
           }}
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => {
-            e.stopPropagation();
-            onChangeGain(1.0);
+            if (Math.abs(gainLinear - 1.0) > 0.02) {
+              e.stopPropagation();
+              onChangeGain(1.0);
+            }
           }}
           className={`pointer-events-auto absolute left-1/2 -translate-x-1/2 -translate-y-1/2 px-1.5 h-3.5 rounded-full border text-[8px] font-mono font-bold tabular-nums flex items-center gap-1 cursor-ns-resize transition-opacity shadow ${
             dragging === 'gain' || gainChanged

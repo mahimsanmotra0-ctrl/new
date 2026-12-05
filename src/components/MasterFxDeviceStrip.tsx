@@ -42,6 +42,11 @@ import {
   updateMasterFxParam,
   updateParametricEqBand,
 } from '../utils/masterFxRack';
+import {
+  bitmaskToNoteMatrix,
+  GRAILLON_ENGINE_CHARACTERS,
+  noteMatrixToBitmask,
+} from '../utils/graillonDsp';
 import { RotaryKnob } from './RotaryKnob';
 
 interface MasterFxDeviceStripProps {
@@ -109,7 +114,7 @@ const EdgeStereoMeter: React.FC<{
         {[pctL, pctR].map((pct, idx) => (
           <div key={idx} className="w-[4px] h-full rounded-xs bg-[#0b0e0c] overflow-hidden flex flex-col justify-end">
             <div
-              className="w-full"
+              className="w-full transition-[height] duration-75 ease-out"
               style={{
                 height: `${pct}%`,
                 background:
@@ -647,7 +652,9 @@ const MasterFxCard: React.FC<{
 
   // EXPANDED CARD VIEW
   const cardWidthClass =
-    card.effectId === 'parametric_eq'
+    card.effectId === 'graillon_vocal'
+      ? 'w-[418px]'
+      : card.effectId === 'parametric_eq'
       ? 'w-[356px]'
       : card.effectId === 'multiband_dynamics' || card.effectId === 'dynamic_compressor'
       ? 'w-[336px]'
@@ -1494,6 +1501,133 @@ const MasterFxCard: React.FC<{
                       title="Double-click or Ctrl+Click to reset"
                     />
                   </label>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* C.6 GRAILLON VOCAL SHIFTER (G2/G3/I2 · 12-Note Matrix · PTM · Doubler · Preamp) */}
+          {card.effectId === 'graillon_vocal' && (() => {
+            const engineMode = (String(params.engineMode ?? 'g3') as 'g2' | 'g3' | 'i2');
+            const inertiaMs = Number(params.inertiaMs ?? 28);
+            const snapAmount = Number(params.snapAmount ?? 75);
+            const matrix = bitmaskToNoteMatrix(Number(params.noteMatrixMask ?? 4095));
+            const pitchShiftSt = Number(params.pitchShiftSt ?? 0);
+            const formantShiftSt = Number(params.formantShiftSt ?? 0);
+            const preserveFormants = typeof params.preserveFormants === 'boolean' ? params.preserveFormants : true;
+            const subOctaveMix = Number(params.subOctaveMix ?? 0);
+            const subOctaveDepth = Number(params.subOctaveDepth ?? -12) === -24 ? -24 : -12;
+            const ptmAmount = Number(params.ptmAmount ?? 0);
+            const doublerMix = Number(params.doublerMix ?? 0);
+            const chorusMix = Number(params.chorusMix ?? 0);
+            const preampDrive = Number(params.preampDrive ?? 0);
+            const fetOptoComp = Number(params.fetOptoComp ?? 0);
+            const gateThresholdDb = Number(params.gateThresholdDb ?? -60);
+            const lowCutHz = Number(params.lowCutHz ?? 20);
+            const bitcrusherAmount = Number(params.bitcrusherAmount ?? 0);
+            const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+            const isSharp = (idx: number) => idx === 1 || idx === 3 || idx === 6 || idx === 8 || idx === 10;
+            const engineMeta = GRAILLON_ENGINE_CHARACTERS[engineMode] || GRAILLON_ENGINE_CHARACTERS.g3;
+            const liveCents = card.enabled && liveLevel > 0.01 ? Math.round(Math.sin(phase * 1.9) * (100 - snapAmount) * 0.45) : 0;
+
+            return (
+              <div className="space-y-1" data-testid="graillon-fx-card-body">
+                {/* Top Strip: 3 Engines (G2 / G3 / I2) + Preserve Formants + Live Pitch/PTM Readout */}
+                <div className="flex items-center justify-between gap-1 text-[7.5px] font-mono">
+                  <div className="flex items-center gap-0.5 bg-[#0e1210] p-0.5 rounded border border-[#232d27]">
+                    {(['g2', 'g3', 'i2'] as const).map((eng) => (
+                      <button
+                        key={eng}
+                        type="button"
+                        data-testid={`fx-graillon-engine-${eng}`}
+                        onClick={() => onUpdateCard(updateMasterFxParam(card, 'engineMode', eng))}
+                        className={`px-1.5 py-[1px] rounded uppercase font-bold cursor-pointer ${
+                          engineMode === eng
+                            ? 'bg-[#34d399] text-stone-950'
+                            : 'text-[#84998e] hover:text-white'
+                        }`}
+                        title={GRAILLON_ENGINE_CHARACTERS[eng].description}
+                      >
+                        {eng}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="fx-graillon-preserve-fmt"
+                    onClick={() => onUpdateCard(updateMasterFxParam(card, 'preserveFormants', !preserveFormants))}
+                    className={`px-1.5 py-[2px] rounded border cursor-pointer leading-tight ${
+                      preserveFormants
+                        ? 'bg-[#34d399]/18 border-[#34d399]/60 text-[#6ee7b7] font-bold'
+                        : 'bg-[#0e1210] border-[#232d27] text-[#7e8f86]'
+                    }`}
+                    title="Preserve natural vocal throat resonance during pitch shifting"
+                  >
+                    Fmt Lock
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="fx-graillon-sub-depth"
+                    onClick={() => onUpdateCard(updateMasterFxParam(card, 'subOctaveDepth', subOctaveDepth === -12 ? -24 : -12))}
+                    className="px-1.5 py-[2px] rounded border bg-[#0e1210] border-[#232d27] text-[#9be28f] cursor-pointer leading-tight tabular-nums"
+                    title="Toggle Sub-Octave interval (-12 st or -24 st)"
+                  >
+                    Sub {subOctaveDepth}st
+                  </button>
+                  <span className="text-[7.5px] text-[#7e9287] tabular-nums truncate" title={engineMeta.label}>
+                    {liveCents >= 0 ? `+${liveCents}¢` : `${liveCents}¢`} · {engineMeta.shortLabel}
+                  </span>
+                </div>
+
+                {/* Interactive 12-Note Scale Snap Matrix */}
+                <div className="grid grid-cols-12 gap-[2px] bg-[#0b100d] p-1 rounded border border-[#232d27]">
+                  {noteNames.map((n, idx) => {
+                    const active = matrix[idx];
+                    const sharp = isSharp(idx);
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        data-testid={`fx-graillon-note-${idx}`}
+                        onClick={() => {
+                          const next = [...matrix];
+                          next[idx] = !next[idx];
+                          onUpdateCard(updateMasterFxParam(card, 'noteMatrixMask', noteMatrixToBitmask(next)));
+                        }}
+                        className={`h-[18px] rounded-[2px] text-[7px] font-mono font-bold transition-colors cursor-pointer ${
+                          active
+                            ? sharp
+                              ? 'bg-[#059669] text-white border border-[#34d399]/70'
+                              : 'bg-[#34d399] text-stone-950 border border-[#6ee7b7]'
+                            : sharp
+                            ? 'bg-[#090d0b] text-[#45564d] border border-[#1a221e]'
+                            : 'bg-[#121815] text-[#5e7167] border border-[#222c26]'
+                        }`}
+                        title={`Toggle ${n} in 12-note pitch correction matrix`}
+                      >
+                        {n}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Two Compact Rows of Graillon 3 Vocal Knobs */}
+                <div className="grid grid-cols-7 gap-1 pt-0.5">
+                  <RotaryKnob compact label="Shift" value={pitchShiftSt} min={-12} max={12} step={1} defaultValue={0} size={18} color="#34d399" formatValue={(v) => `${v > 0 ? `+${v}` : v}st`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'pitchShiftSt', Math.round(v)))} />
+                  <RotaryKnob compact label="Fmt" value={formantShiftSt} min={-12} max={12} step={0.5} defaultValue={0} size={18} color="#57d99f" formatValue={(v) => `${v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1)}`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'formantShiftSt', Number(v.toFixed(1))))} />
+                  <RotaryKnob compact label="Snap" value={snapAmount} min={0} max={100} step={1} defaultValue={75} size={18} color="#6ee7b7" formatValue={(v) => `${Math.round(v)}%`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'snapAmount', Math.round(v)))} />
+                  <RotaryKnob compact label="Inertia" value={inertiaMs} min={0} max={150} step={1} defaultValue={28} size={18} color="#9be28f" formatValue={(v) => `${Math.round(v)}ms`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'inertiaMs', Math.round(v)))} />
+                  <RotaryKnob compact label="Sub" value={subOctaveMix} min={0} max={100} step={1} defaultValue={0} size={18} color="#c0a9cc" formatValue={(v) => `${Math.round(v)}%`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'subOctaveMix', Math.round(v)))} />
+                  <RotaryKnob compact label="PTM" value={ptmAmount} min={0} max={100} step={1} defaultValue={0} size={18} color="#f59e0b" formatValue={(v) => `${Math.round(v)}%`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'ptmAmount', Math.round(v)))} />
+                  <RotaryKnob compact label="Crush" value={bitcrusherAmount} min={0} max={100} step={1} defaultValue={0} size={18} color="#e5989b" formatValue={(v) => `${Math.round(v)}%`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'bitcrusherAmount', Math.round(v)))} />
+                </div>
+                <div className="grid grid-cols-6 gap-1">
+                  <RotaryKnob compact label="Doubler" value={doublerMix} min={0} max={100} step={1} defaultValue={0} size={18} color="#38bdf8" formatValue={(v) => `${Math.round(v)}%`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'doublerMix', Math.round(v)))} />
+                  <RotaryKnob compact label="Chorus" value={chorusMix} min={0} max={100} step={1} defaultValue={0} size={18} color="#818cf8" formatValue={(v) => `${Math.round(v)}%`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'chorusMix', Math.round(v)))} />
+                  <RotaryKnob compact label="Preamp" value={preampDrive} min={0} max={100} step={1} defaultValue={0} size={18} color="#f59e0b" formatValue={(v) => `${Math.round(v)}%`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'preampDrive', Math.round(v)))} />
+                  <RotaryKnob compact label="FET/Opto" value={fetOptoComp} min={0} max={100} step={1} defaultValue={0} size={18} color="#d4a359" formatValue={(v) => `${Math.round(v)}%`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'fetOptoComp', Math.round(v)))} />
+                  <RotaryKnob compact label="Gate" value={gateThresholdDb} min={-60} max={0} step={1} defaultValue={-60} size={18} color="#94a3b8" formatValue={(v) => `${Math.round(v)}dB`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'gateThresholdDb', Math.round(v)))} />
+                  <RotaryKnob compact label="LowCut" value={lowCutHz} min={20} max={300} step={5} defaultValue={20} size={18} color="#57d99f" formatValue={(v) => `${Math.round(v)}Hz`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'lowCutHz', Math.round(v)))} />
                 </div>
               </div>
             );

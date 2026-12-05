@@ -24,13 +24,16 @@ import {
   updateParametricEqBand,
 } from './masterFxRack';
 
-test('MASTER_FX_CATALOG contains all 12 core effects across 3 categories', () => {
-  assert.equal(MASTER_FX_CATALOG.length, 12);
+test('MASTER_FX_CATALOG contains all 13 core effects across 3 categories including Graillon Vocal Shifter', () => {
+  assert.equal(MASTER_FX_CATALOG.length, 13);
   const categories = new Set(MASTER_FX_CATALOG.map((item) => item.category));
   assert.deepEqual(
     categories,
     new Set(['Dynamics & EQ', 'Distortion & Saturation', 'Time, Space & Modulation'])
   );
+  const grail = MASTER_FX_CATALOG.find((item) => item.id === 'graillon_vocal');
+  assert.ok(grail);
+  assert.ok(grail.presets.length >= 6);
 });
 
 test('A/B compare preserves independent parameter edits and preset loading works', () => {

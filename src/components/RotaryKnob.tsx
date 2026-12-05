@@ -477,6 +477,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
             strokeDasharray={`${arcLength} ${circumference}`}
             strokeDashoffset={strokeDashoffset - circumference * 0.125}
             strokeLinecap="round"
+            className={isDragging ? '' : 'transition-[stroke-dashoffset] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]'}
           />
         </svg>
 
@@ -494,7 +495,9 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
 
         {/* Rotary Pointer Needle */}
         <div
-          className="absolute w-full h-full flex items-center justify-center pointer-events-none"
+          className={`absolute w-full h-full flex items-center justify-center pointer-events-none ${
+            isDragging ? '' : 'transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]'
+          }`}
           style={{ transform: `rotate(${angle}deg)` }}
         >
           <div
