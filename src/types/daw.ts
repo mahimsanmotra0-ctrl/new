@@ -105,6 +105,7 @@ export interface AudioClipData {
   bufferId: string;
   startBeat: number;
   durationBeats: number;
+  sourceDurationBeats?: number;
   peaks: number[]; // for waveform
   trimStart?: number; // 0 to 1
   trimEnd?: number; // 0 to 1
@@ -325,6 +326,7 @@ export interface MidiClipData {
   name: string;
   startBeat: number;
   durationBeats: number;
+  sourceDurationBeats?: number;
   color?: string;
   fxChain?: MasterFxChainNode[];
   clipEnvelopes?: ClipEnvelopeLane[];

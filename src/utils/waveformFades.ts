@@ -248,3 +248,38 @@ export function buildFadeOverlayGeometry(params: {
     outSlopeHandle,
   };
 }
+
+/**
+ * Computes non-colliding horizontal center X coordinates for the corner fade-in
+ * and fade-out handles so they remain strictly inset inside the clip body and never
+ * overlap outer left/right clip edge resize handles.
+ */
+export function computeInsetFadeHandleXs(params: {
+  width: number;
+  inEndX: number;
+  outStartX: number;
+  edgeClearancePx?: number;
+  minGapPx?: number;
+}): { inHandleX: number; outHandleX: number } {
+  const w = Math.max(24, Number.isFinite(params.width) ? params.width : 24);
+  const clearance = Math.max(8, Math.min(w * 0.35, params.edgeClearancePx ?? 16));
+  const minGap = Math.max(6, params.minGapPx ?? 10);
+
+  const minIn = clearance;
+  const maxOut = w - clearance;
+
+  let inHandleX = Math.max(minIn, Math.min(Math.max(minIn, maxOut - minGap), params.inEndX));
+  let outHandleX = Math.max(Math.min(maxOut, minIn + minGap), Math.min(maxOut, params.outStartX));
+
+  if (outHandleX - inHandleX < minGap && maxOut - minIn >= minGap) {
+    const mid = (inHandleX + outHandleX) * 0.5;
+    inHandleX = Math.max(minIn, Math.min(maxOut - minGap, mid - minGap * 0.5));
+    outHandleX = Math.min(maxOut, inHandleX + minGap);
+  }
+
+  return {
+    inHandleX: Number(inHandleX.toFixed(2)),
+    outHandleX: Number(outHandleX.toFixed(2)),
+  };
+}
+

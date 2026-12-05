@@ -37,6 +37,10 @@ import {
   resolveUnifiedDragSelection,
   reorderTracksInList,
   shouldAutoExtendHorizontalBars,
+  computeAudioClipLoopLayout,
+  expandAudioClipForResize,
+  expandMidiClipWithNotes,
+  moveGridSlicesByDelta,
 } from './timelineClips';
 import { AudioClipData, MidiClipData, MidiNote, Track } from '../types/daw';
 
@@ -835,6 +839,179 @@ test('shouldAutoExtendHorizontalBars detects horizontal scroll near right edge c
     false
   );
 });
+
+test('expandMidiClipWithNotes duplicates pattern notes on right/left expansion and preserves unrelated clips', () => {
+  const clip: MidiClipData = { id: 'mc1', name: 'Lead', startBeat: 0, durationBeats: 4 };
+  const otherClipNotes: MidiNote[] = [
+    { id: 'other_1', pitch: 72, startBeat: 16, durationBeats: 1, velocity: 100 },
+  ];
+  const baseNotes: MidiNote[] = [
+    { id: 'n1', pitch: 60, startBeat: 0, durationBeats: 0.5, velocity: 110 },
+    { id: 'n2', pitch: 64, startBeat: 2, durationBeats: 1, velocity: 95 },
+    ...otherClipNotes,
+  ];
+
+  // Expand right from 4 -> 10 beats (2.5 cycles of 4 beats)
+  const expanded = expandMidiClipWithNotes({
+    clip,
+    allNotes: baseNotes,
+    edge: 'right',
+    initialStartBeat: 0,
+    initialDurationBeats: 4,
+    nextStartBeat: 0,
+    nextDurationBeats: 10,
+  });
+
+  assert.equal(expanded.updatedClip.durationBeats, 10);
+  assert.equal(expanded.updatedClip.sourceDurationBeats, 4);
+
+  const clipNotes = expanded.updatedNotes.filter((n) => n.startBeat < 10);
+  assert.deepEqual(
+    clipNotes.map((n) => ({ pitch: n.pitch, start: n.startBeat })),
+    [
+      { pitch: 60, start: 0 },
+      { pitch: 64, start: 2 },
+      { pitch: 60, start: 4 },
+      { pitch: 64, start: 6 },
+      { pitch: 60, start: 8 },
+    ]
+  );
+  // Unrelated note at beat 16 remains untouched
+  assert.ok(expanded.updatedNotes.some((n) => n.id === 'other_1' && n.startBeat === 16));
+
+  // Shrink back to 4 beats -> cleans tiled copies and keeps original notes
+  const shrunk = expandMidiClipWithNotes({
+    clip: expanded.updatedClip,
+    allNotes: expanded.updatedNotes,
+    edge: 'right',
+    initialStartBeat: 0,
+    initialDurationBeats: 10,
+    nextStartBeat: 0,
+    nextDurationBeats: 4,
+  });
+  assert.equal(shrunk.updatedNotes.filter((n) => n.startBeat < 10).length, 2);
+});
+
+test('expandAudioClipForResize untrims first then loops audio clip and computes loop layout segments', () => {
+  // Start with full 4-beat clip and expand right to 10 beats
+  const res = expandAudioClipForResize({
+    clip: { trimStart: 0, trimEnd: 1 },
+    edge: 'right',
+    initialStartBeat: 0,
+    initialDurationBeats: 4,
+    initialTrimStart: 0,
+    initialTrimEnd: 1,
+    desiredStartBeat: 0,
+    desiredDurationBeats: 10,
+  });
+  assert.equal(res.durationBeats, 10);
+  assert.equal(res.trimStart, 0);
+  assert.equal(res.trimEnd, 1);
+  assert.equal(res.sourceDurationBeats, 4);
+
+  const layout = computeAudioClipLoopLayout(res.durationBeats, res.sourceDurationBeats);
+  assert.equal(layout.isLooped, true);
+  assert.equal(layout.cycleCount, 3);
+  assert.deepEqual(layout.seamBeats, [4, 8]);
+  assert.equal(layout.segments[2].durationBeats, 2);
+  assert.equal(layout.segments[2].endFrac, 0.5);
+
+  // Trimmed clip (trimEnd 0.5 covering 4 beats -> full cycle is 8 beats):
+  // expanding to 6 untrims cleanly to 0.75 without looping; expanding to 12 untrims to 1 and sets sourceDurationBeats = 8
+  const untrim = expandAudioClipForResize({
+    clip: { trimStart: 0, trimEnd: 0.5 },
+    edge: 'right',
+    initialStartBeat: 0,
+    initialDurationBeats: 4,
+    initialTrimStart: 0,
+    initialTrimEnd: 0.5,
+    desiredStartBeat: 0,
+    desiredDurationBeats: 6,
+  });
+  assert.equal(untrim.trimEnd, 0.75);
+  assert.equal(untrim.sourceDurationBeats, undefined);
+
+  const loopAfterUntrim = expandAudioClipForResize({
+    clip: { trimStart: 0, trimEnd: 0.5 },
+    edge: 'right',
+    initialStartBeat: 0,
+    initialDurationBeats: 4,
+    initialTrimStart: 0,
+    initialTrimEnd: 0.5,
+    desiredStartBeat: 0,
+    desiredDurationBeats: 12,
+  });
+  assert.equal(loopAfterUntrim.trimEnd, 1);
+  assert.equal(loopAfterUntrim.sourceDurationBeats, 8);
+});
+
+test('moveGridSlicesByDelta moves marquee-selected partial clip slices across beats and tracks and keeps selection aligned', () => {
+  const t1 = makeBaseTrack({
+    id: 't1',
+    type: 'midi',
+    midiClips: [{ id: 'm1', name: 'Pat', startBeat: 0, durationBeats: 8 }],
+    notes: [
+      { id: 'n_a', pitch: 60, startBeat: 1, durationBeats: 0.5, velocity: 100 },
+      { id: 'n_b', pitch: 64, startBeat: 3, durationBeats: 0.5, velocity: 100 },
+      { id: 'n_c', pitch: 67, startBeat: 6, durationBeats: 0.5, velocity: 100 },
+    ],
+  });
+  const t2 = makeBaseTrack({
+    id: 't2',
+    type: 'midi',
+    midiClips: [],
+    notes: [],
+  });
+
+  const gridSelection = {
+    trackIds: ['t1'],
+    primaryTrackId: 't1',
+    startBeat: 2,
+    endBeat: 4,
+    isPointClick: false,
+  };
+  const slices = collectClipSlicesInGridRange([t1, t2], gridSelection);
+  assert.equal(slices.length, 1);
+
+  // Move selected [2..4) slice +6 beats right and +1 track down onto t2
+  const moved = moveGridSlicesByDelta({
+    tracks: [t1, t2],
+    gridSelection,
+    slices,
+    deltaBeats: 6,
+    deltaTrackIdx: 1,
+    visibleTrackIds: ['t1', 't2'],
+    uidPrefix: 'test',
+  });
+
+  // t1 retains [0..2) and [4..8) remainders with n_a and n_c
+  const nextT1 = moved.tracks.find((t) => t.id === 't1')!;
+  assert.equal(getTrackMidiClips(nextT1).length, 2);
+  assert.deepEqual(
+    (nextT1.notes || []).map((n) => n.startBeat),
+    [1, 6]
+  );
+
+  // t2 receives moved [8..10) slice with shifted note at beat 9
+  const nextT2 = moved.tracks.find((t) => t.id === 't2')!;
+  assert.equal(getTrackMidiClips(nextT2).length, 1);
+  assert.equal(getTrackMidiClips(nextT2)[0].startBeat, 8);
+  assert.equal(getTrackMidiClips(nextT2)[0].durationBeats, 2);
+  assert.deepEqual(
+    (nextT2.notes || []).map((n) => n.startBeat),
+    [9]
+  );
+
+  // nextGridSelection tracks the moved slice on t2 at [8..10) for consecutive arrow/drag moves
+  assert.deepEqual(moved.nextGridSelection, {
+    trackIds: ['t2'],
+    primaryTrackId: 't2',
+    startBeat: 8,
+    endBeat: 10,
+    isPointClick: false,
+  });
+});
+
 
 
 

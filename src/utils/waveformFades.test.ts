@@ -5,6 +5,7 @@ import {
   buildWebAudioFadeCurve,
   clampClipFadeDurations,
   clampNormalizedFades,
+  computeInsetFadeHandleXs,
   curveFromNormalizedSlopeY,
   dbToGainLinear,
   evaluateFadeCurveGain,
@@ -87,3 +88,28 @@ test('buildWebAudioFadeCurve & buildFadeOverlayGeometry produce valid DSP and Ab
   assert.equal(curveFromNormalizedSlopeY(0.58), 'scurve');
   assert.equal(curveFromNormalizedSlopeY(0.85), 'log');
 });
+
+test('computeInsetFadeHandleXs keeps resting fade handles clear of outer 7px edge resize hitzones', () => {
+  const resting = computeInsetFadeHandleXs({
+    width: 180,
+    inEndX: 0,
+    outStartX: 180,
+    edgeClearancePx: 16,
+  });
+  // Handle is 11px wide (radius 5.5px); center >= 16 keeps left edge >= 10.5px (> 7px resize edge)
+  assert.ok(resting.inHandleX >= 16);
+  assert.ok(resting.outHandleX <= 180 - 16);
+  assert.ok(resting.inHandleX - 5.5 > 7);
+  assert.ok(resting.outHandleX + 5.5 < 180 - 7);
+
+  // When dragged inward past clearance, exact curve positions are respected
+  const active = computeInsetFadeHandleXs({
+    width: 180,
+    inEndX: 48,
+    outStartX: 120,
+    edgeClearancePx: 16,
+  });
+  assert.equal(active.inHandleX, 48);
+  assert.equal(active.outHandleX, 120);
+});
+

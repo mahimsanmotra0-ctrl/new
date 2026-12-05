@@ -229,10 +229,14 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
     onCommitLane(nextLanes, editedLane);
   };
 
-  const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
+  const handleLineClick = (e: React.MouseEvent<SVGElement>) => {
     e.stopPropagation();
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
+    const svgEl =
+      e.currentTarget instanceof SVGSVGElement
+        ? e.currentTarget
+        : e.currentTarget.ownerSVGElement;
+    const rect = svgEl?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
     const xPx = e.clientX - rect.left + windowOriginPx;
     const yPx = e.clientY - rect.top;
     const beat = Math.max(0, Math.min(totalBeats, xPx / Math.max(1, pixelsPerBeat)));
@@ -278,15 +282,101 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
   return (
     <div
       data-testid={`track-auto-overlay-${trackId}`}
-      className="absolute inset-0 z-[26] pointer-events-none flex flex-col justify-between"
+      className="absolute inset-0 z-[26] pointer-events-none flex items-end"
     >
-      {/* Compact Sticky Overlay Controls Pill in Top-Left Corner (does not block clip drag headers) */}
+      {/* On-Track SVG Automation Curve & Breakpoints (full lane height; pointer-events-none on empty backdrop so clips stay selectable/draggable) */}
+      <svg
+        width={svgWidth}
+        height={svgHeight}
+        className="absolute inset-0 block pointer-events-none select-none"
+      >
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={strokeHex} stopOpacity={0.14} />
+            <stop offset="100%" stopColor={strokeHex} stopOpacity={0.01} />
+          </linearGradient>
+        </defs>
+
+        {areaD && <path d={areaD} fill={`url(#${gradId})`} pointerEvents="none" />}
+        {pathD && (
+          <path
+            d={pathD}
+            fill="none"
+            stroke="transparent"
+            strokeWidth={12}
+            className="pointer-events-auto cursor-crosshair"
+            onMouseDown={(e) => {
+              if (e.button === 0 && !e.altKey) e.stopPropagation();
+            }}
+            onClick={handleLineClick}
+            onDoubleClick={(e) => e.stopPropagation()}
+          />
+        )}
+        {pathD && (
+          <path
+            d={pathD}
+            fill="none"
+            stroke={strokeHex}
+            strokeWidth={1.85}
+            strokeDasharray={isVirtual ? '5 3' : undefined}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeOpacity={0.9}
+            pointerEvents="none"
+          />
+        )}
+
+        {sortedPoints.map((pt) => {
+          const cx = pt.beat * pixelsPerBeat - windowOriginPx;
+          if (cx < -12 || cx > svgWidth + 12) return null;
+          const cy = Math.max(4, Math.min(svgHeight - 4, (1 - pt.value) * svgHeight));
+          const isSel = selectedPointId === pt.id;
+          const domVal = formatAutomationDomainValue(
+            displayLane,
+            denormalizeAutomationValue(displayLane, pt.value)
+          );
+          return (
+            <circle
+              key={pt.id}
+              cx={cx}
+              cy={cy}
+              r={isSel ? 4.8 : 3.8}
+              fill={isSel ? '#ffffff' : strokeHex}
+              stroke="#07100c"
+              strokeWidth={1.5}
+              className="pointer-events-auto cursor-grab active:cursor-grabbing"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedPointId(pt.id);
+                if (e.altKey) {
+                  commitUpdatedPoints(sortedPoints.filter((p) => p.id !== pt.id));
+                }
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                commitUpdatedPoints(sortedPoints.filter((p) => p.id !== pt.id));
+              }}
+              onMouseDown={(e) => {
+                if (e.button !== 0 || e.altKey) return;
+                e.stopPropagation();
+                setSelectedPointId(pt.id);
+                handleDragPoint(pt, e.clientX, e.clientY);
+              }}
+            >
+              <title>{`${displayLane.paramLabel}: ${domVal} @ Beat ${pt.beat.toFixed(2)} (Drag • Right-click/Alt-click delete)`}</title>
+            </circle>
+          );
+        })}
+      </svg>
+
+      {/* Compact Sticky Overlay Controls Pill in Bottom-Left Corner (keeps clip headers & fade handles clear) */}
       <div
         data-testid={`track-auto-overlay-badge-${trackId}`}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
-        className="sticky left-2 top-0.5 ml-2 mt-0.5 w-max z-[28] pointer-events-auto flex items-center gap-1.5 px-2 py-0.5 rounded-[5px] bg-[#0a120e]/90 border border-[#57d99f]/45 shadow-md text-[8.5px] font-mono backdrop-blur-xs"
+        className="sticky left-2 bottom-1 ml-2 mb-1 w-max z-[28] pointer-events-auto flex items-center gap-1.5 px-1.5 py-[1px] rounded-[5px] bg-[#0a120e]/88 border border-[#57d99f]/40 shadow-md text-[8px] font-mono backdrop-blur-xs"
       >
         <span
           className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -313,7 +403,7 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
         )}
         <span className="text-[#d6ded9] tabular-nums">{activeValueLabel}</span>
         {isVirtual && (
-          <span className="text-[7.5px] text-[#7d9288]">Click line to edit</span>
+          <span className="text-[7.5px] text-[#7d9288] hidden sm:inline">Line</span>
         )}
         {onAddSubLane && (
           <button
@@ -343,82 +433,6 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
           </button>
         )}
       </div>
-
-      {/* On-Track SVG Automation Curve & Breakpoints (Positioned below clip header strip so clip headers stay draggable) */}
-      <svg
-        width={svgWidth}
-        height={svgHeight}
-        onMouseDown={(e) => {
-          if (e.button === 0 && !e.altKey) e.stopPropagation();
-        }}
-        onClick={handleSvgClick}
-        onDoubleClick={(e) => e.stopPropagation()}
-        className="block pointer-events-auto cursor-crosshair select-none shrink-0"
-      >
-        <defs>
-          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={strokeHex} stopOpacity={0.18} />
-            <stop offset="100%" stopColor={strokeHex} stopOpacity={0.01} />
-          </linearGradient>
-        </defs>
-
-        {areaD && <path d={areaD} fill={`url(#${gradId})`} pointerEvents="none" />}
-        {pathD && (
-          <path
-            d={pathD}
-            fill="none"
-            stroke={strokeHex}
-            strokeWidth={2}
-            strokeDasharray={isVirtual ? '5 3' : undefined}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={0.95}
-          />
-        )}
-
-        {sortedPoints.map((pt) => {
-          const cx = pt.beat * pixelsPerBeat - windowOriginPx;
-          if (cx < -12 || cx > svgWidth + 12) return null;
-          const cy = Math.max(4, Math.min(svgHeight - 4, (1 - pt.value) * svgHeight));
-          const isSel = selectedPointId === pt.id;
-          const domVal = formatAutomationDomainValue(
-            displayLane,
-            denormalizeAutomationValue(displayLane, pt.value)
-          );
-          return (
-            <circle
-              key={pt.id}
-              cx={cx}
-              cy={cy}
-              r={isSel ? 4.8 : 3.8}
-              fill={isSel ? '#ffffff' : strokeHex}
-              stroke="#07100c"
-              strokeWidth={1.5}
-              className="cursor-grab active:cursor-grabbing"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSelectedPointId(pt.id);
-                if (e.altKey) {
-                  commitUpdatedPoints(sortedPoints.filter((p) => p.id !== pt.id));
-                }
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                commitUpdatedPoints(sortedPoints.filter((p) => p.id !== pt.id));
-              }}
-              onMouseDown={(e) => {
-                if (e.button !== 0 || e.altKey) return;
-                e.stopPropagation();
-                setSelectedPointId(pt.id);
-                handleDragPoint(pt, e.clientX, e.clientY);
-              }}
-            >
-              <title>{`${displayLane.paramLabel}: ${domVal} @ Beat ${pt.beat.toFixed(2)} (Drag • Right-click/Alt-click delete)`}</title>
-            </circle>
-          );
-        })}
-      </svg>
     </div>
   );
 };

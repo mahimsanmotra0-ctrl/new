@@ -16,6 +16,7 @@ export function computeNext16thStepIndex(playBeat: number): number {
 export interface ClipPlaybackWindowParams {
   clipStartBeat: number;
   clipDurationBeats: number;
+  sourceDurationBeats?: number;
   playFromBeat: number;
   loopStartBeat: number;
   loopEndBeat: number;
@@ -34,8 +35,8 @@ export interface ClipPlaybackWindowResult {
 
 /**
  * Computes exact source offset & capped playback duration for an audio clip
- * resuming mid-clip at `playFromBeat`, clamped cleanly at `loopEndBeat` when looping
- * so long samples stop on loop wrap instead of overlapping the next iteration.
+ * resuming mid-clip at `playFromBeat` (including looped/expanded audio clips),
+ * clamped cleanly at `loopEndBeat` when looping so long samples stop on loop wrap.
  */
 export function computeMidClipPlaybackWindow(
   params: ClipPlaybackWindowParams
@@ -43,6 +44,7 @@ export function computeMidClipPlaybackWindow(
   const {
     clipStartBeat,
     clipDurationBeats,
+    sourceDurationBeats,
     playFromBeat,
     loopStartBeat,
     loopEndBeat,
@@ -56,8 +58,6 @@ export function computeMidClipPlaybackWindow(
   const safeDurBeats = Math.max(0.05, clipDurationBeats);
   const clipEndBeat = clipStartBeat + safeDurBeats;
 
-  // Must strictly span across `playFromBeat` (start <= playFromBeat < end)
-  // Exception: if exact on clipStartBeat, step scheduler plays it unless already strictly > clipStart
   if (playFromBeat <= clipStartBeat + 1e-4 || playFromBeat >= clipEndBeat - 1e-4) {
     return { shouldPlay: false, offsetSec: 0, playDurationSec: 0 };
   }
@@ -68,11 +68,6 @@ export function computeMidClipPlaybackWindow(
       ? Math.min(clipEndBeat, loopEndBeat)
       : clipEndBeat;
 
-  const remainingBeats = effectiveEndBeat - playFromBeat;
-  if (remainingBeats <= 1e-4) {
-    return { shouldPlay: false, offsetSec: 0, playDurationSec: 0 };
-  }
-
   const secPerBeat = 60 / Math.max(20, bpm || 120);
   const trimS = Math.max(0, Math.min(1, trimStart));
   const trimE = Math.max(trimS + 0.0001, Math.min(1, trimEnd));
@@ -80,8 +75,22 @@ export function computeMidClipPlaybackWindow(
   const trimEndSec = trimE * Math.max(0, bufferDurationSec);
   const availableTrimmedSec = Math.max(0, trimEndSec - trimStartSec);
 
-  const beatsElapsedInClip = playFromBeat - clipStartBeat;
-  const elapsedSec = beatsElapsedInClip * secPerBeat;
+  const cycleBeats =
+    sourceDurationBeats && sourceDurationBeats > 0.05 && safeDurBeats > sourceDurationBeats + 0.02
+      ? sourceDurationBeats
+      : safeDurBeats;
+  const rawElapsed = playFromBeat - clipStartBeat;
+  const cycleIndex = Math.floor((rawElapsed + 1e-6) / cycleBeats);
+  const cycleStartBeat = clipStartBeat + cycleIndex * cycleBeats;
+  const cycleEndBeat = Math.min(effectiveEndBeat, cycleStartBeat + cycleBeats);
+
+  const remainingBeats = cycleEndBeat - playFromBeat;
+  if (remainingBeats <= 1e-4) {
+    return { shouldPlay: false, offsetSec: 0, playDurationSec: 0 };
+  }
+
+  const beatsElapsedInCycle = Math.max(0, playFromBeat - cycleStartBeat);
+  const elapsedSec = beatsElapsedInCycle * secPerBeat;
   const offsetSec = trimStartSec + elapsedSec;
   if (offsetSec >= trimEndSec - 0.001) {
     return { shouldPlay: false, offsetSec: 0, playDurationSec: 0 };
@@ -148,3 +157,86 @@ export function computeScheduledClipDurationSec(params: {
 
   return Math.max(0, Math.min(timelineSec, trimmedSec));
 }
+
+export interface LoopedAudioScheduleSegment {
+  cycleIndex: number;
+  startBeat: number;
+  durationBeats: number;
+  offsetSec: number;
+  playDurationSec: number;
+  isFirstCycle: boolean;
+  isLastCycle: boolean;
+}
+
+/**
+ * Expands a clip into individual loop-cycle trigger segments when `durationBeats > sourceDurationBeats`.
+ * Single-cycle clips return exactly 1 segment.
+ */
+export function computeLoopedAudioScheduleSegments(params: {
+  clipStartBeat: number;
+  clipDurationBeats: number;
+  sourceDurationBeats?: number;
+  loopStartBeat: number;
+  loopEndBeat: number;
+  isLooping: boolean;
+  bpm: number;
+  bufferDurationSec: number;
+  trimStart?: number;
+  trimEnd?: number;
+}): LoopedAudioScheduleSegment[] {
+  const {
+    clipStartBeat,
+    clipDurationBeats,
+    sourceDurationBeats,
+    loopStartBeat,
+    loopEndBeat,
+    isLooping,
+    bpm,
+    bufferDurationSec,
+    trimStart = 0,
+    trimEnd = 1,
+  } = params;
+
+  const safeDur = Math.max(0.05, clipDurationBeats);
+  const cycleBeats =
+    sourceDurationBeats && sourceDurationBeats > 0.05 && safeDur > sourceDurationBeats + 0.02
+      ? sourceDurationBeats
+      : safeDur;
+
+  const trimS = Math.max(0, Math.min(1, trimStart));
+  const trimStartSec = trimS * Math.max(0, bufferDurationSec);
+  const segCount = Math.max(1, Math.ceil((safeDur - 1e-5) / cycleBeats));
+  const segments: LoopedAudioScheduleSegment[] = [];
+
+  for (let i = 0; i < segCount; i++) {
+    const startOffset = i * cycleBeats;
+    const segDurBeats = Math.min(cycleBeats, safeDur - startOffset);
+    if (segDurBeats <= 0.02) break;
+    const segStartBeat = Number((clipStartBeat + startOffset).toFixed(6));
+    const playDurationSec = computeScheduledClipDurationSec({
+      clipStartBeat: segStartBeat,
+      clipDurationBeats: segDurBeats,
+      loopStartBeat,
+      loopEndBeat,
+      isLooping,
+      bpm,
+      bufferDurationSec,
+      trimStart,
+      trimEnd,
+    });
+    if (playDurationSec > 0.005) {
+      segments.push({
+        cycleIndex: i,
+        startBeat: segStartBeat,
+        durationBeats: Number(segDurBeats.toFixed(6)),
+        offsetSec: trimStartSec,
+        playDurationSec,
+        isFirstCycle: i === 0,
+        isLastCycle: i === segCount - 1,
+      });
+    }
+  }
+
+  return segments;
+}
+

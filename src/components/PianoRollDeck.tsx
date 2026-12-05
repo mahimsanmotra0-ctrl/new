@@ -4441,6 +4441,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                     name: `${selectedTrack.name} Pattern`,
                     startBeat: 0,
                     durationBeats: Math.max(4, Math.ceil(maxEnd)),
+                    sourceDurationBeats: Math.max(4, Math.ceil(maxEnd)),
                     color: selectedTrack.color,
                   };
                   onUpdateTrack(selectedTrack.id, {
@@ -4448,7 +4449,14 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                     midiClips:
                       selectedTrack.midiClips && selectedTrack.midiClips.length > 0
                         ? selectedTrack.midiClips.map((c, idx) =>
-                            idx === 0 ? { ...c, durationBeats: Math.max(c.durationBeats, nextClip.durationBeats) } : c
+                            idx === 0
+                              ? {
+                                  ...c,
+                                  durationBeats: Math.max(c.durationBeats, nextClip.durationBeats),
+                                  sourceDurationBeats:
+                                    c.sourceDurationBeats ?? Math.max(c.durationBeats, nextClip.durationBeats),
+                                }
+                              : c
                           )
                         : [nextClip],
                   });

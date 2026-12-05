@@ -4,6 +4,7 @@ import {
   WaveformFadeCurve,
   buildFadeOverlayGeometry,
   clampNormalizedFades,
+  computeInsetFadeHandleXs,
   curveFromNormalizedSlopeY,
   formatGainDbLabel,
   nextFadeCurve,
@@ -54,6 +55,11 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [dims, setDims] = useState<{ w: number; h: number }>({ w: 200, h: 64 });
   const [dragging, setDragging] = useState<FadeDragMode>(null);
+  const dragOriginRef = useRef<{
+    startX: number;
+    startInFrac: number;
+    startOutFrac: number;
+  } | null>(null);
 
   const liveCallbacksRef = useRef({
     fadeInFrac,
@@ -117,9 +123,13 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
       } = liveCallbacksRef.current;
 
       if (dragging === 'in') {
-        const raw = (e.clientX - rect.left) / Math.max(12, rect.width);
+        const origin = dragOriginRef.current;
+        const widthPx = Math.max(12, rect.width);
+        const raw = origin
+          ? origin.startInFrac + (e.clientX - origin.startX) / widthPx
+          : (e.clientX - rect.left) / widthPx;
         const clamped = clampNormalizedFades({
-          fadeInNorm: raw < 0.012 ? 0 : raw,
+          fadeInNorm: raw < 0.01 ? 0 : raw,
           fadeOutNorm: curOut,
           changedEdge: 'in',
         });
@@ -129,10 +139,14 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
           changedEdge: 'in',
         });
       } else if (dragging === 'out') {
-        const raw = (rect.right - e.clientX) / Math.max(12, rect.width);
+        const origin = dragOriginRef.current;
+        const widthPx = Math.max(12, rect.width);
+        const raw = origin
+          ? origin.startOutFrac + (origin.startX - e.clientX) / widthPx
+          : (rect.right - e.clientX) / widthPx;
         const clamped = clampNormalizedFades({
           fadeInNorm: curIn,
-          fadeOutNorm: raw < 0.012 ? 0 : raw,
+          fadeOutNorm: raw < 0.01 ? 0 : raw,
           changedEdge: 'out',
         });
         emitFades({
@@ -157,7 +171,10 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
       }
     };
 
-    const onUp = () => setDragging(null);
+    const onUp = () => {
+      dragOriginRef.current = null;
+      setDragging(null);
+    };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     return () => {
@@ -247,6 +264,11 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
           if (e.button !== 0) return;
           e.stopPropagation();
           e.preventDefault();
+          dragOriginRef.current = {
+            startX: e.clientX,
+            startInFrac: fadeInFrac,
+            startOutFrac: fadeOutFrac,
+          };
           setDragging('in');
         }}
         onClick={(e) => e.stopPropagation()}
@@ -266,7 +288,13 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
             : 'opacity-45 group-hover/fade:opacity-100'
         }`}
         style={{
-          left: `${Math.max(6, Math.min(dims.w - 14, geom.inEndX))}px`,
+          left: `${computeInsetFadeHandleXs({
+            width: dims.w,
+            inEndX: geom.inEndX,
+            outStartX: geom.outStartX,
+            edgeClearancePx: 16,
+            minGapPx: 10,
+          }).inHandleX}px`,
           backgroundColor: accentColor,
         }}
         title={`Fade In${fadeInLabel ? `: ${fadeInLabel}` : ''} (${getCurveLabel(fadeInCurve)}) • Drag horizontally · Double-click reset · Right-click curve`}
@@ -313,6 +341,11 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
           if (e.button !== 0) return;
           e.stopPropagation();
           e.preventDefault();
+          dragOriginRef.current = {
+            startX: e.clientX,
+            startInFrac: fadeInFrac,
+            startOutFrac: fadeOutFrac,
+          };
           setDragging('out');
         }}
         onClick={(e) => e.stopPropagation()}
@@ -332,7 +365,13 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
             : 'opacity-45 group-hover/fade:opacity-100'
         }`}
         style={{
-          left: `${Math.max(14, Math.min(dims.w - 6, geom.outStartX))}px`,
+          left: `${computeInsetFadeHandleXs({
+            width: dims.w,
+            inEndX: geom.inEndX,
+            outStartX: geom.outStartX,
+            edgeClearancePx: 16,
+            minGapPx: 10,
+          }).outHandleX}px`,
           backgroundColor: accentColor,
         }}
         title={`Fade Out${fadeOutLabel ? `: ${fadeOutLabel}` : ''} (${getCurveLabel(fadeOutCurve)}) • Drag horizontally · Double-click reset · Right-click curve`}

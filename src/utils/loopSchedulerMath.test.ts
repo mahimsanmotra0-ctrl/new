@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeLoopedAudioScheduleSegments,
   computeMidClipPlaybackWindow,
   computeNext16thStepIndex,
   computeScheduledClipDurationSec,
@@ -65,3 +66,47 @@ test('computeScheduledClipDurationSec prevents scheduled clips from bleeding acr
   });
   assert.equal(sec, 2.0); // Beats 4..8 = 4 beats = 2.0s at 120 BPM
 });
+
+test('computeLoopedAudioScheduleSegments & looped mid-clip resume handle expanded audio cycles cleanly', () => {
+  // 4-beat clip expanded to 10 beats (2 full cycles + 2-beat partial 3rd cycle)
+  const segs = computeLoopedAudioScheduleSegments({
+    clipStartBeat: 0,
+    clipDurationBeats: 10,
+    sourceDurationBeats: 4,
+    loopStartBeat: 0,
+    loopEndBeat: 32,
+    isLooping: true,
+    bpm: 120,
+    bufferDurationSec: 2, // 4 beats at 120 BPM = 2s
+    trimStart: 0,
+    trimEnd: 1,
+  });
+  assert.equal(segs.length, 3);
+  assert.deepEqual(
+    segs.map((s) => ({ startBeat: s.startBeat, dur: s.durationBeats, playSec: s.playDurationSec })),
+    [
+      { startBeat: 0, dur: 4, playSec: 2 },
+      { startBeat: 4, dur: 4, playSec: 2 },
+      { startBeat: 8, dur: 2, playSec: 1 },
+    ]
+  );
+
+  // Mid-clip resume at beat 5.5 lands 1.5 beats into cycle 1 (startBeat 4) -> offset 0.75s, remaining 1.25s
+  const mid = computeMidClipPlaybackWindow({
+    clipStartBeat: 0,
+    clipDurationBeats: 10,
+    sourceDurationBeats: 4,
+    playFromBeat: 5.5,
+    loopStartBeat: 0,
+    loopEndBeat: 32,
+    isLooping: true,
+    bpm: 120,
+    bufferDurationSec: 2,
+    trimStart: 0,
+    trimEnd: 1,
+  });
+  assert.equal(mid.shouldPlay, true);
+  assert.equal(mid.offsetSec, 0.75);
+  assert.equal(mid.playDurationSec, 1.25);
+});
+

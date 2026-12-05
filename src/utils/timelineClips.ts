@@ -1544,11 +1544,17 @@ export function moveSelectedClipsByDelta(
   tracks: Track[],
   targets: SelectedClipRef[],
   deltaBeats: number,
-  deltaTrackIdx: number
+  deltaTrackIdx: number,
+  options?: { visibleTrackIds?: string[] }
 ): { tracks: Track[]; moved: SelectedClipRef[]; appliedDeltaBeats: number } {
   if (!targets || targets.length === 0 || (deltaBeats === 0 && deltaTrackIdx === 0)) {
     return { tracks, moved: targets, appliedDeltaBeats: 0 };
   }
+
+  const orderedVisibleIds =
+    options?.visibleTrackIds && options.visibleTrackIds.length > 0
+      ? options.visibleTrackIds.filter((id) => tracks.some((t) => t.id === id))
+      : tracks.map((t) => t.id);
 
   interface PendingMove {
     ref: SelectedClipRef;
@@ -1567,27 +1573,61 @@ export function moveSelectedClipsByDelta(
     if (srcTrackIdx === -1) continue;
     const srcTrack = tracks[srcTrackIdx];
 
-    // Determine target track index
+    // Determine target track index walking visible arrangement order when provided
     let destTrackIdx = srcTrackIdx;
     if (deltaTrackIdx !== 0) {
-      const dir = Math.sign(deltaTrackIdx);
-      const wantedIdx = srcTrackIdx + deltaTrackIdx;
-      const isCompatible = (dest: Track) =>
-        ref.clipKind === 'audio'
-          ? dest.type === 'audio' || getTrackAudioClips(dest).length > 0
-          : dest.type === 'midi';
+      const isCompatible = (dest: Track) => {
+        if (dest.isGroup || dest.type === 'group' || dest.type === 'return') return false;
+        if (ref.clipKind === 'audio') {
+          const isBlankEmptyMidi =
+            dest.type === 'midi' &&
+            (!dest.notes || dest.notes.length === 0) &&
+            (!dest.instrumentType || dest.instrumentType === 'empty' || dest.instrumentType === 'none');
+          return dest.type === 'audio' || getTrackAudioClips(dest).length > 0 || isBlankEmptyMidi;
+        }
+        return dest.type === 'midi';
+      };
 
-      if (wantedIdx >= 0 && wantedIdx < tracks.length && isCompatible(tracks[wantedIdx])) {
-        destTrackIdx = wantedIdx;
-      } else {
-        // Scan in the arrow direction for the next compatible track if an opposite-type track sits in between
-        let scan = srcTrackIdx + dir;
-        while (scan >= 0 && scan < tracks.length) {
-          if (isCompatible(tracks[scan])) {
-            destTrackIdx = scan;
-            break;
+      const visIdx = orderedVisibleIds.indexOf(srcTrack.id);
+      if (visIdx !== -1) {
+        const dir = Math.sign(deltaTrackIdx);
+        const wantedVisIdx = visIdx + deltaTrackIdx;
+        if (wantedVisIdx >= 0 && wantedVisIdx < orderedVisibleIds.length) {
+          const wantedTrackIdx = tracks.findIndex((t) => t.id === orderedVisibleIds[wantedVisIdx]);
+          if (wantedTrackIdx >= 0 && isCompatible(tracks[wantedTrackIdx])) {
+            destTrackIdx = wantedTrackIdx;
+          } else {
+            let scan = visIdx + dir;
+            while (scan >= 0 && scan < orderedVisibleIds.length) {
+              const candIdx = tracks.findIndex((t) => t.id === orderedVisibleIds[scan]);
+              if (candIdx >= 0 && isCompatible(tracks[candIdx])) {
+                destTrackIdx = candIdx;
+                break;
+              }
+              scan += dir;
+            }
           }
-          scan += dir;
+        } else {
+          let scan = Math.max(0, Math.min(orderedVisibleIds.length - 1, wantedVisIdx));
+          const candIdx = tracks.findIndex((t) => t.id === orderedVisibleIds[scan]);
+          if (candIdx >= 0 && isCompatible(tracks[candIdx])) {
+            destTrackIdx = candIdx;
+          }
+        }
+      } else {
+        const dir = Math.sign(deltaTrackIdx);
+        const wantedIdx = srcTrackIdx + deltaTrackIdx;
+        if (wantedIdx >= 0 && wantedIdx < tracks.length && isCompatible(tracks[wantedIdx])) {
+          destTrackIdx = wantedIdx;
+        } else {
+          let scan = srcTrackIdx + dir;
+          while (scan >= 0 && scan < tracks.length) {
+            if (isCompatible(tracks[scan])) {
+              destTrackIdx = scan;
+              break;
+            }
+            scan += dir;
+          }
         }
       }
     }
@@ -1983,6 +2023,656 @@ export function shouldAutoExtendHorizontalBars(params: {
   if (worldScrollLeftPx <= 8) return false;
   return worldScrollLeftPx + viewportWidthPx >= worldTotalWidthPx - Math.max(80, thresholdPx);
 }
+
+export interface AudioClipLoopSegment {
+  index: number;
+  startBeatOffset: number;
+  durationBeats: number;
+  endFrac: number;
+}
+
+export interface AudioClipLoopLayout {
+  isLooped: boolean;
+  cycleBeats: number;
+  cycleCount: number;
+  seamBeats: number[];
+  segments: AudioClipLoopSegment[];
+}
+
+/**
+ * Computes visual & playback repetition segments for an audio or MIDI clip expanded
+ * past its source cycle length (`sourceDurationBeats`).
+ */
+export function computeAudioClipLoopLayout(
+  durationBeats: number,
+  sourceDurationBeats?: number
+): AudioClipLoopLayout {
+  const safeDur = Math.max(0.05, Number.isFinite(durationBeats) ? durationBeats : 4);
+  if (
+    !sourceDurationBeats ||
+    !Number.isFinite(sourceDurationBeats) ||
+    sourceDurationBeats <= 0.05 ||
+    safeDur <= sourceDurationBeats + 0.02
+  ) {
+    return {
+      isLooped: false,
+      cycleBeats: safeDur,
+      cycleCount: 1,
+      seamBeats: [],
+      segments: [
+        {
+          index: 0,
+          startBeatOffset: 0,
+          durationBeats: safeDur,
+          endFrac: 1,
+        },
+      ],
+    };
+  }
+
+  const cycleBeats = Math.max(0.25, sourceDurationBeats);
+  const segments: AudioClipLoopSegment[] = [];
+  const seamBeats: number[] = [];
+  let offset = 0;
+  let index = 0;
+
+  while (offset < safeDur - 1e-4 && index < 256) {
+    const segDur = Math.min(cycleBeats, safeDur - offset);
+    if (segDur <= 0.01) break;
+    if (index > 0) {
+      seamBeats.push(Number(offset.toFixed(6)));
+    }
+    segments.push({
+      index,
+      startBeatOffset: Number(offset.toFixed(6)),
+      durationBeats: Number(segDur.toFixed(6)),
+      endFrac: Math.max(0.01, Math.min(1, segDur / cycleBeats)),
+    });
+    offset += cycleBeats;
+    index += 1;
+  }
+
+  if (segments.length === 0) {
+    return {
+      isLooped: false,
+      cycleBeats: safeDur,
+      cycleCount: 1,
+      seamBeats: [],
+      segments: [{ index: 0, startBeatOffset: 0, durationBeats: safeDur, endFrac: 1 }],
+    };
+  }
+
+  return {
+    isLooped: segments.length > 1 || safeDur > cycleBeats + 0.02,
+    cycleBeats,
+    cycleCount: segments.length,
+    seamBeats,
+    segments,
+  };
+}
+
+/**
+ * Computes updated trim/loop parameters when resizing an audio clip edge.
+ * Expanding past full source sample bounds preserves `[trimStart..trimEnd]` and
+ * sets `sourceDurationBeats` so the clip loops/duplicates seamlessly instead of
+ * stretching empty space or freezing at `trimEnd = 1`.
+ */
+export function expandAudioClipForResize(params: {
+  clip: Pick<AudioClipData, 'trimStart' | 'trimEnd' | 'sourceDurationBeats'>;
+  edge: 'left' | 'right';
+  initialStartBeat: number;
+  initialDurationBeats: number;
+  initialTrimStart: number;
+  initialTrimEnd: number;
+  desiredStartBeat: number;
+  desiredDurationBeats: number;
+}): {
+  startBeat: number;
+  durationBeats: number;
+  trimStart: number;
+  trimEnd: number;
+  sourceDurationBeats?: number;
+} {
+  const {
+    clip,
+    edge,
+    initialStartBeat,
+    initialDurationBeats,
+    initialTrimStart,
+    initialTrimEnd,
+    desiredStartBeat,
+    desiredDurationBeats,
+  } = params;
+
+  const initDur = Math.max(0.25, initialDurationBeats);
+  const nextDur = Math.max(0.25, desiredDurationBeats);
+  const nextStart = Math.max(0, desiredStartBeat);
+  const trimA = Math.max(0, Math.min(0.98, initialTrimStart));
+  const trimB = Math.max(trimA + 0.02, Math.min(1, initialTrimEnd));
+  const baseTrimSpan = Math.max(0.02, trimB - trimA);
+  const existingCycle =
+    clip.sourceDurationBeats && clip.sourceDurationBeats > 0.05
+      ? clip.sourceDurationBeats
+      : undefined;
+
+  if (edge === 'right') {
+    const fullCycleDur =
+      existingCycle ?? initDur * ((1 - trimA) / baseTrimSpan);
+
+    if (nextDur > fullCycleDur + 0.02) {
+      return {
+        startBeat: nextStart,
+        durationBeats: Number(nextDur.toFixed(6)),
+        trimStart: trimA,
+        trimEnd: existingCycle ? trimB : 1,
+        sourceDurationBeats: Number(fullCycleDur.toFixed(6)),
+      };
+    }
+
+    const ratioToFull = nextDur / Math.max(0.05, fullCycleDur);
+    const nextTrimEnd = existingCycle
+      ? Math.max(trimA + 0.02, Math.min(1, trimA + baseTrimSpan * ratioToFull))
+      : Math.max(trimA + 0.02, Math.min(1, trimA + (1 - trimA) * ratioToFull));
+    return {
+      startBeat: nextStart,
+      durationBeats: Number(nextDur.toFixed(6)),
+      trimStart: trimA,
+      trimEnd: Number(nextTrimEnd.toFixed(6)),
+      sourceDurationBeats:
+        existingCycle && nextDur >= existingCycle - 0.02 ? existingCycle : undefined,
+    };
+  }
+
+  // Left edge resize / expansion
+  const fullCycleDur = existingCycle ?? initDur * (trimB / baseTrimSpan);
+  if (nextDur > fullCycleDur + 0.02) {
+    return {
+      startBeat: Number(nextStart.toFixed(6)),
+      durationBeats: Number(nextDur.toFixed(6)),
+      trimStart: existingCycle ? trimA : 0,
+      trimEnd: trimB,
+      sourceDurationBeats: Number(fullCycleDur.toFixed(6)),
+    };
+  }
+
+  const ratioToFull = nextDur / Math.max(0.05, fullCycleDur);
+  const nextTrimStart = existingCycle
+    ? Math.max(0, Math.min(trimB - 0.02, trimB - baseTrimSpan * ratioToFull))
+    : Math.max(0, Math.min(trimB - 0.02, trimB - trimB * ratioToFull));
+  return {
+    startBeat: Number(nextStart.toFixed(6)),
+    durationBeats: Number(nextDur.toFixed(6)),
+    trimStart: Number(nextTrimStart.toFixed(6)),
+    trimEnd: trimB,
+    sourceDurationBeats:
+      existingCycle && nextDur >= existingCycle - 0.02 ? existingCycle : undefined,
+  };
+}
+
+/**
+ * Expands or trims a MIDI clip and duplicates its base pattern notes cyclically across
+ * the expanded clip span while leaving other clips' notes on the same track untouched.
+ */
+export function expandMidiClipWithNotes(params: {
+  clip: MidiClipData;
+  allNotes: MidiNote[];
+  edge: 'left' | 'right';
+  initialStartBeat: number;
+  initialDurationBeats: number;
+  nextStartBeat: number;
+  nextDurationBeats: number;
+  uidPrefix?: string;
+}): {
+  updatedClip: MidiClipData;
+  updatedNotes: MidiNote[];
+} {
+  const {
+    clip,
+    allNotes,
+    edge,
+    initialStartBeat,
+    initialDurationBeats,
+    nextStartBeat,
+    nextDurationBeats,
+    uidPrefix = 'rep',
+  } = params;
+
+  const safeNextStart = Math.max(0, Number(nextStartBeat.toFixed(6)));
+  const safeNextDur = Math.max(0.25, Number(nextDurationBeats.toFixed(6)));
+  const safeNextEnd = Number((safeNextStart + safeNextDur).toFixed(6));
+
+  const initStart = Math.max(0, initialStartBeat);
+  const initDur = Math.max(0.25, initialDurationBeats);
+  const cycleBeats = Math.max(
+    0.25,
+    clip.sourceDurationBeats && clip.sourceDurationBeats > 0.05
+      ? clip.sourceDurationBeats
+      : initDur
+  );
+
+  const curStart = clip.startBeat;
+  const curEnd = clip.startBeat + Math.max(0.05, clip.durationBeats);
+
+  // Extract base motif notes from the anchor cycle [baseOrigin, baseOrigin + cycleBeats)
+  const baseOrigin =
+    edge === 'right'
+      ? initStart
+      : Math.max(0, initStart + initDur - cycleBeats);
+
+  const curClipNotes = allNotes.filter(
+    (n) => n.startBeat >= curStart - EPS && n.startBeat < curEnd - EPS
+  );
+  const basePatternNotes = curClipNotes
+    .filter((n) => n.startBeat >= baseOrigin - EPS && n.startBeat < baseOrigin + cycleBeats - EPS)
+    .map((n) => ({
+      note: n,
+      relBeat: Math.max(0, Number((n.startBeat - baseOrigin).toFixed(6))),
+    }));
+
+  // Strip current clip notes and anything overlapping our target span on the same track
+  const preservedNotes = allNotes.filter((n) => {
+    const inCur = n.startBeat >= curStart - EPS && n.startBeat < curEnd - EPS;
+    const inNext = n.startBeat >= safeNextStart - EPS && n.startBeat < safeNextEnd - EPS;
+    return !inCur && !inNext;
+  });
+
+  const tiledNotes: MidiNote[] = [];
+  if (basePatternNotes.length > 0) {
+    const firstCycleIdx = Math.floor((safeNextStart - baseOrigin - EPS) / cycleBeats);
+    const lastCycleIdx = Math.ceil((safeNextEnd - baseOrigin - EPS) / cycleBeats) - 1;
+    const clampedLastIdx = Math.min(firstCycleIdx + 256, lastCycleIdx);
+
+    for (let k = firstCycleIdx; k <= clampedLastIdx; k++) {
+      const cycleStart = baseOrigin + k * cycleBeats;
+      for (let idx = 0; idx < basePatternNotes.length; idx++) {
+        const { note: srcNote, relBeat } = basePatternNotes[idx];
+        const absStart = Number((cycleStart + relBeat).toFixed(6));
+        if (absStart < safeNextStart - EPS || absStart >= safeNextEnd - EPS) continue;
+        const maxDur = Math.max(0.05, safeNextEnd - absStart);
+        const clippedDur = Math.min(Math.max(0.05, srcNote.durationBeats), maxDur);
+        const isOriginalInstance = k === 0;
+        tiledNotes.push({
+          ...srcNote,
+          id: isOriginalInstance
+            ? srcNote.id
+            : `${srcNote.id}_${uidPrefix}_c${k}_${idx}`,
+          startBeat: Math.max(0, absStart),
+          durationBeats: Number(clippedDur.toFixed(6)),
+        });
+      }
+    }
+  }
+
+  const nextSourceDuration =
+    safeNextDur > cycleBeats + 0.02
+      ? Number(cycleBeats.toFixed(6))
+      : clip.sourceDurationBeats && safeNextDur <= clip.sourceDurationBeats + 0.02
+      ? clip.sourceDurationBeats
+      : undefined;
+
+  const updatedClip: MidiClipData = {
+    ...clip,
+    startBeat: safeNextStart,
+    durationBeats: safeNextDur,
+    ...(nextSourceDuration ? { sourceDurationBeats: nextSourceDuration } : { sourceDurationBeats: undefined }),
+  };
+
+  const updatedNotes = [...preservedNotes, ...tiledNotes].sort((a, b) => a.startBeat - b.startBeat);
+  return { updatedClip, updatedNotes };
+}
+
+/**
+ * Extracts and moves all clip slices intersected by a unified grid/marquee selection
+ * by `(deltaBeats, deltaTrackIdx)` (or onto `targetTrackIdOverride`), returning the
+ * updated tracks AND shifted `nextGridSelection` so consecutive drags or Arrow key nudges
+ * stay locked to the moved portion(s).
+ */
+export function moveGridSlicesByDelta(params: {
+  tracks: Track[];
+  gridSelection: UnifiedGridSelection;
+  slices: GridClipSliceRef[];
+  deltaBeats: number;
+  deltaTrackIdx: number;
+  visibleTrackIds?: string[];
+  targetTrackIdOverride?: string | '__new__';
+  copyOnly?: boolean;
+  uidPrefix?: string;
+}): {
+  tracks: Track[];
+  nextGridSelection: UnifiedGridSelection;
+  movedSlices: GridClipSliceRef[];
+  movedClipRefs: SelectedClipRef[];
+  appliedDeltaBeats: number;
+} {
+  const {
+    tracks,
+    gridSelection,
+    slices,
+    deltaBeats,
+    deltaTrackIdx,
+    visibleTrackIds,
+    targetTrackIdOverride,
+    copyOnly = false,
+    uidPrefix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+  } = params;
+
+  const orderedVisibleIds =
+    visibleTrackIds && visibleTrackIds.length > 0
+      ? visibleTrackIds.filter((id) => tracks.some((t) => t.id === id))
+      : tracks.filter((t) => !t.isGroup && t.type !== 'group' && t.type !== 'return').map((t) => t.id);
+
+  const minSelBeat = Math.min(gridSelection.startBeat, gridSelection.endBeat);
+  const appliedDeltaBeats = Math.max(-minSelBeat, deltaBeats);
+
+  if (
+    slices.length === 0 &&
+    !targetTrackIdOverride &&
+    (Math.abs(appliedDeltaBeats) > 1e-6 || deltaTrackIdx !== 0)
+  ) {
+    // Shift empty grid highlight cleanly when navigating empty grid cells
+    let nextTrackIds = gridSelection.trackIds;
+    if (deltaTrackIdx !== 0 && orderedVisibleIds.length > 0) {
+      nextTrackIds = gridSelection.trackIds.map((tid) => {
+        const idx = orderedVisibleIds.indexOf(tid);
+        if (idx === -1) return tid;
+        const clamped = Math.max(0, Math.min(orderedVisibleIds.length - 1, idx + deltaTrackIdx));
+        return orderedVisibleIds[clamped];
+      });
+    }
+    return {
+      tracks,
+      nextGridSelection: {
+        ...gridSelection,
+        trackIds: Array.from(new Set(nextTrackIds)),
+        primaryTrackId: nextTrackIds[0] || gridSelection.primaryTrackId,
+        startBeat: Math.max(0, Number((gridSelection.startBeat + appliedDeltaBeats).toFixed(6))),
+        endBeat: Math.max(0.05, Number((gridSelection.endBeat + appliedDeltaBeats).toFixed(6))),
+      },
+      movedSlices: [],
+      movedClipRefs: [],
+      appliedDeltaBeats,
+    };
+  }
+
+  if (slices.length === 0) {
+    return {
+      tracks,
+      nextGridSelection: gridSelection,
+      movedSlices: [],
+      movedClipRefs: [],
+      appliedDeltaBeats: 0,
+    };
+  }
+
+  const workingAudio = tracks.map((t) => [...getTrackAudioClips(t)]);
+  const workingMidi = tracks.map((t) => [...getTrackMidiClips(t)]);
+  const workingNotes = tracks.map((t) => [...(t.notes || [])]);
+  const touchedAudio = new Set<number>();
+  const touchedMidi = new Set<number>();
+
+  interface PendingSliceMove {
+    srcTrackIdx: number;
+    destTrackIdx: number;
+    clipKind: 'audio' | 'midi';
+    extractedAudio?: AudioClipData;
+    extractedMidi?: MidiClipData;
+    extractedNotes?: MidiNote[];
+  }
+
+  const pending: PendingSliceMove[] = [];
+  const newTracksToAppend: Track[] = [];
+  let seq = 0;
+
+  const resolveDestTrackIdx = (srcTrackIdx: number, clipKind: 'audio' | 'midi'): number => {
+    if (targetTrackIdOverride && targetTrackIdOverride !== '__new__') {
+      const explicitIdx = tracks.findIndex((t) => t.id === targetTrackIdOverride);
+      if (explicitIdx !== -1) return explicitIdx;
+    }
+    if (deltaTrackIdx === 0) return srcTrackIdx;
+    const srcTrack = tracks[srcTrackIdx];
+    const visIdx = orderedVisibleIds.indexOf(srcTrack.id);
+    const isCompatible = (dest: Track) => {
+      if (dest.isGroup || dest.type === 'group' || dest.type === 'return') return false;
+      if (clipKind === 'audio') {
+        const isBlankEmptyMidi =
+          dest.type === 'midi' &&
+          (!dest.notes || dest.notes.length === 0) &&
+          (!dest.instrumentType || dest.instrumentType === 'empty' || dest.instrumentType === 'none');
+        return dest.type === 'audio' || getTrackAudioClips(dest).length > 0 || isBlankEmptyMidi;
+      }
+      return dest.type === 'midi';
+    };
+
+    if (visIdx !== -1) {
+      const dir = Math.sign(deltaTrackIdx);
+      const wantedVisIdx = visIdx + deltaTrackIdx;
+      if (wantedVisIdx >= 0 && wantedVisIdx < orderedVisibleIds.length) {
+        const candIdx = tracks.findIndex((t) => t.id === orderedVisibleIds[wantedVisIdx]);
+        if (candIdx !== -1 && isCompatible(tracks[candIdx])) return candIdx;
+      }
+      let scan = visIdx + dir;
+      while (scan >= 0 && scan < orderedVisibleIds.length) {
+        const candIdx = tracks.findIndex((t) => t.id === orderedVisibleIds[scan]);
+        if (candIdx !== -1 && isCompatible(tracks[candIdx])) return candIdx;
+        scan += dir;
+      }
+    }
+    return srcTrackIdx;
+  };
+
+  for (const slice of slices) {
+    const srcIdx = tracks.findIndex((t) => t.id === slice.trackId);
+    if (srcIdx === -1) continue;
+    seq += 1;
+
+    if (slice.clipKind === 'audio') {
+      const clip = workingAudio[srcIdx].find((c) => c.id === slice.clipId);
+      if (!clip) continue;
+      const sliced = sliceAudioClipRange(clip, slice.startBeat, slice.endBeat);
+      if (!sliced) continue;
+      if (!copyOnly) {
+        workingAudio[srcIdx] = workingAudio[srcIdx].flatMap((c) =>
+          c.id === clip.id
+            ? ([sliced.leftRemainder, sliced.rightRemainder].filter(Boolean) as AudioClipData[])
+            : [c]
+        );
+        touchedAudio.add(srcIdx);
+      }
+      const movedClip: AudioClipData = {
+        ...sliced.extracted,
+        id: `aclip_g_${uidPrefix}_${seq}`,
+        startBeat: Math.max(0, Number((sliced.extracted.startBeat + appliedDeltaBeats).toFixed(6))),
+      };
+      pending.push({
+        srcTrackIdx: srcIdx,
+        destTrackIdx:
+          targetTrackIdOverride === '__new__' ? -1 : resolveDestTrackIdx(srcIdx, 'audio'),
+        clipKind: 'audio',
+        extractedAudio: movedClip,
+      });
+    } else {
+      const clip = workingMidi[srcIdx].find((c) => c.id === slice.clipId);
+      if (!clip) continue;
+      const sliced = sliceMidiClipAndNotes(clip, workingNotes[srcIdx], slice.startBeat, slice.endBeat);
+      if (!sliced) continue;
+      if (!copyOnly) {
+        workingMidi[srcIdx] = workingMidi[srcIdx].flatMap((c) =>
+          c.id === clip.id
+            ? ([sliced.leftClip, sliced.rightClip].filter(Boolean) as MidiClipData[])
+            : [c]
+        );
+        workingNotes[srcIdx] = sliced.remainingNotes;
+        touchedMidi.add(srcIdx);
+      }
+      const movedClip: MidiClipData = {
+        ...sliced.extractedClip,
+        id: `mclip_g_${uidPrefix}_${seq}`,
+        startBeat: Math.max(0, Number((sliced.extractedClip.startBeat + appliedDeltaBeats).toFixed(6))),
+      };
+      const movedNotes: MidiNote[] = sliced.extractedNotes.map((n, nIdx) => ({
+        ...n,
+        id: `${n.id}_g_${seq}_${nIdx}`,
+        startBeat: Math.max(0, Number((n.startBeat + appliedDeltaBeats).toFixed(6))),
+      }));
+      pending.push({
+        srcTrackIdx: srcIdx,
+        destTrackIdx:
+          targetTrackIdOverride === '__new__' ? -1 : resolveDestTrackIdx(srcIdx, 'midi'),
+        clipKind: 'midi',
+        extractedMidi: movedClip,
+        extractedNotes: movedNotes,
+      });
+    }
+  }
+
+  if (pending.length === 0) {
+    return {
+      tracks,
+      nextGridSelection: gridSelection,
+      movedSlices: [],
+      movedClipRefs: [],
+      appliedDeltaBeats: 0,
+    };
+  }
+
+  const movedSlices: GridClipSliceRef[] = [];
+  const movedClipRefs: SelectedClipRef[] = [];
+  const destTrackIds = new Set<string>();
+
+  for (const item of pending) {
+    if (item.destTrackIdx === -1) {
+      const srcTrk = tracks[item.srcTrackIdx];
+      const newTrkId = `trk_${item.clipKind}_sl_${uidPrefix}_${newTracksToAppend.length + 1}`;
+      if (item.clipKind === 'audio' && item.extractedAudio) {
+        newTracksToAppend.push({
+          ...srcTrk,
+          id: newTrkId,
+          name: `${tracks.length + newTracksToAppend.length + 1} ${item.extractedAudio.name.replace(/\.[^/.]+$/, '')} (Slice)`,
+          type: 'audio',
+          notes: [],
+          midiClips: undefined,
+          ...buildAudioClipUpdates([item.extractedAudio]),
+        });
+        movedSlices.push({
+          trackId: newTrkId,
+          clipId: item.extractedAudio.id,
+          clipKind: 'audio',
+          startBeat: item.extractedAudio.startBeat,
+          endBeat: item.extractedAudio.startBeat + item.extractedAudio.durationBeats,
+        });
+        movedClipRefs.push({ trackId: newTrkId, clipId: item.extractedAudio.id, clipKind: 'audio' });
+        destTrackIds.add(newTrkId);
+      } else if (item.clipKind === 'midi' && item.extractedMidi) {
+        newTracksToAppend.push({
+          ...srcTrk,
+          id: newTrkId,
+          name: `${tracks.length + newTracksToAppend.length + 1} ${item.extractedMidi.name || srcTrk.name} (Slice)`,
+          audioClip: undefined,
+          audioClips: undefined,
+          midiClips: [item.extractedMidi],
+          notes: item.extractedNotes || [],
+          clipStartBeat: item.extractedMidi.startBeat,
+          clipDurationBeats: item.extractedMidi.durationBeats,
+        });
+        movedSlices.push({
+          trackId: newTrkId,
+          clipId: item.extractedMidi.id,
+          clipKind: 'midi',
+          startBeat: item.extractedMidi.startBeat,
+          endBeat: item.extractedMidi.startBeat + item.extractedMidi.durationBeats,
+        });
+        movedClipRefs.push({ trackId: newTrkId, clipId: item.extractedMidi.id, clipKind: 'midi' });
+        destTrackIds.add(newTrkId);
+      }
+      continue;
+    }
+
+    const destIdx = item.destTrackIdx;
+    const destId = tracks[destIdx].id;
+    destTrackIds.add(destId);
+
+    if (item.clipKind === 'audio' && item.extractedAudio) {
+      workingAudio[destIdx] = resolveNonOverlappingAudioClips(
+        workingAudio[destIdx],
+        item.extractedAudio
+      );
+      touchedAudio.add(destIdx);
+      movedSlices.push({
+        trackId: destId,
+        clipId: item.extractedAudio.id,
+        clipKind: 'audio',
+        startBeat: item.extractedAudio.startBeat,
+        endBeat: item.extractedAudio.startBeat + item.extractedAudio.durationBeats,
+      });
+      movedClipRefs.push({ trackId: destId, clipId: item.extractedAudio.id, clipKind: 'audio' });
+    } else if (item.clipKind === 'midi' && item.extractedMidi) {
+      const res = resolveNonOverlappingMidiClipsAndNotes(
+        workingMidi[destIdx],
+        workingNotes[destIdx],
+        item.extractedMidi,
+        item.extractedNotes || []
+      );
+      workingMidi[destIdx] = res.clips;
+      workingNotes[destIdx] = res.notes;
+      touchedMidi.add(destIdx);
+      movedSlices.push({
+        trackId: destId,
+        clipId: item.extractedMidi.id,
+        clipKind: 'midi',
+        startBeat: item.extractedMidi.startBeat,
+        endBeat: item.extractedMidi.startBeat + item.extractedMidi.durationBeats,
+      });
+      movedClipRefs.push({ trackId: destId, clipId: item.extractedMidi.id, clipKind: 'midi' });
+    }
+  }
+
+  const updatedTracks = tracks.map((trk, idx) => {
+    const aChanged = touchedAudio.has(idx);
+    const mChanged = touchedMidi.has(idx);
+    if (!aChanged && !mChanged) return trk;
+    const isBlankTargetForAudio =
+      aChanged &&
+      trk.type === 'midi' &&
+      (!trk.notes || trk.notes.length === 0) &&
+      (!trk.instrumentType || trk.instrumentType === 'empty' || trk.instrumentType === 'none');
+    return {
+      ...trk,
+      ...(isBlankTargetForAudio ? { midiClips: [] } : {}),
+      ...(aChanged
+        ? {
+            sampleBufferId: trk.sampleBufferId || workingAudio[idx][0]?.bufferId,
+            ...buildAudioClipUpdates(workingAudio[idx]),
+          }
+        : {}),
+      ...(mChanged
+        ? {
+            midiClips: workingMidi[idx],
+            notes: workingNotes[idx],
+            clipStartBeat: workingMidi[idx][0]?.startBeat ?? trk.clipStartBeat ?? 0,
+            clipDurationBeats: workingMidi[idx][0]?.durationBeats ?? trk.clipDurationBeats ?? 0,
+          }
+        : {}),
+    };
+  });
+
+  const nextTrackIdList = Array.from(destTrackIds);
+  const nextGridSelection: UnifiedGridSelection = {
+    trackIds: nextTrackIdList.length > 0 ? nextTrackIdList : gridSelection.trackIds,
+    primaryTrackId: nextTrackIdList[0] || gridSelection.primaryTrackId,
+    startBeat: Math.max(0, Number((gridSelection.startBeat + appliedDeltaBeats).toFixed(6))),
+    endBeat: Math.max(0.05, Number((gridSelection.endBeat + appliedDeltaBeats).toFixed(6))),
+    isPointClick: false,
+  };
+
+  return {
+    tracks: [...updatedTracks, ...newTracksToAppend],
+    nextGridSelection,
+    movedSlices,
+    movedClipRefs,
+    appliedDeltaBeats,
+  };
+}
+
 
 
 

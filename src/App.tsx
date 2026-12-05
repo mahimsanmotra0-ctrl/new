@@ -91,17 +91,21 @@ import { computeSampleDurationBeats } from './utils/customSampleMath';
 import { FloatingSequencerRect, SequencerFloatingOverlay } from './components/SequencerFloatingOverlay';
 import { snapSplitBeatToZeroCrossing } from './utils/audioDeclick';
 import {
+  GridClipSliceRef,
   SelectedClipRef,
+  UnifiedGridSelection,
   buildAudioClipUpdates,
   clampClipResizeBounds,
   createEmptyMidiClipOnTrack,
   deleteClipsInTracks,
   duplicateClipsInTracks,
   ensureTrackMidiClipsCoverNotes,
+  expandMidiClipWithNotes,
   getTrackAudioClips,
   getTrackMidiClips,
   mergeExtendedAudioClips,
   mergeExtendedMidiClips,
+  moveGridSlicesByDelta,
   moveMidiClipWithNotes,
   moveSelectedClipsByDelta,
   quantizeMidiNotes,
@@ -2926,7 +2930,13 @@ export default function App() {
     nextStartBeat: number,
     nextDurationBeats: number,
     nextTrimStart?: number,
-    nextTrimEnd?: number
+    nextTrimEnd?: number,
+    nextSourceDurationBeats?: number,
+    resizeContext?: {
+      edge: 'left' | 'right';
+      initialStartBeat: number;
+      initialDurationBeats: number;
+    }
   ) => {
     setProject((p) => ({
       ...p,
@@ -2936,7 +2946,8 @@ export default function App() {
           const clips = getTrackAudioClips(t);
           const orig = clips.find((c) => c.id === clipId);
           const edge: 'left' | 'right' =
-            orig && Math.abs(nextStartBeat - orig.startBeat) > 1e-4 ? 'left' : 'right';
+            resizeContext?.edge ??
+            (orig && Math.abs(nextStartBeat - orig.startBeat) > 1e-4 ? 'left' : 'right');
           const clamped = clampClipResizeBounds(
             clips,
             clipId,
@@ -2953,6 +2964,7 @@ export default function App() {
                     durationBeats: clamped.durationBeats,
                     trimStart: nextTrimStart ?? c.trimStart,
                     trimEnd: nextTrimEnd ?? c.trimEnd,
+                    sourceDurationBeats: nextSourceDurationBeats,
                   }
                 : c
             )
@@ -2961,8 +2973,10 @@ export default function App() {
         }
         const midiClips = getTrackMidiClips(t);
         const origMidi = midiClips.find((c) => c.id === clipId);
+        if (!origMidi) return t;
         const edge: 'left' | 'right' =
-          origMidi && Math.abs(nextStartBeat - origMidi.startBeat) > 1e-4 ? 'left' : 'right';
+          resizeContext?.edge ??
+          (Math.abs(nextStartBeat - origMidi.startBeat) > 1e-4 ? 'left' : 'right');
         const clamped = clampClipResizeBounds(
           midiClips,
           clipId,
@@ -2970,16 +2984,22 @@ export default function App() {
           nextStartBeat,
           nextDurationBeats
         );
+        const expanded = expandMidiClipWithNotes({
+          clip: origMidi,
+          allNotes: t.notes || [],
+          edge,
+          initialStartBeat: resizeContext?.initialStartBeat ?? origMidi.startBeat,
+          initialDurationBeats: resizeContext?.initialDurationBeats ?? origMidi.durationBeats,
+          nextStartBeat: clamped.startBeat,
+          nextDurationBeats: clamped.durationBeats,
+        });
         const updatedMidi = midiClips
-          .map((c) =>
-            c.id === clipId
-              ? { ...c, startBeat: clamped.startBeat, durationBeats: clamped.durationBeats }
-              : c
-          )
+          .map((c) => (c.id === clipId ? expanded.updatedClip : c))
           .sort((a, b) => a.startBeat - b.startBeat);
         return {
           ...t,
           midiClips: updatedMidi,
+          notes: expanded.updatedNotes,
           clipStartBeat: updatedMidi[0]?.startBeat ?? clamped.startBeat,
           clipDurationBeats: updatedMidi[0]?.durationBeats ?? clamped.durationBeats,
         };
@@ -2997,7 +3017,8 @@ export default function App() {
     initialStartBeat: number,
     initialDurationBeats: number,
     nextTrimStart?: number,
-    nextTrimEnd?: number
+    nextTrimEnd?: number,
+    nextSourceDurationBeats?: number
   ) => {
     const srcTrack = project.tracks.find((t) => t.id === trackId);
     if (!srcTrack) return;
@@ -3015,7 +3036,19 @@ export default function App() {
         nextTrimStart,
         nextTrimEnd
       );
-      if (merged.mergedIds.length === 0) return;
+      if (merged.mergedIds.length === 0) {
+        setProject((p) => ({
+          ...p,
+          tracks: p.tracks.map((t) => {
+            if (t.id !== trackId) return t;
+            const curClips = getTrackAudioClips(t).map((c) =>
+              c.id === clipId ? { ...c, sourceDurationBeats: nextSourceDurationBeats } : c
+            );
+            return { ...t, ...buildAudioClipUpdates(curClips) };
+          }),
+        }));
+        return;
+      }
 
       let finalClips = merged.clips;
       if (!merged.sameBufferContiguous && merged.resultClip && merged.orderedInvolved.length > 0) {
@@ -3060,7 +3093,45 @@ export default function App() {
       initialStartBeat,
       initialDurationBeats
     );
-    if (mergedMidi.mergedIds.length === 0) return;
+    if (mergedMidi.mergedIds.length === 0) {
+      const origMidi = midiClips.find((c) => c.id === clipId);
+      if (!origMidi) return;
+      const clamped = clampClipResizeBounds(
+        midiClips,
+        clipId,
+        edge,
+        desiredStartBeat,
+        desiredDurationBeats
+      );
+      const expanded = expandMidiClipWithNotes({
+        clip: origMidi,
+        allNotes: srcTrack.notes || [],
+        edge,
+        initialStartBeat,
+        initialDurationBeats,
+        nextStartBeat: clamped.startBeat,
+        nextDurationBeats: clamped.durationBeats,
+      });
+      const updatedMidi = midiClips
+        .map((c) => (c.id === clipId ? expanded.updatedClip : c))
+        .sort((a, b) => a.startBeat - b.startBeat);
+      pushUndoSnapshot();
+      setProject((p) => ({
+        ...p,
+        tracks: p.tracks.map((t) =>
+          t.id === trackId
+            ? {
+                ...t,
+                midiClips: updatedMidi,
+                notes: expanded.updatedNotes,
+                clipStartBeat: updatedMidi[0]?.startBeat ?? clamped.startBeat,
+                clipDurationBeats: updatedMidi[0]?.durationBeats ?? clamped.durationBeats,
+              }
+            : t
+        ),
+      }));
+      return;
+    }
 
     pushUndoSnapshot();
     setProject((p) => ({
@@ -3568,13 +3639,15 @@ export default function App() {
   const handleMoveSelectedClips = (
     targets: SelectedClipRef[],
     deltaBeats: number,
-    deltaTrackIdx: number
+    deltaTrackIdx: number,
+    visibleTrackIds?: string[]
   ): SelectedClipRef[] => {
     const res = moveSelectedClipsByDelta(
       projectRef.current.tracks,
       targets,
       deltaBeats,
-      deltaTrackIdx
+      deltaTrackIdx,
+      visibleTrackIds ? { visibleTrackIds } : undefined
     );
     const trackChanged = res.moved.some((m, idx) => m.trackId !== targets[idx]?.trackId);
     if (Math.abs(res.appliedDeltaBeats) < 1e-6 && !trackChanged) {
@@ -3587,6 +3660,39 @@ export default function App() {
       selectedTrackId: res.moved[0]?.trackId || p.selectedTrackId,
     }));
     return res.moved;
+  };
+
+  const handleMoveGridSlices = (params: {
+    gridSelection: UnifiedGridSelection;
+    slices: GridClipSliceRef[];
+    deltaBeats: number;
+    deltaTrackIdx: number;
+    visibleTrackIds?: string[];
+    targetTrackIdOverride?: string | '__new__';
+    copyOnly?: boolean;
+  }): { nextGridSelection: UnifiedGridSelection; movedClipRefs: SelectedClipRef[] } | null => {
+    const res = moveGridSlicesByDelta({
+      tracks: projectRef.current.tracks,
+      gridSelection: params.gridSelection,
+      slices: params.slices,
+      deltaBeats: params.deltaBeats,
+      deltaTrackIdx: params.deltaTrackIdx,
+      visibleTrackIds: params.visibleTrackIds,
+      targetTrackIdOverride: params.targetTrackIdOverride,
+      copyOnly: params.copyOnly,
+    });
+    if (res.movedSlices.length > 0) {
+      pushUndoSnapshot();
+      setProject((p) => ({
+        ...p,
+        tracks: res.tracks,
+        selectedTrackId: res.nextGridSelection.primaryTrackId || p.selectedTrackId,
+      }));
+    }
+    return {
+      nextGridSelection: res.nextGridSelection,
+      movedClipRefs: res.movedClipRefs,
+    };
   };
 
   const handleCreateEmptyMidiClip = (
@@ -5573,6 +5679,7 @@ export default function App() {
           onDeleteClips={handleDeleteClips}
           onDuplicateClips={handleDuplicateClips}
           onMoveSelectedClips={handleMoveSelectedClips}
+          onMoveGridSlices={handleMoveGridSlices}
           onCreateEmptyMidiClip={handleCreateEmptyMidiClip}
           onRenderClipInPlace={handleRenderClipInPlace}
           onDetectClipBpm={handleDetectClipBpm}

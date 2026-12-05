@@ -47,9 +47,9 @@ import {
   linearToDbTP,
 } from '../utils/truePeak';
 import {
+  computeLoopedAudioScheduleSegments,
   computeMidClipPlaybackWindow,
   computeNext16thStepIndex,
-  computeScheduledClipDurationSec,
 } from '../utils/loopSchedulerMath';
 import {
   getEffectiveSampleBufferKey,
@@ -89,6 +89,12 @@ import {
   resolveStepIndexForDirection,
 } from '../utils/ultimateSequencer';
 import { ClipFxDspSummary, summarizeClipFxForDsp } from '../utils/fxDropRouting';
+import {
+  applyGainToChannelsInPlace,
+  computeAdaptivePeakBinCount,
+  computeRenderNormalizationGain,
+  extractStereoPeaksFromChannels,
+} from '../utils/renderedAudioClip';
 
 const SET1_SOUNDFONT_BY_KEY_ID = new Map<string, string>(
   PIANO_KEYS_SET_1.map((preset) => [preset.keyInstrumentId, preset.soundfontInstrumentId])
@@ -3806,20 +3812,11 @@ export class AudioEngine {
   }
 
   public extractPeaks(buffer: AudioBuffer, numPoints: number = 100): number[] {
-    const data = buffer.getChannelData(0);
-    const step = Math.ceil(data.length / numPoints);
-    const peaks: number[] = [];
-
-    for (let i = 0; i < numPoints; i++) {
-      const start = i * step;
-      let max = 0;
-      for (let j = 0; j < step && start + j < data.length; j++) {
-        const val = Math.abs(data[start + j]);
-        if (val > max) max = val;
-      }
-      peaks.push(Math.round(max * 100) / 100);
+    const channels: Float32Array[] = [];
+    for (let c = 0; c < buffer.numberOfChannels; c++) {
+      channels.push(buffer.getChannelData(c));
     }
-    return peaks;
+    return extractStereoPeaksFromChannels(channels, numPoints);
   }
 
   public stopSampleAudition() {
@@ -4434,6 +4431,7 @@ export class AudioEngine {
         const win = computeMidClipPlaybackWindow({
           clipStartBeat: clip.startBeat || 0,
           clipDurationBeats: clip.durationBeats || 4,
+          sourceDurationBeats: clip.sourceDurationBeats,
           playFromBeat: currentStartBeat,
           loopStartBeat: this.loopStartBeat,
           loopEndBeat: this.loopEndBeat,
@@ -4579,55 +4577,54 @@ export class AudioEngine {
             }
           }
 
-          // 2. Audio Clips (capped at loopEndBeat when looping so audio never bleeds across loop wrap)
+          // 2. Audio Clips (including looped repetitions when expanded past sourceDurationBeats)
           const clips = getTrackAudioClips(track);
           if (clips.length > 0) {
             clips.forEach((clip) => {
               if (!clip.bufferId) return;
               const buffer = this.audioBuffers.get(clip.bufferId) || this.ensureSamplerAudioBuffer(clip.bufferId);
               if (!buffer) return;
-              const clipStart16th = Math.round((clip.startBeat || 0) * 4);
-              if (current16th === clipStart16th) {
-                if (resumedMidClipIds.has(clip.id)) {
+              const warpRate = computeClipWarpPlaybackRate(clip.sourceBpm ?? clip.detectedBpm, this.bpm, clip.warpToProjectBpm);
+              const segs = computeLoopedAudioScheduleSegments({
+                clipStartBeat: clip.startBeat || 0,
+                clipDurationBeats: clip.durationBeats || 4,
+                sourceDurationBeats: clip.sourceDurationBeats,
+                loopStartBeat: this.loopStartBeat,
+                loopEndBeat: this.loopEndBeat,
+                isLooping: this.isLooping && this.loopWrapEnabledForCurrentRun,
+                bpm: this.bpm / warpRate,
+                bufferDurationSec: buffer.duration,
+                trimStart: clip.trimStart ?? 0,
+                trimEnd: clip.trimEnd ?? 1,
+              });
+              for (const seg of segs) {
+                const segStart16th = Math.round(seg.startBeat * 4);
+                if (current16th !== segStart16th) continue;
+                if (seg.isFirstCycle && resumedMidClipIds.has(clip.id)) {
                   resumedMidClipIds.delete(clip.id);
-                  return;
+                  continue;
                 }
-                const warpRate = computeClipWarpPlaybackRate(clip.sourceBpm ?? clip.detectedBpm, this.bpm, clip.warpToProjectBpm);
                 const warpParams = computeClipPlaybackParams({ clip, projectBpm: this.bpm });
-                const playDur = computeScheduledClipDurationSec({
-                  clipStartBeat: clip.startBeat || 0,
-                  clipDurationBeats: clip.durationBeats || 4,
-                  loopStartBeat: this.loopStartBeat,
-                  loopEndBeat: this.loopEndBeat,
-                  isLooping: this.isLooping && this.loopWrapEnabledForCurrentRun,
-                  bpm: this.bpm / warpRate,
-                  bufferDurationSec: buffer.duration,
-                  trimStart: clip.trimStart ?? 0,
-                  trimEnd: clip.trimEnd ?? 1,
-                });
-                const trimStartSec = (clip.trimStart ?? 0) * buffer.duration;
-                if (playDur > 0.005) {
-                  this.playAudioBuffer(
-                    clip.bufferId,
-                    track.id,
-                    nextStepTime,
-                    trimStartSec,
-                    playDur,
-                    clip.pitchSemitones ?? 0,
-                    clip.volume ?? 1,
-                    trackPitch,
-                    warpRate,
-                    Boolean(clip.reverse),
-                    warpParams.detuneCents - ((clip.pitchSemitones ?? 0) * 100),
-                    summarizeClipFxForDsp(clip.fxChain),
-                    {
-                      fadeInSec: (clip.fadeInBeats || 0) * secPerBeat,
-                      fadeOutSec: (clip.fadeOutBeats || 0) * secPerBeat,
-                      fadeInCurve: clip.fadeInCurve,
-                      fadeOutCurve: clip.fadeOutCurve,
-                    }
-                  );
-                }
+                this.playAudioBuffer(
+                  clip.bufferId,
+                  track.id,
+                  nextStepTime,
+                  seg.offsetSec,
+                  seg.playDurationSec,
+                  clip.pitchSemitones ?? 0,
+                  clip.volume ?? 1,
+                  trackPitch,
+                  warpRate,
+                  Boolean(clip.reverse),
+                  warpParams.detuneCents - ((clip.pitchSemitones ?? 0) * 100),
+                  summarizeClipFxForDsp(clip.fxChain),
+                  {
+                    fadeInSec: seg.isFirstCycle ? (clip.fadeInBeats || 0) * secPerBeat : 0,
+                    fadeOutSec: seg.isLastCycle ? (clip.fadeOutBeats || 0) * secPerBeat : 0,
+                    fadeInCurve: clip.fadeInCurve,
+                    fadeOutCurve: clip.fadeOutCurve,
+                  }
+                );
               }
             });
           } else if (track.type === 'audio' && (!track.notes || track.notes.length === 0) && track.name.toLowerCase().includes('drum') && (!track.drumPads || track.drumPads.length === 0)) {
@@ -4831,62 +4828,74 @@ export class AudioEngine {
       trackGain.connect(panner);
       panner.connect(masterGain);
 
-      // Render Audio Clips (works for any track containing audio clips)
+      // Render Audio Clips (including looped repetitions when expanded past sourceDurationBeats)
       const clips = getTrackAudioClips(track);
       clips.forEach((clip) => {
         if (!clip.bufferId || !this.audioBuffers.has(clip.bufferId)) return;
         const buf = this.audioBuffers.get(clip.bufferId)!;
-        const startSec = (clip.startBeat || 0) * (60 / project.bpm);
-        if (startSec >= totalDurationSeconds) return;
-        const trimStartSec = (clip.trimStart ?? 0) * buf.duration;
-        const trimEndSec = (clip.trimEnd ?? 1) * buf.duration;
-        const maxClipAudioSec = Math.max(0.02, trimEndSec - trimStartSec);
         const warpRate = computeClipWarpPlaybackRate(clip.sourceBpm ?? clip.detectedBpm, project.bpm, clip.warpToProjectBpm);
-        const timelineDurSec = (clip.durationBeats || 4) * (60 / project.bpm);
-        const playDur = Math.min(maxClipAudioSec, timelineDurSec * warpRate);
+        const segs = computeLoopedAudioScheduleSegments({
+          clipStartBeat: clip.startBeat || 0,
+          clipDurationBeats: clip.durationBeats || 4,
+          sourceDurationBeats: clip.sourceDurationBeats,
+          loopStartBeat: 0,
+          loopEndBeat: project.bpm * 1000,
+          isLooping: false,
+          bpm: project.bpm / warpRate,
+          bufferDurationSec: buf.duration,
+          trimStart: clip.trimStart ?? 0,
+          trimEnd: clip.trimEnd ?? 1,
+        });
 
-        const source = offlineCtx.createBufferSource();
-        source.buffer = buf;
-        const semitones = (clip.pitchSemitones ?? 0) + (track.fx.pitchSemitones ?? 0);
-        const totalRate = Math.pow(2, semitones / 12) * warpRate;
-        if (Math.abs(totalRate - 1) > 1e-4) {
-          source.playbackRate.setValueAtTime(totalRate, startSec);
+        for (const seg of segs) {
+          const startSec = seg.startBeat * (60 / project.bpm);
+          if (startSec >= totalDurationSeconds) continue;
+          const playDur = seg.playDurationSec;
+          const trimStartSec = seg.offsetSec;
+
+          const source = offlineCtx.createBufferSource();
+          source.buffer = buf;
+          const semitones = (clip.pitchSemitones ?? 0) + (track.fx.pitchSemitones ?? 0);
+          const totalRate = Math.pow(2, semitones / 12) * warpRate;
+          if (Math.abs(totalRate - 1) > 1e-4) {
+            source.playbackRate.setValueAtTime(totalRate, startSec);
+          }
+          const clipGain = offlineCtx.createGain();
+          const peakClipVol = Math.max(0, Math.min(1.5, clip.volume ?? 1));
+          const secPerBeat = 60 / Math.max(20, project.bpm || 128);
+          const realPlay = playDur / Math.max(0.05, totalRate);
+          const reqIn = seg.isFirstCycle ? Math.max(0.0035, (clip.fadeInBeats || 0) * secPerBeat) : 0.002;
+          const reqOut = seg.isLastCycle ? Math.max(0.0035, (clip.fadeOutBeats || 0) * secPerBeat) : 0.002;
+          const maxTotalOfflineFade = Math.max(0.002, realPlay - 0.002);
+          let fIn = reqIn;
+          let fOut = reqOut;
+          if (fIn + fOut > maxTotalOfflineFade) {
+            const ratio = maxTotalOfflineFade / Math.max(1e-6, fIn + fOut);
+            fIn *= ratio;
+            fOut *= ratio;
+          }
+          fIn = Math.max(0.001, fIn);
+          fOut = Math.max(0.001, fOut);
+          const fInEnd = startSec + fIn;
+          const fOutStart = Math.max(fInEnd + 0.0005, startSec + realPlay - fOut);
+          const fOutDur = Math.max(0.001, startSec + realPlay - fOutStart);
+          clipGain.gain.setValueAtTime(0, startSec);
+          clipGain.gain.setValueCurveAtTime(
+            buildWebAudioFadeCurve(48, 'in', clip.fadeInCurve || 'scurve', peakClipVol),
+            startSec,
+            fIn
+          );
+          clipGain.gain.setValueAtTime(peakClipVol, fInEnd + 0.0001);
+          clipGain.gain.setValueAtTime(peakClipVol, fOutStart);
+          clipGain.gain.setValueCurveAtTime(
+            buildWebAudioFadeCurve(48, 'out', clip.fadeOutCurve || 'scurve', peakClipVol),
+            fOutStart,
+            fOutDur
+          );
+          source.connect(clipGain);
+          clipGain.connect(filter);
+          source.start(startSec, trimStartSec, playDur);
         }
-        const clipGain = offlineCtx.createGain();
-        const peakClipVol = Math.max(0, Math.min(1.5, clip.volume ?? 1));
-        const secPerBeat = 60 / Math.max(20, project.bpm || 128);
-        const realPlay = playDur / Math.max(0.05, totalRate);
-        const reqIn = Math.max(0.0035, (clip.fadeInBeats || 0) * secPerBeat);
-        const reqOut = Math.max(0.0035, (clip.fadeOutBeats || 0) * secPerBeat);
-        const maxTotalOfflineFade = Math.max(0.002, realPlay - 0.002);
-        let fIn = reqIn;
-        let fOut = reqOut;
-        if (fIn + fOut > maxTotalOfflineFade) {
-          const ratio = maxTotalOfflineFade / Math.max(1e-6, fIn + fOut);
-          fIn *= ratio;
-          fOut *= ratio;
-        }
-        fIn = Math.max(0.001, fIn);
-        fOut = Math.max(0.001, fOut);
-        const fInEnd = startSec + fIn;
-        const fOutStart = Math.max(fInEnd + 0.0005, startSec + realPlay - fOut);
-        const fOutDur = Math.max(0.001, startSec + realPlay - fOutStart);
-        clipGain.gain.setValueAtTime(0, startSec);
-        clipGain.gain.setValueCurveAtTime(
-          buildWebAudioFadeCurve(48, 'in', clip.fadeInCurve || 'scurve', peakClipVol),
-          startSec,
-          fIn
-        );
-        clipGain.gain.setValueAtTime(peakClipVol, fInEnd + 0.0001);
-        clipGain.gain.setValueAtTime(peakClipVol, fOutStart);
-        clipGain.gain.setValueCurveAtTime(
-          buildWebAudioFadeCurve(48, 'out', clip.fadeOutCurve || 'scurve', peakClipVol),
-          fOutStart,
-          fOutDur
-        );
-        source.connect(clipGain);
-        clipGain.connect(filter);
-        source.start(startSec, trimStartSec, playDur);
       });
 
       // Render Sequenced Notes
@@ -5000,6 +5009,261 @@ export class AudioEngine {
     return this.encodeWav(renderedBuffer);
   }
 
+  private resolveDrumPadForPitch(pads: DrumPad[], pitch: number): { pad?: DrumPad; padIdx: number } {
+    if (!pads || pads.length === 0) {
+      return { pad: undefined, padIdx: Math.max(0, Math.min(35, pitch - 36)) };
+    }
+    const gmPitchToPadIdx: Record<number, number> = {
+      36: 0, 35: 14, 38: 1, 40: 1, 39: 2, 42: 3, 44: 3, 46: 4,
+      41: 5, 43: 5, 45: 6, 47: 7, 49: 8, 51: 9, 54: 10, 37: 11,
+      56: 12, 58: 13, 60: 15,
+    };
+    let pad = pads.find((p) => p.id === pitch - 36);
+    if (!pad && gmPitchToPadIdx[pitch] !== undefined && pads[gmPitchToPadIdx[pitch]]) {
+      pad = pads[gmPitchToPadIdx[pitch]];
+    }
+    if (!pad && pitch >= 36 && pitch < 36 + pads.length) {
+      pad = pads[pitch - 36];
+    }
+    if (!pad) {
+      pad = pads[Math.abs(Math.round(pitch)) % pads.length];
+    }
+    const resolvedIdx = Math.max(0, pads.indexOf(pad));
+    return { pad, padIdx: resolvedIdx };
+  }
+
+  private scheduleOfflineAetherWaveNote(
+    offlineCtx: OfflineAudioContext,
+    dest: AudioNode,
+    track: Track,
+    pitch: number,
+    velocity: number,
+    noteDurSec: number,
+    relStartSec: number,
+    totalDurationSec: number
+  ) {
+    const aether = track.instrumentSettings?.aetherWave;
+    const osc1State = aether?.oscs?.[0];
+    const osc2State = aether?.oscs?.[1];
+    const f1 = aether?.filters?.[0];
+    const env1 = aether?.envelopes?.[0];
+
+    const wtPos1 = osc1State?.position ?? 38;
+    const wave1: OscillatorType = wtPos1 < 25 ? 'sine' : wtPos1 < 50 ? 'triangle' : wtPos1 < 75 ? 'sawtooth' : 'square';
+    const semi1 = osc1State?.semitone ?? 0;
+    const freq1 = 440 * Math.pow(2, (pitch + semi1 + (track.fx?.pitchSemitones ?? 0) - 69) / 12);
+
+    const osc1 = offlineCtx.createOscillator();
+    osc1.type = wave1;
+    osc1.frequency.setValueAtTime(freq1, relStartSec);
+
+    const voiceFilter = offlineCtx.createBiquadFilter();
+    const cutoffHz = f1?.cutoffHz ?? track.fx?.filterCutoff ?? 3200;
+    const resVal = Math.max(1, ((f1?.resonance ?? 34) / 100) * 12);
+    voiceFilter.type = f1?.model?.includes('High') ? 'highpass' : f1?.model?.includes('Band') ? 'bandpass' : 'lowpass';
+    voiceFilter.frequency.setValueAtTime(cutoffHz, relStartSec);
+    voiceFilter.Q.setValueAtTime(resVal, relStartSec);
+
+    const voiceGain = offlineCtx.createGain();
+    const peakGain = Math.max(0.01, (velocity / 127) * 0.48);
+    const atk = Math.max(0.003, env1?.attackSec ?? 0.015);
+    const dec = Math.max(0.01, env1?.decaySec ?? 0.35);
+    const sus = Math.max(0.08, Math.min(1.0, (env1?.sustainPct ?? 72) / 100));
+    const rel = Math.max(0.03, Math.min(0.45, env1?.releaseSec ?? track.release ?? 0.22));
+    const sustainEnd = Math.max(relStartSec + atk, relStartSec + noteDurSec);
+    const stopAt = Math.min(totalDurationSec, sustainEnd + rel);
+
+    voiceGain.gain.setValueAtTime(0.0001, relStartSec);
+    voiceGain.gain.linearRampToValueAtTime(peakGain, relStartSec + atk);
+    voiceGain.gain.linearRampToValueAtTime(Math.max(0.0002, peakGain * sus), Math.min(sustainEnd, relStartSec + atk + dec));
+    voiceGain.gain.setValueAtTime(Math.max(0.0002, peakGain * sus), sustainEnd);
+    voiceGain.gain.exponentialRampToValueAtTime(0.0001, stopAt);
+
+    osc1.connect(voiceFilter);
+    osc1.start(relStartSec);
+    osc1.stop(stopAt + 0.01);
+
+    if (osc2State && osc2State.enabled) {
+      const osc2 = offlineCtx.createOscillator();
+      const wtPos2 = osc2State.position ?? 64;
+      osc2.type = wtPos2 < 25 ? 'sine' : wtPos2 < 55 ? 'sawtooth' : 'square';
+      const semi2 = osc2State.semitone ?? 12;
+      const detuneCents = (osc2State.unisonDetune ?? 25) * 0.5;
+      const freq2 = 440 * Math.pow(2, (pitch + semi2 + (track.fx?.pitchSemitones ?? 0) - 69) / 12);
+      osc2.frequency.setValueAtTime(freq2 * Math.pow(2, detuneCents / 1200), relStartSec);
+      const osc2Gain = offlineCtx.createGain();
+      osc2Gain.gain.setValueAtTime(((osc2State.level ?? 68) / 100) * 0.45, relStartSec);
+      osc2.connect(osc2Gain);
+      osc2Gain.connect(voiceFilter);
+      osc2.start(relStartSec);
+      osc2.stop(stopAt + 0.01);
+    }
+
+    voiceFilter.connect(voiceGain);
+    voiceGain.connect(dest);
+  }
+
+  private scheduleOfflineAudioClip(
+    offlineCtx: OfflineAudioContext,
+    dest: AudioNode,
+    aClip: AudioClipData,
+    track: Track,
+    clipOriginBeat: number,
+    bpm: number,
+    totalDurationSec: number
+  ) {
+    if (!aClip.bufferId) return;
+    const rawBuf =
+      this.resolveOfflineAudioBuffer(offlineCtx, aClip.bufferId, undefined, Boolean(aClip.reverse)) ||
+      this.ensureSamplerAudioBuffer(aClip.bufferId);
+    if (!rawBuf) return;
+
+    const clipFxSummary = summarizeClipFxForDsp(aClip.fxChain);
+    const buf =
+      clipFxSummary?.graillonConfig?.enabled
+        ? this.getOrProcessGraillonBuffer(
+            rawBuf,
+            `${aClip.bufferId}${aClip.reverse ? '_rev' : ''}`,
+            clipFxSummary.graillonConfig
+          )
+        : rawBuf;
+
+    const safeBpm = Math.max(20, bpm || 120);
+    const secPerBeat = 60 / safeBpm;
+    const warpRate = computeClipWarpPlaybackRate(
+      aClip.sourceBpm ?? aClip.detectedBpm,
+      safeBpm,
+      aClip.warpToProjectBpm
+    );
+    const warpParams = computeClipPlaybackParams({ clip: aClip, projectBpm: safeBpm });
+    const detuneCents = warpParams.detuneCents - (aClip.pitchSemitones ?? 0) * 100;
+    const semitones = (aClip.pitchSemitones ?? 0) + (track.fx?.pitchSemitones ?? 0);
+    const totalRate = Math.pow(2, semitones / 12) * warpRate;
+
+    const segs = computeLoopedAudioScheduleSegments({
+      clipStartBeat: aClip.startBeat || 0,
+      clipDurationBeats: Math.max(0.05, aClip.durationBeats || 4),
+      sourceDurationBeats: aClip.sourceDurationBeats,
+      loopStartBeat: 0,
+      loopEndBeat: safeBpm * 1000,
+      isLooping: false,
+      bpm: safeBpm / warpRate,
+      bufferDurationSec: buf.duration,
+      trimStart: aClip.trimStart ?? 0,
+      trimEnd: aClip.trimEnd ?? 1,
+    });
+
+    for (const seg of segs) {
+      const startSec = Math.max(0, (seg.startBeat - clipOriginBeat) * secPerBeat);
+      if (startSec >= totalDurationSec) continue;
+      const maxBufPlay = Math.max(0.01, buf.duration - seg.offsetSec);
+      const playDur = Math.min(seg.playDurationSec, maxBufPlay);
+      const realPlay = playDur / Math.max(0.05, totalRate);
+      if (realPlay <= 0.005) continue;
+
+      const src = offlineCtx.createBufferSource();
+      src.buffer = buf;
+      if (Math.abs(totalRate - 1) > 1e-4) {
+        src.playbackRate.setValueAtTime(totalRate, startSec);
+      }
+      if (Math.abs(detuneCents) > 0.5) {
+        src.detune.setValueAtTime(Math.max(-2400, Math.min(2400, detuneCents)), startSec);
+      }
+
+      const fxGainMul = clipFxSummary ? Math.max(0.15, Math.min(2.5, clipFxSummary.gainMul)) : 1;
+      const peakClipVol = Math.max(0, Math.min(1.5, (aClip.volume ?? 1) * fxGainMul));
+      const reqIn = seg.isFirstCycle ? Math.max(0.0035, (aClip.fadeInBeats || 0) * secPerBeat) : 0.002;
+      const reqOut = seg.isLastCycle ? Math.max(0.0035, (aClip.fadeOutBeats || 0) * secPerBeat) : 0.002;
+      const maxTotalFade = Math.max(0.002, realPlay - 0.002);
+      let fIn = reqIn;
+      let fOut = reqOut;
+      if (fIn + fOut > maxTotalFade) {
+        const ratio = maxTotalFade / Math.max(1e-6, fIn + fOut);
+        fIn *= ratio;
+        fOut *= ratio;
+      }
+      fIn = Math.max(0.001, fIn);
+      fOut = Math.max(0.001, fOut);
+      const fInEnd = startSec + fIn;
+      const fOutStart = Math.max(fInEnd + 0.0005, startSec + realPlay - fOut);
+      const fOutDur = Math.max(0.001, startSec + realPlay - fOutStart);
+
+      const clipGain = offlineCtx.createGain();
+      clipGain.gain.setValueAtTime(0, startSec);
+      clipGain.gain.setValueCurveAtTime(
+        buildWebAudioFadeCurve(48, 'in', aClip.fadeInCurve || 'scurve', peakClipVol),
+        startSec,
+        fIn
+      );
+      clipGain.gain.setValueAtTime(peakClipVol, fInEnd + 0.0001);
+      clipGain.gain.setValueAtTime(peakClipVol, fOutStart);
+      clipGain.gain.setValueCurveAtTime(
+        buildWebAudioFadeCurve(48, 'out', aClip.fadeOutCurve || 'scurve', peakClipVol),
+        fOutStart,
+        fOutDur
+      );
+
+      src.connect(clipGain);
+      let tailNode: AudioNode = clipGain;
+
+      if (clipFxSummary) {
+        if (clipFxSummary.highpassHz > 25) {
+          const hp = offlineCtx.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.setValueAtTime(Math.max(20, Math.min(12000, clipFxSummary.highpassHz)), startSec);
+          tailNode.connect(hp);
+          tailNode = hp;
+        }
+        if (Math.abs(clipFxSummary.lowShelfDb) > 0.2) {
+          const ls = offlineCtx.createBiquadFilter();
+          ls.type = 'lowshelf';
+          ls.frequency.setValueAtTime(140, startSec);
+          ls.gain.setValueAtTime(Math.max(-18, Math.min(18, clipFxSummary.lowShelfDb)), startSec);
+          tailNode.connect(ls);
+          tailNode = ls;
+        }
+        if (Math.abs(clipFxSummary.highShelfDb) > 0.2) {
+          const hs = offlineCtx.createBiquadFilter();
+          hs.type = 'highshelf';
+          hs.frequency.setValueAtTime(4200, startSec);
+          hs.gain.setValueAtTime(Math.max(-18, Math.min(18, clipFxSummary.highShelfDb)), startSec);
+          tailNode.connect(hs);
+          tailNode = hs;
+        }
+        if (clipFxSummary.cutoffHz < 19500) {
+          const lp = offlineCtx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(Math.max(60, Math.min(20000, clipFxSummary.cutoffHz)), startSec);
+          tailNode.connect(lp);
+          tailNode = lp;
+        }
+        if (clipFxSummary.driveAmount > 0.02) {
+          const shaper = offlineCtx.createWaveShaper();
+          shaper.curve = buildSoftClipperCurve({
+            knee: 'soft_analog',
+            thresholdDb: -4,
+            driveDb: clipFxSummary.driveAmount * 14,
+            harmonicsPct: 45,
+          }) as Float32Array<ArrayBuffer>;
+          tailNode.connect(shaper);
+          tailNode = shaper;
+        }
+      }
+
+      tailNode.connect(dest);
+      src.start(startSec, seg.offsetSec, playDur);
+    }
+  }
+
+  private normalizeRenderedBufferInPlace(renderedBuffer: AudioBuffer, isSynthesized: boolean) {
+    const channels: Float32Array[] = [];
+    for (let c = 0; c < renderedBuffer.numberOfChannels; c++) {
+      channels.push(renderedBuffer.getChannelData(c));
+    }
+    const normGain = computeRenderNormalizationGain(channels, { isSynthesized });
+    applyGainToChannelsInPlace(channels, normGain);
+  }
+
   /**
    * Render a single selected MIDI, Drum Rack, Simpler, or Audio clip offline into a real
    * stereo PCM AudioBuffer stored immediately for in-place replacement on the timeline.
@@ -5013,7 +5277,7 @@ export class AudioEngine {
       audioClip?: AudioClipData;
     },
     bpm: number,
-    allowSynthesizeAll: boolean = false
+    allowSynthesizeAll: boolean = true
   ): Promise<{ bufferId: string; buffer: AudioBuffer; peaks: number[]; durationSeconds: number } | null> {
     await this.initContext();
     const safeBpm = Math.max(20, bpm || 120);
@@ -5066,7 +5330,7 @@ export class AudioEngine {
 
     outBus.connect(offlineCtx.destination);
 
-    // Offline noise buffer for drum synthesis
+    // Offline noise buffer for fallback drum synthesis
     const offlineNoiseBuf = offlineCtx.createBuffer(1, sampleRate * 2, sampleRate);
     const noiseData = offlineNoiseBuf.getChannelData(0);
     for (let i = 0; i < noiseData.length; i++) {
@@ -5074,24 +5338,15 @@ export class AudioEngine {
     }
 
     if (clipInfo.clipKind === 'audio' && clipInfo.audioClip) {
-      const aClip = clipInfo.audioClip;
-      const buf = this.ensureSamplerAudioBuffer(aClip.bufferId);
-      if (buf) {
-        const trimStartSec = (aClip.trimStart ?? 0) * buf.duration;
-        const trimEndSec = (aClip.trimEnd ?? 1) * buf.duration;
-        const maxAudioSec = Math.max(0.02, trimEndSec - trimStartSec);
-        const playDur = Math.min(totalDurationSec, maxAudioSec);
-        const src = offlineCtx.createBufferSource();
-        src.buffer = buf;
-        if (aClip.pitchSemitones) {
-          src.playbackRate.setValueAtTime(Math.pow(2, aClip.pitchSemitones / 12), 0);
-        }
-        const g = offlineCtx.createGain();
-        g.gain.setValueAtTime(aClip.volume ?? 1, 0);
-        src.connect(g);
-        g.connect(filter);
-        src.start(0, trimStartSec, playDur);
-      }
+      this.scheduleOfflineAudioClip(
+        offlineCtx,
+        filter,
+        clipInfo.audioClip,
+        track,
+        clipStartBeat,
+        safeBpm,
+        totalDurationSec
+      );
     } else {
       const clipNotes = (track.notes || []).filter(
         (n) => n.startBeat + n.durationBeats > clipStartBeat + 1e-4 && n.startBeat < clipEndBeat - 1e-4
@@ -5099,15 +5354,19 @@ export class AudioEngine {
 
       if (track.instrumentType === 'drums') {
         const pads = track.drumPads || [];
+        const resolvedPadBufs = new Map<number, AudioBuffer>();
         clipNotes.forEach((note) => {
-          const padIdx = Math.max(0, Math.min(35, note.pitch - 36));
-          const pad = pads[padIdx];
+          const { pad, padIdx } = this.resolveDrumPadForPitch(pads, note.pitch);
           const relStart = Math.max(0, note.startBeat - clipStartBeat) * secPerBeat;
           if (relStart >= totalDurationSec) return;
           const velMul = Math.max(1, Math.min(127, note.velocity ?? 100)) / 127;
 
-          if (pad && (pad.bufferId || pad.reverse || (pad.trimStart || 0) > 0.001 || (pad.trimEnd ?? 1) < 0.999)) {
-            const pBuf = this.resolveOfflineAudioBuffer(offlineCtx, pad.bufferId, pad, pad.reverse);
+          if (pad) {
+            let pBuf = resolvedPadBufs.get(padIdx);
+            if (!pBuf) {
+              pBuf = this.resolveOfflineAudioBuffer(offlineCtx, pad.bufferId, pad, pad.reverse);
+              if (pBuf) resolvedPadBufs.set(padIdx, pBuf);
+            }
             if (pBuf) {
               const src = offlineCtx.createBufferSource();
               src.buffer = pBuf;
@@ -5128,7 +5387,7 @@ export class AudioEngine {
             }
           }
 
-          // Synthesized offline Drum Pad hit
+          // Synthesized offline Drum Pad fallback when no pad buffer exists
           const sType = pad?.soundType || (padIdx === 0 ? 'kick' : padIdx === 1 ? 'snare' : 'hihat');
           const pitchMul = Math.pow(2, (pad?.pitchSemitones || 0) / 12);
           const vol = Math.max(0.01, Math.min(1.5, (pad?.volume ?? 1) * velMul));
@@ -5225,7 +5484,7 @@ export class AudioEngine {
             src.playbackRate.setValueAtTime(pitchRatio, relStart);
 
             const g = offlineCtx.createGain();
-            const peak = ((note.velocity ?? 100) / 127) * 0.8;
+            const peak = ((note.velocity ?? 100) / 127) * 0.85;
             const atk = Math.max(0.003, Math.min(0.08, track.attack ?? 0.01));
             g.gain.setValueAtTime(0.0001, relStart);
             g.gain.linearRampToValueAtTime(peak, relStart + atk);
@@ -5246,7 +5505,24 @@ export class AudioEngine {
           isDrumVocalInstrumentId(track.keyInstrumentId) ||
           isAetherWaveInstrumentId(track.keyInstrumentId))
       ) {
-        // Group C, Group D, Group E & Aether Wave preview instruments intentionally render silent for Render-in-Place
+        // Silent only when caller explicitly requests allowSynthesizeAll = false
+      } else if (isAetherWaveInstrumentId(track.keyInstrumentId)) {
+        clipNotes.forEach((note) => {
+          const clippedStart = Math.max(clipStartBeat, note.startBeat);
+          const clippedEnd = Math.min(clipEndBeat, note.startBeat + note.durationBeats);
+          const relStart = (clippedStart - clipStartBeat) * secPerBeat;
+          const noteDur = Math.max(0.04, (clippedEnd - clippedStart) * secPerBeat);
+          this.scheduleOfflineAetherWaveNote(
+            offlineCtx,
+            filter,
+            track,
+            note.pitch,
+            note.velocity ?? 100,
+            noteDur,
+            relStart,
+            totalDurationSec
+          );
+        });
       } else {
         // Polyphonic synthesizer / Set 1 Pianos & Keys / Rhodes / Pluck / Lead / Bass / Pad offline render
         const set1OfflineProfile = resolveSet1VoicingProfile({
@@ -5311,7 +5587,7 @@ export class AudioEngine {
 
           osc.frequency.setValueAtTime(freq, relStart);
 
-          const peak = ((note.velocity ?? 100) / 127) * 0.42;
+          const peak = ((note.velocity ?? 100) / 127) * 0.48;
           const atk = Math.max(0.004, Math.min(0.25, track.attack ?? 0.015));
           const rel = Math.max(0.03, Math.min(0.4, track.release ?? 0.2));
           const sustainEnd = Math.max(relStart + atk, relStart + noteDur);
@@ -5336,9 +5612,11 @@ export class AudioEngine {
     }
 
     const renderedBuffer = await offlineCtx.startRendering();
+    this.normalizeRenderedBufferInPlace(renderedBuffer, clipInfo.clipKind === 'midi');
     const newBufferId = `rendered_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     this.storeAudioBuffer(newBufferId, renderedBuffer);
-    const peaks = this.extractPeaks(renderedBuffer, 512);
+    const adaptivePeakBins = computeAdaptivePeakBinCount(renderedBuffer.duration);
+    const peaks = this.extractPeaks(renderedBuffer, adaptivePeakBins);
 
     return {
       bufferId: newBufferId,
@@ -5467,30 +5745,20 @@ export class AudioEngine {
 
     outBus.connect(offlineCtx.destination);
 
-    // 1. Schedule all audio clips on the track
+    // 1. Schedule all audio clips on the track (preserving reverse, warp, loops, fades, and clip FX)
     audioClips.forEach((aClip) => {
-      const buf = this.ensureSamplerAudioBuffer(aClip.bufferId);
-      if (!buf) return;
-      const relStartSec = Math.max(0, (aClip.startBeat - minStartBeat) * secPerBeat);
-      if (relStartSec >= totalDurationSec) return;
-      const trimStartSec = (aClip.trimStart ?? 0) * buf.duration;
-      const trimEndSec = (aClip.trimEnd ?? 1) * buf.duration;
-      const maxAudioSec = Math.max(0.02, trimEndSec - trimStartSec);
-      const clipSpanSec = Math.max(0.02, (aClip.durationBeats || 4) * secPerBeat);
-      const playDur = Math.min(totalDurationSec - relStartSec, Math.min(clipSpanSec, maxAudioSec));
-      const src = offlineCtx.createBufferSource();
-      src.buffer = buf;
-      if (aClip.pitchSemitones) {
-        src.playbackRate.setValueAtTime(Math.pow(2, aClip.pitchSemitones / 12), relStartSec);
-      }
-      const g = offlineCtx.createGain();
-      g.gain.setValueAtTime(aClip.volume ?? 1, relStartSec);
-      src.connect(g);
-      g.connect(filter);
-      src.start(relStartSec, trimStartSec, playDur);
+      this.scheduleOfflineAudioClip(
+        offlineCtx,
+        filter,
+        aClip,
+        track,
+        minStartBeat,
+        safeBpm,
+        totalDurationSec
+      );
     });
 
-    // 2. Schedule all MIDI notes (drums, sampler, or synth/piano/rhodes)
+    // 2. Schedule all MIDI notes (drums, sampler, AetherWave, or synth/piano/rhodes)
     if (notes.length > 0) {
       const offlineNoiseBuf = offlineCtx.createBuffer(1, sampleRate * 2, sampleRate);
       const noiseData = offlineNoiseBuf.getChannelData(0);
@@ -5503,14 +5771,18 @@ export class AudioEngine {
       );
       if (track.instrumentType === 'drums') {
         const pads = track.drumPads || [];
+        const resolvedPadBufs = new Map<number, AudioBuffer>();
         validNotes.forEach((note) => {
-          const padIdx = Math.max(0, Math.min(35, note.pitch - 36));
-          const pad = pads[padIdx];
+          const { pad, padIdx } = this.resolveDrumPadForPitch(pads, note.pitch);
           const relStart = Math.max(0, note.startBeat - minStartBeat) * secPerBeat;
           if (relStart >= totalDurationSec) return;
           const velMul = Math.max(1, Math.min(127, note.velocity ?? 100)) / 127;
-          if (pad && (pad.bufferId || pad.reverse || (pad.trimStart || 0) > 0.001 || (pad.trimEnd ?? 1) < 0.999)) {
-            const pBuf = this.resolveOfflineAudioBuffer(offlineCtx, pad.bufferId, pad, pad.reverse);
+          if (pad) {
+            let pBuf = resolvedPadBufs.get(padIdx);
+            if (!pBuf) {
+              pBuf = this.resolveOfflineAudioBuffer(offlineCtx, pad.bufferId, pad, pad.reverse);
+              if (pBuf) resolvedPadBufs.set(padIdx, pBuf);
+            }
             if (pBuf) {
               const src = offlineCtx.createBufferSource();
               src.buffer = pBuf;
@@ -5519,8 +5791,11 @@ export class AudioEngine {
               }
               const g = offlineCtx.createGain();
               g.gain.setValueAtTime((pad.volume ?? 1) * velMul, relStart);
+              const pan = offlineCtx.createStereoPanner();
+              pan.pan.setValueAtTime(pad.pan || 0, relStart);
               src.connect(g);
-              g.connect(filter);
+              g.connect(pan);
+              pan.connect(filter);
               const sOff = (pad.trimStart || 0) * pBuf.duration;
               const eOff = (pad.trimEnd || 1) * pBuf.duration;
               src.start(relStart, sOff, Math.max(0.01, eOff - sOff));
@@ -5584,7 +5859,7 @@ export class AudioEngine {
             src.buffer = sBuf;
             src.playbackRate.setValueAtTime(pitchRatio, relStart);
             const g = offlineCtx.createGain();
-            const peak = ((note.velocity ?? 100) / 127) * 0.8;
+            const peak = ((note.velocity ?? 100) / 127) * 0.85;
             g.gain.setValueAtTime(0.0001, relStart);
             g.gain.linearRampToValueAtTime(peak, relStart + 0.01);
             g.gain.linearRampToValueAtTime(0.0001, relStart + playSec);
@@ -5594,6 +5869,21 @@ export class AudioEngine {
             src.stop(Math.min(totalDurationSec, relStart + playSec + 0.01));
           });
         }
+      } else if (isAetherWaveInstrumentId(track.keyInstrumentId)) {
+        validNotes.forEach((note) => {
+          const relStart = Math.max(0, note.startBeat - minStartBeat) * secPerBeat;
+          const noteDur = Math.max(0.04, note.durationBeats * secPerBeat);
+          this.scheduleOfflineAetherWaveNote(
+            offlineCtx,
+            filter,
+            track,
+            note.pitch,
+            note.velocity ?? 100,
+            noteDur,
+            relStart,
+            totalDurationSec
+          );
+        });
       } else {
         const set1OfflineProfile = resolveSet1VoicingProfile({
           keyInstrumentId: track.keyInstrumentId,
@@ -5630,7 +5920,7 @@ export class AudioEngine {
           osc.frequency.setValueAtTime(freq, relStart);
           osc2.frequency.setValueAtTime(freq * (track.instrumentType === 'piano' || track.instrumentType === 'organ' ? 2 : 1.004), relStart);
           osc2Gain.gain.setValueAtTime(0.25, relStart);
-          const peak = ((note.velocity ?? 100) / 127) * 0.42;
+          const peak = ((note.velocity ?? 100) / 127) * 0.48;
           const atk = Math.max(0.004, Math.min(0.25, track.attack ?? 0.015));
           const rel = Math.max(0.03, Math.min(0.4, track.release ?? 0.2));
           const stopAt = Math.min(totalDurationSec, relStart + noteDur + rel);
@@ -5651,9 +5941,11 @@ export class AudioEngine {
     }
 
     const renderedBuffer = await offlineCtx.startRendering();
+    this.normalizeRenderedBufferInPlace(renderedBuffer, audioClips.length === 0);
     const newBufferId = `rendered_simpler_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     this.storeAudioBuffer(newBufferId, renderedBuffer);
-    const peaks = this.extractPeaks(renderedBuffer, 512);
+    const adaptivePeakBins = computeAdaptivePeakBinCount(renderedBuffer.duration);
+    const peaks = this.extractPeaks(renderedBuffer, adaptivePeakBins);
 
     return {
       bufferId: newBufferId,
