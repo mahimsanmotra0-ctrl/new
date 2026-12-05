@@ -254,6 +254,7 @@ interface SideDashboardProps {
   onAddModulator?: (kind: 'lfo' | 'env_follower') => void;
   onAddVstPlugin?: (pluginId: string) => void;
   onOpenMasterLimiter?: () => void;
+  onOpenAbleEqPro?: (targetId: 'master' | string) => void;
   onInspectTrackFx?: (trackId: string, fxInstanceId: string) => void;
   onDeleteSelectedTrack: (trackId: string) => void;
   onUpdateTrack: (trackId: string, updates: Partial<Track>) => void;
@@ -321,6 +322,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   onAddModulator,
   onAddVstPlugin,
   onOpenMasterLimiter,
+  onOpenAbleEqPro,
   onInspectTrackFx,
   onDeleteSelectedTrack,
   onUpdateTrack,
@@ -1807,6 +1809,37 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     Open Limiter
                   </button>
                 </div>
+                {onOpenAbleEqPro && (
+                  <div
+                    data-testid="fx-browser-item-master-able-eq"
+                    onClick={() => onOpenAbleEqPro('master')}
+                    className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-pointer"
+                    title="Click to open Flagship 24-Band AbleEQ Pro on Master Bus"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <SlidersHorizontal className="w-3 h-3 text-[#57d99f] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-[9px] font-semibold text-[#e6ece9] truncate">
+                          AbleEQ Pro (Master Bus)
+                        </div>
+                        <div className="text-[7.5px] font-mono text-[#7a8b82] truncate">
+                          24-Band Dynamic · Spectral · Linear Phase
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="fx-browser-open-master-able-eq-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenAbleEqPro('master');
+                      }}
+                      className="px-1.5 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] font-bold text-[8px] cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Open Pro EQ
+                    </button>
+                  </div>
+                )}
                 <div
                   draggable
                   data-testid="fx-browser-item-brickwall-limiter"

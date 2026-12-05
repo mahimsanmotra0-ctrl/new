@@ -28,6 +28,7 @@ interface VstPluginWindowProps {
   onClose: () => void;
   onUpdateParameters: (instanceId: string, parameters: Record<string, number>) => void;
   onAuditionNote?: (pitch: number) => void;
+  onOpenAbleEqProForTrack?: (trackId: string) => void;
 }
 
 export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
@@ -38,6 +39,7 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
   onClose,
   onUpdateParameters,
   onAuditionNote,
+  onOpenAbleEqProForTrack,
 }) => {
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
   const [activePreset, setActivePreset] = useState<string>('Default');
@@ -161,13 +163,29 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
 
         {/* Plugin Body: Parameters Grid */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          <div className="p-2.5 rounded liquid-glass-card flex items-center justify-between">
+          <div className="p-2.5 rounded liquid-glass-card flex items-center justify-between gap-2">
             <span className="text-[11px] text-[#8e9e95]">
               {definition.description}
             </span>
-            <span className="text-[10px] font-mono text-[#57d99f] uppercase px-2 py-0.5 rounded bg-black/30 border border-white/[0.08]">
-              Audio Engine Active
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              {instance.pluginId === 'vst_pro_eq' && trackId && onOpenAbleEqProForTrack && (
+                <button
+                  type="button"
+                  data-testid="vst-open-able-eq-pro-btn"
+                  onClick={() => {
+                    onClose();
+                    onOpenAbleEqProForTrack(trackId);
+                  }}
+                  className="px-2.5 py-1 rounded bg-[#57d99f]/20 hover:bg-[#57d99f] border border-[#57d99f]/60 text-[#57d99f] hover:text-stone-950 font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Maximize2 className="w-3 h-3" />
+                  <span>Open AbleEQ Pro (24-Band Studio)</span>
+                </button>
+              )}
+              <span className="text-[10px] font-mono text-[#57d99f] uppercase px-2 py-0.5 rounded bg-black/30 border border-white/[0.08]">
+                Audio Engine Active
+              </span>
+            </div>
           </div>
 
           {/* Dials / Parameters List */}

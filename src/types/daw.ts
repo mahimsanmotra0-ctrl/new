@@ -4,6 +4,7 @@
 
 import type { WaveformFadeCurve } from '../utils/waveformFades';
 import type { PitchEditorSessionState } from './pitchEditor';
+import type { AbleEqProState } from './ableEqPro';
 
 export type TrackType = 'midi' | 'audio' | 'group' | 'return';
 
@@ -674,6 +675,8 @@ export interface MasterFxCardState {
   paramsB: Record<string, number | boolean | string>;
   eqBandsA?: EqBandState[];
   eqBandsB?: EqBandState[];
+  ableEqProA?: AbleEqProState;
+  ableEqProB?: AbleEqProState;
 }
 
 export interface MasterFxCardNode extends MasterFxCardState {

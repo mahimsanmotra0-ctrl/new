@@ -197,6 +197,7 @@ interface PianoRollDeckProps {
     durationBeats: number;
     sessionState: PitchEditorSessionState;
   }) => void;
+  onOpenAbleEqPro?: (targetId: 'master' | string) => void;
 }
 
 export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
@@ -257,6 +258,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   onCreateHarmonyTracks,
   onExtractBlobsToMidiTrack,
   onCommitPitchEditorClip,
+  onOpenAbleEqPro,
 }) => {
   const [localMinimized, setLocalMinimized] = useState<boolean>(false);
   const isMinimized = controlledMinimized !== undefined ? controlledMinimized : localMinimized;
@@ -4475,6 +4477,9 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               isPlaying={isPlaying}
               signalLevel={fxLiveSignalLevel}
               focusedInstanceId={focusedFxInstanceId}
+              onOpenAbleEqPro={
+                onOpenAbleEqPro ? () => onOpenAbleEqPro(selectedTrack.id) : undefined
+              }
             />
           ) : activeTab === 'modulators' ? (
             <div className="flex-1 flex flex-col overflow-hidden min-h-0">

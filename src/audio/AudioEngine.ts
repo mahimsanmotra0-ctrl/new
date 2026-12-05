@@ -15,7 +15,8 @@ import {
 import { SoundfontManager } from './SoundfontManager';
 import { EffectNodeChain, MODULAR_EFFECTS_REGISTRY } from './ModularEffectsRack';
 import { getTrackAudioClips, getTrackMidiClips } from '../utils/timelineClips';
-import { getActiveParametricEqBands } from '../utils/masterFxRack';
+import { getActiveAbleEqProFromChain, getActiveParametricEqBands } from '../utils/masterFxRack';
+import { AbleEqAudioProcessor } from './AbleEqAudioProcessor';
 import {
   computeGraillonConfigSignature,
   fxParamsToGraillonConfig,
@@ -108,6 +109,7 @@ export class AudioEngine {
   private masterGain: GainNode | null = null;
   // Live Master Bus FX + Stage 1 Soft Clipper + Stage 2 Brickwall Limiter
   private masterEqFilters: [BiquadFilterNode, BiquadFilterNode, BiquadFilterNode, BiquadFilterNode] | null = null;
+  private masterAbleEq: AbleEqAudioProcessor | null = null;
   private masterFilter: BiquadFilterNode | null = null;
   private masterSoftClipGain: GainNode | null = null;
   private masterSoftClipper: WaveShaperNode | null = null;
@@ -172,6 +174,7 @@ export class AudioEngine {
       lowShelf: BiquadFilterNode;
       highShelf: BiquadFilterNode;
       eqFilters: [BiquadFilterNode, BiquadFilterNode, BiquadFilterNode, BiquadFilterNode];
+      ableEq: AbleEqAudioProcessor;
       filter: BiquadFilterNode;
       driveGain: GainNode;
       shaper: WaveShaperNode;
@@ -544,7 +547,7 @@ export class AudioEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.setValueAtTime(this.lastMasterVolume, this.ctx.currentTime);
 
-      // Master Parametric 4-band EQ + Sweep Filter (live hot-swappable during playback)
+      // Master Parametric / AbleEQ Pro Processor (live hot-swappable during playback)
       this.masterEqFilters = [
         this.ctx.createBiquadFilter(),
         this.ctx.createBiquadFilter(),
@@ -557,6 +560,7 @@ export class AudioEngine {
         eqf.Q.value = 1.4;
         eqf.gain.value = 0;
       }
+      this.masterAbleEq = new AbleEqAudioProcessor(this.ctx);
 
       this.masterFilter = this.ctx.createBiquadFilter();
       this.masterFilter.type = 'lowpass';
@@ -621,12 +625,9 @@ export class AudioEngine {
       this.masterSweepWetGain = this.ctx.createGain();
       this.masterSweepWetGain.gain.setValueAtTime(0, this.ctx.currentTime);
 
-      // Master graph: masterGain -> Eq0..3 -> masterFilter -> [SoftClip Wet | Dry] -> Lookahead -> Drive -> Limiter -> SafetyClamp -> Out/Analysers
-      this.masterGain.connect(this.masterEqFilters[0]);
-      this.masterEqFilters[0].connect(this.masterEqFilters[1]);
-      this.masterEqFilters[1].connect(this.masterEqFilters[2]);
-      this.masterEqFilters[2].connect(this.masterEqFilters[3]);
-      this.masterEqFilters[3].connect(this.masterFilter);
+      // Master graph: masterGain -> masterAbleEq -> masterFilter -> [SoftClip Wet | Dry] -> Lookahead -> Drive -> Limiter -> SafetyClamp -> Out/Analysers
+      this.masterGain.connect(this.masterAbleEq.input);
+      this.masterAbleEq.output.connect(this.masterFilter);
 
       this.masterFilter.connect(this.masterSoftClipGain);
       this.masterSoftClipGain.connect(this.masterSoftClipper);
@@ -1382,9 +1383,13 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
     const tc = 0.012;
 
-    // 1. Live Master EQ + FX Chain hot-swappable during active playback
+    // 1. Live Master AbleEQ Pro + Legacy 4-Band EQ hot-swappable during active playback
+    const activeMasterPro = getActiveAbleEqProFromChain(this.masterFxChainState);
+    if (this.masterAbleEq) {
+      this.masterAbleEq.applyState(activeMasterPro, !activeMasterPro);
+    }
     const bands = getActiveParametricEqBands(this.masterFxChainState);
-    if (this.masterEqFilters) {
+    if (this.masterEqFilters && !activeMasterPro) {
       for (let i = 0; i < 4; i++) {
         const node = this.masterEqFilters[i];
         const b = bands?.[i];
@@ -1715,6 +1720,68 @@ export class AudioEngine {
     };
   }
 
+  public readAbleEqPrePostTimeDomain(
+    targetId: 'master' | string,
+    preL: Float32Array<ArrayBuffer>,
+    preR: Float32Array<ArrayBuffer>,
+    postL: Float32Array<ArrayBuffer>,
+    postR: Float32Array<ArrayBuffer>
+  ): { sampleRate: number; active: boolean } {
+    if (!this.ctx) {
+      preL.fill(0);
+      preR.fill(0);
+      postL.fill(0);
+      postR.fill(0);
+      return { sampleRate: 48000, active: false };
+    }
+    const eqProc =
+      targetId === 'master' ? this.masterAbleEq : this.trackNodes.get(targetId)?.ableEq ?? null;
+    if (!eqProc) {
+      const res = this.readStereoSpectrumTimeDomain(targetId, postL, postR);
+      preL.set(postL);
+      preR.set(postR);
+      return res;
+    }
+    eqProc.readPreTimeDomain(preL, preR);
+    eqProc.readPostTimeDomain(postL, postR);
+    return {
+      sampleRate: this.ctx.sampleRate || 48000,
+      active: this.ctx.state === 'running',
+    };
+  }
+
+  public getTrackRmsDbForDynamicEq(sourceId: 'master' | string, selfTargetId: 'master' | string): number {
+    if (!this.ctx) return -96;
+    const resolvedId = sourceId === 'self' ? selfTargetId : sourceId;
+    if (resolvedId === 'master') {
+      if (!this.masterAnalyserL) return -96;
+      this.masterAnalyserL.getFloatTimeDomainData(this.masterSampleBuf);
+      let sum = 0;
+      for (let i = 0; i < this.masterSampleBuf.length; i++) {
+        sum += this.masterSampleBuf[i] * this.masterSampleBuf[i];
+      }
+      const rms = Math.sqrt(sum / this.masterSampleBuf.length);
+      return rms > 1e-6 ? 20 * Math.log10(rms) : -96;
+    }
+    const tNodes = this.trackNodes.get(resolvedId);
+    if (!tNodes) return -96;
+    tNodes.analyserL.getFloatTimeDomainData(this.trackSampleBuf);
+    let sum = 0;
+    for (let i = 0; i < this.trackSampleBuf.length; i++) {
+      sum += this.trackSampleBuf[i] * this.trackSampleBuf[i];
+    }
+    const rms = Math.sqrt(sum / this.trackSampleBuf.length);
+    return rms > 1e-6 ? 20 * Math.log10(rms) : -96;
+  }
+
+  public tickAbleEqDynamicsForTarget(targetId: 'master' | string): Record<string, number> {
+    const eqProc =
+      targetId === 'master' ? this.masterAbleEq : this.trackNodes.get(targetId)?.ableEq ?? null;
+    if (!eqProc) return {};
+    eqProc.tickDynamics((scId) => this.getTrackRmsDbForDynamicEq(scId, targetId));
+    return eqProc.activeDynamicOffsets;
+  }
+
   /**
    * Ctrl + Click narrow-band solo sweep filter on the master monitoring stage.
    * Spectrum visual tap sits upstream of this filter so the full spectrum stays visible while sweeping.
@@ -1759,7 +1826,7 @@ export class AudioEngine {
       highShelf.frequency.value = 5200;
       highShelf.gain.value = track.fx.highShelfGainDb ?? 0;
 
-      // 0b. 4-Band Parametric EQ (synced with track.masterFxChain parametric_eq / Spectrum Grab)
+      // 0b. AbleEQ Pro + Legacy 4-Band Parametric EQ (synced with track.masterFxChain)
       const eqFilters: [BiquadFilterNode, BiquadFilterNode, BiquadFilterNode, BiquadFilterNode] = [
         this.ctx.createBiquadFilter(),
         this.ctx.createBiquadFilter(),
@@ -1772,6 +1839,7 @@ export class AudioEngine {
         eqf.Q.value = 1.4;
         eqf.gain.value = 0;
       }
+      const ableEq = new AbleEqAudioProcessor(this.ctx);
 
       // 1. Multi-mode Lowpass Filter (Cutoff + Resonance)
       const filter = this.ctx.createBiquadFilter();
@@ -1828,15 +1896,12 @@ export class AudioEngine {
       widthDelayR.delayTime.value = 0.015;
       const widthMerger = this.ctx.createChannelMerger(2);
 
-      // Routing: Input -> HPF -> LowShelf -> HighShelf -> 4-Band Parametric EQ -> Filter -> [Drive & Clean] -> Compressor -> [Reverb, Delay, Dry] -> Output
+      // Routing: Input -> HPF -> LowShelf -> HighShelf -> AbleEQ Pro -> Filter -> [Drive & Clean] -> Compressor -> [Reverb, Delay, Dry] -> Output
       input.connect(highpass);
       highpass.connect(lowShelf);
       lowShelf.connect(highShelf);
-      highShelf.connect(eqFilters[0]);
-      eqFilters[0].connect(eqFilters[1]);
-      eqFilters[1].connect(eqFilters[2]);
-      eqFilters[2].connect(eqFilters[3]);
-      eqFilters[3].connect(filter);
+      highShelf.connect(ableEq.input);
+      ableEq.output.connect(filter);
 
       filter.connect(shaper);
       shaper.connect(driveGain);
@@ -1893,6 +1958,7 @@ export class AudioEngine {
         lowShelf,
         highShelf,
         eqFilters,
+        ableEq,
         filter,
         driveGain,
         shaper,
@@ -2026,17 +2092,22 @@ export class AudioEngine {
     nodes.lowShelf.gain.setTargetAtTime(Math.max(-12, Math.min(12, track.fx.lowShelfGainDb ?? 0)), now, tc);
     nodes.highShelf.gain.setTargetAtTime(Math.max(-12, Math.min(12, track.fx.highShelfGainDb ?? 0)), now, tc);
 
+    const activeAbleEqPro = getActiveAbleEqProFromChain(track.masterFxChain);
+    nodes.ableEq.applyState(activeAbleEqPro, !activeAbleEqPro);
+
     const activeEqBands = getActiveParametricEqBands(track.masterFxChain);
-    for (let i = 0; i < 4; i++) {
-      const filterNode = nodes.eqFilters[i];
-      const band = activeEqBands?.[i];
-      if (band && band.enabled) {
-        if (filterNode.type !== band.type) filterNode.type = band.type;
-        filterNode.frequency.setTargetAtTime(Math.max(20, Math.min(20000, band.freqHz)), now, tc);
-        filterNode.Q.setTargetAtTime(Math.max(0.25, Math.min(18, band.q)), now, tc);
-        filterNode.gain.setTargetAtTime(Math.max(-18, Math.min(18, band.gainDb)), now, tc);
-      } else {
-        filterNode.gain.setTargetAtTime(0, now, tc);
+    if (!activeAbleEqPro) {
+      for (let i = 0; i < 4; i++) {
+        const filterNode = nodes.eqFilters[i];
+        const band = activeEqBands?.[i];
+        if (band && band.enabled) {
+          if (filterNode.type !== band.type) filterNode.type = band.type;
+          filterNode.frequency.setTargetAtTime(Math.max(20, Math.min(20000, band.freqHz)), now, tc);
+          filterNode.Q.setTargetAtTime(Math.max(0.25, Math.min(18, band.q)), now, tc);
+          filterNode.gain.setTargetAtTime(Math.max(-18, Math.min(18, band.gainDb)), now, tc);
+        } else {
+          filterNode.gain.setTargetAtTime(0, now, tc);
+        }
       }
     }
 

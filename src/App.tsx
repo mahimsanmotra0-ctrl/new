@@ -42,7 +42,16 @@ import {
   createReturnTrack,
 } from './utils/defaults';
 import { getRandomDarkTrackColor } from './utils/trackAppearance';
-import { MASTER_FX_CATALOG, createMasterFxCard } from './utils/masterFxRack';
+import {
+  MASTER_FX_CATALOG,
+  copyAbleEqSlotAToB,
+  createMasterFxCard,
+  getCardActiveAbleEqPro,
+  toggleMasterFxAbSlot,
+  updateCardAbleEqPro,
+} from './utils/masterFxRack';
+import { createDefaultAbleEqProState } from './utils/ableEqProDsp';
+import { AbleEqProState } from './types/ableEqPro';
 import { AETHER_WAVE_CATALOG_ITEM } from './utils/aetherWave';
 import { createDefaultKeyInstrumentSettings } from './utils/keyInstruments';
 import { TopBar } from './components/TopBar';
@@ -56,6 +65,7 @@ import {
 import { PianoRollDeck } from './components/PianoRollDeck';
 import { UniversalKnobsPanel } from './components/UniversalKnobsPanel';
 import { MasterDynamicsModal } from './components/MasterDynamicsModal';
+import { AbleEqProModal } from './components/AbleEqProModal';
 import { SpectrumPlacementMode } from './components/SpectrumAnalyzerPanel';
 import {
   BottomRightSpectrumDims,
@@ -333,6 +343,7 @@ export default function App() {
   const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
   const [isUniversalKnobsOpen, setIsUniversalKnobsOpen] = useState<boolean>(false);
   const [isMasterLimiterOpen, setIsMasterLimiterOpen] = useState<boolean>(false);
+  const [ableEqTarget, setAbleEqTarget] = useState<'master' | string | null>(null);
   const [smartWarpPrompt, setSmartWarpPrompt] = useState<{
     trackId: string;
     clipId: string;
@@ -2608,6 +2619,78 @@ export default function App() {
     }));
   };
 
+  const findParametricEqCard = (chain?: MasterFxChainNode[]): MasterFxCardNode | null => {
+    if (!chain) return null;
+    for (const node of chain) {
+      if (node.kind === 'effect' && node.effectId === 'parametric_eq') return node;
+      if (node.kind === 'rack') {
+        const child = node.children.find((c) => c.effectId === 'parametric_eq');
+        if (child) return child;
+      }
+    }
+    return null;
+  };
+
+  const mapParametricEqCardInChain = (
+    chain: MasterFxChainNode[] | undefined,
+    mapper: (card: MasterFxCardNode) => MasterFxCardNode
+  ): MasterFxChainNode[] => {
+    const base = chain ? [...chain] : [];
+    let updated = false;
+    const next = base.map((node) => {
+      if (!updated && node.kind === 'effect' && node.effectId === 'parametric_eq') {
+        updated = true;
+        return mapper(node);
+      }
+      if (!updated && node.kind === 'rack') {
+        const childIdx = node.children.findIndex((c) => c.effectId === 'parametric_eq');
+        if (childIdx >= 0) {
+          updated = true;
+          const nextChildren = [...node.children];
+          nextChildren[childIdx] = mapper(nextChildren[childIdx]);
+          return { ...node, children: nextChildren };
+        }
+      }
+      return node;
+    });
+    if (!updated) {
+      next.push(mapper(createMasterFxCard('parametric_eq', '< Default >')));
+    }
+    return next;
+  };
+
+  const handleOpenAbleEqPro = (targetId: 'master' | string) => {
+    const cur = projectRef.current;
+    if (targetId === 'master') {
+      if (!findParametricEqCard(cur.masterFxChain)) {
+        pushUndoSnapshot();
+        const card = createMasterFxCard('parametric_eq', '< Default >');
+        setProject((p) => ({
+          ...p,
+          masterFxChain: [...(p.masterFxChain || []), card],
+        }));
+      }
+      setAbleEqTarget('master');
+      return;
+    }
+
+    const trk = cur.tracks.find((t) => t.id === targetId);
+    if (!trk) return;
+    if (!findParametricEqCard(trk.masterFxChain)) {
+      pushUndoSnapshot();
+      const card = createMasterFxCard('parametric_eq', '< Default >');
+      setProject((p) => ({
+        ...p,
+        tracks: p.tracks.map((t) =>
+          t.id === targetId
+            ? { ...t, masterFxChain: [...(t.masterFxChain || []), card] }
+            : t
+        ),
+      }));
+    }
+    setAbleEqTarget(targetId);
+  };
+
   const handleOpenVstWindow = (instance: VstPluginInstance, trackName: string, trackId: string) => {
     setActiveVstModal({ instance, trackName, trackId });
   };
@@ -4616,6 +4699,7 @@ export default function App() {
     isTutorialOpen ||
     isWelcomeOpen ||
     isMasterLimiterOpen ||
+    Boolean(ableEqTarget) ||
     Boolean(activeVstModal);
 
   useEffect(() => {
@@ -5569,6 +5653,7 @@ export default function App() {
             }
           }}
           onOpenMasterLimiter={() => setIsMasterLimiterOpen(true)}
+          onOpenAbleEqPro={handleOpenAbleEqPro}
           onInspectTrackFx={handleInspectTrackFx}
           onDeleteSelectedTrack={handleDeleteTrack}
           onUpdateTrack={handleUpdateTrack}
@@ -5733,6 +5818,7 @@ export default function App() {
           }
           onAddReturnTrack={handleAddReturnTrack}
           onOpenMasterLimiter={() => setIsMasterLimiterOpen(true)}
+          onOpenMasterAbleEq={() => handleOpenAbleEqPro('master')}
           onReverseSelectedClip={handleReverseSelectedClipOrTarget}
           onSelectedClipChange={handleSelectedTimelineClipChange}
           projectKeyRoot={project.musicalKey?.root ?? 0}
@@ -5845,6 +5931,7 @@ export default function App() {
           onCreateHarmonyTracks={handleCreateHarmonyTracks}
           onExtractBlobsToMidiTrack={handleExtractBlobsToMidiTrack}
           onCommitPitchEditorClip={handleCommitPitchEditorClip}
+          onOpenAbleEqPro={handleOpenAbleEqPro}
         />
 
         {/* Bottom-Right Side-by-Side Spectrum Analyzer (Live alongside Instrument / Piano Roll / Clips) */}
@@ -6021,6 +6108,7 @@ export default function App() {
             setTimeout(() => audioEngine.noteOff(pitch, trk.id), 250);
           }
         }}
+        onOpenAbleEqProForTrack={(trkId) => handleOpenAbleEqPro(trkId)}
       />
 
       {/* Welcome & Inspiring Quote Overlay on New Project Open */}
@@ -6062,6 +6150,58 @@ export default function App() {
           onClose={() => setIsMasterLimiterOpen(false)}
         />
       )}
+
+      {/* AbleEQ Pro — Flagship 24-Band Parametric, Dynamic, Spectral & M/S EQ Modal */}
+      {ableEqTarget && (() => {
+        const isMasterTarget = ableEqTarget === 'master';
+        const targetTrack = isMasterTarget
+          ? undefined
+          : project.tracks.find((t) => t.id === ableEqTarget);
+        if (!isMasterTarget && !targetTrack) return null;
+
+        const targetChain = isMasterTarget ? project.masterFxChain : targetTrack?.masterFxChain;
+        const eqCard = findParametricEqCard(targetChain);
+        const eqState: AbleEqProState = eqCard
+          ? getCardActiveAbleEqPro(eqCard)
+          : createDefaultAbleEqProState();
+        const activeSlot: 'A' | 'B' = eqCard?.activeSlot ?? 'A';
+
+        const mutateCard = (mapper: (card: MasterFxCardNode) => MasterFxCardNode) => {
+          setProject((p) => {
+            if (isMasterTarget) {
+              return {
+                ...p,
+                masterFxChain: mapParametricEqCardInChain(p.masterFxChain, mapper),
+              };
+            }
+            return {
+              ...p,
+              tracks: p.tracks.map((t) =>
+                t.id === ableEqTarget
+                  ? { ...t, masterFxChain: mapParametricEqCardInChain(t.masterFxChain, mapper) }
+                  : t
+              ),
+            };
+          });
+        };
+
+        return (
+          <AbleEqProModal
+            isOpen
+            targetId={ableEqTarget}
+            targetName={isMasterTarget ? 'Master Bus (Out 1/2)' : targetTrack?.name || 'Track'}
+            tracks={project.tracks}
+            state={eqState}
+            activeSlot={activeSlot}
+            onChangeState={(nextState) =>
+              mutateCard((card) => updateCardAbleEqPro(card, nextState))
+            }
+            onToggleAbSlot={() => mutateCard((card) => toggleMasterFxAbSlot(card))}
+            onCopyAToB={() => mutateCard((card) => copyAbleEqSlotAToB(card))}
+            onClose={() => setAbleEqTarget(null)}
+          />
+        );
+      })()}
 
       {/* Non-Blocking Smart-Warp Prompt Toast when a loop is dropped */}
       {smartWarpPrompt && (

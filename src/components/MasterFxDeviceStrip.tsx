@@ -5,6 +5,7 @@ import {
   GripVertical,
   Layers,
   Link2,
+  Maximize2,
   Plus,
   Power,
   Trash2,
@@ -58,6 +59,7 @@ interface MasterFxDeviceStripProps {
   isPlaying?: boolean;
   signalLevel?: number; // 0..1 live audio peak level
   focusedInstanceId?: string | null;
+  onOpenAbleEqPro?: (card: MasterFxCardNode) => void;
 }
 
 const BAND_COLORS: Record<1 | 2 | 3 | 4, string> = {
@@ -154,7 +156,8 @@ const ParametricEqVisualizer: React.FC<{
   phase: number;
   liveLevel: number;
   onUpdateCard: (next: MasterFxCardNode) => void;
-}> = ({ card, phase, liveLevel, onUpdateCard }) => {
+  onOpenAbleEqPro?: (card: MasterFxCardNode) => void;
+}> = ({ card, phase, liveLevel, onUpdateCard, onOpenAbleEqPro }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [dragBandId, setDragBandId] = useState<1 | 2 | 3 | 4 | null>(null);
   const bands = getCardActiveEqBands(card);
@@ -237,8 +240,37 @@ const ParametricEqVisualizer: React.FC<{
     onUpdateCard(updateParametricEqBand(card, nearest.id, { enabled: !nearest.enabled }));
   };
 
+  const proState = card.activeSlot === 'B' ? card.ableEqProB : card.ableEqProA;
+  const proBandCount = proState?.bands?.length ?? bands.length;
+  const proPhaseLabel =
+    proState?.phaseMode === 'linear_phase'
+      ? 'Linear'
+      : proState?.phaseMode === 'natural_phase'
+      ? 'Natural'
+      : 'Zero-Lat';
+
   return (
     <div className="space-y-1">
+      {onOpenAbleEqPro && (
+        <div className="flex items-center justify-between gap-1 text-[7.5px] font-mono">
+          <span className="text-[#8e9e95] truncate">
+            {proBandCount} Bands · {proPhaseLabel}
+          </span>
+          <button
+            type="button"
+            data-testid="fx-eq-open-able-eq-pro-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenAbleEqPro(card);
+            }}
+            className="px-1.5 py-[1px] rounded-[4px] bg-white/[0.06] hover:bg-[#57d99f]/20 border border-white/[0.1] hover:border-[#57d99f]/60 text-[#57d99f] font-bold flex items-center gap-1 cursor-pointer transition-colors shrink-0"
+            title="Open Fullscreen 24-Band AbleEQ Pro Studio (Dynamic, Spectral, M/S, EQ Match)"
+          >
+            <Maximize2 className="w-2.5 h-2.5" />
+            <span>AbleEQ Pro</span>
+          </button>
+        </div>
+      )}
       <svg
         ref={svgRef}
         data-testid="fx-eq-svg"
@@ -557,6 +589,7 @@ const MasterFxCard: React.FC<{
   onUpdateCard: (next: MasterFxCardNode) => void;
   onRemoveCard: () => void;
   onDragStartCard?: (e: React.DragEvent) => void;
+  onOpenAbleEqPro?: (card: MasterFxCardNode) => void;
 }> = ({
   card,
   phase,
@@ -568,6 +601,7 @@ const MasterFxCard: React.FC<{
   onUpdateCard,
   onRemoveCard,
   onDragStartCard,
+  onOpenAbleEqPro,
 }) => {
   const def = getMasterFxCatalogItem(card.effectId);
   const params = getCardActiveParams(card);
@@ -778,6 +812,7 @@ const MasterFxCard: React.FC<{
               phase={phase}
               liveLevel={liveLevel}
               onUpdateCard={onUpdateCard}
+              onOpenAbleEqPro={onOpenAbleEqPro}
             />
           )}
 
@@ -1700,7 +1735,8 @@ const MasterFxMacroRackView: React.FC<{
   onUpdateRack: (next: MasterFxRackGroup) => void;
   onUngroup: () => void;
   onDragStartRack: (e: React.DragEvent) => void;
-}> = ({ rack, phase, liveLevel, focusedInstanceId, onUpdateRack, onUngroup, onDragStartRack }) => {
+  onOpenAbleEqPro?: (card: MasterFxCardNode) => void;
+}> = ({ rack, phase, liveLevel, focusedInstanceId, onUpdateRack, onUngroup, onDragStartRack, onOpenAbleEqPro }) => {
   const [mapMenuMacro, setMapMenuMacro] = useState<MasterFxMacroKnob['id'] | null>(null);
 
   return (
@@ -1855,6 +1891,7 @@ const MasterFxMacroRackView: React.FC<{
               if (remaining.length === 0) onUngroup();
               else onUpdateRack({ ...rack, children: remaining });
             }}
+            onOpenAbleEqPro={onOpenAbleEqPro}
           />
         ))}
       </div>
@@ -1874,6 +1911,7 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
   isPlaying = false,
   signalLevel = 0,
   focusedInstanceId = null,
+  onOpenAbleEqPro,
 }) => {
   const [phase, setPhase] = useState(0);
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
@@ -2109,6 +2147,7 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
                       phase={phase}
                       liveLevel={liveLevel}
                       focusedInstanceId={focusedInstanceId}
+                      onOpenAbleEqPro={onOpenAbleEqPro}
                       onUpdateRack={(nextRack) =>
                         onChangeChain(chain.map((n, ni) => (ni === index ? nextRack : n)))
                       }
@@ -2144,6 +2183,7 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
                         e.dataTransfer.setData('application/x-masterfx-index', String(index));
                         e.dataTransfer.effectAllowed = 'move';
                       }}
+                      onOpenAbleEqPro={onOpenAbleEqPro}
                     />
                   )}
                 </div>

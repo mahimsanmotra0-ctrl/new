@@ -12,6 +12,14 @@ import {
   GRAILLON_FACTORY_PRESETS,
   graillonConfigToFxParams,
 } from './graillonDsp';
+import type { AbleEqProState } from '../types/ableEqPro';
+import {
+  ableEqProToLegacyBands,
+  createAbleEqBand,
+  createDefaultAbleEqProState,
+  getAbleEqPdcLatency,
+  renumberAbleEqBands,
+} from './ableEqProDsp';
 
 export interface MasterFxPresetDef {
   name: string;
@@ -490,6 +498,8 @@ export function createMasterFxCard(effectId: MasterFxId, presetName?: string): M
       ? (preset?.eqBands || createDefaultEqBands()).map((b) => ({ ...b }))
       : undefined;
 
+  const initialPro = initialEq ? createDefaultAbleEqProState(initialEq) : undefined;
+
   return {
     kind: 'effect',
     instanceId: `mfx_${effectId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -505,6 +515,8 @@ export function createMasterFxCard(effectId: MasterFxId, presetName?: string): M
     paramsB: { ...initialParams },
     eqBandsA: initialEq ? initialEq.map((b) => ({ ...b })) : undefined,
     eqBandsB: initialEq ? initialEq.map((b) => ({ ...b })) : undefined,
+    ableEqProA: initialPro ? structuredClone(initialPro) : undefined,
+    ableEqProB: initialPro ? structuredClone(initialPro) : undefined,
   };
 }
 
@@ -560,10 +572,115 @@ export function updateParametricEqBand(
         }
       : b
   );
+  const syncProFromLegacy = (prevPro: AbleEqProState | undefined): AbleEqProState => {
+    const base = prevPro ? { ...prevPro, bands: [...prevPro.bands] } : createDefaultAbleEqProState(nextBands);
+    const updatedBand = nextBands.find((b) => b.id === bandId);
+    if (updatedBand) {
+      const idx = bandId - 1;
+      if (idx < base.bands.length) {
+        base.bands[idx] = {
+          ...base.bands[idx],
+          enabled: updatedBand.enabled,
+          freqHz: updatedBand.freqHz,
+          gainDb: updatedBand.gainDb,
+          q: updatedBand.q,
+          shape:
+            updatedBand.type === 'lowshelf'
+              ? 'lowshelf'
+              : updatedBand.type === 'highshelf'
+              ? 'highshelf'
+              : 'bell',
+        };
+      } else {
+        while (base.bands.length <= idx) {
+          base.bands.push(createAbleEqBand({ number: base.bands.length + 1, enabled: false }));
+        }
+        base.bands[idx] = {
+          ...base.bands[idx],
+          enabled: updatedBand.enabled,
+          freqHz: updatedBand.freqHz,
+          gainDb: updatedBand.gainDb,
+          q: updatedBand.q,
+        };
+      }
+      base.bands = renumberAbleEqBands(base.bands);
+    }
+    return base;
+  };
+
   if (card.activeSlot === 'A') {
-    return { ...card, eqBandsA: nextBands };
+    return { ...card, eqBandsA: nextBands, ableEqProA: syncProFromLegacy(card.ableEqProA) };
   }
-  return { ...card, eqBandsB: nextBands };
+  return { ...card, eqBandsB: nextBands, ableEqProB: syncProFromLegacy(card.ableEqProB) };
+}
+
+export function getCardActiveAbleEqPro(card: MasterFxCardNode): AbleEqProState {
+  const pro = card.activeSlot === 'A' ? card.ableEqProA : card.ableEqProB;
+  if (pro) return pro;
+  return createDefaultAbleEqProState(getCardActiveEqBands(card));
+}
+
+export function updateCardAbleEqPro(
+  card: MasterFxCardNode,
+  nextPro: AbleEqProState
+): MasterFxCardNode {
+  const syncedLegacy = ableEqProToLegacyBands(nextPro);
+  if (card.activeSlot === 'A') {
+    return {
+      ...card,
+      mix: nextPro.dryWetMix,
+      outputGainDb: nextPro.outputGainDb,
+      ableEqProA: nextPro,
+      eqBandsA: syncedLegacy,
+    };
+  }
+  return {
+    ...card,
+    mix: nextPro.dryWetMix,
+    outputGainDb: nextPro.outputGainDb,
+    ableEqProB: nextPro,
+    eqBandsB: syncedLegacy,
+  };
+}
+
+export function copyAbleEqSlotAToB(card: MasterFxCardNode): MasterFxCardNode {
+  const srcPro = card.ableEqProA ?? createDefaultAbleEqProState(card.eqBandsA);
+  const clonedPro = structuredClone(srcPro);
+  return {
+    ...card,
+    paramsB: { ...card.paramsA },
+    eqBandsB: card.eqBandsA ? card.eqBandsA.map((b) => ({ ...b })) : undefined,
+    ableEqProB: clonedPro,
+  };
+}
+
+export function getActiveAbleEqProFromChain(
+  chain: MasterFxChainNode[] | undefined
+): AbleEqProState | null {
+  if (!chain || chain.length === 0) return null;
+  for (const node of chain) {
+    if (node.kind === 'effect') {
+      if (node.effectId === 'parametric_eq' && node.enabled) {
+        return getCardActiveAbleEqPro(node);
+      }
+    } else if (node.kind === 'rack' && node.enabled) {
+      for (const child of node.children) {
+        if (child.effectId === 'parametric_eq' && child.enabled) {
+          return getCardActiveAbleEqPro(child);
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function computeChainPdcLatency(
+  chain: MasterFxChainNode[] | undefined,
+  sampleRate = 48000
+): { samples: number; ms: number } {
+  const pro = getActiveAbleEqProFromChain(chain);
+  if (!pro) return { samples: 0, ms: 0 };
+  return getAbleEqPdcLatency(pro.phaseMode, pro.linearResolution, sampleRate);
 }
 
 export function toggleMasterFxAbSlot(card: MasterFxCardNode): MasterFxCardNode {

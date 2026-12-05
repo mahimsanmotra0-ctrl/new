@@ -24,6 +24,8 @@ pub const MAX_TRACKS: usize = 16;
 pub const BLOCK_SIZE: usize = 128;
 pub const COMMAND_RING_CAP: usize = 64;
 
+pub mod able_eq_pro;
+
 #[cfg(feature = "native")]
 pub mod native_host;
 #[cfg(feature = "native")]
@@ -768,6 +770,91 @@ pub extern "C" fn process(frames: i32) -> *const f32 {
             engine.out_left.as_ptr()
         } else {
             core::ptr::null()
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// AbleEQ Pro Zero-Allocation WASM / FFI Static Engine Exports
+// -----------------------------------------------------------------------------
+static mut GLOBAL_ABLE_EQ: Option<able_eq_pro::AbleEqProEngine> = None;
+
+#[no_mangle]
+pub extern "C" fn able_eq_init(sample_rate: f32) {
+    unsafe {
+        GLOBAL_ABLE_EQ = Some(able_eq_pro::AbleEqProEngine::new(sample_rate));
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn able_eq_set_global(
+    phase_mode: u32,
+    character_mode: u32,
+    drive: f32,
+    output_gain_db: f32,
+    pan: f32,
+    phase_invert: u32,
+    auto_gain: u32,
+    dry_wet_mix: f32,
+) {
+    unsafe {
+        if let Some(eq) = &mut GLOBAL_ABLE_EQ {
+            eq.character_mode = able_eq_pro::CharacterMode::from(character_mode);
+            eq.character_drive = drive.clamp(0.0, 1.0);
+            eq.output_gain_db = output_gain_db.clamp(-24.0, 24.0);
+            eq.pan = pan.clamp(-1.0, 1.0);
+            eq.phase_invert = phase_invert != 0;
+            eq.auto_gain_enabled = auto_gain != 0;
+            eq.dry_wet_mix = dry_wet_mix.clamp(0.0, 1.0);
+            eq.set_phase_mode(able_eq_pro::PhaseMode::from(phase_mode));
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn able_eq_set_band(
+    index: u32,
+    enabled: u32,
+    shape: u32,
+    stereo_mode: u32,
+    freq_hz: f32,
+    gain_db: f32,
+    q: f32,
+    slope_db_oct: u32,
+    proportional_q: u32,
+    dynamic_enabled: u32,
+    spectral_enabled: u32,
+    dyn_range_db: f32,
+) {
+    unsafe {
+        if let Some(eq) = &mut GLOBAL_ABLE_EQ {
+            let idx = index as usize;
+            if idx < able_eq_pro::MAX_EQ_BANDS {
+                let mut params = eq.bands[idx].params;
+                params.enabled = enabled != 0;
+                params.shape = able_eq_pro::FilterShape::from(shape);
+                params.stereo_mode = able_eq_pro::StereoMode::from(stereo_mode);
+                params.freq_hz = freq_hz;
+                params.gain_db = gain_db;
+                params.q = q;
+                params.slope_db_oct = slope_db_oct;
+                params.proportional_q = proportional_q != 0;
+                params.dynamic_enabled = dynamic_enabled != 0;
+                params.spectral_enabled = spectral_enabled != 0;
+                params.dyn_range_db = dyn_range_db;
+                eq.set_band_params(idx, params);
+            }
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn able_eq_get_latency_samples() -> u32 {
+    unsafe {
+        if let Some(eq) = &GLOBAL_ABLE_EQ {
+            eq.latency_samples()
+        } else {
+            0
         }
     }
 }

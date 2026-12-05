@@ -34,6 +34,7 @@ import {
   RotateCcw,
   Shield,
   Sliders,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { RotaryKnob } from './RotaryKnob';
 import { AudioEngine } from '../audio/AudioEngine';
@@ -305,6 +306,7 @@ interface ArrangementTimelineProps {
   onEndTrackVolumeAutomation?: (trackId: string) => void;
   onAddReturnTrack?: () => void;
   onOpenMasterLimiter?: () => void;
+  onOpenMasterAbleEq?: () => void;
   onReverseSelectedClip?: (target: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' }) => void;
   onSelectedClipChange?: (target: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' } | null) => void;
   projectKeyRoot?: number;
@@ -413,6 +415,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   onEndTrackVolumeAutomation,
   onAddReturnTrack,
   onOpenMasterLimiter,
+  onOpenMasterAbleEq,
   onReverseSelectedClip,
   onSelectedClipChange,
   isTrackControlsMinimized: controlledTrackControlsMinimized,
@@ -7391,6 +7394,21 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               title="Show Master Volume Automation Curve"
                             >
                               +A
+                            </button>
+                          )}
+                          {onOpenMasterAbleEq && (
+                            <button
+                              type="button"
+                              data-testid="master-row-able-eq-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenMasterAbleEq();
+                              }}
+                              className="flex items-center gap-0.5 text-[8px] font-mono uppercase px-1 py-0.5 rounded-[4px] border bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[#e6ece9] hover:border-[var(--daw-accent)] hover:text-[var(--daw-accent)] transition-colors cursor-pointer shrink-0"
+                              title="Open AbleEQ Pro on Master Bus (24-Band Parametric, Dynamic, Spectral & M/S EQ)"
+                            >
+                              <SlidersHorizontal className="w-2.5 h-2.5 text-[var(--daw-accent)]" />
+                              <span>EQ</span>
                             </button>
                           )}
                           {onOpenMasterLimiter && (
