@@ -60,6 +60,19 @@
   --daw-subtle-glow: 0 0 10px rgba(87, 217, 159, 0.22);
   --daw-text-glow: 0 0 8px rgba(87, 217, 159, 0.16);
 
+  --daw-selection: #48c9ff;
+  --daw-selection-2: #8ce3ff;
+  --daw-selection-ink: #061824;
+  --daw-selection-soft: rgba(72, 201, 255, 0.14);
+  --daw-selection-glow: rgba(72, 201, 255, 0.36);
+
+  --daw-global-glow-amount: 0;
+  --daw-global-glow-color: rgba(87, 217, 159, 0);
+  --daw-global-glow-color-2: rgba(155, 226, 143, 0);
+  --daw-global-shine-alpha: 0;
+  --daw-global-glow-shadow: none;
+  --daw-global-inset-shine: none;
+
   --glass-dock-bg: linear-gradient(180deg, rgba(22, 24, 27, 0.56) 0%, rgba(15, 17, 20, 0.66) 100%);
   --glass-piano-roll-bg: linear-gradient(180deg, rgba(22, 24, 27, 0.84) 0%, rgba(15, 17, 20, 0.90) 100%);
   --glass-surface-bg: linear-gradient(180deg, rgba(22, 24, 27, 0.58) 0%, rgba(15, 17, 20, 0.70) 100%);
@@ -990,19 +1003,113 @@
   text-shadow: var(--daw-text-glow);
 }
 
-/* Minimal calm circularly-moving dotted selection trace (dash period 7.5, -45 offset = zero jump) */
+/* Unified smooth circularly-moving tracing-line selection animation (dash period 10, -20 offset = seamless loop) */
 @keyframes daw-dotted-orbit {
   from {
     stroke-dashoffset: 0;
   }
   to {
-    stroke-dashoffset: -45;
+    stroke-dashoffset: -20;
   }
 }
 
 .daw-dotted-trace {
   stroke-linecap: round;
-  animation: daw-dotted-orbit 4.6s linear infinite;
+  animation: daw-dotted-orbit 1.85s linear infinite;
+}
+
+.daw-selection-glow {
+  box-shadow: 0 0 12px var(--daw-selection-glow);
+}
+
+/* Optional Global Slight Glow & Shine Effect across the entire DAW UI (scaled by --daw-global-glow-amount) */
+[data-global-glow="true"] .daw-ambient-canvas {
+  background-image:
+    radial-gradient(64% 58% at 14% 16%, var(--daw-mesh-a) 0%, transparent 72%),
+    radial-gradient(56% 58% at 86% 24%, var(--daw-mesh-b) 0%, transparent 74%),
+    radial-gradient(48% 42% at 50% 42%, var(--daw-global-glow-color) 0%, transparent 76%),
+    radial-gradient(62% 48% at 50% 92%, var(--daw-mesh-a) 0%, transparent 78%);
+}
+
+[data-global-glow="true"] .liquid-glass-topbar {
+  background-image:
+    linear-gradient(
+      115deg,
+      rgba(255, 255, 255, var(--daw-global-shine-alpha)) 0%,
+      transparent 38%,
+      rgba(255, 255, 255, calc(var(--daw-global-shine-alpha) * 0.45)) 72%,
+      transparent 100%
+    ),
+    var(--glass-refraction),
+    var(--glass-topbar-bg);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, calc(0.14 + var(--daw-global-shine-alpha))),
+    0 2px 18px var(--daw-global-glow-color),
+    0 4px 18px rgba(0, 0, 0, 0.20);
+}
+
+[data-global-glow="true"] .liquid-glass-surface,
+[data-global-glow="true"] .liquid-glass-popover {
+  box-shadow:
+    var(--daw-global-inset-shine),
+    inset 0 0 0 0.5px var(--glass-inner-rim),
+    var(--daw-global-glow-shadow),
+    0 12px 32px rgba(0, 0, 0, 0.24);
+}
+
+[data-global-glow="true"] .liquid-glass-track-controls {
+  background-image:
+    linear-gradient(
+      145deg,
+      rgba(255, 255, 255, calc(var(--daw-global-shine-alpha) * 0.72)) 0%,
+      rgba(255, 255, 255, 0.015) 48%,
+      var(--daw-global-glow-color) 100%
+    ),
+    var(--glass-track-controls-bg);
+  box-shadow:
+    var(--daw-global-inset-shine),
+    inset 1px 0 0 rgba(255, 255, 255, calc(0.16 + var(--daw-global-shine-alpha) * 0.55)),
+    -6px 0 24px var(--daw-global-glow-color);
+}
+
+[data-global-glow="true"] .liquid-glass-card,
+[data-global-glow="true"] .liquid-glass-item {
+  box-shadow:
+    var(--daw-global-inset-shine),
+    inset 0 0 0 0.5px var(--glass-inner-rim),
+    var(--daw-global-glow-shadow);
+}
+
+[data-global-glow="true"] .liquid-glass-interactive {
+  box-shadow: var(--daw-global-inset-shine), 0 0 calc(9px * var(--daw-global-glow-amount)) var(--daw-global-glow-color);
+}
+
+[data-global-glow="true"] .liquid-clip-shell {
+  box-shadow:
+    var(--daw-global-inset-shine),
+    0 0 calc(14px * var(--daw-global-glow-amount)) var(--daw-global-glow-color);
+}
+
+[data-global-glow="true"] .piano-note-chip {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, calc(var(--daw-global-shine-alpha) * 1.4)),
+    0 0 calc(8px * var(--daw-global-glow-amount)) var(--daw-global-glow-color);
+}
+
+[data-global-glow="true"] button:not([aria-hidden="true"]),
+[data-global-glow="true"] [data-testid="timeline-playhead"] {
+  filter: drop-shadow(0 0 calc(5px * var(--daw-global-glow-amount)) var(--daw-global-glow-color));
+}
+
+[data-global-glow="true"] .daw-waveform-glow {
+  filter: drop-shadow(0 0 calc(4px + 6px * var(--daw-global-glow-amount)) var(--daw-global-glow-color));
+}
+
+[data-global-glow="true"] h1,
+[data-global-glow="true"] h2,
+[data-global-glow="true"] h3,
+[data-global-glow="true"] [data-testid^="track-name-"] {
+  text-shadow: 0 0 calc(10px * var(--daw-global-glow-amount)) var(--daw-global-glow-color);
 }
 
 /* Whole-DAW Contrast Mode (darkens Dark mode without white outlines; sculpts Light mode cleanly; leaves timeline grid untouched) */

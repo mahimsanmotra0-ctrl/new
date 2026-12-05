@@ -165,8 +165,8 @@ export function buildTimelineGridBackground(
   );
   sizes.push(`${safeBarPx}px 100%`);
 
-  // 3. Beat boundary (1px when spaced >= 10px)
-  if (pxPerBeat >= 10) {
+  // 3. Beat boundary (1px when spaced >= 8px)
+  if (pxPerBeat >= 8) {
     layers.push(
       `repeating-linear-gradient(to right, ${beatColor} 0, ${beatColor} 1px, transparent 1px, transparent ${pxPerBeat}px)`
     );
@@ -244,8 +244,8 @@ export function buildTimelineRulerTicksBackground(
   repeats.push('repeat-x');
   posYs.push('bottom');
 
-  // Beat tick (bottom 62% of tick area when spaced >= 10px)
-  if (pxPerBeat >= 10) {
+  // Beat tick (bottom 62% of tick area when spaced >= 8px)
+  if (pxPerBeat >= 8) {
     layers.push(
       `linear-gradient(to right, ${beatColor} 0, ${beatColor} 1px, transparent 1px)`
     );
@@ -1267,6 +1267,73 @@ export function getVisibleColumnSnapStep(
 }
 
 /**
+ * Column-selection snap step that always allows selecting a single visible column
+ * (e.g. 1 beat at full zoom-out 40px/bar where beat columns are 10px wide, never jumping to 4 columns)
+ * and supports fine sub-column selection when freeMode is active.
+ */
+export function getColumnSelectionSnapStep(
+  division: GridDivision,
+  pixelsPerBar: number,
+  freeMode: boolean = false
+): number {
+  const safeBarPx = Math.max(8, pixelsPerBar);
+  const pxPerBeat = safeBarPx / 4;
+  if (freeMode) {
+    if (pxPerBeat < 12) return 0.25;
+    if (pxPerBeat < 28) return 0.125;
+    return 0.0625;
+  }
+
+  let step =
+    division === 'adaptive' && pxPerBeat >= 8
+      ? Math.min(1, getGridStepBeats(division, pixelsPerBar))
+      : Math.max(0.000244140625, getGridStepBeats(division, pixelsPerBar));
+
+  while (step < 4 && step * pxPerBeat < 8) {
+    step *= 2;
+  }
+  if (pxPerBeat < 8 && step < 4) {
+    step = 4;
+  }
+  if (safeBarPx < 8 && step < 16) {
+    step = 16;
+  }
+  return step;
+}
+
+/**
+ * Computes an inclusive column-aligned or free drag range between rawStartBeat and rawCurrentBeat.
+ * In snapped mode, dragging within any single visible column selects exactly that 1 column ([col, col + step])
+ * rather than rounding endpoints apart into 4-column jumps.
+ */
+export function computeInclusiveColumnSelectionRange(
+  rawStartBeat: number,
+  rawCurrentBeat: number,
+  colStep: number,
+  freeMode: boolean = false
+): { startBeat: number; endBeat: number } {
+  const s = Math.max(0, rawStartBeat);
+  const c = Math.max(0, rawCurrentBeat);
+  if (freeMode) {
+    const lo = Math.min(s, c);
+    const hi = Math.max(s, c);
+    return {
+      startBeat: Number(lo.toFixed(4)),
+      endBeat: Number(hi.toFixed(4)),
+    };
+  }
+  const safeStep = Math.max(0.0625, colStep || 1);
+  const startCol = Math.floor(s / safeStep) * safeStep;
+  const curCol = Math.floor(c / safeStep) * safeStep;
+  const loCol = Math.min(startCol, curCol);
+  const hiCol = Math.max(startCol, curCol) + safeStep;
+  return {
+    startBeat: Number(loCol.toFixed(6)),
+    endBeat: Number(hiCol.toFixed(6)),
+  };
+}
+
+/**
  * Collects all audio and MIDI clips across a track index range [rowStartIdx..rowEndIdx]
  * overlapping the beat range [startBeat, endBeat).
  */
@@ -1728,9 +1795,68 @@ export interface UnifiedGridSelection {
   isPointClick: boolean;
 }
 
+export interface GridClipSliceRef {
+  trackId: string;
+  clipId: string;
+  clipKind: 'audio' | 'midi';
+  startBeat: number;
+  endBeat: number;
+}
+
 /**
- * Pure resolver for unified up/down/left/right selection across user tracks so
- * clip selections and empty-grid selections never fight or create stale dual highlights.
+ * Finds all audio/MIDI clip slices intersected by a continuous swept gridSelection.
+ */
+export function collectClipSlicesInGridRange(
+  tracks: Track[],
+  gridSelection: Pick<UnifiedGridSelection, 'trackIds' | 'startBeat' | 'endBeat'> | null
+): GridClipSliceRef[] {
+  if (!gridSelection) return [];
+  const lo = Math.max(0, Math.min(gridSelection.startBeat, gridSelection.endBeat));
+  const hi = Math.max(lo, Math.max(gridSelection.startBeat, gridSelection.endBeat));
+  if (hi - lo < MIN_CLIP_SLIVER) return [];
+  const trackIdSet = new Set(gridSelection.trackIds);
+  const slices: GridClipSliceRef[] = [];
+
+  for (const trk of tracks) {
+    if (!trackIdSet.has(trk.id)) continue;
+    for (const c of getTrackAudioClips(trk)) {
+      const cStart = c.startBeat;
+      const cEnd = c.startBeat + Math.max(0.05, c.durationBeats);
+      const interStart = Math.max(lo, cStart);
+      const interEnd = Math.min(hi, cEnd);
+      if (interEnd - interStart >= MIN_CLIP_SLIVER) {
+        slices.push({
+          trackId: trk.id,
+          clipId: c.id,
+          clipKind: 'audio',
+          startBeat: Number(interStart.toFixed(6)),
+          endBeat: Number(interEnd.toFixed(6)),
+        });
+      }
+    }
+    for (const c of getTrackMidiClips(trk)) {
+      const cStart = c.startBeat;
+      const cEnd = c.startBeat + Math.max(0.05, c.durationBeats);
+      const interStart = Math.max(lo, cStart);
+      const interEnd = Math.min(hi, cEnd);
+      if (interEnd - interStart >= MIN_CLIP_SLIVER) {
+        slices.push({
+          trackId: trk.id,
+          clipId: c.id,
+          clipKind: 'midi',
+          startBeat: Number(interStart.toFixed(6)),
+          endBeat: Number(interEnd.toFixed(6)),
+        });
+      }
+    }
+  }
+  return slices;
+}
+
+/**
+ * Pure resolver for unified up/down/left/right selection across user tracks.
+ * Any moved drag always preserves the exact continuous swept rectangle across blank space,
+ * track rows, and partial/whole clips without collapsing onto only an intersected clip slice.
  */
 export function resolveUnifiedDragSelection(params: {
   tracks: Track[];
@@ -1797,67 +1923,12 @@ export function resolveUnifiedDragSelection(params: {
   const r1 = Math.max(clampedStartRow, clampedCurrentRow);
   const loBeat = Math.max(0, Math.min(startBeat, currentBeat));
   const hiBeat = Math.max(loBeat, Math.max(startBeat, currentBeat));
-
-  const matched = collectMarqueeSelectedClips(tracks, r0, r1, loBeat, hiBeat);
-  if (!additive && matched.length === 1) {
-    const ref = matched[0];
-    const trk = tracks.find((t) => t.id === ref.trackId);
-    const clipObj =
-      trk &&
-      (ref.clipKind === 'audio'
-        ? getTrackAudioClips(trk).find((c) => c.id === ref.clipId)
-        : getTrackMidiClips(trk).find((c) => c.id === ref.clipId));
-    if (clipObj) {
-      const cStart = clipObj.startBeat;
-      const cEnd = clipObj.startBeat + Math.max(0.05, clipObj.durationBeats);
-      const interStart = Math.max(cStart, loBeat);
-      const interEnd = Math.min(cEnd, hiBeat);
-      const isStrictPartial =
-        interEnd - interStart >= MIN_CLIP_SLIVER &&
-        (interStart > cStart + 0.04 || interEnd < cEnd - 0.04);
-      if (isStrictPartial) {
-        return {
-          selectedClips: [],
-          gridSelection: null,
-          partialSelection: {
-            trackId: ref.trackId,
-            clipId: ref.clipId,
-            clipKind: ref.clipKind,
-            startBeat: Number(interStart.toFixed(4)),
-            endBeat: Number(interEnd.toFixed(4)),
-          },
-        };
-      }
-    }
-  }
-
-  const mergedSelectedClips = additive
-    ? [
-        ...existingSelectedClips,
-        ...matched.filter(
-          (m) =>
-            !existingSelectedClips.some(
-              (ex) =>
-                ex.trackId === m.trackId && ex.clipId === m.clipId && ex.clipKind === m.clipKind
-            )
-        ),
-      ]
-    : matched;
-
-  if (mergedSelectedClips.length > 0) {
-    return {
-      selectedClips: mergedSelectedClips,
-      gridSelection: null,
-      partialSelection: null,
-    };
-  }
-
   const spannedTrackIds = tracks.slice(r0, r1 + 1).map((t) => t.id);
   const spanBeats = hiBeat - loBeat;
   const effectiveEndBeat = spanBeats >= Math.min(0.05, safeStep * 0.25) ? hiBeat : loBeat + safeStep;
 
   return {
-    selectedClips: [],
+    selectedClips: additive ? existingSelectedClips : [],
     gridSelection: {
       trackIds: spannedTrackIds,
       primaryTrackId: spannedTrackIds[0],

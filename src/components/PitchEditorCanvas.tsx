@@ -136,6 +136,7 @@ export const PitchEditorCanvas: React.FC<PitchEditorCanvasProps> = ({
   onAuditionMidiNote,
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const gridCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const blobCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const offscreenGridRef = useRef<HTMLCanvasElement | null>(null);
@@ -204,18 +205,33 @@ export const PitchEditorCanvas: React.FC<PitchEditorCanvasProps> = ({
     return cssVar || accentColor || '#57d99f';
   }, [accentColor]);
 
-  // Measure viewport cleanly with ResizeObserver
+  // Measure actual canvas wrapper dimensions cleanly with ResizeObserver for 1:1 device-pixel crispness
   useEffect(() => {
+    const wrap = canvasWrapRef.current;
     const el = viewportRef.current;
-    if (!el) return;
+    if (!wrap && !el) return;
     const updateSize = () => {
-      const w = Math.max(320, el.clientWidth - PIANO_RAIL_WIDTH);
-      const h = Math.max(140, el.clientHeight - CHORD_HEADER_HEIGHT - 10);
-      setViewportSize({ w, h });
+      if (wrap) {
+        const rect = wrap.getBoundingClientRect();
+        if (rect.width >= 16 && rect.height >= 16) {
+          setViewportSize((prev) =>
+            Math.abs(prev.w - rect.width) < 0.5 && Math.abs(prev.h - rect.height) < 0.5
+              ? prev
+              : { w: rect.width, h: rect.height }
+          );
+          return;
+        }
+      }
+      if (el) {
+        const w = Math.max(64, el.clientWidth - PIANO_RAIL_WIDTH);
+        const h = Math.max(48, el.clientHeight - CHORD_HEADER_HEIGHT - 12);
+        setViewportSize({ w, h });
+      }
     };
     updateSize();
     const ro = new ResizeObserver(updateSize);
-    ro.observe(el);
+    if (wrap) ro.observe(wrap);
+    if (el) ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
@@ -568,19 +584,22 @@ export const PitchEditorCanvas: React.FC<PitchEditorCanvasProps> = ({
         lastReactSyncMs = now;
       }
 
-      const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-      const w = s.viewportSize.w;
-      const h = s.viewportSize.h;
-
+      const dpr = typeof window !== 'undefined' ? Math.min(2.5, window.devicePixelRatio || 1) : 1;
       const gridCanvas = gridCanvasRef.current;
       const blobCanvas = blobCanvasRef.current;
+      const wrapRect = (canvasWrapRef.current || blobCanvas)?.getBoundingClientRect();
+      const w = wrapRect && wrapRect.width >= 16 ? wrapRect.width : s.viewportSize.w;
+      const h = wrapRect && wrapRect.height >= 16 ? wrapRect.height : s.viewportSize.h;
+
       if (!gridCanvas || !blobCanvas || w <= 0 || h <= 0) {
         rafId = requestAnimationFrame(renderFrame);
         return;
       }
 
-      const pxW = Math.floor(w * dpr);
-      const pxH = Math.floor(h * dpr);
+      const pxW = Math.max(16, Math.round(w * dpr));
+      const pxH = Math.max(16, Math.round(h * dpr));
+      const scaleX = pxW / w;
+      const scaleY = pxH / h;
       if (gridCanvas.width !== pxW || gridCanvas.height !== pxH) {
         gridCanvas.width = pxW;
         gridCanvas.height = pxH;
@@ -615,7 +634,7 @@ export const PitchEditorCanvas: React.FC<PitchEditorCanvasProps> = ({
         const gctx = off.getContext('2d');
         if (gctx) {
           gctx.save();
-          gctx.scale(dpr, dpr);
+          gctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
           gctx.fillStyle = '#090e0c';
           gctx.fillRect(0, 0, w, h);
 
@@ -641,11 +660,12 @@ export const PitchEditorCanvas: React.FC<PitchEditorCanvasProps> = ({
             }
             gctx.fillRect(0, ry, w, cam.rowHeightPx);
 
-            gctx.strokeStyle = isC ? 'rgba(87, 217, 159, 0.22)' : 'rgba(255, 255, 255, 0.045)';
+            gctx.strokeStyle = isC ? 'rgba(87, 217, 159, 0.24)' : 'rgba(255, 255, 255, 0.05)';
             gctx.lineWidth = 1;
+            const lineY = Math.round(ry + cam.rowHeightPx) - 0.5;
             gctx.beginPath();
-            gctx.moveTo(0, ry + cam.rowHeightPx - 0.5);
-            gctx.lineTo(w, ry + cam.rowHeightPx - 0.5);
+            gctx.moveTo(0, lineY);
+            gctx.lineTo(w, lineY);
             gctx.stroke();
           }
 
@@ -676,12 +696,13 @@ export const PitchEditorCanvas: React.FC<PitchEditorCanvasProps> = ({
 
           for (let beat = firstBeat; beat <= lastBeat; beat++) {
             const tx = beat * secPerBeat * cam.pxPerSec - cam.scrollLeft;
+            const crispX = Math.round(tx) + 0.5;
             const isBar = beat % 4 === 0;
-            gctx.strokeStyle = isBar ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.045)';
+            gctx.strokeStyle = isBar ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.05)';
             gctx.lineWidth = 1;
             gctx.beginPath();
-            gctx.moveTo(tx + 0.5, 0);
-            gctx.lineTo(tx + 0.5, h);
+            gctx.moveTo(crispX, 0);
+            gctx.lineTo(crispX, h);
             gctx.stroke();
 
             if (isBar) {
@@ -713,7 +734,7 @@ export const PitchEditorCanvas: React.FC<PitchEditorCanvasProps> = ({
       const ctx = blobCanvas.getContext('2d');
       if (ctx) {
         ctx.save();
-        ctx.scale(dpr, dpr);
+        ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
         ctx.clearRect(0, 0, w, h);
 
         const minT = cam.scrollLeft / cam.pxPerSec - 0.5;
@@ -920,10 +941,15 @@ export const PitchEditorCanvas: React.FC<PitchEditorCanvasProps> = ({
               ctx.save();
               ctx.lineCap = 'round';
               ctx.lineJoin = 'round';
+              // Crisp dark under-stroke for high-contrast separation without blurry shadowBlur haze
+              ctx.strokeStyle = 'rgba(6, 12, 9, 0.78)';
+              ctx.lineWidth = isSelected ? 3.2 : 2.6;
+              ctx.beginPath();
+              strokeSmoothQuadraticPath(ctx, screenPts);
+              ctx.stroke();
+
               ctx.strokeStyle = isSelected ? '#ffffff' : s.resolvedAccent;
-              ctx.shadowColor = s.resolvedAccent;
-              ctx.shadowBlur = isSelected || blend > 0.25 ? 8 : 4;
-              ctx.lineWidth = isSelected ? 2.1 : 1.55 + blend * 0.35;
+              ctx.lineWidth = isSelected ? 1.85 : 1.45 + blend * 0.3;
               ctx.beginPath();
               strokeSmoothQuadraticPath(ctx, screenPts);
               ctx.stroke();
@@ -1039,9 +1065,7 @@ export const PitchEditorCanvas: React.FC<PitchEditorCanvasProps> = ({
           }));
           ctx.save();
           ctx.strokeStyle = '#38bdf8';
-          ctx.shadowColor = '#38bdf8';
-          ctx.shadowBlur = 7;
-          ctx.lineWidth = 2.2;
+          ctx.lineWidth = 2.1;
           ctx.lineCap = 'round';
           ctx.beginPath();
           strokeSmoothQuadraticPath(ctx, trailScreen);
@@ -1605,11 +1629,11 @@ export const PitchEditorCanvas: React.FC<PitchEditorCanvasProps> = ({
   return (
     <div
       ref={viewportRef}
-      className="relative flex-1 flex flex-col min-h-0 overflow-hidden bg-[#080d0b]/90 border-t border-white/[0.06] select-none"
+      className="relative flex-1 flex flex-col min-h-0 overflow-hidden bg-[#080d0b] border-t border-white/[0.06] select-none"
       data-testid="pitch-editor-canvas-shell"
     >
       {/* Top Interactive Chord Progression & Cent-Ruler Header */}
-      <div className="h-[22px] flex items-center shrink-0 border-b border-white/[0.07] bg-white/[0.025] backdrop-blur-md">
+      <div className="h-[22px] flex items-center shrink-0 border-b border-white/[0.08] bg-[#0c1310]">
         <div
           className="shrink-0 h-full flex items-center justify-between px-2 border-r border-white/[0.08] text-[8.5px] font-mono text-[#8da397]"
           style={{ width: `${PIANO_RAIL_WIDTH}px` }}
@@ -1735,7 +1759,7 @@ export const PitchEditorCanvas: React.FC<PitchEditorCanvasProps> = ({
         </div>
 
         {/* Dual-Canvas Workspace (Cached Offscreen Grid + 60 FPS Interactive Blob Overlay) */}
-        <div className="relative flex-1 h-full overflow-hidden">
+        <div ref={canvasWrapRef} className="relative flex-1 h-full overflow-hidden">
           <canvas
             ref={gridCanvasRef}
             className="absolute inset-0 w-full h-full pointer-events-none"
@@ -1758,7 +1782,7 @@ export const PitchEditorCanvas: React.FC<PitchEditorCanvasProps> = ({
           />
 
           {/* Compact Zoom / Fit Corner Controls */}
-          <div className="absolute bottom-2 right-2 flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] bg-[#090e0c]/85 border border-white/[0.08] backdrop-blur-md text-[8.5px] font-mono text-[#8fa69a] tabular-nums">
+          <div className="absolute bottom-2 right-2 flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] bg-[#090e0c]/95 border border-white/[0.1] text-[8.5px] font-mono text-[#8fa69a] tabular-nums">
             <button
               type="button"
               onClick={() => zoomHorizontal(0.8)}

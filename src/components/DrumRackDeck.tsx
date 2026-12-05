@@ -1801,6 +1801,10 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                     gridLines={16}
                     showChannelLabels={true}
                     gainScale={currentPad.volume ?? 1}
+                    fadeInFrac={currentPad.fadeInNorm ?? 0}
+                    fadeOutFrac={currentPad.fadeOutNorm ?? 0}
+                    fadeInCurve={currentPad.fadeInCurve || 'scurve'}
+                    fadeOutCurve={currentPad.fadeOutCurve || 'scurve'}
                   />
                 </div>
               )}
@@ -1818,7 +1822,7 @@ export const DrumRackDeck: React.FC<DrumRackDeckProps> = ({
                 const fadeOutMs = Math.round((currentPad.fadeOutNorm ?? 0) * sliceDurMs);
                 return (
                   <div
-                    className="absolute top-0 bottom-0 pointer-events-none z-15"
+                    className="absolute top-0 bottom-0 pointer-events-none z-30"
                     style={{ left: `${startPct}%`, width: `${endPct - startPct}%` }}
                   >
                     <WaveformFadeOverlay

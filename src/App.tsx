@@ -123,6 +123,8 @@ import {
   pasteClipboardOntoTracks,
 } from './utils/timelineClipboard';
 import {
+  DEFAULT_GLOBAL_GLOW,
+  DEFAULT_GLOBAL_GLOW_LEVEL,
   DawColorMode,
   DawDisplaySettings,
   DawThemeId,
@@ -207,6 +209,12 @@ export default function App() {
   const [highContrastLevel, setHighContrastLevel] = useState<number>(
     initialAppearance.highContrastLevel
   );
+  const [globalGlowEnabled, setGlobalGlowEnabled] = useState<boolean>(
+    initialAppearance.globalGlowEnabled ?? DEFAULT_GLOBAL_GLOW
+  );
+  const [globalGlowLevel, setGlobalGlowLevel] = useState<number>(
+    initialAppearance.globalGlowLevel ?? DEFAULT_GLOBAL_GLOW_LEVEL
+  );
   const [displaySettings, setDisplaySettings] = useState<DawDisplaySettings>(
     initialAppearance.display
   );
@@ -220,7 +228,9 @@ export default function App() {
       highContrast,
       highContrastLevel,
       colorMode,
-      displaySettings
+      displaySettings,
+      globalGlowEnabled,
+      globalGlowLevel
     );
     saveDawAppearanceState({
       themeId: dawThemeId,
@@ -228,9 +238,20 @@ export default function App() {
       glassBlend,
       highContrast,
       highContrastLevel,
+      globalGlowEnabled,
+      globalGlowLevel,
       display: displaySettings,
     });
-  }, [dawThemeId, colorMode, glassBlend, highContrast, highContrastLevel, displaySettings]);
+  }, [
+    dawThemeId,
+    colorMode,
+    glassBlend,
+    highContrast,
+    highContrastLevel,
+    globalGlowEnabled,
+    globalGlowLevel,
+    displaySettings,
+  ]);
 
   // Undo / Redo History Stacks & Timeline Snapshots
   const [historyStack, setHistoryStack] = useState<ProjectState[]>([]);
@@ -271,6 +292,7 @@ export default function App() {
   }, [trackControlsPlacement]);
   const [isDeckMinimized, setIsDeckMinimized] = useState<boolean>(false);
   const deckAutoHideGraceUntilRef = useRef<number>(0);
+  const manualDeckMinimizeUntilRef = useRef<number>(0);
   const [isDeckPinned, setIsDeckPinned] = useState<boolean>(false);
   const [preferredDeckTab, setPreferredDeckTab] = useState<BottomDeckTabId | undefined>(undefined);
   const [activeWorkspacePreset, setActiveWorkspacePreset] = useState<WorkspacePresetId>('compose');
@@ -2062,6 +2084,18 @@ export default function App() {
       tracks: [...p.tracks, newTrack],
       selectedTrackId: newTrack.id,
     }));
+
+    if (preset.instrumentType === 'drums') {
+      deckAutoHideGraceUntilRef.current = Date.now() + 5000;
+      if (spectrumPlacement === 'dock') setIsSpectrumDeckOpen(false);
+      setPreferredDeckTab('drumrack');
+      setIsDeckMinimized(false);
+      setOpenPianoRollSignal((prev) => ({
+        trackId: newTrack.id,
+        openTab: 'drumrack',
+        seq: prev.seq + 1,
+      }));
+    }
   };
 
   // Add Sample Item as new Audio Track from Categorized Sample Library
@@ -3895,6 +3929,8 @@ export default function App() {
             ),
           }));
         }
+        deckAutoHideGraceUntilRef.current = Date.now() + 5000;
+        if (spectrumPlacement === 'dock') setIsSpectrumDeckOpen(false);
         setPreferredDeckTab('drumrack');
         setIsDeckMinimized(false);
         setOpenPianoRollSignal((prev) => ({
@@ -4581,22 +4617,36 @@ export default function App() {
         }, DWELL_MS);
       }
 
-      // 3. Bottom Piano Roll / Clip Deck proximity wake (y >= vh - 58) or inside open deck
+      // 3. Bottom Piano Roll / Clip Deck proximity wake (y >= vh - 58) or inside open deck / Drum Rack portals
       const nearBottomEdge = y >= vh - 58;
+      const hasOpenDeckPortal = Boolean(
+        document.querySelector(
+          '[data-testid="drum-pad-symbol-popover"], [data-testid="drum-save-preset-modal"], [data-testid="drum-my-kits-menu"]'
+        )
+      );
       const insideDeck =
         isTargetInsideOrInRect(e.target, '[data-testid="piano-roll-deck"]', x, y, 10) ||
-        isTargetInsideOrInRect(e.target, '[data-testid="piano-roll-autohide-wake"]', x, y, 10);
+        isTargetInsideOrInRect(e.target, '[data-testid="piano-roll-autohide-wake"]', x, y, 10) ||
+        isTargetInsideOrInRect(e.target, '[data-testid="drum-rack-deck"]', x, y, 10) ||
+        isTargetInsideOrInRect(e.target, '[data-testid="drum-pad-symbol-popover"]', x, y, 12) ||
+        isTargetInsideOrInRect(e.target, '[data-testid="drum-save-preset-modal"]', x, y, 12) ||
+        isTargetInsideOrInRect(e.target, '[data-testid="drum-my-kits-menu"]', x, y, 12);
 
-      if (isDeckPinned || Date.now() < deckAutoHideGraceUntilRef.current) {
+      if (isDeckPinned || hasOpenDeckPortal || Date.now() < deckAutoHideGraceUntilRef.current) {
         clearTimer('deck');
       } else if (nearBottomEdge || insideDeck) {
         clearTimer('deck');
-        setIsDeckMinimized(false);
+        if (Date.now() >= manualDeckMinimizeUntilRef.current) {
+          setIsDeckMinimized(false);
+        }
       } else if (deckTimer === null) {
         deckTimer = window.setTimeout(() => {
           deckTimer = null;
           if (
             Date.now() >= deckAutoHideGraceUntilRef.current &&
+            !document.querySelector(
+              '[data-testid="drum-pad-symbol-popover"], [data-testid="drum-save-preset-modal"], [data-testid="drum-my-kits-menu"]'
+            ) &&
             !isFocusedInputInside('[data-testid="piano-roll-deck"]')
           ) {
             setIsDeckMinimized(true);
@@ -5256,6 +5306,11 @@ export default function App() {
         onToggleHighContrast={() => setHighContrast((hc) => !hc)}
         onSetHighContrast={setHighContrast}
         onChangeHighContrastLevel={setHighContrastLevel}
+        globalGlowEnabled={globalGlowEnabled}
+        globalGlowLevel={globalGlowLevel}
+        onToggleGlobalGlow={() => setGlobalGlowEnabled((g) => !g)}
+        onSetGlobalGlow={setGlobalGlowEnabled}
+        onChangeGlobalGlowLevel={setGlobalGlowLevel}
         displaySettings={displaySettings}
         onChangeDisplaySettings={setDisplaySettings}
         isSpectrumOpen={isSpectrumDeckOpen}
@@ -5648,11 +5703,27 @@ export default function App() {
           universalKnobs={project.universalKnobs}
           onSyncProjectBpmFromClip={handleSyncProjectBpmFromClip}
           isMinimized={isDeckMinimized}
-          onSetMinimized={setIsDeckMinimized}
+          onSetMinimized={(next) => {
+            if (next) {
+              manualDeckMinimizeUntilRef.current = Date.now() + 2400;
+            } else {
+              manualDeckMinimizeUntilRef.current = 0;
+            }
+            setIsDeckMinimized(next);
+          }}
           autoHideEnabled={autoHidePanels && !focusModeSnapshot.active}
           isPinned={isDeckPinned}
           onTogglePin={() => setIsDeckPinned((p) => !p)}
           preferredTab={preferredDeckTab}
+          onUserSelectTab={(tab) => {
+            manualDeckMinimizeUntilRef.current = 0;
+            deckAutoHideGraceUntilRef.current = Date.now() + 5000;
+            setPreferredDeckTab(tab);
+            setIsDeckMinimized(false);
+            if (tab !== 'spectrum' && spectrumPlacement === 'dock') {
+              setIsSpectrumDeckOpen(false);
+            }
+          }}
           selectedTimelineClip={selectedTimelineClip}
           trackControlsPlacement={trackControlsPlacement}
           onToggleTrackControlsPlacement={() =>

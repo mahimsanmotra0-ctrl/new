@@ -2254,7 +2254,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                     >
                       {isSelected && (
                         <span
-                          className="absolute px-1 rounded bg-[#141816]/95 border border-[var(--daw-accent)]/45 text-[7px] font-mono font-bold text-white leading-tight pointer-events-none z-20 tabular-nums"
+                          className="absolute px-1 rounded bg-[#141816]/95 border border-[var(--daw-selection)]/60 text-[7px] font-mono font-bold text-white leading-tight pointer-events-none z-20 tabular-nums"
                           style={{ bottom: `${Math.min(78, Math.max(6, pct + 2))}%` }}
                         >
                           {vel}
@@ -2263,7 +2263,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                       <div
                         className={`piano-vel-stem w-2 rounded-t ${
                           isSelected
-                            ? 'bg-white border-t-2 border-[var(--daw-accent)]'
+                            ? 'bg-[var(--daw-selection)] border-t-2 border-white'
                             : 'bg-[var(--daw-accent)] group-hover:brightness-125'
                         }`}
                         style={{ height: `${pct}%` }}

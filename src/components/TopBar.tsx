@@ -39,6 +39,8 @@ import {
   DEFAULT_DAW_THEME_ID,
   DEFAULT_DISPLAY_SETTINGS,
   DEFAULT_GLASS_BLEND,
+  DEFAULT_GLOBAL_GLOW,
+  DEFAULT_GLOBAL_GLOW_LEVEL,
   DEFAULT_HIGH_CONTRAST,
   DEFAULT_HIGH_CONTRAST_LEVEL,
   getDawThemeById,
@@ -96,6 +98,11 @@ interface TopBarProps {
   onToggleHighContrast?: () => void;
   onSetHighContrast?: (enabled: boolean) => void;
   onChangeHighContrastLevel?: (level: number) => void;
+  globalGlowEnabled?: boolean;
+  globalGlowLevel?: number;
+  onToggleGlobalGlow?: () => void;
+  onSetGlobalGlow?: (enabled: boolean) => void;
+  onChangeGlobalGlowLevel?: (level: number) => void;
   displaySettings?: DawDisplaySettings;
   onChangeDisplaySettings?: (next: DawDisplaySettings) => void;
   // Built-in Spectrum Analyzer & Automation / Universal Macros / Master Limiter
@@ -172,6 +179,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleHighContrast,
   onSetHighContrast,
   onChangeHighContrastLevel,
+  globalGlowEnabled = DEFAULT_GLOBAL_GLOW,
+  globalGlowLevel = DEFAULT_GLOBAL_GLOW_LEVEL,
+  onToggleGlobalGlow,
+  onSetGlobalGlow,
+  onChangeGlobalGlowLevel,
   displaySettings = DEFAULT_DISPLAY_SETTINGS,
   onChangeDisplaySettings,
   isSpectrumOpen = false,
@@ -472,6 +484,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             onChangeHighContrastLevel={(lvl) => {
               onSetHighContrast?.(true);
               onChangeHighContrastLevel?.(lvl);
+            }}
+            globalGlowEnabled={globalGlowEnabled}
+            globalGlowLevel={globalGlowLevel}
+            onToggleGlobalGlow={onToggleGlobalGlow}
+            onChangeGlobalGlowLevel={(lvl) => {
+              onSetGlobalGlow?.(lvl > 0);
+              onChangeGlobalGlowLevel?.(lvl);
             }}
             display={displaySettings}
             onChangeDisplay={onChangeDisplaySettings}

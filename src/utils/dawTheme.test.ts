@@ -7,11 +7,14 @@ import {
   DEFAULT_DAW_THEME_ID,
   DEFAULT_DISPLAY_SETTINGS,
   DEFAULT_GLASS_BLEND,
+  DEFAULT_GLOBAL_GLOW,
+  DEFAULT_GLOBAL_GLOW_LEVEL,
   DEFAULT_GRID_VISIBILITY,
   DEFAULT_HIGH_CONTRAST,
   DEFAULT_HIGH_CONTRAST_LEVEL,
   clampFontSizePx,
   clampGlassBlend,
+  clampGlobalGlowLevel,
   clampGridVisibility,
   clampHighContrastLevel,
   clampUiScale,
@@ -219,5 +222,29 @@ test('dawTheme catalog, Light/Dark modes, Display Settings & Apple Liquid Glass'
         parseInt(defaultGrid['--glass-blur-surface'], 10),
       'Track Controls should have stronger frosted blur than general surfaces'
     );
+  });
+
+  await t.test('computes global glow effectiveness tokens and cohesive Ableton-style selection colors', () => {
+    assert.equal(DEFAULT_GLOBAL_GLOW, false);
+    assert.equal(DEFAULT_GLOBAL_GLOW_LEVEL, 0.55);
+    assert.equal(clampGlobalGlowLevel(-0.5), 0);
+    assert.equal(clampGlobalGlowLevel(2), 1);
+    assert.equal(clampGlobalGlowLevel(Number.NaN), DEFAULT_GLOBAL_GLOW_LEVEL);
+
+    const theme = getDawThemeById('mint_mocha');
+    const glowOff = computeAppleLiquidGlassVars(theme, 0.25, true, 0.5, 'dark', 0.9, false, 0.75);
+    const glowMid = computeAppleLiquidGlassVars(theme, 0.25, true, 0.5, 'dark', 0.9, true, 0.5);
+    const glowMax = computeAppleLiquidGlassVars(theme, 0.25, true, 0.5, 'dark', 0.9, true, 1.0);
+
+    assert.equal(glowOff['--daw-global-glow-amount'], '0');
+    assert.equal(glowMid['--daw-global-glow-amount'], '0.5');
+    assert.equal(glowMax['--daw-global-glow-amount'], '1');
+    assert.ok(parseFloat(glowMax['--daw-global-shine-alpha']) > parseFloat(glowMid['--daw-global-shine-alpha']));
+    assert.equal(glowOff['--daw-selection'], '#57d99f');
+    assert.ok(glowOff['--daw-selection-soft'].includes('0.055'));
+
+    const lightVars = computeAppleLiquidGlassVars(theme, 0.25, true, 0.5, 'light', 0.9, true, 0.8);
+    assert.equal(lightVars['--daw-selection'], '#0f7e54');
+    assert.equal(lightVars['--daw-global-glow-amount'], '0.8');
   });
 });

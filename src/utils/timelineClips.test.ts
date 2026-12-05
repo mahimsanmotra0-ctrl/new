@@ -25,6 +25,9 @@ import {
   quantizeMidiNotes,
   getSelectionBeatStep,
   getVisibleColumnSnapStep,
+  getColumnSelectionSnapStep,
+  computeInclusiveColumnSelectionRange,
+  collectClipSlicesInGridRange,
   collectMarqueeSelectedClips,
   deleteClipsInTracks,
   duplicateClipsInTracks,
@@ -580,6 +583,18 @@ test('getVisibleColumnSnapStep aligns snapping to visible column grid lines and 
   assert.equal(getVisibleColumnSnapStep('1/4', 28, false), 4);
   // Extreme zoom-out (< 10 px/bar): snaps cleanly to Major-Bar (16)
   assert.equal(getVisibleColumnSnapStep('adaptive', 8, false), 16);
+
+  // Column selection at full zoom-out (40 px/bar => 10 px/beat) allows 1-beat single column (never jumps to 4)
+  assert.equal(getColumnSelectionSnapStep('adaptive', 40, false), 1);
+  assert.equal(getColumnSelectionSnapStep('1/32', 40, false), 1);
+  assert.equal(getColumnSelectionSnapStep('adaptive', 40, true), 0.25);
+
+  const oneCol = computeInclusiveColumnSelectionRange(1.2, 1.85, 1, false);
+  assert.deepEqual(oneCol, { startBeat: 1, endBeat: 2 });
+  const twoColsLeft = computeInclusiveColumnSelectionRange(3.7, 2.2, 1, false);
+  assert.deepEqual(twoColsLeft, { startBeat: 2, endBeat: 4 });
+  const freeTiny = computeInclusiveColumnSelectionRange(1.12, 1.38, 1, true);
+  assert.deepEqual(freeTiny, { startBeat: 1.12, endBeat: 1.38 });
 });
 
 test('computeUpdatedLoopRange moves entire loop range from center without changing duration and resizes from handles', () => {
@@ -700,7 +715,7 @@ test('resolveUnifiedDragSelection unifies up/down/left/right marquee selection a
   assert.equal(emptyMulti.gridSelection?.endBeat, 5);
   assert.equal(emptyMulti.gridSelection?.isPointClick, false);
 
-  // Drag from empty grid onto part of clip m0 [8,12] returns partialSelection [8,10] instead of grabbing the whole clip
+  // Drag from empty grid onto part of clip m0 [8,12] keeps the full swept rectangle [7,10] continuously
   const partialHit = resolveUnifiedDragSelection({
     tracks: [t0, t1],
     startRowIdx: 0,
@@ -711,16 +726,25 @@ test('resolveUnifiedDragSelection unifies up/down/left/right marquee selection a
     hasMoved: true,
   });
   assert.equal(partialHit.selectedClips.length, 0);
-  assert.equal(partialHit.gridSelection, null);
-  assert.deepEqual(partialHit.partialSelection, {
-    trackId: 't0',
-    clipId: 'm0',
-    clipKind: 'midi',
-    startBeat: 8,
+  assert.equal(partialHit.partialSelection, null);
+  assert.deepEqual(partialHit.gridSelection, {
+    trackIds: ['t0'],
+    primaryTrackId: 't0',
+    startBeat: 7,
     endBeat: 10,
+    isPointClick: false,
   });
+  assert.deepEqual(collectClipSlicesInGridRange([t0, t1], partialHit.gridSelection), [
+    {
+      trackId: 't0',
+      clipId: 'm0',
+      clipKind: 'midi',
+      startBeat: 8,
+      endBeat: 10,
+    },
+  ]);
 
-  // Drag completely across clip m0 selects the whole clip cleanly
+  // Drag completely across clip m0 and empty track t1 preserves continuous multi-track gridSelection [7,13]
   const clipHit = resolveUnifiedDragSelection({
     tracks: [t0, t1],
     startRowIdx: 0,
@@ -730,9 +754,24 @@ test('resolveUnifiedDragSelection unifies up/down/left/right marquee selection a
     snapStepBeats: 0.5,
     hasMoved: true,
   });
-  assert.deepEqual(clipHit.selectedClips.map((c) => c.clipId), ['m0']);
-  assert.equal(clipHit.gridSelection, null);
+  assert.equal(clipHit.selectedClips.length, 0);
   assert.equal(clipHit.partialSelection, null);
+  assert.deepEqual(clipHit.gridSelection, {
+    trackIds: ['t0', 't1'],
+    primaryTrackId: 't0',
+    startBeat: 7,
+    endBeat: 13,
+    isPointClick: false,
+  });
+  assert.deepEqual(collectClipSlicesInGridRange([t0, t1], clipHit.gridSelection), [
+    {
+      trackId: 't0',
+      clipId: 'm0',
+      clipKind: 'midi',
+      startBeat: 8,
+      endBeat: 12,
+    },
+  ]);
 });
 
 test('reorderTracksInList moves tracks up, down, clamps boundaries, and preserves immutability', () => {

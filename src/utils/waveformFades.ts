@@ -125,6 +125,14 @@ export function buildWebAudioFadeCurve(
   return buf;
 }
 
+export function curveFromNormalizedSlopeY(heightRatio01: number): WaveformFadeCurve {
+  const r = Math.max(0, Math.min(1, Number.isFinite(heightRatio01) ? heightRatio01 : 0.5));
+  if (r < 0.34) return 'exp';
+  if (r < 0.50) return 'linear';
+  if (r < 0.68) return 'scurve';
+  return 'log';
+}
+
 export interface FadeOverlayGeometry {
   inEndX: number;
   outStartX: number;
@@ -132,10 +140,12 @@ export interface FadeOverlayGeometry {
   topCurvePath: string;
   inShadePath: string;
   outShadePath: string;
+  inSlopeHandle: { x: number; y: number } | null;
+  outSlopeHandle: { x: number; y: number } | null;
 }
 
 /**
- * Computes SVG geometry for Ableton / FL-style translucent corner fade wedges + curve line + gain bar.
+ * Computes SVG geometry for Ableton-style corner fade wedges + smooth curve line + mid-slope handles + gain bar.
  */
 export function buildFadeOverlayGeometry(params: {
   width: number;
@@ -157,50 +167,70 @@ export function buildFadeOverlayGeometry(params: {
   const inEndX = fInFrac * w;
   const outStartX = (1 - fOutFrac) * w;
 
-  // Map gain [0 .. maxGain] onto comfortable vertical range [h*0.92 .. h*0.08]
-  // Unity gain (1.0) sits cleanly near upper quarter so headroom up to 1.5x (+3.5 dB) is visible
+  // Map gain [0 .. maxGain] onto vertical range [h*0.90 .. h*0.12]
   const normGain = safeGain / maxGain;
   const gainBarY = Math.max(4, Math.min(h - 4, h * (0.9 - normGain * 0.78)));
-  const bottomY = h;
+  const topY = 1.5;
+  const bottomY = h - 0.5;
 
-  const stepsIn = fInFrac > 0.002 ? Math.max(8, Math.min(36, Math.round(inEndX / 3))) : 0;
-  const stepsOut = fOutFrac > 0.002 ? Math.max(8, Math.min(36, Math.round((w - outStartX) / 3))) : 0;
+  const stepsIn = fInFrac > 0.002 ? Math.max(10, Math.min(44, Math.round(inEndX / 2.5))) : 0;
+  const stepsOut = fOutFrac > 0.002 ? Math.max(10, Math.min(44, Math.round((w - outStartX) / 2.5))) : 0;
+
+  const inCurve = params.fadeInCurve || 'scurve';
+  const outCurve = params.fadeOutCurve || 'scurve';
 
   const topPts: Array<[number, number]> = [];
   let inShadePath = '';
+  let inSlopeHandle: { x: number; y: number } | null = null;
   if (stepsIn > 0) {
     const shadePts: Array<[number, number]> = [[0, 0]];
     for (let i = 0; i <= stepsIn; i++) {
       const t = i / stepsIn;
       const x = t * inEndX;
-      const g = evaluateFadeCurveGain(t, params.fadeInCurve || 'scurve', 'in');
-      const y = bottomY - g * (bottomY - gainBarY);
+      const g = evaluateFadeCurveGain(t, inCurve, 'in');
+      const y = bottomY - g * (bottomY - topY);
       topPts.push([x, y]);
       shadePts.push([x, y]);
     }
     shadePts.push([inEndX, 0]);
     inShadePath =
       shadePts.map(([x, y], idx) => `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ') + ' Z';
+    if (inEndX >= 18) {
+      const midG = evaluateFadeCurveGain(0.5, inCurve, 'in');
+      inSlopeHandle = {
+        x: inEndX * 0.5,
+        y: bottomY - midG * (bottomY - topY),
+      };
+    }
   } else {
-    topPts.push([0, gainBarY]);
+    topPts.push([0, topY]);
   }
 
   let outShadePath = '';
+  let outSlopeHandle: { x: number; y: number } | null = null;
   if (stepsOut > 0) {
+    const spanOut = w - outStartX;
     const shadePts: Array<[number, number]> = [[outStartX, 0]];
     for (let i = 0; i <= stepsOut; i++) {
       const t = i / stepsOut;
-      const x = outStartX + t * (w - outStartX);
-      const g = evaluateFadeCurveGain(t, params.fadeOutCurve || 'scurve', 'out');
-      const y = bottomY - g * (bottomY - gainBarY);
+      const x = outStartX + t * spanOut;
+      const g = evaluateFadeCurveGain(t, outCurve, 'out');
+      const y = bottomY - g * (bottomY - topY);
       topPts.push([x, y]);
       shadePts.push([x, y]);
     }
     shadePts.push([w, 0]);
     outShadePath =
       shadePts.map(([x, y], idx) => `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ') + ' Z';
+    if (spanOut >= 18) {
+      const midG = evaluateFadeCurveGain(0.5, outCurve, 'out');
+      outSlopeHandle = {
+        x: outStartX + spanOut * 0.5,
+        y: bottomY - midG * (bottomY - topY),
+      };
+    }
   } else {
-    topPts.push([w, gainBarY]);
+    topPts.push([w, topY]);
   }
 
   const topCurvePath = topPts
@@ -214,5 +244,7 @@ export function buildFadeOverlayGeometry(params: {
     topCurvePath,
     inShadePath,
     outShadePath,
+    inSlopeHandle,
+    outSlopeHandle,
   };
 }

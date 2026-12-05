@@ -3,6 +3,7 @@ import {
   Anchor,
   Brush,
   CheckCircle2,
+  Disc3,
   GitBranch,
   Layers,
   Link2,
@@ -65,6 +66,7 @@ import {
   inferAlgorithmForTrackName,
   renderEditedBlobsToPcmChannels,
 } from '../utils/pitchDetection';
+import { GraillonWheelConsole } from './GraillonWheelConsole';
 import { PitchEditorCanvas } from './PitchEditorCanvas';
 import { RotaryKnob } from './RotaryKnob';
 
@@ -253,6 +255,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
   const [session, setSession] = useState<PitchEditorSessionState>(() => buildInitialSession());
   const [selectedBlobIds, setSelectedBlobIds] = useState<Set<string>>(() => new Set());
   const [hoveredBlobId, setHoveredBlobId] = useState<string | null>(null);
+  const [pitchViewMode, setPitchViewMode] = useState<'blobs' | 'graillon'>('blobs');
   const [isHarmonyMenuOpen, setIsHarmonyMenuOpen] = useState<boolean>(false);
   const [isGraillonDrawerOpen, setIsGraillonDrawerOpen] = useState<boolean>(() =>
     Boolean(clipTarget.savedSession?.graillonFx?.enabled)
@@ -676,10 +679,10 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
   return (
     <div
       data-testid="pitch-vocal-editor-deck"
-      className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#0a0f0d]/85 backdrop-blur-md text-[#dce7e1]"
+      className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#090e0c] text-[#dce7e1]"
     >
       {/* 1. Top Macro & Global Tuning Control Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-white/[0.03] border-b border-white/[0.08] shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 bg-[#0d1411] border-b border-white/[0.08] shrink-0">
         {/* 4 Global Correction Macros */}
         <div className="flex items-center gap-2.5 pr-2 border-r border-white/[0.08]">
           <RotaryKnob
@@ -935,10 +938,41 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
         </div>
       </div>
 
-      {/* 2. 6-Tool Precision Toolbar + Producer Actions + Compact Live Blob Inspector Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 bg-[#0b120f]/90 border-b border-white/[0.07] shrink-0 text-[9.5px] font-mono">
-        {/* Left: Tools 1-6 + contextual controls + Ghost Track */}
+      {/* 2. View Switcher (Blobs vs Graillon Wheel) + 6-Tool Precision Toolbar + Producer Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 bg-[#0b120f] border-b border-white/[0.07] shrink-0 text-[9.5px] font-mono">
+        {/* Left: 2-View Switcher + Tools 1-6 + Ghost Track */}
         <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-0.5 bg-black/45 p-0.5 rounded border border-white/[0.1] mr-0.5">
+            <button
+              type="button"
+              data-testid="pitch-view-blobs"
+              onClick={() => setPitchViewMode('blobs')}
+              className={`px-2 py-0.5 rounded transition-colors cursor-pointer whitespace-nowrap ${
+                pitchViewMode === 'blobs'
+                  ? 'bg-[var(--daw-accent)] text-[#07120d] font-bold'
+                  : 'text-[#90a599] hover:text-white'
+              }`}
+              title="Melodyne-style Note Blobs Pitch & Timing Editor"
+            >
+              Note Blobs
+            </button>
+            <button
+              type="button"
+              data-testid="pitch-view-graillon"
+              onClick={() => setPitchViewMode('graillon')}
+              className={`flex items-center gap-1 px-2 py-0.5 rounded transition-colors cursor-pointer whitespace-nowrap ${
+                pitchViewMode === 'graillon'
+                  ? 'bg-[var(--daw-accent)] text-[#07120d] font-bold'
+                  : 'text-[#90a599] hover:text-white'
+              }`}
+              title="Graillon 3 / Auto-Tune Circular Pitch Wheel & Piano Keyboard View"
+            >
+              <Disc3 className="w-3 h-3" />
+              <span>Graillon Wheel</span>
+            </button>
+          </div>
+
+          {pitchViewMode === 'blobs' && (
           <div className="flex items-center gap-0.5 bg-white/[0.03] p-0.5 rounded border border-white/[0.08]">
             {TOOLS.map((tool) => {
               const Icon = tool.icon;
@@ -963,6 +997,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
               );
             })}
           </div>
+          )}
 
           {session.activeTool === 'pitch_drift_formant' && (
             <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded border border-white/[0.08]">
@@ -1153,8 +1188,8 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
         </div>
       </div>
 
-      {/* Additive Collapsible Graillon 3 Character & FX Strip */}
-      {isGraillonDrawerOpen && (
+      {/* Additive Collapsible Graillon 3 Character & FX Strip (in Note Blobs view) */}
+      {pitchViewMode === 'blobs' && isGraillonDrawerOpen && (
         <div
           data-testid="pitch-graillon-drawer"
           className="liquid-pop-in px-3 py-1.5 bg-[#09120f]/95 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2 shrink-0 text-[9px] font-mono"
@@ -1301,86 +1336,110 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
         </div>
       )}
 
-      {/* 3. Interactive Pitch-Blob Canvas + Piano Ruler + Chord Track */}
-      <PitchEditorCanvas
-        clipId={session.clipId}
-        bufferId={session.originalBufferId || session.bufferId}
-        durationSec={session.durationSec}
-        startBeat={session.startBeat}
-        bpm={bpm}
-        blobs={session.blobs}
-        ghostBlobs={ghostBlobs}
-        selectedBlobIds={selectedBlobIds}
-        hoveredBlobId={hoveredBlobId}
-        macros={session.globalMacros}
-        scaleConfig={session.scaleConfig}
-        chordProgression={session.chordProgression}
-        activeTool={session.activeTool}
-        tool2SubMode={session.tool2SubMode}
-        pencilSmoothing={session.pencilSmoothing}
-        slavedSync={session.slavedSync}
-        loopSelection={session.loopSelection}
-        auditionEnabled={session.auditionEnabled}
-        noteAssignmentMode={session.noteAssignmentMode}
-        isPlaying={isPlaying}
-        accentColor={selectedTrack.color || '#57d99f'}
-        onSelectBlobs={setSelectedBlobIds}
-        onHoverBlob={setHoveredBlobId}
-        onBeginBlobMutation={() => {
-          undoAnchorRef.current = cloneBlobsForUndo(session.blobs);
-        }}
-        onChangeBlobs={(nextBlobs, commitUndo = false) => {
-          if (commitUndo) shouldPersistRef.current = true;
-          setSession((prev) => {
-            const nextUndo =
-              commitUndo && undoAnchorRef.current
-                ? [...prev.undoStack.slice(-24), undoAnchorRef.current]
-                : prev.undoStack;
-            if (commitUndo) undoAnchorRef.current = null;
-            return {
-              ...prev,
-              undoStack: nextUndo,
-              redoStack: commitUndo ? [] : prev.redoStack,
-              blobs: nextBlobs,
-            };
-          });
-        }}
-        onChangeChordProgression={(nextChords: PitchChordSlot[]) => {
-          shouldPersistRef.current = true;
-          setSession((prev) => ({
-            ...prev,
-            chordProgression: nextChords,
-          }));
-        }}
-        onAuditionMidiNote={(midi) => {
-          if (session.auditionEnabled) {
-            audioEngine.previewPitchEditorTone({
-              freqHz: midiToHzWithRef(midi, session.scaleConfig.referenceTuneHz, session.scaleConfig),
-              durationSec: 0.24,
-            });
-          }
-          if (selectedBlobIds.size > 0) {
-            const snapTarget = session.scaleConfig.scaleSnap
-              ? snapMidiToPitchScale(midi, session.scaleConfig)
-              : midi;
-            shouldPersistRef.current = true;
+      {/* 3. Main Pitch View: Note Blobs Canvas OR Graillon 3 Circular Pitch Wheel & Piano Keys */}
+      {pitchViewMode === 'graillon' ? (
+        <GraillonWheelConsole
+          graillonConfig={graillonConfig}
+          scaleConfig={session.scaleConfig}
+          blobs={session.blobs}
+          selectedBlobIds={selectedBlobIds}
+          hoveredBlobId={hoveredBlobId}
+          inspectorSnapshot={inspectorSnapshot}
+          clipStartBeat={session.startBeat}
+          bpm={bpm}
+          isPlaying={isPlaying}
+          auditionEnabled={session.auditionEnabled}
+          onUpdateGraillon={updateGraillonFx}
+          onAuditionMidiNote={(midi) => {
+            if (session.auditionEnabled) {
+              audioEngine.previewPitchEditorTone({
+                freqHz: midiToHzWithRef(midi, session.scaleConfig.referenceTuneHz, session.scaleConfig),
+                durationSec: 0.24,
+              });
+            }
+          }}
+        />
+      ) : (
+        <PitchEditorCanvas
+          clipId={session.clipId}
+          bufferId={session.originalBufferId || session.bufferId}
+          durationSec={session.durationSec}
+          startBeat={session.startBeat}
+          bpm={bpm}
+          blobs={session.blobs}
+          ghostBlobs={ghostBlobs}
+          selectedBlobIds={selectedBlobIds}
+          hoveredBlobId={hoveredBlobId}
+          macros={session.globalMacros}
+          scaleConfig={session.scaleConfig}
+          chordProgression={session.chordProgression}
+          activeTool={session.activeTool}
+          tool2SubMode={session.tool2SubMode}
+          pencilSmoothing={session.pencilSmoothing}
+          slavedSync={session.slavedSync}
+          loopSelection={session.loopSelection}
+          auditionEnabled={session.auditionEnabled}
+          noteAssignmentMode={session.noteAssignmentMode}
+          isPlaying={isPlaying}
+          accentColor={selectedTrack.color || '#57d99f'}
+          onSelectBlobs={setSelectedBlobIds}
+          onHoverBlob={setHoveredBlobId}
+          onBeginBlobMutation={() => {
+            undoAnchorRef.current = cloneBlobsForUndo(session.blobs);
+          }}
+          onChangeBlobs={(nextBlobs, commitUndo = false) => {
+            if (commitUndo) shouldPersistRef.current = true;
             setSession((prev) => {
-              const prevSnap = cloneBlobsForUndo(prev.blobs);
-              const nextBlobs = prev.blobs.map((b) =>
-                selectedBlobIds.has(b.id) && !b.isSibilant
-                  ? { ...b, targetMidiNote: snapTarget, centsOffset: 0 }
-                  : b
-              );
+              const nextUndo =
+                commitUndo && undoAnchorRef.current
+                  ? [...prev.undoStack.slice(-24), undoAnchorRef.current]
+                  : prev.undoStack;
+              if (commitUndo) undoAnchorRef.current = null;
               return {
                 ...prev,
-                undoStack: [...prev.undoStack.slice(-24), prevSnap],
-                redoStack: [],
+                undoStack: nextUndo,
+                redoStack: commitUndo ? [] : prev.redoStack,
                 blobs: nextBlobs,
               };
             });
-          }
-        }}
-      />
+          }}
+          onChangeChordProgression={(nextChords: PitchChordSlot[]) => {
+            shouldPersistRef.current = true;
+            setSession((prev) => ({
+              ...prev,
+              chordProgression: nextChords,
+            }));
+          }}
+          onAuditionMidiNote={(midi) => {
+            if (session.auditionEnabled) {
+              audioEngine.previewPitchEditorTone({
+                freqHz: midiToHzWithRef(midi, session.scaleConfig.referenceTuneHz, session.scaleConfig),
+                durationSec: 0.24,
+              });
+            }
+            if (selectedBlobIds.size > 0) {
+              const snapTarget = session.scaleConfig.scaleSnap
+                ? snapMidiToPitchScale(midi, session.scaleConfig)
+                : midi;
+              shouldPersistRef.current = true;
+              setSession((prev) => {
+                const prevSnap = cloneBlobsForUndo(prev.blobs);
+                const nextBlobs = prev.blobs.map((b) =>
+                  selectedBlobIds.has(b.id) && !b.isSibilant
+                    ? { ...b, targetMidiNote: snapTarget, centsOffset: 0 }
+                    : b
+                );
+                return {
+                  ...prev,
+                  undoStack: [...prev.undoStack.slice(-24), prevSnap],
+                  redoStack: [],
+                  blobs: nextBlobs,
+                };
+              });
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

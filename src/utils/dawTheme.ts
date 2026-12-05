@@ -114,6 +114,8 @@ export const DEFAULT_GLASS_BLEND = 0.25;
 export const DEFAULT_HIGH_CONTRAST = true;
 export const DEFAULT_HIGH_CONTRAST_LEVEL = 0.5;
 export const DEFAULT_GRID_VISIBILITY = 0.9;
+export const DEFAULT_GLOBAL_GLOW = false;
+export const DEFAULT_GLOBAL_GLOW_LEVEL = 0.55;
 
 export const DEFAULT_DISPLAY_SETTINGS: DawDisplaySettings = {
   densityPreset: 'standard',
@@ -410,6 +412,11 @@ export function clampGridVisibility(value: number): number {
   return Number(Math.max(0.15, Math.min(2.0, value)).toFixed(2));
 }
 
+export function clampGlobalGlowLevel(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_GLOBAL_GLOW_LEVEL;
+  return Number(Math.max(0, Math.min(1, value)).toFixed(2));
+}
+
 export function getDensityPresetScale(preset: DawScreenDensity, customScale?: number): number {
   if (preset === 'custom') return clampUiScale(customScale ?? DEFAULT_DISPLAY_SETTINGS.uiScale);
   const found = DAW_DENSITY_PRESETS.find((p) => p.id === preset);
@@ -418,7 +425,7 @@ export function getDensityPresetScale(preset: DawScreenDensity, customScale?: nu
 
 /**
  * Computes CSS custom properties for the active whole-DAW theme (Dark or Light),
- * Apple iOS Liquid Glass blend, Contrast mode, and Gridlines visibility.
+ * Apple iOS Liquid Glass blend, Contrast mode, Gridlines visibility, and Global Glow & Shine.
  * - glassBlend = 0 (Left): Apple iOS Translucent Liquid Glass (high frost, multi-layer specular refraction)
  * - glassBlend = 1 (Right): Rich Studio Liquid Glass
  * - highContrast = true:
@@ -431,12 +438,15 @@ export function computeAppleLiquidGlassVars(
   highContrast: boolean = false,
   highContrastLevel: number = 1,
   colorMode: DawColorMode = 'dark',
-  gridVisibility: number = DEFAULT_GRID_VISIBILITY
+  gridVisibility: number = DEFAULT_GRID_VISIBILITY,
+  globalGlowEnabled: boolean = DEFAULT_GLOBAL_GLOW,
+  globalGlowLevel: number = DEFAULT_GLOBAL_GLOW_LEVEL
 ): Record<string, string> {
   const blend = clampGlassBlend(glassBlend);
   const appleAmount = 1 - blend;
   const hcAmount = highContrast ? clampHighContrastLevel(highContrastLevel) : 0;
   const gridVis = clampGridVisibility(gridVisibility);
+  const glowAmount = globalGlowEnabled ? clampGlobalGlowLevel(globalGlowLevel) : 0;
   const isLight = colorMode === 'light';
   const palette: DawThemePalette = isLight ? theme.light : theme;
 
@@ -621,6 +631,38 @@ export function computeAppleLiquidGlassVars(
     '--daw-subtle-glow': `0 0 10px ${hexToRgba(palette.accent, isLight ? 0.18 : 0.24)}`,
     '--daw-text-glow': `0 0 8px ${hexToRgba(palette.accent, isLight ? 0.12 : 0.20)}`,
 
+    // Cohesive Studio Mint Green selection tokens with ultra-light transparent fill across the DAW
+    '--daw-selection': isLight ? '#0f7e54' : '#57d99f',
+    '--daw-selection-2': isLight ? '#238251' : '#9be28f',
+    '--daw-selection-ink': isLight ? '#f5fbf8' : '#07140e',
+    '--daw-selection-soft': isLight ? 'rgba(15, 126, 84, 0.065)' : 'rgba(87, 217, 159, 0.055)',
+    '--daw-selection-glow': isLight ? 'rgba(15, 126, 84, 0.22)' : 'rgba(87, 217, 159, 0.28)',
+
+    // Optional Global Glow & Shine effectiveness tokens (0..1)
+    '--daw-global-glow-amount': String(glowAmount),
+    '--daw-global-glow-color': hexToRgba(
+      palette.accent,
+      isLight ? Number((0.20 * glowAmount).toFixed(3)) : Number((0.26 * glowAmount).toFixed(3))
+    ),
+    '--daw-global-glow-color-2': hexToRgba(
+      palette.accent2,
+      isLight ? Number((0.15 * glowAmount).toFixed(3)) : Number((0.19 * glowAmount).toFixed(3))
+    ),
+    '--daw-global-shine-alpha': String(Number((glowAmount * (isLight ? 0.36 : 0.15)).toFixed(3))),
+    '--daw-global-glow-shadow':
+      glowAmount > 0
+        ? `0 0 ${Math.round(7 + glowAmount * 15)}px ${hexToRgba(
+            palette.accent,
+            isLight
+              ? Number((0.08 + 0.14 * glowAmount).toFixed(3))
+              : Number((0.10 + 0.20 * glowAmount).toFixed(3))
+          )}`
+        : 'none',
+    '--daw-global-inset-shine':
+      glowAmount > 0
+        ? `inset 0 1px 0 rgba(255, 255, 255, ${(glowAmount * (isLight ? 0.45 : 0.18)).toFixed(3)})`
+        : 'none',
+
     '--glass-dock-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${dockTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${dockBotAlpha}) 100%)`,
     '--glass-piano-roll-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${pianoRollTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${pianoRollBotAlpha}) 100%)`,
     '--glass-surface-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${surfaceTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${surfaceBotAlpha}) 100%)`,
@@ -680,20 +722,26 @@ export function applyDawAppearanceToRoot(
   highContrast: boolean = DEFAULT_HIGH_CONTRAST,
   highContrastLevel: number = DEFAULT_HIGH_CONTRAST_LEVEL,
   colorMode: DawColorMode = DEFAULT_COLOR_MODE,
-  display: DawDisplaySettings = DEFAULT_DISPLAY_SETTINGS
+  display: DawDisplaySettings = DEFAULT_DISPLAY_SETTINGS,
+  globalGlowEnabled: boolean = DEFAULT_GLOBAL_GLOW,
+  globalGlowLevel: number = DEFAULT_GLOBAL_GLOW_LEVEL
 ): void {
   if (typeof document === 'undefined') return;
   const theme = getDawThemeById(themeId);
   const resolvedLevel = clampHighContrastLevel(highContrastLevel);
   const resolvedMode: DawColorMode = colorMode === 'light' ? 'light' : 'dark';
   const resolvedGridVis = clampGridVisibility(display.gridVisibility);
+  const resolvedGlowEnabled = Boolean(globalGlowEnabled);
+  const resolvedGlowLevel = clampGlobalGlowLevel(globalGlowLevel);
   const vars = computeAppleLiquidGlassVars(
     theme,
     glassBlend,
     highContrast,
     resolvedLevel,
     resolvedMode,
-    resolvedGridVis
+    resolvedGridVis,
+    resolvedGlowEnabled,
+    resolvedGlowLevel
   );
   const displayVars = computeDisplayCssVars(display);
   const root = document.documentElement;
@@ -709,6 +757,11 @@ export function applyDawAppearanceToRoot(
   root.setAttribute('data-glass-mode', clampGlassBlend(glassBlend) < 0.5 ? 'translucent' : 'studio');
   root.setAttribute('data-high-contrast', highContrast ? 'true' : 'false');
   root.setAttribute('data-high-contrast-level', highContrast ? String(Math.round(resolvedLevel * 100)) : '0');
+  root.setAttribute('data-global-glow', resolvedGlowEnabled && resolvedGlowLevel > 0 ? 'true' : 'false');
+  root.setAttribute(
+    'data-global-glow-level',
+    resolvedGlowEnabled ? String(Math.round(resolvedGlowLevel * 100)) : '0'
+  );
   root.setAttribute('data-ui-density', display.densityPreset);
   root.setAttribute('data-font-family', display.fontFamily);
   root.setAttribute('data-font-bold', display.fontBold ? 'true' : 'false');
@@ -727,6 +780,8 @@ export interface DawAppearanceState {
   glassBlend: number;
   highContrast: boolean;
   highContrastLevel: number;
+  globalGlowEnabled?: boolean;
+  globalGlowLevel?: number;
   display: DawDisplaySettings;
 }
 
@@ -745,6 +800,8 @@ export function loadDawAppearanceState(): DawAppearanceState {
     glassBlend: DEFAULT_GLASS_BLEND,
     highContrast: DEFAULT_HIGH_CONTRAST,
     highContrastLevel: DEFAULT_HIGH_CONTRAST_LEVEL,
+    globalGlowEnabled: DEFAULT_GLOBAL_GLOW,
+    globalGlowLevel: DEFAULT_GLOBAL_GLOW_LEVEL,
     display: { ...DEFAULT_DISPLAY_SETTINGS },
   };
   try {
@@ -763,6 +820,15 @@ export function loadDawAppearanceState(): DawAppearanceState {
       typeof parsed?.highContrastLevel === 'number'
         ? parsed.highContrastLevel
         : DEFAULT_HIGH_CONTRAST_LEVEL
+    );
+    const globalGlowEnabled =
+      typeof parsed?.globalGlowEnabled === 'boolean'
+        ? parsed.globalGlowEnabled
+        : DEFAULT_GLOBAL_GLOW;
+    const globalGlowLevel = clampGlobalGlowLevel(
+      typeof parsed?.globalGlowLevel === 'number'
+        ? parsed.globalGlowLevel
+        : DEFAULT_GLOBAL_GLOW_LEVEL
     );
     const d = parsed?.display || {};
     const densityPreset: DawScreenDensity = VALID_DENSITIES.includes(d.densityPreset)
@@ -784,7 +850,16 @@ export function loadDawAppearanceState(): DawAppearanceState {
           : DEFAULT_DISPLAY_SETTINGS.gridVisibility
       ),
     };
-    return { themeId: theme.id, colorMode, glassBlend, highContrast, highContrastLevel, display };
+    return {
+      themeId: theme.id,
+      colorMode,
+      glassBlend,
+      highContrast,
+      highContrastLevel,
+      globalGlowEnabled,
+      globalGlowLevel,
+      display,
+    };
   } catch {
     return fallback;
   }
@@ -801,6 +876,10 @@ export function saveDawAppearanceState(state: DawAppearanceState): void {
         glassBlend: clampGlassBlend(state.glassBlend),
         highContrast: Boolean(state.highContrast),
         highContrastLevel: clampHighContrastLevel(state.highContrastLevel),
+        globalGlowEnabled: Boolean(state.globalGlowEnabled ?? DEFAULT_GLOBAL_GLOW),
+        globalGlowLevel: clampGlobalGlowLevel(
+          state.globalGlowLevel ?? DEFAULT_GLOBAL_GLOW_LEVEL
+        ),
         display: {
           densityPreset: state.display.densityPreset,
           uiScale: clampUiScale(state.display.uiScale),

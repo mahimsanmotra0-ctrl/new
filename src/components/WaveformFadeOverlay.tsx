@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  WAVEFORM_FADE_CURVES,
   WaveformFadeCurve,
   buildFadeOverlayGeometry,
   clampNormalizedFades,
+  curveFromNormalizedSlopeY,
   formatGainDbLabel,
   nextFadeCurve,
 } from '../utils/waveformFades';
@@ -28,6 +30,11 @@ export interface WaveformFadeOverlayProps {
   onChangeGain?: (nextGain: number) => void;
 }
 
+type FadeDragMode = 'in' | 'out' | 'inSlope' | 'outSlope' | 'gain' | null;
+
+const getCurveLabel = (curve: WaveformFadeCurve): string =>
+  WAVEFORM_FADE_CURVES.find((c) => c.id === curve)?.label || curve;
+
 export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
   fadeInFrac,
   fadeOutFrac,
@@ -46,22 +53,28 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
 }) => {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [dims, setDims] = useState<{ w: number; h: number }>({ w: 200, h: 64 });
-  const [dragging, setDragging] = useState<'in' | 'out' | 'gain' | null>(null);
+  const [dragging, setDragging] = useState<FadeDragMode>(null);
 
   const liveCallbacksRef = useRef({
     fadeInFrac,
     fadeOutFrac,
+    fadeInCurve,
+    fadeOutCurve,
     gainLinear,
     maxGain,
     onChangeFades,
+    onChangeFadeCurve,
     onChangeGain,
   });
   liveCallbacksRef.current = {
     fadeInFrac,
     fadeOutFrac,
+    fadeInCurve,
+    fadeOutCurve,
     gainLinear,
     maxGain,
     onChangeFades,
+    onChangeFadeCurve,
     onChangeGain,
   };
 
@@ -72,7 +85,7 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
       const r = el.getBoundingClientRect();
       if (r.width >= 10 && r.height >= 10) {
         setDims((prev) =>
-          Math.abs(prev.w - r.width) < 1 && Math.abs(prev.h - r.height) < 1
+          Math.abs(prev.w - r.width) < 0.75 && Math.abs(prev.h - r.height) < 0.75
             ? prev
             : { w: r.width, h: r.height }
         );
@@ -95,15 +108,18 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
       const {
         fadeInFrac: curIn,
         fadeOutFrac: curOut,
+        fadeInCurve: curInCurve,
+        fadeOutCurve: curOutCurve,
         maxGain: mg,
         onChangeFades: emitFades,
+        onChangeFadeCurve: emitCurve,
         onChangeGain: emitGain,
       } = liveCallbacksRef.current;
 
       if (dragging === 'in') {
         const raw = (e.clientX - rect.left) / Math.max(12, rect.width);
         const clamped = clampNormalizedFades({
-          fadeInNorm: raw,
+          fadeInNorm: raw < 0.012 ? 0 : raw,
           fadeOutNorm: curOut,
           changedEdge: 'in',
         });
@@ -116,7 +132,7 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
         const raw = (rect.right - e.clientX) / Math.max(12, rect.width);
         const clamped = clampNormalizedFades({
           fadeInNorm: curIn,
-          fadeOutNorm: raw,
+          fadeOutNorm: raw < 0.012 ? 0 : raw,
           changedEdge: 'out',
         });
         emitFades({
@@ -124,12 +140,18 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
           fadeOutFrac: clamped.fadeOutNorm,
           changedEdge: 'out',
         });
+      } else if (dragging === 'inSlope' && emitCurve) {
+        const ratio = 1 - (e.clientY - rect.top) / Math.max(16, rect.height);
+        const nextCurve = curveFromNormalizedSlopeY(ratio);
+        if (nextCurve !== curInCurve) emitCurve('in', nextCurve);
+      } else if (dragging === 'outSlope' && emitCurve) {
+        const ratio = 1 - (e.clientY - rect.top) / Math.max(16, rect.height);
+        const nextCurve = curveFromNormalizedSlopeY(ratio);
+        if (nextCurve !== curOutCurve) emitCurve('out', nextCurve);
       } else if (dragging === 'gain' && emitGain) {
         const normY = 1 - (e.clientY - rect.top) / Math.max(16, rect.height);
-        // Map [0.10 .. 0.90] vertical span to [0 .. maxGain]
         const normGain = Math.max(0, Math.min(1, (normY - 0.1) / 0.78));
         let nextG = Number((normGain * mg).toFixed(3));
-        // Gentle magnetic snap near 0.0 dB (1.0)
         if (Math.abs(nextG - 1.0) < 0.03) nextG = 1.0;
         emitGain(nextG);
       }
@@ -155,18 +177,18 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
     maxGain,
   });
 
-  const handleSizeClass = compact ? 'w-2.5 h-2.5' : 'w-3 h-3';
-  const hasVisibleFadeIn = fadeInFrac > 0.005;
-  const hasVisibleFadeOut = fadeOutFrac > 0.005;
+  const cornerHandleCls = compact ? 'w-2.5 h-2.5' : 'w-[11px] h-[11px]';
+  const hasVisibleFadeIn = fadeInFrac > 0.004;
+  const hasVisibleFadeOut = fadeOutFrac > 0.004;
   const gainChanged = Math.abs(gainLinear - 1) > 0.02;
 
   return (
     <div
       ref={rootRef}
       data-testid={`${testIdPrefix}-overlay`}
-      className="absolute inset-0 pointer-events-none z-15 select-none group/fade"
+      className="absolute inset-0 pointer-events-none z-30 select-none group/fade"
     >
-      {/* Ableton / FL Style Fade Corner Shadows + Curve Stroke */}
+      {/* Ableton-Accurate Fade Corner Wedges + Crisp Curve Line + Gain Reference */}
       <svg
         width={dims.w}
         height={dims.h}
@@ -174,39 +196,49 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
         className="absolute inset-0 w-full h-full overflow-visible pointer-events-none"
       >
         {geom.inShadePath && (
-          <path d={geom.inShadePath} fill="rgba(7, 10, 9, 0.56)" />
+          <path d={geom.inShadePath} fill="rgba(5, 8, 7, 0.58)" />
         )}
         {geom.outShadePath && (
-          <path d={geom.outShadePath} fill="rgba(7, 10, 9, 0.56)" />
+          <path d={geom.outShadePath} fill="rgba(5, 8, 7, 0.58)" />
         )}
 
-        {/* Horizontal Clip/Sample Gain Reference Line */}
+        {/* Horizontal Clip / Sample Gain Line */}
         {onChangeGain && (
           <line
-            x1={geom.inEndX}
+            x1={0}
             y1={geom.gainBarY}
-            x2={geom.outStartX}
+            x2={dims.w}
             y2={geom.gainBarY}
             stroke={accentColor}
-            strokeOpacity={dragging === 'gain' || gainChanged ? 0.85 : 0.32}
-            strokeWidth={dragging === 'gain' ? 1.6 : 1}
+            strokeOpacity={dragging === 'gain' || gainChanged ? 0.85 : 0.24}
+            strokeWidth={dragging === 'gain' ? 1.5 : 1}
             strokeDasharray={gainChanged ? undefined : '3 3'}
           />
         )}
 
-        {/* Glowing Fade In / Out Envelope Curve */}
+        {/* Crisp Fade Envelope Outline */}
         {(hasVisibleFadeIn || hasVisibleFadeOut) && (
-          <path
-            d={geom.topCurvePath}
-            fill="none"
-            stroke={accentColor}
-            strokeWidth={1.6}
-            strokeOpacity={0.95}
-          />
+          <>
+            <path
+              d={geom.topCurvePath}
+              fill="none"
+              stroke="rgba(4, 7, 6, 0.72)"
+              strokeWidth={2.6}
+              strokeLinejoin="round"
+            />
+            <path
+              d={geom.topCurvePath}
+              fill="none"
+              stroke={accentColor}
+              strokeWidth={1.55}
+              strokeOpacity={0.98}
+              strokeLinejoin="round"
+            />
+          </>
         )}
       </svg>
 
-      {/* Top-Left Fade-In Handle (Drag horizontally, Double-Click to reset, Right-Click to cycle curve) */}
+      {/* Top-Left Fade-In Corner Square Fader Handle */}
       <button
         type="button"
         data-testid={`${testIdPrefix}-in-handle`}
@@ -228,21 +260,51 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
           e.stopPropagation();
           onChangeFadeCurve('in', nextFadeCurve(fadeInCurve));
         }}
-        className={`pointer-events-auto absolute top-1 -translate-x-1/2 ${handleSizeClass} rounded-[3px] border border-black/80 shadow-md flex items-center justify-center cursor-ew-resize transition-transform hover:scale-125 ${
+        className={`pointer-events-auto absolute top-[2px] -translate-x-1/2 ${cornerHandleCls} rounded-[2px] border border-black/90 shadow flex items-center justify-center cursor-ew-resize transition-transform hover:scale-125 ${
           dragging === 'in' || hasVisibleFadeIn
             ? 'opacity-100 scale-105'
-            : 'opacity-70 group-hover/fade:opacity-100'
+            : 'opacity-45 group-hover/fade:opacity-100'
         }`}
         style={{
-          left: `${Math.max(7, Math.min(dims.w - 14, geom.inEndX))}px`,
+          left: `${Math.max(6, Math.min(dims.w - 14, geom.inEndX))}px`,
           backgroundColor: accentColor,
         }}
-        title={`Fade In${fadeInLabel ? `: ${fadeInLabel}` : ''} (${fadeInCurve}) • Drag to shape · Double-click reset · Right-click curve`}
+        title={`Fade In${fadeInLabel ? `: ${fadeInLabel}` : ''} (${getCurveLabel(fadeInCurve)}) • Drag horizontally · Double-click reset · Right-click curve`}
       >
-        <span className="w-1 h-1 rounded-full bg-[#08120e]" />
+        <span className="w-1 h-1 rounded-full bg-[#07100c]" />
       </button>
 
-      {/* Top-Right Fade-Out Handle (Drag horizontally, Double-Click to reset, Right-Click to cycle curve) */}
+      {/* Fade-In Mid-Slope Curve Bend Handle */}
+      {onChangeFadeCurve && geom.inSlopeHandle && (
+        <button
+          type="button"
+          data-testid={`${testIdPrefix}-in-slope-handle`}
+          aria-label="Fade In Curve Slope Handle"
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            e.stopPropagation();
+            e.preventDefault();
+            setDragging('inSlope');
+          }}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onChangeFadeCurve('in', 'scurve');
+          }}
+          className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-[#07100c] shadow cursor-ns-resize transition-transform hover:scale-125 ${
+            dragging === 'inSlope'
+              ? 'opacity-100 scale-125 bg-white'
+              : 'opacity-70 group-hover/fade:opacity-100 bg-[#e9f5ee]'
+          }`}
+          style={{
+            left: `${geom.inSlopeHandle.x}px`,
+            top: `${Math.max(6, Math.min(dims.h - 6, geom.inSlopeHandle.y))}px`,
+          }}
+          title={`Fade In Slope (${getCurveLabel(fadeInCurve)}) • Drag up/down to bend curve · Double-click reset`}
+        />
+      )}
+
+      {/* Top-Right Fade-Out Corner Square Fader Handle */}
       <button
         type="button"
         data-testid={`${testIdPrefix}-out-handle`}
@@ -264,19 +326,49 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
           e.stopPropagation();
           onChangeFadeCurve('out', nextFadeCurve(fadeOutCurve));
         }}
-        className={`pointer-events-auto absolute top-1 -translate-x-1/2 ${handleSizeClass} rounded-[3px] border border-black/80 shadow-md flex items-center justify-center cursor-ew-resize transition-transform hover:scale-125 ${
+        className={`pointer-events-auto absolute top-[2px] -translate-x-1/2 ${cornerHandleCls} rounded-[2px] border border-black/90 shadow flex items-center justify-center cursor-ew-resize transition-transform hover:scale-125 ${
           dragging === 'out' || hasVisibleFadeOut
             ? 'opacity-100 scale-105'
-            : 'opacity-70 group-hover/fade:opacity-100'
+            : 'opacity-45 group-hover/fade:opacity-100'
         }`}
         style={{
-          left: `${Math.max(14, Math.min(dims.w - 7, geom.outStartX))}px`,
+          left: `${Math.max(14, Math.min(dims.w - 6, geom.outStartX))}px`,
           backgroundColor: accentColor,
         }}
-        title={`Fade Out${fadeOutLabel ? `: ${fadeOutLabel}` : ''} (${fadeOutCurve}) • Drag to shape · Double-click reset · Right-click curve`}
+        title={`Fade Out${fadeOutLabel ? `: ${fadeOutLabel}` : ''} (${getCurveLabel(fadeOutCurve)}) • Drag horizontally · Double-click reset · Right-click curve`}
       >
-        <span className="w-1 h-1 rounded-full bg-[#08120e]" />
+        <span className="w-1 h-1 rounded-full bg-[#07100c]" />
       </button>
+
+      {/* Fade-Out Mid-Slope Curve Bend Handle */}
+      {onChangeFadeCurve && geom.outSlopeHandle && (
+        <button
+          type="button"
+          data-testid={`${testIdPrefix}-out-slope-handle`}
+          aria-label="Fade Out Curve Slope Handle"
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            e.stopPropagation();
+            e.preventDefault();
+            setDragging('outSlope');
+          }}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onChangeFadeCurve('out', 'scurve');
+          }}
+          className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-[#07100c] shadow cursor-ns-resize transition-transform hover:scale-125 ${
+            dragging === 'outSlope'
+              ? 'opacity-100 scale-125 bg-white'
+              : 'opacity-70 group-hover/fade:opacity-100 bg-[#e9f5ee]'
+          }`}
+          style={{
+            left: `${geom.outSlopeHandle.x}px`,
+            top: `${Math.max(6, Math.min(dims.h - 6, geom.outSlopeHandle.y))}px`,
+          }}
+          title={`Fade Out Slope (${getCurveLabel(fadeOutCurve)}) • Drag up/down to bend curve · Double-click reset`}
+        />
+      )}
 
       {/* Center Clip / Sample Gain Fader Handle (Drag vertically, Double-Click resets to 0.0 dB) */}
       {onChangeGain && dims.w >= 44 && (
@@ -303,7 +395,7 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
               : 'opacity-0 group-hover/fade:opacity-95 bg-[#0d1411]/85 border-white/15 text-[#c8dbd1]'
           }`}
           style={{
-            top: `${Math.max(9, Math.min(dims.h - 9, geom.gainBarY))}px`,
+            top: `${Math.max(10, Math.min(dims.h - 9, geom.gainBarY))}px`,
           }}
           title="Drag vertically for Clip Gain (-∞ to +3.5 dB) • Double-click to reset to 0.0 dB"
         >
@@ -315,14 +407,18 @@ export const WaveformFadeOverlay: React.FC<WaveformFadeOverlayProps> = ({
         </button>
       )}
 
-      {/* Live Drag Readout Pill for Fade In / Out */}
-      {(dragging === 'in' || dragging === 'out') && (
+      {/* Live Drag Readout Pill */}
+      {(dragging === 'in' || dragging === 'out' || dragging === 'inSlope' || dragging === 'outSlope') && (
         <div
-          className="absolute bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[#0a100d]/95 border border-white/15 text-[8.5px] font-mono font-bold text-white tabular-nums shadow pointer-events-none whitespace-nowrap"
+          className="absolute bottom-1 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-[#0a100d]/95 border border-white/20 text-[8.5px] font-mono font-bold text-white tabular-nums shadow pointer-events-none whitespace-nowrap"
         >
           {dragging === 'in'
-            ? `Fade In ${fadeInLabel || `${Math.round(fadeInFrac * 100)}%`} (${fadeInCurve})`
-            : `Fade Out ${fadeOutLabel || `${Math.round(fadeOutFrac * 100)}%`} (${fadeOutCurve})`}
+            ? `Fade In ${fadeInLabel || `${Math.round(fadeInFrac * 100)}%`} · ${getCurveLabel(fadeInCurve)}`
+            : dragging === 'out'
+            ? `Fade Out ${fadeOutLabel || `${Math.round(fadeOutFrac * 100)}%`} · ${getCurveLabel(fadeOutCurve)}`
+            : dragging === 'inSlope'
+            ? `In Slope: ${getCurveLabel(fadeInCurve)}`
+            : `Out Slope: ${getCurveLabel(fadeOutCurve)}`}
         </div>
       )}
     </div>

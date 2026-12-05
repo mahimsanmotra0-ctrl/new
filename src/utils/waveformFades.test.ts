@@ -5,6 +5,7 @@ import {
   buildWebAudioFadeCurve,
   clampClipFadeDurations,
   clampNormalizedFades,
+  curveFromNormalizedSlopeY,
   dbToGainLinear,
   evaluateFadeCurveGain,
   formatGainDbLabel,
@@ -58,7 +59,7 @@ test('gain dB conversion round-trips cleanly and formats 0 dB / -inf', () => {
   assert.ok(Math.abs(gainLinearToDb(dbToGainLinear(-6)) - -6) < 0.15);
 });
 
-test('buildWebAudioFadeCurve & buildFadeOverlayGeometry produce valid DSP and SVG shapes', () => {
+test('buildWebAudioFadeCurve & buildFadeOverlayGeometry produce valid DSP and Ableton slope geometry', () => {
   const curve = buildWebAudioFadeCurve(32, 'in', 'scurve', 0.8);
   assert.equal(curve.length, 32);
   assert.equal(curve[0], 0);
@@ -78,4 +79,11 @@ test('buildWebAudioFadeCurve & buildFadeOverlayGeometry produce valid DSP and SV
   assert.ok(geom.topCurvePath.startsWith('M0.0,'));
   assert.ok(geom.inShadePath.endsWith('Z'));
   assert.ok(geom.outShadePath.endsWith('Z'));
+  assert.ok(geom.inSlopeHandle && Math.abs(geom.inSlopeHandle.x - 30) < 0.5);
+  assert.ok(geom.outSlopeHandle && Math.abs(geom.outSlopeHandle.x - 210) < 0.5);
+
+  assert.equal(curveFromNormalizedSlopeY(0.15), 'exp');
+  assert.equal(curveFromNormalizedSlopeY(0.42), 'linear');
+  assert.equal(curveFromNormalizedSlopeY(0.58), 'scurve');
+  assert.equal(curveFromNormalizedSlopeY(0.85), 'log');
 });

@@ -187,7 +187,11 @@ export const MiniClipPreviewChip: React.FC<MiniClipPreviewChipProps> = ({
       data-testid="bottom-mini-clip-preview"
       data-preview-kind={previewInfo.kind}
       onClick={() => onClickOpen(previewInfo.targetTab)}
-      className="flex items-center gap-2 px-2 py-0.5 rounded-[7px] bg-white/[0.05] hover:bg-[#57d99f]/15 border border-white/[0.11] hover:border-[#57d99f]/65 transition-all shrink-0 cursor-pointer group"
+      className={`flex items-center gap-2 px-2 py-0.5 rounded-[7px] ${
+        isDeckMinimized
+          ? 'bg-[#0f1613]/95 border-[#57d99f]/35 shadow-xl'
+          : 'bg-white/[0.05] border-white/[0.11]'
+      } hover:bg-[#57d99f]/15 border hover:border-[#57d99f]/65 transition-all shrink-0 cursor-pointer group`}
       title={`Click to open ${
         previewInfo.kind === 'audio' ? 'Audio Waveform Editor' : 'MIDI Piano Roll'
       }${isDeckMinimized ? ' & expand panel' : ''}`}

@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Sparkles,
   Sun,
+  SunMedium,
   Type,
   X,
 } from 'lucide-react';
@@ -21,6 +22,8 @@ import {
   DAW_THEMES,
   DEFAULT_DISPLAY_SETTINGS,
   DEFAULT_GLASS_BLEND,
+  DEFAULT_GLOBAL_GLOW,
+  DEFAULT_GLOBAL_GLOW_LEVEL,
   DEFAULT_HIGH_CONTRAST,
   DEFAULT_HIGH_CONTRAST_LEVEL,
   DawColorMode,
@@ -29,6 +32,7 @@ import {
   DawScreenDensity,
   DawThemeId,
   clampFontSizePx,
+  clampGlobalGlowLevel,
   clampGridVisibility,
   clampUiScale,
   getDensityPresetScale,
@@ -46,6 +50,10 @@ interface DawThemePopoverProps {
   highContrastLevel?: number;
   onToggleHighContrast?: () => void;
   onChangeHighContrastLevel?: (level: number) => void;
+  globalGlowEnabled?: boolean;
+  globalGlowLevel?: number;
+  onToggleGlobalGlow?: () => void;
+  onChangeGlobalGlowLevel?: (level: number) => void;
   display?: DawDisplaySettings;
   onChangeDisplay?: (next: DawDisplaySettings) => void;
   onSelectTheme: (themeId: DawThemeId) => void;
@@ -64,6 +72,10 @@ export const DawThemePopover: React.FC<DawThemePopoverProps> = ({
   highContrastLevel = DEFAULT_HIGH_CONTRAST_LEVEL,
   onToggleHighContrast,
   onChangeHighContrastLevel,
+  globalGlowEnabled = DEFAULT_GLOBAL_GLOW,
+  globalGlowLevel = DEFAULT_GLOBAL_GLOW_LEVEL,
+  onToggleGlobalGlow,
+  onChangeGlobalGlowLevel,
   display = DEFAULT_DISPLAY_SETTINGS,
   onChangeDisplay,
   onSelectTheme,
@@ -365,6 +377,57 @@ export const DawThemePopover: React.FC<DawThemePopoverProps> = ({
                 />
                 <span className="text-[9.5px] font-mono font-bold text-[var(--daw-accent)] w-8 text-right tabular-nums">
                   {Math.round(highContrastLevel * 100)}%
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 4.2 Global Glow & Shine + Effectiveness Slider */}
+        {onToggleGlobalGlow && (
+          <div className="px-2.5 py-2 bg-[var(--daw-control-bg)] space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <SunMedium className="w-3.5 h-3.5 text-[var(--daw-accent)]" />
+                <span className="text-[10.5px] font-semibold text-[var(--daw-text)]">
+                  Global Glow &amp; Shine
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="popover-global-glow-toggle"
+                onClick={onToggleGlobalGlow}
+                aria-pressed={globalGlowEnabled}
+                className={`px-2 py-0.5 rounded-[5px] text-[10px] font-mono font-bold border transition-colors cursor-pointer ${
+                  globalGlowEnabled
+                    ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-[var(--daw-accent)]'
+                    : 'bg-[var(--daw-control-bg)] text-[var(--daw-text-muted)] border-[var(--daw-control-border)] hover:text-[var(--daw-text)]'
+                }`}
+              >
+                {globalGlowEnabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
+            {onChangeGlobalGlowLevel && (
+              <div className="flex items-center gap-2 pt-0.5">
+                <span className="text-[9px] font-mono text-[var(--daw-text-subtle)] shrink-0">
+                  Effectiveness
+                </span>
+                <input
+                  type="range"
+                  data-testid="popover-global-glow-slider"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={Math.round(clampGlobalGlowLevel(globalGlowLevel) * 100)}
+                  onChange={(e) => onChangeGlobalGlowLevel(clampGlobalGlowLevel(Number(e.target.value) / 100))}
+                  className="apple-glass-range flex-1"
+                  aria-label="Global Glow and Shine Effectiveness"
+                />
+                <span
+                  data-testid="popover-global-glow-readout"
+                  className="text-[9.5px] font-mono font-bold text-[var(--daw-accent)] w-8 text-right tabular-nums"
+                >
+                  {Math.round(clampGlobalGlowLevel(globalGlowLevel) * 100)}%
                 </span>
               </div>
             )}

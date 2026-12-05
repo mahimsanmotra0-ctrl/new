@@ -7,7 +7,7 @@ import type { BottomDeckTabId } from './workspaceManager';
 
 export const MIN_TRACK_CONTROLS_WIDTH_PX = 210;
 export const MAX_TRACK_CONTROLS_WIDTH_PX = 440;
-export const DEFAULT_TRACK_CONTROLS_WIDTH_PX = 300;
+export const DEFAULT_TRACK_CONTROLS_WIDTH_PX = 316;
 
 export const MIN_BOTTOM_INSPECTOR_WIDTH_PX = 280;
 export const MAX_BOTTOM_INSPECTOR_WIDTH_PX = 760;

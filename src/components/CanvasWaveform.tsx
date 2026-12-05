@@ -15,6 +15,7 @@ import {
   computeChannelWaveformGeometry,
   getCachedMergedMono,
 } from '../utils/waveformGeometry';
+import { WaveformFadeCurve, evaluateFadeCurveGain } from '../utils/waveformFades';
 
 interface CanvasWaveformProps {
   peaks?: number[];
@@ -33,6 +34,10 @@ interface CanvasWaveformProps {
   showChannelLabels?: boolean;
   reverse?: boolean;
   gainScale?: number;
+  fadeInFrac?: number;
+  fadeOutFrac?: number;
+  fadeInCurve?: WaveformFadeCurve;
+  fadeOutCurve?: WaveformFadeCurve;
 }
 
 const EMPTY_PEAKS: number[] = [];
@@ -54,6 +59,10 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
   showChannelLabels = false,
   reverse = false,
   gainScale = 1,
+  fadeInFrac = 0,
+  fadeOutFrac = 0,
+  fadeInCurve = 'scurve',
+  fadeOutCurve = 'scurve',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastDrawSigRef = useRef<string>('');
@@ -93,11 +102,28 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
       const pcmLen = pcm?.channels[0]?.length ?? 0;
 
       const safeGainScale = Math.max(0, Math.min(1.5, Number.isFinite(gainScale) ? gainScale : 1));
-      const drawSig = `${rawNextW}|${nextH}|${bufferId ?? ''}|${drumPad?.id ?? ''}|${drumPad?.bufferId ?? ''}|${isReversed ? 1 : 0}|${safeGainScale.toFixed(3)}|${pcmLen}|${peaks.length}|${color}|${safeTrimStart.toFixed(6)}|${safeTrimEnd.toFixed(6)}|${safeViewStart.toFixed(7)}|${safeViewEnd.toFixed(7)}|${sliceView ? 1 : 0}|${beats}|${gridLines}`;
+      const safeFadeIn = Math.max(0, Math.min(0.98, Number.isFinite(fadeInFrac) ? fadeInFrac : 0));
+      const safeFadeOut = Math.max(0, Math.min(0.98 - safeFadeIn, Number.isFinite(fadeOutFrac) ? fadeOutFrac : 0));
+      const drawSig = `${rawNextW}|${nextH}|${bufferId ?? ''}|${drumPad?.id ?? ''}|${drumPad?.bufferId ?? ''}|${isReversed ? 1 : 0}|${safeGainScale.toFixed(3)}|${safeFadeIn.toFixed(4)}|${safeFadeOut.toFixed(4)}|${fadeInCurve}|${fadeOutCurve}|${pcmLen}|${peaks.length}|${color}|${safeTrimStart.toFixed(6)}|${safeTrimEnd.toFixed(6)}|${safeViewStart.toFixed(7)}|${safeViewEnd.toFixed(7)}|${sliceView ? 1 : 0}|${beats}|${gridLines}`;
       if (!forceRedraw && lastDrawSigRef.current === drawSig && canvas.width === rawNextW && canvas.height === nextH) {
         return;
       }
       lastDrawSigRef.current = drawSig;
+
+      const evalViewFadeAt = (normInView01: number): number => {
+        if (safeFadeIn <= 0.002 && safeFadeOut <= 0.002) return 1;
+        const bufNorm = safeViewStart + normInView01 * (safeViewEnd - safeViewStart);
+        const clipPos = (bufNorm - safeTrimStart) / Math.max(1e-5, safeTrimEnd - safeTrimStart);
+        if (clipPos < 0 || clipPos > 1) return 1;
+        let mul = 1;
+        if (safeFadeIn > 0.002 && clipPos < safeFadeIn) {
+          mul *= evaluateFadeCurveGain(clipPos / safeFadeIn, fadeInCurve, 'in');
+        }
+        if (safeFadeOut > 0.002 && clipPos > 1 - safeFadeOut) {
+          mul *= evaluateFadeCurveGain((clipPos - (1 - safeFadeOut)) / safeFadeOut, fadeOutCurve, 'out');
+        }
+        return mul;
+      };
 
       if (canvas.width !== rawNextW) {
         canvas.width = rawNextW;
@@ -165,7 +191,7 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
           if (geom.mode === 'samples' && geom.points && geom.points.length > 0) {
             const pts = geom.points.map((pt) => ({
               x: pt.xNorm * w,
-              y: midY - pt.value * ampScale,
+              y: midY - pt.value * evalViewFadeAt(pt.xNorm) * ampScale,
             }));
 
             ctx.save();
@@ -235,14 +261,18 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
 
             ctx.beginPath();
             for (let x = 0; x < cols; x++) {
-              const px = cols === 1 ? w * 0.5 : (x / (cols - 1)) * w;
-              const topY = midY - geom.maxs[x] * ampScale;
+              const normX = cols === 1 ? 0.5 : x / (cols - 1);
+              const px = normX * w;
+              const fadeMul = evalViewFadeAt(normX);
+              const topY = midY - geom.maxs[x] * fadeMul * ampScale;
               if (x === 0) ctx.moveTo(px, topY);
               else ctx.lineTo(px, topY);
             }
             for (let x = cols - 1; x >= 0; x--) {
-              const px = cols === 1 ? w * 0.5 : (x / (cols - 1)) * w;
-              const botY = midY - geom.mins[x] * ampScale;
+              const normX = cols === 1 ? 0.5 : x / (cols - 1);
+              const px = normX * w;
+              const fadeMul = evalViewFadeAt(normX);
+              const botY = midY - geom.mins[x] * fadeMul * ampScale;
               ctx.lineTo(px, botY);
             }
             ctx.closePath();
@@ -277,11 +307,13 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
         ctx.beginPath();
         ctx.moveTo(0, midY);
         for (let i = 0; i < count; i++) {
-          const val = Math.max(0.01, Math.min(1, slice[i])) * safeGainScale;
+          const normX = count === 1 ? 0.5 : i / (count - 1);
+          const val = Math.max(0.01, Math.min(1, slice[i])) * safeGainScale * evalViewFadeAt(normX);
           ctx.lineTo(i * step, midY - Math.min(0.49 * h, val * (h * 0.44)));
         }
         for (let i = count - 1; i >= 0; i--) {
-          const val = Math.max(0.01, Math.min(1, slice[i])) * safeGainScale;
+          const normX = count === 1 ? 0.5 : i / (count - 1);
+          const val = Math.max(0.01, Math.min(1, slice[i])) * safeGainScale * evalViewFadeAt(normX);
           ctx.lineTo(i * step, midY + Math.min(0.49 * h, val * (h * 0.44)));
         }
         ctx.closePath();
@@ -363,6 +395,10 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
     showChannelLabels,
     reverse,
     gainScale,
+    fadeInFrac,
+    fadeOutFrac,
+    fadeInCurve,
+    fadeOutCurve,
   ]);
 
   return (

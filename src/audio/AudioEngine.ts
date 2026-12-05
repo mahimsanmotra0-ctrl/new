@@ -3312,10 +3312,23 @@ export class AudioEngine {
         const realDur = durSec / Math.max(0.1, pitchRatio);
 
         const targetVol = Math.max(0.001, Math.min(1.5, (pad.volume ?? 1.0) * velMul));
-        const userFadeIn = Math.max(0, Math.min(realDur * 0.9, (pad.fadeInNorm || 0) * realDur));
-        const atk = Math.max(0.002, pad.attack ?? 0.003, userFadeIn);
-        const userFadeOut = Math.max(0, Math.min(realDur - atk, (pad.fadeOutNorm || 0) * realDur));
-        const fadeOut = Math.max(Math.min(realDur * 0.4, Math.max(0.003, pad.release ?? 0.004)), userFadeOut);
+        const userFadeIn = Math.max(0, (pad.fadeInNorm || 0) * realDur);
+        const rawAtk = Math.max(0.002, pad.attack ?? 0.003, userFadeIn);
+        const userFadeOut = Math.max(0, (pad.fadeOutNorm || 0) * realDur);
+        const rawFadeOut = Math.max(Math.min(realDur * 0.4, Math.max(0.003, pad.release ?? 0.004)), userFadeOut);
+        const maxTotalPadFade = Math.max(0.003, realDur - 0.002);
+        let atk = rawAtk;
+        let fadeOut = rawFadeOut;
+        if (atk + fadeOut > maxTotalPadFade) {
+          const ratio = maxTotalPadFade / Math.max(1e-6, atk + fadeOut);
+          atk *= ratio;
+          fadeOut *= ratio;
+        }
+        atk = Math.max(0.0015, atk);
+        fadeOut = Math.max(0.0015, fadeOut);
+        const padInEnd = now + atk;
+        const padOutStart = Math.max(padInEnd + 0.0005, now + realDur - fadeOut);
+        const padActualOut = Math.max(0.0015, now + realDur - padOutStart);
 
         const gain = this.ctx.createGain();
         gain.gain.setValueAtTime(0.0001, now);
@@ -3326,20 +3339,18 @@ export class AudioEngine {
             atk
           );
         } else {
-          gain.gain.linearRampToValueAtTime(targetVol, now + atk);
+          gain.gain.linearRampToValueAtTime(targetVol, padInEnd);
         }
-        if (realDur > atk + fadeOut + 0.002) {
-          const outStart = now + realDur - fadeOut;
-          gain.gain.setValueAtTime(targetVol, outStart);
-          if (userFadeOut > 0.008) {
-            gain.gain.setValueCurveAtTime(
-              buildWebAudioFadeCurve(40, 'out', pad.fadeOutCurve || 'scurve', targetVol),
-              outStart,
-              fadeOut
-            );
-          } else {
-            gain.gain.linearRampToValueAtTime(0.0001, now + realDur);
-          }
+        gain.gain.setValueAtTime(targetVol, padInEnd + 0.0001);
+        gain.gain.setValueAtTime(targetVol, padOutStart);
+        if (userFadeOut > 0.008) {
+          gain.gain.setValueCurveAtTime(
+            buildWebAudioFadeCurve(40, 'out', pad.fadeOutCurve || 'scurve', targetVol),
+            padOutStart,
+            padActualOut
+          );
+        } else {
+          gain.gain.linearRampToValueAtTime(0.0001, now + realDur);
         }
 
         const panner = this.ctx.createStereoPanner();
@@ -3639,8 +3650,19 @@ export class AudioEngine {
     const microFadeSec = computeMicroFadeSec(realPlaySec, 3.5);
     const reqFadeIn = Math.max(microFadeSec, clipFades?.fadeInSec ?? 0);
     const reqFadeOut = Math.max(microFadeSec, clipFades?.fadeOutSec ?? 0);
-    const fadeInSec = Math.min(reqFadeIn, Math.max(0.001, realPlaySec * 0.92));
-    const fadeOutSec = Math.min(reqFadeOut, Math.max(0.001, realPlaySec - fadeInSec - 0.0005));
+    const maxTotalFade = Math.max(0.002, realPlaySec - 0.002);
+    let fadeInSec = reqFadeIn;
+    let fadeOutSec = reqFadeOut;
+    if (fadeInSec + fadeOutSec > maxTotalFade) {
+      const ratio = maxTotalFade / Math.max(1e-6, fadeInSec + fadeOutSec);
+      fadeInSec *= ratio;
+      fadeOutSec *= ratio;
+    }
+    fadeInSec = Math.max(0.001, fadeInSec);
+    fadeOutSec = Math.max(0.001, fadeOutSec);
+    const fadeInEndAt = startAt + fadeInSec;
+    const fadeOutStart = Math.max(fadeInEndAt + 0.0005, startAt + realPlaySec - fadeOutSec);
+    const actualOutDur = Math.max(0.001, startAt + realPlaySec - fadeOutStart);
 
     const fadeGain = this.ctx.createGain();
     fadeGain.gain.setValueAtTime(0, startAt);
@@ -3649,15 +3671,13 @@ export class AudioEngine {
         ? buildWebAudioFadeCurve(64, 'in', clipFades.fadeInCurve, 1)
         : this.unitCosineInCurve;
     fadeGain.gain.setValueCurveAtTime(inCurve, startAt, fadeInSec);
-    if (realPlaySec > fadeInSec + fadeOutSec + 0.0005) {
-      const fadeOutStart = startAt + realPlaySec - fadeOutSec;
-      const outCurve =
-        clipFades?.fadeOutCurve && clipFades.fadeOutCurve !== 'scurve' && fadeOutSec > microFadeSec + 0.002
-          ? buildWebAudioFadeCurve(64, 'out', clipFades.fadeOutCurve, 1)
-          : this.unitCosineOutCurve;
-      fadeGain.gain.setValueAtTime(1, fadeOutStart);
-      fadeGain.gain.setValueCurveAtTime(outCurve, fadeOutStart, fadeOutSec);
-    }
+    fadeGain.gain.setValueAtTime(1, fadeInEndAt + 0.0001);
+    const outCurve =
+      clipFades?.fadeOutCurve && clipFades.fadeOutCurve !== 'scurve' && actualOutDur > microFadeSec + 0.002
+        ? buildWebAudioFadeCurve(64, 'out', clipFades.fadeOutCurve, 1)
+        : this.unitCosineOutCurve;
+    fadeGain.gain.setValueAtTime(1, fadeOutStart);
+    fadeGain.gain.setValueCurveAtTime(outCurve, fadeOutStart, actualOutDur);
 
     const clipGain = this.ctx.createGain();
     const fxGainMul = clipFxSummary ? Math.max(0.15, Math.min(2.5, clipFxSummary.gainMul)) : 1;
@@ -3879,8 +3899,19 @@ export class AudioEngine {
     const realDur = playDurSec / Math.max(0.05, rate);
     const fadeIn = Math.max(computeMicroFadeSec(realDur, 3.5), (track?.sampleFadeInNorm || 0) * realDur);
     const fadeOut = Math.max(computeMicroFadeSec(realDur, 4.0), (track?.sampleFadeOutNorm || 0) * realDur);
-    const clampedIn = Math.min(fadeIn, realDur * 0.92);
-    const clampedOut = Math.min(fadeOut, Math.max(0.001, realDur - clampedIn - 0.001));
+    const maxTotal = Math.max(0.002, realDur - 0.002);
+    let clampedIn = fadeIn;
+    let clampedOut = fadeOut;
+    if (clampedIn + clampedOut > maxTotal) {
+      const ratio = maxTotal / Math.max(1e-6, clampedIn + clampedOut);
+      clampedIn *= ratio;
+      clampedOut *= ratio;
+    }
+    clampedIn = Math.max(0.001, clampedIn);
+    clampedOut = Math.max(0.001, clampedOut);
+    const inEnd = now + clampedIn;
+    const outStart = Math.max(inEnd + 0.0005, now + realDur - clampedOut);
+    const actualOutDur = Math.max(0.001, now + realDur - outStart);
 
     gain.gain.setValueAtTime(0, now);
     if (clampedIn > 0.008) {
@@ -3890,20 +3921,18 @@ export class AudioEngine {
         clampedIn
       );
     } else {
-      gain.gain.linearRampToValueAtTime(targetGain, now + clampedIn);
+      gain.gain.linearRampToValueAtTime(targetGain, inEnd);
     }
-    if (realDur > clampedIn + clampedOut + 0.001) {
-      const outStart = now + realDur - clampedOut;
-      gain.gain.setValueAtTime(targetGain, outStart);
-      if (clampedOut > 0.008) {
-        gain.gain.setValueCurveAtTime(
-          buildWebAudioFadeCurve(48, 'out', track?.sampleFadeOutCurve || 'scurve', targetGain),
-          outStart,
-          clampedOut
-        );
-      } else {
-        gain.gain.linearRampToValueAtTime(0, now + realDur);
-      }
+    gain.gain.setValueAtTime(targetGain, inEnd + 0.0001);
+    gain.gain.setValueAtTime(targetGain, outStart);
+    if (actualOutDur > 0.008) {
+      gain.gain.setValueCurveAtTime(
+        buildWebAudioFadeCurve(48, 'out', track?.sampleFadeOutCurve || 'scurve', targetGain),
+        outStart,
+        actualOutDur
+      );
+    } else {
+      gain.gain.linearRampToValueAtTime(0, now + realDur);
     }
 
     source.connect(gain);
@@ -4827,22 +4856,34 @@ export class AudioEngine {
         const peakClipVol = Math.max(0, Math.min(1.5, clip.volume ?? 1));
         const secPerBeat = 60 / Math.max(20, project.bpm || 128);
         const realPlay = playDur / Math.max(0.05, totalRate);
-        const fIn = Math.min(realPlay * 0.9, Math.max(0.0035, (clip.fadeInBeats || 0) * secPerBeat));
-        const fOut = Math.min(Math.max(0.0035, (clip.fadeOutBeats || 0) * secPerBeat), Math.max(0.001, realPlay - fIn - 0.001));
+        const reqIn = Math.max(0.0035, (clip.fadeInBeats || 0) * secPerBeat);
+        const reqOut = Math.max(0.0035, (clip.fadeOutBeats || 0) * secPerBeat);
+        const maxTotalOfflineFade = Math.max(0.002, realPlay - 0.002);
+        let fIn = reqIn;
+        let fOut = reqOut;
+        if (fIn + fOut > maxTotalOfflineFade) {
+          const ratio = maxTotalOfflineFade / Math.max(1e-6, fIn + fOut);
+          fIn *= ratio;
+          fOut *= ratio;
+        }
+        fIn = Math.max(0.001, fIn);
+        fOut = Math.max(0.001, fOut);
+        const fInEnd = startSec + fIn;
+        const fOutStart = Math.max(fInEnd + 0.0005, startSec + realPlay - fOut);
+        const fOutDur = Math.max(0.001, startSec + realPlay - fOutStart);
         clipGain.gain.setValueAtTime(0, startSec);
         clipGain.gain.setValueCurveAtTime(
           buildWebAudioFadeCurve(48, 'in', clip.fadeInCurve || 'scurve', peakClipVol),
           startSec,
           fIn
         );
-        if (realPlay > fIn + fOut + 0.001) {
-          clipGain.gain.setValueAtTime(peakClipVol, startSec + realPlay - fOut);
-          clipGain.gain.setValueCurveAtTime(
-            buildWebAudioFadeCurve(48, 'out', clip.fadeOutCurve || 'scurve', peakClipVol),
-            startSec + realPlay - fOut,
-            fOut
-          );
-        }
+        clipGain.gain.setValueAtTime(peakClipVol, fInEnd + 0.0001);
+        clipGain.gain.setValueAtTime(peakClipVol, fOutStart);
+        clipGain.gain.setValueCurveAtTime(
+          buildWebAudioFadeCurve(48, 'out', clip.fadeOutCurve || 'scurve', peakClipVol),
+          fOutStart,
+          fOutDur
+        );
         source.connect(clipGain);
         clipGain.connect(filter);
         source.start(startSec, trimStartSec, playDur);

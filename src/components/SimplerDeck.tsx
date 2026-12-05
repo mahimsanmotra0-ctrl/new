@@ -1210,17 +1210,21 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
               gridLines={16}
               showChannelLabels={true}
               gainScale={sampleGain}
+              fadeInFrac={sampleFadeInNorm}
+              fadeOutFrac={sampleFadeOutNorm}
+              fadeInCurve={sampleFadeInCurve}
+              fadeOutCurve={sampleFadeOutCurve}
             />
           </div>
 
-          {/* Ableton / FL Style Interactive On-Waveform Fade-In, Fade-Out & Sample Gain Faders */}
+          {/* Ableton-Style Interactive On-Waveform Fade-In, Fade-Out & Sample Gain Faders */}
           {(() => {
             const visLeft = Math.max(0, trimStartPct);
             const visRight = Math.min(100, trimEndPct);
             if (visRight - visLeft < 3) return null;
             return (
               <div
-                className="absolute top-0 bottom-0 pointer-events-none z-15"
+                className="absolute top-0 bottom-0 pointer-events-none z-30"
                 style={{ left: `${visLeft}%`, width: `${visRight - visLeft}%` }}
               >
                 <WaveformFadeOverlay
