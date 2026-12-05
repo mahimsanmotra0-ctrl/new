@@ -13,6 +13,7 @@ import { AutomationCurveType, AutomationLane, AutomationPoint } from '../types/d
 import {
   LfoStampShape,
   applyLfoStampToPoints,
+  createDefaultAutomationLane,
   denormalizeAutomationValue,
   generateLfoStampPoints,
   interpolateAutomationSegment,
@@ -20,6 +21,12 @@ import {
   transformAutomationRange,
   upsertAutomationPoint,
 } from '../utils/automationEngine';
+import {
+  commitOverlayAutomationLane,
+  getOverlayParamCandidates,
+  resolveTrackOverlayAutomationLane,
+} from '../utils/automationOverlayMath';
+import type { Track } from '../types/daw';
 
 interface AutomationLanesOverlayProps {
   lanes: AutomationLane[];
@@ -67,6 +74,354 @@ function formatAutomationDomainValue(lane: AutomationLane, domainVal: number): s
   }
   return `${domainVal.toFixed(2)}${lane.unit || ''}`;
 }
+
+export interface TrackAutomationSurfaceOverlayProps {
+  trackId: string;
+  trackColor?: string;
+  lanes?: AutomationLane[];
+  totalBeats: number;
+  pixelsPerBeat: number;
+  windowOriginPx?: number;
+  surfaceWidthPx: number;
+  laneHeightPx: number;
+  volume?: number;
+  pan?: number;
+  fx?: Track['fx'];
+  focusedParamId?: string | null;
+  isMaster?: boolean;
+  onCommitLane: (updatedLanes: AutomationLane[], editedLane: AutomationLane) => void;
+  onAddSubLane?: (lane: AutomationLane) => void;
+}
+
+/**
+ * Ableton Live-style Automation Envelope rendered directly ON TOP OF a track lane (or Master row).
+ * Shows the active automation curve over audio waveforms / MIDI notes so curves are visible & editable
+ * immediately when Automation Mode (A) is toggled on, without needing to open separate sub-lanes first.
+ */
+export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverlayProps> = ({
+  trackId,
+  trackColor = '#57d99f',
+  lanes = [],
+  totalBeats,
+  pixelsPerBeat,
+  windowOriginPx = 0,
+  surfaceWidthPx,
+  laneHeightPx,
+  volume = 0.85,
+  pan = 0,
+  fx,
+  focusedParamId,
+  isMaster = false,
+  onCommitLane,
+  onAddSubLane,
+}) => {
+  const [selectedParamId, setSelectedParamId] = useState<string | null>(null);
+  const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
+
+  const candidates = useMemo(() => {
+    if (isMaster) {
+      return [
+        {
+          paramId: 'master:volume',
+          paramLabel: 'Master Vol',
+          min: 0,
+          max: 1.2,
+          defaultValue: volume,
+          unit: '%',
+        },
+      ];
+    }
+    return getOverlayParamCandidates({ volume, pan, fx });
+  }, [isMaster, volume, pan, fx]);
+
+  const effectiveSelectedParam =
+    selectedParamId || focusedParamId || lanes[0]?.paramId || candidates[0]?.paramId || 'track:volume';
+
+  const { lane, isVirtual } = useMemo(
+    () =>
+      resolveTrackOverlayAutomationLane({
+        trackId,
+        trackColor,
+        lanes,
+        selectedParamId: effectiveSelectedParam,
+        focusedParamId,
+        volume,
+        pan,
+        fx,
+      }),
+    [trackId, trackColor, lanes, effectiveSelectedParam, focusedParamId, volume, pan, fx]
+  );
+
+  // If Master row resolved a fallback track:volume virtual lane, label it nicely
+  const displayLane = useMemo(() => {
+    if (!isMaster) return lane;
+    const masterMatch = lanes.find((l) => l.paramId === 'master:volume');
+    if (masterMatch) return masterMatch;
+    return {
+      ...lane,
+      paramId: 'master:volume',
+      paramLabel: 'Master Vol',
+    };
+  }, [isMaster, lane, lanes]);
+
+  const sortedPoints = useMemo(
+    () => [...(displayLane.points || [])].sort((a, b) => a.beat - b.beat),
+    [displayLane.points]
+  );
+
+  const svgHeight = Math.max(30, laneHeightPx - 18);
+  const svgWidth = Math.max(320, surfaceWidthPx);
+  const accentColor = 'var(--daw-accent, #57d99f)';
+  const strokeHex = '#57d99f';
+  const gradId = `trk_auto_surface_${trackId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+
+  const { pathD, areaD } = useMemo(() => {
+    if (sortedPoints.length === 0) return { pathD: '', areaD: '' };
+    const coords: Array<{ x: number; y: number }> = [];
+    const firstY = Math.max(4, Math.min(svgHeight - 4, (1 - sortedPoints[0].value) * svgHeight));
+    coords.push({ x: 0, y: firstY });
+
+    for (let i = 0; i < sortedPoints.length - 1; i++) {
+      const p0 = sortedPoints[i];
+      const p1 = sortedPoints[i + 1];
+      const samples = p0.curve === 'linear' && Math.abs(p0.tension) < 0.01 ? 2 : 14;
+      for (let s = 0; s <= samples; s++) {
+        const t = s / samples;
+        const beat = p0.beat + (p1.beat - p0.beat) * t;
+        const val = interpolateAutomationSegment(p0.value, p1.value, t, p0.curve, p0.tension);
+        coords.push({
+          x: beat * pixelsPerBeat - windowOriginPx,
+          y: Math.max(4, Math.min(svgHeight - 4, (1 - val) * svgHeight)),
+        });
+      }
+    }
+    const lastPt = sortedPoints[sortedPoints.length - 1];
+    coords.push({
+      x: svgWidth,
+      y: Math.max(4, Math.min(svgHeight - 4, (1 - lastPt.value) * svgHeight)),
+    });
+
+    const line = coords
+      .map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
+      .join(' ');
+    const fill = `${line} L${svgWidth.toFixed(1)},${svgHeight} L0,${svgHeight} Z`;
+    return { pathD: line, areaD: fill };
+  }, [sortedPoints, pixelsPerBeat, windowOriginPx, svgHeight, svgWidth]);
+
+  const activePoint =
+    sortedPoints.find((p) => p.id === selectedPointId) ||
+    sortedPoints[sortedPoints.length - 1] ||
+    sortedPoints[0];
+
+  const activeValueLabel = activePoint
+    ? formatAutomationDomainValue(
+        displayLane,
+        denormalizeAutomationValue(displayLane, activePoint.value)
+      )
+    : '—';
+
+  const commitUpdatedPoints = (nextPoints: AutomationPoint[]) => {
+    const editedLane: AutomationLane = {
+      ...displayLane,
+      points: nextPoints,
+    };
+    const nextLanes = commitOverlayAutomationLane(lanes, editedLane);
+    onCommitLane(nextLanes, editedLane);
+  };
+
+  const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const xPx = e.clientX - rect.left + windowOriginPx;
+    const yPx = e.clientY - rect.top;
+    const beat = Math.max(0, Math.min(totalBeats, xPx / Math.max(1, pixelsPerBeat)));
+    const value = Math.max(0, Math.min(1, 1 - yPx / rect.height));
+    const newPt: AutomationPoint = {
+      id: `apt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      beat: Number(beat.toFixed(3)),
+      value: Number(value.toFixed(3)),
+      curve: 'linear',
+      tension: 0,
+    };
+    setSelectedPointId(newPt.id);
+    commitUpdatedPoints(upsertAutomationPoint(sortedPoints, newPt, 0.08));
+  };
+
+  const handleDragPoint = (pt: AutomationPoint, startMouseX: number, startMouseY: number) => {
+    const startBeat = pt.beat;
+    const startVal = pt.value;
+    const onMove = (ev: MouseEvent) => {
+      const dxBeats = (ev.clientX - startMouseX) / Math.max(8, pixelsPerBeat);
+      const dyNorm = -(ev.clientY - startMouseY) / Math.max(24, svgHeight);
+      const nextPt: AutomationPoint = {
+        ...pt,
+        beat: Math.max(0, Math.min(totalBeats, Number((startBeat + dxBeats).toFixed(3)))),
+        value: Math.max(0, Math.min(1, Number((startVal + dyNorm).toFixed(3)))),
+      };
+      commitUpdatedPoints(
+        upsertAutomationPoint(
+          sortedPoints.filter((p) => p.id !== pt.id),
+          nextPt,
+          0.01
+        )
+      );
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  return (
+    <div
+      data-testid={`track-auto-overlay-${trackId}`}
+      className="absolute inset-0 z-[26] pointer-events-none flex flex-col justify-between"
+    >
+      {/* Compact Sticky Overlay Controls Pill in Top-Left Corner (does not block clip drag headers) */}
+      <div
+        data-testid={`track-auto-overlay-badge-${trackId}`}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        className="sticky left-2 top-0.5 ml-2 mt-0.5 w-max z-[28] pointer-events-auto flex items-center gap-1.5 px-2 py-0.5 rounded-[5px] bg-[#0a120e]/90 border border-[#57d99f]/45 shadow-md text-[8.5px] font-mono backdrop-blur-xs"
+      >
+        <span
+          className="w-1.5 h-1.5 rounded-full shrink-0"
+          style={{ backgroundColor: accentColor }}
+        />
+        {candidates.length > 1 ? (
+          <select
+            aria-label="Automation overlay parameter"
+            data-testid={`track-auto-param-select-${trackId}`}
+            value={displayLane.paramId}
+            onChange={(e) => setSelectedParamId(e.target.value)}
+            className="bg-transparent text-[#57d99f] font-bold uppercase tracking-wider focus:outline-none cursor-pointer"
+          >
+            {candidates.map((c) => (
+              <option key={c.paramId} value={c.paramId} className="bg-[#0e1511] text-white">
+                {c.paramLabel}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="text-[#57d99f] font-bold uppercase tracking-wider">
+            {displayLane.paramLabel}
+          </span>
+        )}
+        <span className="text-[#d6ded9] tabular-nums">{activeValueLabel}</span>
+        {isVirtual && (
+          <span className="text-[7.5px] text-[#7d9288]">Click line to edit</span>
+        )}
+        {onAddSubLane && (
+          <button
+            type="button"
+            data-testid={`track-auto-expand-lane-btn-${trackId}`}
+            onClick={() => {
+              const cand =
+                candidates.find((c) => c.paramId === displayLane.paramId) || candidates[0];
+              const materialized = isVirtual
+                ? createDefaultAutomationLane(
+                    trackId,
+                    cand.paramId,
+                    cand.paramLabel,
+                    trackColor,
+                    cand.min,
+                    cand.max,
+                    cand.defaultValue,
+                    cand.unit
+                  )
+                : displayLane;
+              onAddSubLane(materialized);
+            }}
+            className="px-1 py-0.2 rounded bg-[#57d99f]/20 hover:bg-[#57d99f] text-[#57d99f] hover:text-[#08130e] font-bold cursor-pointer transition-colors"
+            title="Pin as separate expandable sub-lane below track"
+          >
+            + Lane
+          </button>
+        )}
+      </div>
+
+      {/* On-Track SVG Automation Curve & Breakpoints (Positioned below clip header strip so clip headers stay draggable) */}
+      <svg
+        width={svgWidth}
+        height={svgHeight}
+        onMouseDown={(e) => {
+          if (e.button === 0 && !e.altKey) e.stopPropagation();
+        }}
+        onClick={handleSvgClick}
+        onDoubleClick={(e) => e.stopPropagation()}
+        className="block pointer-events-auto cursor-crosshair select-none shrink-0"
+      >
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={strokeHex} stopOpacity={0.18} />
+            <stop offset="100%" stopColor={strokeHex} stopOpacity={0.01} />
+          </linearGradient>
+        </defs>
+
+        {areaD && <path d={areaD} fill={`url(#${gradId})`} pointerEvents="none" />}
+        {pathD && (
+          <path
+            d={pathD}
+            fill="none"
+            stroke={strokeHex}
+            strokeWidth={2}
+            strokeDasharray={isVirtual ? '5 3' : undefined}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeOpacity={0.95}
+          />
+        )}
+
+        {sortedPoints.map((pt) => {
+          const cx = pt.beat * pixelsPerBeat - windowOriginPx;
+          if (cx < -12 || cx > svgWidth + 12) return null;
+          const cy = Math.max(4, Math.min(svgHeight - 4, (1 - pt.value) * svgHeight));
+          const isSel = selectedPointId === pt.id;
+          const domVal = formatAutomationDomainValue(
+            displayLane,
+            denormalizeAutomationValue(displayLane, pt.value)
+          );
+          return (
+            <circle
+              key={pt.id}
+              cx={cx}
+              cy={cy}
+              r={isSel ? 4.8 : 3.8}
+              fill={isSel ? '#ffffff' : strokeHex}
+              stroke="#07100c"
+              strokeWidth={1.5}
+              className="cursor-grab active:cursor-grabbing"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedPointId(pt.id);
+                if (e.altKey) {
+                  commitUpdatedPoints(sortedPoints.filter((p) => p.id !== pt.id));
+                }
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                commitUpdatedPoints(sortedPoints.filter((p) => p.id !== pt.id));
+              }}
+              onMouseDown={(e) => {
+                if (e.button !== 0 || e.altKey) return;
+                e.stopPropagation();
+                setSelectedPointId(pt.id);
+                handleDragPoint(pt, e.clientX, e.clientY);
+              }}
+            >
+              <title>{`${displayLane.paramLabel}: ${domVal} @ Beat ${pt.beat.toFixed(2)} (Drag • Right-click/Alt-click delete)`}</title>
+            </circle>
+          );
+        })}
+      </svg>
+    </div>
+  );
+};
 
 export const AutomationLanesOverlay: React.FC<AutomationLanesOverlayProps> = ({
   lanes,

@@ -25,10 +25,10 @@ export const InstrumentSymbolIcon: React.FC<InstrumentSymbolIconProps> = ({
     case 'piano':
       return (
         <svg {...shared}>
-          <rect x="3" y="4.5" width="18" height="15" rx="2" />
-          <path d="M9 4.5v9.5M15 4.5v9.5" />
-          <path d="M7.5 4.5v6h3v-6M13.5 4.5v6h3v-6" fill="currentColor" fillOpacity="0.35" />
-          <path d="M12 14v5.5" />
+          <rect x="3" y="4.5" width="18" height="15" rx="2" fill="currentColor" fillOpacity="0.14" />
+          <path d="M9 4.5v15M15 4.5v15" strokeWidth="1.5" />
+          <rect x="7.1" y="4.5" width="3.3" height="9" rx="0.6" fill="currentColor" stroke="none" />
+          <rect x="13.6" y="4.5" width="3.3" height="9" rx="0.6" fill="currentColor" stroke="none" />
         </svg>
       );
     case 'synth':

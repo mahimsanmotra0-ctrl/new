@@ -173,6 +173,13 @@ import {
   resolveAdaptiveBottomTabForClip,
   trimNamedSnapshots,
 } from './utils/workspaceManager';
+import {
+  AudioBufferSliceSource,
+  buildMelodicInstrumentAdaptationPatch,
+  buildSequencerAdaptationPatch,
+  buildSlicedDrumTrackPatch,
+  findTargetAudioClipOnTrack,
+} from './utils/clipConversion';
 
 const TIMELINE_SNAPSHOTS_STORAGE_KEY = 'ablemini_timeline_snapshots_v1';
 
@@ -251,7 +258,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    return 'timeline';
+    return 'bottom';
   });
   useEffect(() => {
     try {
@@ -1856,6 +1863,13 @@ export default function App() {
         tracks: [...p.tracks, newTrack],
         selectedTrackId: newTrack.id,
       }));
+      setPreferredDeckTab('simpler');
+      setIsDeckMinimized(false);
+      setOpenPianoRollSignal((prev) => ({
+        trackId: newTrack.id,
+        openTab: 'simpler',
+        seq: prev.seq + 1,
+      }));
     } catch {
       setAppErrorNotice(`Could not decode audio file "${file.name}". Please ensure it is a valid audio format.`);
     }
@@ -2104,6 +2118,13 @@ export default function App() {
       tracks: [...p.tracks, newTrack],
       selectedTrackId: newTrack.id,
     }));
+    setPreferredDeckTab('simpler');
+    setIsDeckMinimized(false);
+    setOpenPianoRollSignal((prev) => ({
+      trackId: newTrack.id,
+      openTab: 'simpler',
+      seq: prev.seq + 1,
+    }));
   };
 
   // Add User Custom Sample (unlimited length from IndexedDB) as new Audio Track from My Library
@@ -2162,6 +2183,13 @@ export default function App() {
       ...p,
       tracks: [...p.tracks, newTrack],
       selectedTrackId: newTrack.id,
+    }));
+    setPreferredDeckTab('simpler');
+    setIsDeckMinimized(false);
+    setOpenPianoRollSignal((prev) => ({
+      trackId: newTrack.id,
+      openTab: 'simpler',
+      seq: prev.seq + 1,
     }));
   };
 
@@ -3555,6 +3583,34 @@ export default function App() {
     const ctx = audioEngine.getContext();
     const currentBpm = projectRef.current.bpm || 120;
 
+    const extractTrackAudioSource = (srcTrack?: Track): AudioBufferSliceSource | null => {
+      if (!srcTrack) return null;
+      const srcAudioClips = getTrackAudioClips(srcTrack);
+      const directAudioClip = findTargetAudioClipOnTrack(srcAudioClips, dropBeat, targetClip);
+      const bufId =
+        directAudioClip?.bufferId ||
+        (srcTrack.sampleBufferId && srcTrack.sampleBufferId !== 'default_sampler'
+          ? srcTrack.sampleBufferId
+          : '');
+      if (!bufId) return null;
+      const buf = audioEngine.getAudioBuffer(bufId);
+      const peaks = directAudioClip?.peaks || srcTrack.samplePeaks || (buf ? audioEngine.extractPeaks(buf, 128) : []);
+      const durSec =
+        buf?.duration ??
+        (directAudioClip
+          ? (directAudioClip.durationBeats * 60) / Math.max(20, currentBpm)
+          : srcTrack.sampleDurationSeconds || 2);
+      return {
+        bufferId: bufId,
+        fileName: directAudioClip?.name || srcTrack.sampleFileName || srcTrack.name,
+        peaks,
+        pcm: buf ? buf.getChannelData(0) : undefined,
+        sampleRate: buf?.sampleRate || 44100,
+        durationSeconds: durSec,
+        detectedBpm: directAudioClip?.detectedBpm ?? srcTrack.sampleDetectedBpm,
+      };
+    };
+
     // 1. Dropped Instrument Preset onto ANY lane or clip (or new track)
     if (payload.kind === 'instrument' && payload.instrumentPreset) {
       const inst = payload.instrumentPreset;
@@ -3562,12 +3618,25 @@ export default function App() {
         if (targetTrackId === '__new__' || targetTrackId === 'master') {
           handleAddSequencerTrack();
         } else {
+          const srcTrack = projectRef.current.tracks.find((t) => t.id === targetTrackId);
           pushUndoSnapshot();
-          handleUpdateTrack(targetTrackId, {
-            isSequencerTrack: true,
-            sequencer: createDefaultUltimateSequencer(),
-          });
+          if (srcTrack) {
+            const audioSource = extractTrackAudioSource(srcTrack);
+            const patch = buildSequencerAdaptationPatch({
+              track: srcTrack,
+              audioSource,
+              projectBpm: currentBpm,
+            });
+            handleUpdateTrack(targetTrackId, patch);
+          } else {
+            handleUpdateTrack(targetTrackId, {
+              isSequencerTrack: true,
+              sequencer: createDefaultUltimateSequencer(),
+            });
+          }
           setProject((p) => ({ ...p, selectedTrackId: targetTrackId }));
+          setPreferredDeckTab('sequencer');
+          setIsDeckMinimized(false);
           setOpenPianoRollSignal((prev) => ({ trackId: targetTrackId, openTab: 'sequencer', seq: prev.seq + 1 }));
         }
         return;
@@ -3583,19 +3652,84 @@ export default function App() {
         instrumentSettings?: KeyInstrumentSettings;
       };
 
+      // Dropping Drum Rack onto Audio or MIDI clip/track:
+      // - Audio clip/track -> chop/slice audio directly into Drum Rack pads & open Slicer
+      // - MIDI clip/track -> render MIDI to PCM buffer first, then slice into Drum Rack pads & open Slicer
+      if (nextInstType === 'drums') {
+        const srcTrack = projectRef.current.tracks.find((t) => t.id === targetTrackId);
+        let audioSource = extractTrackAudioSource(srcTrack);
+
+        if (!audioSource && srcTrack && ((srcTrack.notes && srcTrack.notes.length > 0) || (srcTrack.midiClips && srcTrack.midiClips.length > 0))) {
+          const rendered = await audioEngine.renderTrackToSimplerBuffer(srcTrack, currentBpm, targetClip);
+          if (rendered) {
+            const buf = audioEngine.getAudioBuffer(rendered.bufferId);
+            const clipName =
+              targetClip?.clipKind === 'midi'
+                ? getTrackMidiClips(srcTrack).find((c) => c.id === targetClip.clipId)?.name
+                : undefined;
+            audioSource = {
+              bufferId: rendered.bufferId,
+              fileName: `${clipName || srcTrack.name}.wav`,
+              peaks: rendered.peaks,
+              pcm: buf ? buf.getChannelData(0) : undefined,
+              sampleRate: buf?.sampleRate || 44100,
+              durationSeconds: rendered.durationSeconds,
+              detectedBpm: currentBpm,
+            };
+          }
+        }
+
+        pushUndoSnapshot();
+        if (srcTrack && audioSource) {
+          const { patch } = buildSlicedDrumTrackPatch({
+            track: srcTrack,
+            source: audioSource,
+            projectBpm: currentBpm,
+            dropStartBeat: Math.max(0, Math.floor(dropBeat)),
+          });
+          setProject((p) => ({
+            ...p,
+            selectedTrackId: targetTrackId,
+            tracks: p.tracks.map((t) => (t.id === targetTrackId ? { ...t, ...patch } : t)),
+          }));
+        } else {
+          setProject((p) => ({
+            ...p,
+            selectedTrackId: targetTrackId,
+            tracks: p.tracks.map((t) =>
+              t.id === targetTrackId
+                ? {
+                    ...t,
+                    type: 'midi',
+                    instrumentType: 'drums',
+                    isSequencerTrack: false,
+                    keyInstrumentId: undefined,
+                    instrumentSettings: undefined,
+                    drumPads:
+                      t.drumPads && t.drumPads.length > 0
+                        ? t.drumPads
+                        : createDefaultDrumPads('808'),
+                  }
+                : t
+            ),
+          }));
+        }
+        setPreferredDeckTab('drumrack');
+        setIsDeckMinimized(false);
+        setOpenPianoRollSignal((prev) => ({
+          trackId: targetTrackId,
+          openTab: 'drumrack',
+          seq: prev.seq + 1,
+        }));
+        return;
+      }
+
       // Dropping Simpler onto an already-loaded audio file/clip converts it directly to Simpler ready to sample;
       // dropping onto a synthesized MIDI track/clip bounces its audio directly into Simpler.
       if (nextInstType === 'sampler' && !droppedAny.keyInstrumentId) {
         const srcTrack = projectRef.current.tracks.find((t) => t.id === targetTrackId);
         const srcAudioClips = srcTrack ? getTrackAudioClips(srcTrack) : [];
-        const directAudioClip =
-          targetClip?.clipKind === 'audio'
-            ? srcAudioClips.find((c) => c.id === targetClip.clipId)
-            : targetClip?.clipKind === 'midi'
-            ? undefined
-            : srcAudioClips.find(
-                (c) => dropBeat >= c.startBeat - 0.05 && dropBeat <= c.startBeat + c.durationBeats + 0.05
-              ) || srcAudioClips[0];
+        const directAudioClip = findTargetAudioClipOnTrack(srcAudioClips, dropBeat, targetClip);
 
         const hasDirectLoadedAudio =
           Boolean(directAudioClip?.bufferId) ||
@@ -3671,6 +3805,7 @@ export default function App() {
               ...t,
               type: 'midi',
               instrumentType: 'sampler',
+              isSequencerTrack: false,
               keyInstrumentId: undefined,
               instrumentSettings: undefined,
               soundfontInstrumentId: inst.soundfontInstrumentId ?? t.soundfontInstrumentId,
@@ -3717,6 +3852,8 @@ export default function App() {
             };
           }),
         }));
+        setPreferredDeckTab('simpler');
+        setIsDeckMinimized(false);
         setOpenPianoRollSignal((prev) => ({
           trackId: targetTrackId,
           openTab: 'simpler',
@@ -3726,58 +3863,51 @@ export default function App() {
       }
 
       pushUndoSnapshot();
+      const targetTab: BottomDeckTabId = droppedAny.keyInstrumentId
+        ? 'instrument'
+        : nextInstType === 'piano' || nextInstType === 'rhodes'
+        ? 'letsplay'
+        : 'piano';
       setProject((p) => ({
         ...p,
         selectedTrackId: targetTrackId,
         tracks: p.tracks.map((t) => {
           if (t.id !== targetTrackId) return t;
-          const fallbackBuffer =
-            t.sampleBufferId || t.audioClip?.bufferId || t.audioClips?.[0]?.bufferId || 'default_sampler';
-          const fallbackPeaks =
-            t.samplePeaks || t.audioClip?.peaks || t.audioClips?.[0]?.peaks;
-
           const droppedPreset = inst as typeof inst & {
             keyInstrumentId?: KeyInstrumentId;
             instrumentSettings?: KeyInstrumentSettings;
             gmBank?: number;
             gmProgram?: number;
           };
-
+          const patch = buildMelodicInstrumentAdaptationPatch({
+            track: t,
+            preset: {
+              name: droppedPreset.name,
+              instrumentType: nextInstType,
+              keyInstrumentId: droppedPreset.keyInstrumentId,
+              instrumentSettings: droppedPreset.instrumentSettings,
+              soundfontInstrumentId: inst.soundfontInstrumentId,
+              gmBank: droppedPreset.gmBank,
+              gmProgram: droppedPreset.gmProgram,
+              waveform: inst.waveform,
+              attack: inst.attack,
+              release: inst.release,
+              filterCutoff: inst.filterCutoff,
+            },
+            dropBeat,
+          });
           return {
             ...t,
-            instrumentType: nextInstType,
-            keyInstrumentId:
-              droppedPreset.keyInstrumentId !== undefined
-                ? droppedPreset.keyInstrumentId
-                : nextInstType === 'drums' || nextInstType === 'sampler'
-                ? undefined
-                : t.keyInstrumentId,
-            instrumentSettings:
-              droppedPreset.instrumentSettings !== undefined
-                ? droppedPreset.instrumentSettings
-                : nextInstType === 'drums' || nextInstType === 'sampler'
-                ? undefined
-                : t.instrumentSettings,
-            soundfontInstrumentId: inst.soundfontInstrumentId ?? t.soundfontInstrumentId,
-            gmBank: droppedPreset.gmBank !== undefined ? droppedPreset.gmBank : t.gmBank,
-            gmProgram: droppedPreset.gmProgram !== undefined ? droppedPreset.gmProgram : t.gmProgram,
-            waveform: inst.waveform || t.waveform,
-            attack: inst.attack ?? t.attack,
-            release: inst.release ?? t.release,
-            fx: {
-              ...t.fx,
-              filterCutoff: inst.filterCutoff ?? t.fx.filterCutoff,
-            },
-            drumPads:
-              nextInstType === 'drums'
-                ? t.drumPads && t.drumPads.length > 0
-                  ? t.drumPads
-                  : createDefaultDrumPads('808')
-                : t.drumPads,
-            sampleBufferId: nextInstType === 'sampler' ? fallbackBuffer : t.sampleBufferId,
-            samplePeaks: nextInstType === 'sampler' ? fallbackPeaks : t.samplePeaks,
+            ...patch,
           };
         }),
+      }));
+      setPreferredDeckTab(targetTab);
+      setIsDeckMinimized(false);
+      setOpenPianoRollSignal((prev) => ({
+        trackId: targetTrackId,
+        openTab: targetTab,
+        seq: prev.seq + 1,
       }));
       return;
     }
@@ -5100,7 +5230,9 @@ export default function App() {
           onFocusTrackKnobAutomation={handleFocusTrackKnobAutomation}
           onEndTrackKnobAutomation={handleEndTrackKnobAutomation}
           bottomClearancePx={
-            activeTrack || (isSpectrumDeckOpen && spectrumPlacement === 'dock') ? dockOverlayPx : 0
+            trackControlsPlacement === 'bottom' || activeTrack || (isSpectrumDeckOpen && spectrumPlacement === 'dock')
+              ? dockOverlayPx
+              : 0
           }
           isMinimized={isBrowserMinimized}
           onSetMinimized={setIsBrowserMinimized}
@@ -5210,7 +5342,9 @@ export default function App() {
           onPasteAtPlayhead={handlePasteAtPlayhead}
           onRenameClip={handleRenameClip}
           bottomClearancePx={Math.max(
-            activeTrack || (isSpectrumDeckOpen && spectrumPlacement === 'dock') ? dockOverlayPx : 0,
+            trackControlsPlacement === 'bottom' || activeTrack || (isSpectrumDeckOpen && spectrumPlacement === 'dock')
+              ? dockOverlayPx
+              : 0,
             isSpectrumDeckOpen && spectrumPlacement === 'bottom-right'
               ? bottomRightSpectrumDims.height
               : 0
@@ -5330,6 +5464,7 @@ export default function App() {
           isPinned={isDeckPinned}
           onTogglePin={() => setIsDeckPinned((p) => !p)}
           preferredTab={preferredDeckTab}
+          selectedTimelineClip={selectedTimelineClip}
           trackControlsPlacement={trackControlsPlacement}
           onToggleTrackControlsPlacement={() =>
             setTrackControlsPlacement((prev) => (prev === 'timeline' ? 'bottom' : 'timeline'))

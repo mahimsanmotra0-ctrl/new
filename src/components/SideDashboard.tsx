@@ -18,6 +18,9 @@ import {
   Trash2,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
+  GripVertical,
   Music,
   Sparkles,
   Layers,
@@ -75,6 +78,7 @@ import { InstrumentSymbolIcon } from './InstrumentSymbolIcon';
 import { deriveTrackVisualTokens, resolveTrackSymbolId } from '../utils/trackAppearance';
 import {
   PIANO_KEYS_SET_1,
+  PianoKeySkinId,
   buildTrackPresetForPianoSkin,
 } from '../utils/pianoKeysStage';
 import { MY_VST_PLUGINS } from '../utils/vstPlugins';
@@ -84,6 +88,121 @@ import {
   StudioBrowserFilterCategory,
   searchStudioBrowserItems,
 } from '../utils/workspaceManager';
+import {
+  moveItemByDelta,
+  reorderItemToTarget,
+  resolveOrderedIds,
+  resolveOrderedItems,
+} from '../utils/browserWidgetOrder';
+
+const DEFAULT_INSTRUMENT_BAY_ORDER = [
+  'blank_midi',
+  'simpler',
+  'drumrack',
+  'sequencer',
+  'aether_wave',
+] as const;
+
+const DEFAULT_KEYS_ORDER: string[] = PIANO_KEYS_SET_1.map((item) => item.skinId);
+const DEFAULT_INSTRUMENT_SECTION_ORDER = ['track_bay', 'keys'] as const;
+
+function readSavedWidgetOrder(storageKey: string, defaults: readonly string[]): string[] {
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return [...defaults];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [...defaults];
+    return resolveOrderedIds(
+      defaults,
+      parsed.filter((v): v is string => typeof v === 'string')
+    );
+  } catch {
+    return [...defaults];
+  }
+}
+
+const PianoKeysLogoBadge: React.FC<{
+  skinId: PianoKeySkinId;
+  swatchColor: string;
+  accentColor: string;
+}> = ({ skinId, swatchColor, accentColor }) => {
+  const palette =
+    skinId === 'concert_grand'
+      ? {
+          frame: '#131618',
+          whiteKey: '#e7ece8',
+          blackKey: '#111315',
+          divider: '#9ca8a1',
+          rim: 'rgba(212,163,89,0.45)',
+        }
+      : skinId === 'bright_pop'
+      ? {
+          frame: '#dbe2e8',
+          whiteKey: '#f8fafc',
+          blackKey: '#0f172a',
+          divider: '#cbd5e1',
+          rim: 'rgba(125,211,252,0.55)',
+        }
+      : skinId === 'soft_felt'
+      ? {
+          frame: '#3d291d',
+          whiteKey: '#ede7dc',
+          blackKey: '#191412',
+          divider: '#bfb5a6',
+          rim: 'rgba(229,184,123,0.42)',
+        }
+      : skinId === 'classic_rhodes'
+      ? {
+          frame: '#261c18',
+          whiteKey: '#c58f6b',
+          blackKey: '#1b1411',
+          divider: '#8e6248',
+          rim: 'rgba(197,143,107,0.45)',
+        }
+      : skinId === 'wurlitzer'
+      ? {
+          frame: '#352e27',
+          whiteKey: '#e2d3b1',
+          blackKey: '#1a1714',
+          divider: '#b4a382',
+          rim: 'rgba(217,119,6,0.45)',
+        }
+      : skinId === 'fm_dx7'
+      ? {
+          frame: '#1d2421',
+          whiteKey: '#d8ebe2',
+          blackKey: '#101513',
+          divider: '#94afa3',
+          rim: 'rgba(87,217,159,0.45)',
+        }
+      : {
+          frame: swatchColor,
+          whiteKey: '#eadfc9',
+          blackKey: '#161311',
+          divider: '#b8aa8f',
+          rim: accentColor,
+        };
+
+  return (
+    <span
+      data-testid={`piano-keys-logo-${skinId}`}
+      className="w-[22px] h-[22px] rounded-[4px] shrink-0 overflow-hidden flex items-center justify-center shadow-xs"
+      style={{
+        backgroundColor: palette.frame,
+        border: `1px solid ${palette.rim}`,
+      }}
+      aria-hidden="true"
+    >
+      <svg viewBox="0 0 24 24" className="w-[18px] h-[18px] block">
+        <rect x="2" y="2.5" width="20" height="19" rx="2" fill={palette.whiteKey} />
+        <line x1="8.6" y1="2.5" x2="8.6" y2="21.5" stroke={palette.divider} strokeWidth="1" />
+        <line x1="15.4" y1="2.5" x2="15.4" y2="21.5" stroke={palette.divider} strokeWidth="1" />
+        <rect x="6.5" y="2.5" width="4.2" height="11.5" rx="0.8" fill={palette.blackKey} />
+        <rect x="13.3" y="2.5" width="4.2" height="11.5" rx="0.8" fill={palette.blackKey} />
+      </svg>
+    </span>
+  );
+};
 
 function extractAuditionPeaks(buffer: AudioBuffer, bars: number = 64): number[] {
   const ch = buffer.getChannelData(0);
@@ -233,6 +352,70 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   const [browserCategoryFilter, setBrowserCategoryFilter] = useState<StudioBrowserFilterCategory>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [hoverPreviewEnabled, setHoverPreviewEnabled] = useState<boolean>(false);
+
+  // Studio preset widget vertical ordering (movable up/down & persisted)
+  const [instrumentBayOrder, setInstrumentBayOrder] = useState<string[]>(() =>
+    readSavedWidgetOrder('ablemini_browser_bay_order', DEFAULT_INSTRUMENT_BAY_ORDER)
+  );
+  const [keysOrder, setKeysOrder] = useState<string[]>(() =>
+    readSavedWidgetOrder('ablemini_browser_keys_order', DEFAULT_KEYS_ORDER)
+  );
+  const [instrumentSectionOrder, setInstrumentSectionOrder] = useState<string[]>(() =>
+    readSavedWidgetOrder('ablemini_browser_section_order', DEFAULT_INSTRUMENT_SECTION_ORDER)
+  );
+  const draggingWidgetRef = useRef<{ group: 'bay' | 'keys' | 'section'; id: string } | null>(null);
+  const [dragOverWidgetKey, setDragOverWidgetKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('ablemini_browser_bay_order', JSON.stringify(instrumentBayOrder));
+    } catch {
+      // ignore storage errors
+    }
+  }, [instrumentBayOrder]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('ablemini_browser_keys_order', JSON.stringify(keysOrder));
+    } catch {
+      // ignore storage errors
+    }
+  }, [keysOrder]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'ablemini_browser_section_order',
+        JSON.stringify(instrumentSectionOrder)
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [instrumentSectionOrder]);
+
+  const moveWidgetOrder = (group: 'bay' | 'keys' | 'section', id: string, delta: -1 | 1) => {
+    if (group === 'bay') {
+      setInstrumentBayOrder((prev) => moveItemByDelta(prev, id, delta));
+    } else if (group === 'keys') {
+      setKeysOrder((prev) => moveItemByDelta(prev, id, delta));
+    } else {
+      setInstrumentSectionOrder((prev) => moveItemByDelta(prev, id, delta));
+    }
+  };
+
+  const handleWidgetDropReorder = (group: 'bay' | 'keys' | 'section', targetId: string) => {
+    const dragging = draggingWidgetRef.current;
+    draggingWidgetRef.current = null;
+    setDragOverWidgetKey(null);
+    if (!dragging || dragging.group !== group || dragging.id === targetId) return;
+    if (group === 'bay') {
+      setInstrumentBayOrder((prev) => reorderItemToTarget(prev, dragging.id, targetId));
+    } else if (group === 'keys') {
+      setKeysOrder((prev) => reorderItemToTarget(prev, dragging.id, targetId));
+    } else {
+      setInstrumentSectionOrder((prev) => reorderItemToTarget(prev, dragging.id, targetId));
+    }
+  };
 
   // Permanent User Custom Samples state (unlimited-length via IndexedDB)
   const [userSamples, setUserSamples] = useState<UserCustomSample[]>(() => getUserCustomSamples());
@@ -819,8 +1002,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
         </div>
 
         {/* 4 CLEAN LIBRARY TABS: INSTRUMENTS, LOOPS & SOUNDS, FX EFFECTS, MY LIBRARY */}
-        <div className="space-y-2 pt-1.5 border-t border-white/[0.07]">
-          <div className="grid grid-cols-2 gap-1 bg-black/30 p-1 rounded-[6px] border border-white/[0.08] text-[8.5px] font-mono backdrop-blur-md">
+        <div className="space-y-2.5 pt-1.5 border-t border-white/[0.07]">
+          <div className="grid grid-cols-2 gap-1.5 text-[8.5px] font-mono">
             <button
               data-testid="browser-tab-instruments"
               onClick={() => {
@@ -828,13 +1011,14 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 setBrowserCategoryFilter('all');
                 setLibraryTab('instruments');
               }}
-              className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive cursor-pointer ${
+              className={`relative overflow-hidden py-1.5 pl-3 pr-2 rounded-[6px] text-center uppercase font-bold border transition-all cursor-pointer ${
                 !hasActiveSearch && libraryTab === 'instruments'
-                  ? 'bg-[#284a40] border border-white/[0.16] text-[#e7f3ed] shadow-xs'
-                  : 'text-[#84958c] hover:text-[#dce7e1] hover:bg-white/[0.04]'
+                  ? 'bg-[#193329]/95 border-[#57d99f]/55 text-[#f0f7f3] shadow-[0_0_0_1px_rgba(87,217,159,0.18)]'
+                  : 'bg-[#0e1512]/90 border-white/[0.08] text-[#8fa399] hover:text-[#dce7e1] hover:border-white/[0.16]'
               }`}
             >
-              Instruments
+              <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-[#57d99f]" aria-hidden="true" />
+              <span>Instruments</span>
             </button>
             <button
               data-testid="browser-tab-samples"
@@ -843,13 +1027,14 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 setBrowserCategoryFilter('all');
                 setLibraryTab('samples');
               }}
-              className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive cursor-pointer ${
+              className={`relative overflow-hidden py-1.5 pl-3 pr-2 rounded-[6px] text-center uppercase font-bold border transition-all cursor-pointer ${
                 !hasActiveSearch && libraryTab === 'samples'
-                  ? 'bg-[#284a40] border border-white/[0.16] text-[#e7f3ed] shadow-xs'
-                  : 'text-[#84958c] hover:text-[#dce7e1] hover:bg-white/[0.04]'
+                  ? 'bg-[#172b36]/95 border-[#38bdf8]/55 text-[#edf7fc] shadow-[0_0_0_1px_rgba(56,189,248,0.18)]'
+                  : 'bg-[#0e1512]/90 border-white/[0.08] text-[#8fa399] hover:text-[#dce7e1] hover:border-white/[0.16]'
               }`}
             >
-              Loops &amp; Sounds
+              <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-[#38bdf8]" aria-hidden="true" />
+              <span>Loops &amp; Sounds</span>
             </button>
             <button
               data-testid="browser-tab-fx"
@@ -858,13 +1043,14 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 setBrowserCategoryFilter('all');
                 setLibraryTab('fx');
               }}
-              className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive flex items-center justify-center gap-1 cursor-pointer ${
+              className={`relative overflow-hidden py-1.5 pl-3 pr-2 rounded-[6px] text-center uppercase font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
                 !hasActiveSearch && libraryTab === 'fx'
-                  ? 'bg-[#284a40] border border-white/[0.16] text-[#e7f3ed] shadow-xs'
-                  : 'text-[#84958c] hover:text-[#dce7e1] hover:bg-white/[0.04]'
+                  ? 'bg-[#262038]/95 border-[#a78bfa]/55 text-[#f3effc] shadow-[0_0_0_1px_rgba(167,139,250,0.18)]'
+                  : 'bg-[#0e1512]/90 border-white/[0.08] text-[#8fa399] hover:text-[#dce7e1] hover:border-white/[0.16]'
               }`}
               title="12 Core Studio FX Effects (Drag onto any clip, track, or FX Device Strip)"
             >
+              <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-[#a78bfa]" aria-hidden="true" />
               <Sparkles className="w-2.5 h-2.5 shrink-0" />
               <span>FX Effects</span>
             </button>
@@ -875,13 +1061,14 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 setBrowserCategoryFilter('all');
                 setLibraryTab('mylibrary');
               }}
-              className={`py-1 px-1.5 rounded-[4px] text-center uppercase font-bold liquid-glass-interactive flex items-center justify-center gap-1 cursor-pointer ${
+              className={`relative overflow-hidden py-1.5 pl-3 pr-2 rounded-[6px] text-center uppercase font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
                 !hasActiveSearch && libraryTab === 'mylibrary'
-                  ? 'bg-[#28405c] border border-white/[0.16] text-[#e4eef9] shadow-xs'
-                  : 'text-[#84958c] hover:text-[#dce7e1] hover:bg-white/[0.04]'
+                  ? 'bg-[#2f2918]/95 border-[#fbbf24]/55 text-[#fbf6e4] shadow-[0_0_0_1px_rgba(251,191,36,0.18)]'
+                  : 'bg-[#0e1512]/90 border-white/[0.08] text-[#8fa399] hover:text-[#dce7e1] hover:border-white/[0.16]'
               }`}
               title="Permanent Custom Sample Library (Persists across all projects)"
             >
+              <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-[#fbbf24]" aria-hidden="true" />
               <Bookmark className="w-2.5 h-2.5 shrink-0" />
               <span>My Library</span>
             </button>
@@ -992,218 +1179,381 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
             </div>
           ) : (
             <>
-          {/* TAB 1: ALL REAL INSTRUMENTS & SYNTHS (Instruments section maintained, items cleared per instruction) */}
-          {libraryTab === 'instruments' && (
-            <div className="space-y-2.5 liquid-tab-enter">
-              <div className="p-2.5 rounded-[6px] liquid-glass-card space-y-2">
-                <div className="text-[9px] font-bold text-[#e6ece9] uppercase tracking-wide flex items-center gap-1.5">
-                  <SlidersHorizontal className="w-3 h-3 text-[#88bba3]" />
-                  <span>Instrument Track Bay</span>
+          {/* TAB 1: ALL REAL INSTRUMENTS & SYNTHS (Widgets styled & movable up/down, names/non-piano logos preserved) */}
+          {libraryTab === 'instruments' && (() => {
+            const bayItems = [
+              {
+                id: 'blank_midi',
+                testId: 'browser-bay-widget-blank_midi',
+                label: '+ Blank Instrument Track',
+                title: 'Click to add Blank MIDI Track or drag to apply Poly Synth to any lane',
+                textClass: 'text-[#8fd0b3] hover:text-[#c7ebda] font-bold',
+                icon: <Music className="w-3.5 h-3.5 shrink-0 text-[#8fd0b3]" />,
+                dragPayload: {
+                  dragKind: 'instrument',
+                  name: 'Poly Synth',
+                  type: 'midi',
+                  instrumentType: 'synth',
+                  waveform: 'sawtooth',
+                  attack: 0.01,
+                  release: 0.3,
+                  filterCutoff: 10000,
+                  color: '#254756',
+                },
+                dragPlainText: 'Poly Synth',
+                onClick: onAddMidiTrack,
+              },
+              {
+                id: 'simpler',
+                testId: 'browser-bay-widget-simpler',
+                label: '+ Simpler',
+                title: 'Click or drag Simpler onto any timeline track',
+                textClass: 'text-[#a4d4bc] hover:text-white font-semibold',
+                icon: <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#8fd0b3]" />,
+                dragPayload: {
+                  dragKind: 'instrument',
+                  name: 'Simpler',
+                  type: 'midi',
+                  instrumentType: 'sampler',
+                  color: '#284a40',
+                },
+                dragPlainText: 'Simpler',
+                onClick: () =>
+                  onAddInstrumentTrack?.({
+                    name: 'Simpler',
+                    type: 'midi',
+                    instrumentType: 'sampler',
+                    color: '#284a40',
+                  }),
+              },
+              {
+                id: 'drumrack',
+                testId: 'browser-bay-widget-drumrack',
+                label: '+ Drum Rack',
+                title: 'Click or drag Drum Rack onto any timeline track',
+                textClass: 'text-[#d9a6af] hover:text-white font-semibold',
+                icon: <Layers className="w-3.5 h-3.5 shrink-0 text-[#d9a6af]" />,
+                dragPayload: {
+                  dragKind: 'instrument',
+                  name: 'Drum Rack',
+                  type: 'midi',
+                  instrumentType: 'drums',
+                  color: '#592e37',
+                },
+                dragPlainText: 'Drum Rack',
+                onClick: () =>
+                  onAddInstrumentTrack?.({
+                    name: 'Drum Rack',
+                    type: 'midi',
+                    instrumentType: 'drums',
+                    color: '#592e37',
+                  }),
+              },
+              {
+                id: 'sequencer',
+                testId: 'add-sequencer-track-btn',
+                label: '+ Sequencer',
+                title: 'Click or drag Ultimate Sequencer onto any timeline track',
+                textClass: 'text-[#8fd0b3] hover:text-white font-semibold',
+                icon: <Grid className="w-3.5 h-3.5 shrink-0 text-[#57d99f]" />,
+                dragPayload: {
+                  dragKind: 'instrument',
+                  name: 'Ultimate Sequencer',
+                  type: 'midi',
+                  instrumentType: 'drums',
+                  color: '#34614d',
+                  isSequencerTrack: true,
+                  sequencer: createDefaultUltimateSequencer(),
+                },
+                dragPlainText: 'Ultimate Sequencer',
+                onClick: () =>
+                  onAddInstrumentTrack?.({
+                    name: 'Ultimate Sequencer',
+                    type: 'midi',
+                    instrumentType: 'drums',
+                    color: '#34614d',
+                    isSequencerTrack: true,
+                    sequencer: createDefaultUltimateSequencer(),
+                  }),
+              },
+              {
+                id: 'aether_wave',
+                testId: 'add-aether-wave-btn',
+                label: '+ Aether Wave (Synth)',
+                title: 'Flagship Master Wavetable Synth (3 Osc + Dual Filter + Drag-Drop Matrix)',
+                textClass: 'text-[#a8d8c2] hover:text-white font-bold',
+                icon: <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#88bba3]" />,
+                dragPayload: {
+                  dragKind: 'instrument',
+                  name: AETHER_WAVE_CATALOG_ITEM.name,
+                  type: 'midi',
+                  instrumentType: 'synth',
+                  keyInstrumentId: AETHER_WAVE_CATALOG_ITEM.id,
+                  instrumentSettings: createDefaultKeyInstrumentSettings(
+                    AETHER_WAVE_CATALOG_ITEM.id
+                  ),
+                  waveform: AETHER_WAVE_CATALOG_ITEM.waveform,
+                  attack: AETHER_WAVE_CATALOG_ITEM.attack,
+                  release: AETHER_WAVE_CATALOG_ITEM.release,
+                  filterCutoff: AETHER_WAVE_CATALOG_ITEM.filterCutoff,
+                  color: AETHER_WAVE_CATALOG_ITEM.color,
+                },
+                dragPlainText: AETHER_WAVE_CATALOG_ITEM.name,
+                onClick: handleAddAetherWaveTrack,
+              },
+            ];
+
+            const orderedBayItems = resolveOrderedItems(bayItems, instrumentBayOrder, (i) => i.id);
+            const orderedKeys = resolveOrderedItems(
+              PIANO_KEYS_SET_1,
+              keysOrder,
+              (i) => i.skinId
+            );
+
+            const renderTrackBaySection = (sectionIndex: number) => (
+              <div
+                key="track_bay"
+                data-testid="instruments-section-track_bay"
+                onDragOver={(e) => {
+                  if (draggingWidgetRef.current?.group === 'section') {
+                    e.preventDefault();
+                    setDragOverWidgetKey('section:track_bay');
+                  }
+                }}
+                onDrop={(e) => {
+                  if (draggingWidgetRef.current?.group === 'section') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleWidgetDropReorder('section', 'track_bay');
+                  }
+                }}
+                className={`p-2.5 rounded-[8px] bg-[#111916]/85 border transition-colors space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] ${
+                  dragOverWidgetKey === 'section:track_bay'
+                    ? 'border-[#57d99f]/70'
+                    : 'border-white/[0.08]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <div
+                    draggable
+                    onDragStart={(e) => {
+                      draggingWidgetRef.current = { group: 'section', id: 'track_bay' };
+                      e.dataTransfer.setData('text/plain', 'Instrument Track Bay');
+                    }}
+                    onDragEnd={() => {
+                      draggingWidgetRef.current = null;
+                      setDragOverWidgetKey(null);
+                    }}
+                    className="text-[9px] font-bold text-[#e6ece9] uppercase tracking-wide flex items-center gap-1.5 cursor-grab active:cursor-grabbing"
+                    title="Drag or use arrows to move Instrument Track Bay up/down"
+                  >
+                    <GripVertical className="w-3 h-3 text-[#65796e]" />
+                    <SlidersHorizontal className="w-3 h-3 text-[#88bba3]" />
+                    <span>Instrument Track Bay</span>
+                  </div>
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      data-testid="move-section-track_bay-up"
+                      aria-label="Move Instrument Track Bay up"
+                      disabled={sectionIndex === 0}
+                      onClick={() => moveWidgetOrder('section', 'track_bay', -1)}
+                      className="p-0.5 rounded text-[#7f9489] hover:text-white hover:bg-white/[0.08] disabled:opacity-25 cursor-pointer"
+                    >
+                      <ChevronUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="move-section-track_bay-down"
+                      aria-label="Move Instrument Track Bay down"
+                      disabled={sectionIndex === instrumentSectionOrder.length - 1}
+                      onClick={() => moveWidgetOrder('section', 'track_bay', 1)}
+                      className="p-0.5 rounded text-[#7f9489] hover:text-white hover:bg-white/[0.08] disabled:opacity-25 cursor-pointer"
+                    >
+                      <ChevronDown className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
                 <p className="text-[8px] text-[#83958b] leading-relaxed">
                   Click to add a track or drag any instrument directly onto any timeline track lane to apply it to existing notes.
                 </p>
 
-                {/* Primary Instrument Track Creation & Drag Actions */}
-                <div className="grid grid-cols-1 gap-1.5 pt-1 text-[8.5px]">
-                  <button
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(
-                        'application/json',
-                        JSON.stringify({
-                          dragKind: 'instrument',
-                          name: 'Poly Synth',
-                          type: 'midi',
-                          instrumentType: 'synth',
-                          waveform: 'sawtooth',
-                          attack: 0.01,
-                          release: 0.3,
-                          filterCutoff: 10000,
-                          color: '#254756',
-                        })
-                      );
-                      e.dataTransfer.setData('text/plain', 'Poly Synth');
-                    }}
-                    onClick={onAddMidiTrack}
-                    className="p-2 rounded-[5px] liquid-glass-item text-[#8fd0b3] hover:text-[#c7ebda] font-bold flex items-center justify-between cursor-grab active:cursor-grabbing"
-                    title="Click to add Blank MIDI Track or drag to apply Poly Synth to any lane"
-                  >
-                    <div className="flex items-center gap-1.5 truncate">
-                      <Music className="w-3 h-3 shrink-0 text-[#8fd0b3]" />
-                      <span className="truncate">+ Blank Instrument Track</span>
-                    </div>
-                    <Plus className="w-3 h-3 shrink-0" />
-                  </button>
-
-                  <button
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(
-                        'application/json',
-                        JSON.stringify({
-                          dragKind: 'instrument',
-                          name: 'Simpler',
-                          type: 'midi',
-                          instrumentType: 'sampler',
-                          color: '#284a40',
-                        })
-                      );
-                      e.dataTransfer.setData('text/plain', 'Simpler');
-                    }}
-                    onClick={() =>
-                      onAddInstrumentTrack?.({
-                        name: 'Simpler',
-                        type: 'midi',
-                        instrumentType: 'sampler',
-                        color: '#284a40',
-                      })
-                    }
-                    className="p-2 rounded-[5px] liquid-glass-item text-[#a4d4bc] hover:text-white font-semibold flex items-center justify-between cursor-grab active:cursor-grabbing"
-                    title="Click or drag Simpler onto any timeline track"
-                  >
-                    <div className="flex items-center gap-1.5 truncate">
-                      <Sparkles className="w-3 h-3 shrink-0 text-[#8fd0b3]" />
-                      <span className="truncate">+ Simpler</span>
-                    </div>
-                    <Plus className="w-3 h-3 shrink-0" />
-                  </button>
-
-                  <button
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(
-                        'application/json',
-                        JSON.stringify({
-                          dragKind: 'instrument',
-                          name: 'Drum Rack',
-                          type: 'midi',
-                          instrumentType: 'drums',
-                          color: '#592e37',
-                        })
-                      );
-                      e.dataTransfer.setData('text/plain', 'Drum Rack');
-                    }}
-                    onClick={() =>
-                      onAddInstrumentTrack?.({
-                        name: 'Drum Rack',
-                        type: 'midi',
-                        instrumentType: 'drums',
-                        color: '#592e37',
-                      })
-                    }
-                    className="p-2 rounded-[5px] liquid-glass-item text-[#d9a6af] hover:text-white font-semibold flex items-center justify-between cursor-grab active:cursor-grabbing"
-                    title="Click or drag Drum Rack onto any timeline track"
-                  >
-                    <div className="flex items-center gap-1.5 truncate">
-                      <Layers className="w-3 h-3 shrink-0 text-[#d9a6af]" />
-                      <span className="truncate">+ Drum Rack</span>
-                    </div>
-                    <Plus className="w-3 h-3 shrink-0" />
-                  </button>
-
-                  <button
-                    data-testid="add-sequencer-track-btn"
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(
-                        'application/json',
-                        JSON.stringify({
-                          dragKind: 'instrument',
-                          name: 'Ultimate Sequencer',
-                          type: 'midi',
-                          instrumentType: 'drums',
-                          color: '#34614d',
-                          isSequencerTrack: true,
-                          sequencer: createDefaultUltimateSequencer(),
-                        })
-                      );
-                      e.dataTransfer.setData('text/plain', 'Ultimate Sequencer');
-                    }}
-                    onClick={() =>
-                      onAddInstrumentTrack?.({
-                        name: 'Ultimate Sequencer',
-                        type: 'midi',
-                        instrumentType: 'drums',
-                        color: '#34614d',
-                        isSequencerTrack: true,
-                        sequencer: createDefaultUltimateSequencer(),
-                      })
-                    }
-                    className="p-2 rounded-[5px] liquid-glass-item text-[#8fd0b3] hover:text-white font-semibold flex items-center justify-between cursor-grab active:cursor-grabbing"
-                    title="Click or drag Ultimate Sequencer onto any timeline track"
-                  >
-                    <div className="flex items-center gap-1.5 truncate">
-                      <Grid className="w-3 h-3 shrink-0 text-[#57d99f]" />
-                      <span className="truncate">+ Sequencer</span>
-                    </div>
-                    <Plus className="w-3 h-3 shrink-0" />
-                  </button>
-
-                  <button
-                    data-testid="add-aether-wave-btn"
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(
-                        'application/json',
-                        JSON.stringify({
-                          dragKind: 'instrument',
-                          name: AETHER_WAVE_CATALOG_ITEM.name,
-                          type: 'midi',
-                          instrumentType: 'synth',
-                          keyInstrumentId: AETHER_WAVE_CATALOG_ITEM.id,
-                          instrumentSettings: createDefaultKeyInstrumentSettings(
-                            AETHER_WAVE_CATALOG_ITEM.id
-                          ),
-                          waveform: AETHER_WAVE_CATALOG_ITEM.waveform,
-                          attack: AETHER_WAVE_CATALOG_ITEM.attack,
-                          release: AETHER_WAVE_CATALOG_ITEM.release,
-                          filterCutoff: AETHER_WAVE_CATALOG_ITEM.filterCutoff,
-                          color: AETHER_WAVE_CATALOG_ITEM.color,
-                        })
-                      );
-                      e.dataTransfer.setData('text/plain', AETHER_WAVE_CATALOG_ITEM.name);
-                    }}
-                    onClick={handleAddAetherWaveTrack}
-                    className="p-2 rounded-[5px] liquid-glass-item text-[#a8d8c2] hover:text-white font-bold flex items-center justify-between cursor-grab active:cursor-grabbing"
-                    title="Flagship Master Wavetable Synth (3 Osc + Dual Filter + Drag-Drop Matrix)"
-                  >
-                    <div className="flex items-center gap-1.5 truncate">
-                      <Sparkles className="w-3 h-3 shrink-0 text-[#88bba3]" />
-                      <span className="truncate">+ Aether Wave (Synth)</span>
-                    </div>
-                    <Plus className="w-3 h-3 shrink-0" />
-                  </button>
+                {/* Primary Instrument Track Creation, Drag & Reorder Widgets */}
+                <div className="grid grid-cols-1 gap-1.5 pt-0.5 text-[8.5px]" data-testid="instrument-bay-widget-list">
+                  {orderedBayItems.map((widget, idx) => {
+                    const dropKey = `bay:${widget.id}`;
+                    return (
+                      <div
+                        key={widget.id}
+                        data-testid={widget.testId}
+                        draggable
+                        onDragStart={(e) => {
+                          draggingWidgetRef.current = { group: 'bay', id: widget.id };
+                          e.dataTransfer.setData('application/json', JSON.stringify(widget.dragPayload));
+                          e.dataTransfer.setData('text/plain', widget.dragPlainText);
+                        }}
+                        onDragOver={(e) => {
+                          if (draggingWidgetRef.current?.group === 'bay') {
+                            e.preventDefault();
+                            setDragOverWidgetKey(dropKey);
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverWidgetKey === dropKey) setDragOverWidgetKey(null);
+                        }}
+                        onDrop={(e) => {
+                          if (draggingWidgetRef.current?.group === 'bay') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleWidgetDropReorder('bay', widget.id);
+                          }
+                        }}
+                        onDragEnd={() => {
+                          draggingWidgetRef.current = null;
+                          setDragOverWidgetKey(null);
+                        }}
+                        className={`group rounded-[7px] bg-[#16201c]/90 hover:bg-[#1c2924] border transition-all flex items-center justify-between gap-1 px-2 py-1.5 cursor-grab active:cursor-grabbing ${
+                          dragOverWidgetKey === dropKey
+                            ? 'border-[#57d99f] shadow-[0_0_0_1px_rgba(87,217,159,0.28)]'
+                            : 'border-white/[0.08] hover:border-white/[0.17]'
+                        }`}
+                        title={widget.title}
+                      >
+                        <button
+                          type="button"
+                          onClick={widget.onClick}
+                          className={`flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer ${widget.textClass}`}
+                        >
+                          <GripVertical className="w-3 h-3 text-[#5b6f64] group-hover:text-[#86a394] shrink-0" />
+                          {widget.icon}
+                          <span className="truncate">{widget.label}</span>
+                        </button>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              data-testid={`move-bay-${widget.id}-up`}
+                              aria-label={`Move ${widget.label} up`}
+                              disabled={idx === 0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                moveWidgetOrder('bay', widget.id, -1);
+                              }}
+                              className="p-0.5 rounded text-[#7d9488] hover:text-white hover:bg-white/[0.08] disabled:opacity-25 cursor-pointer"
+                            >
+                              <ChevronUp className="w-2.5 h-2.5" />
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`move-bay-${widget.id}-down`}
+                              aria-label={`Move ${widget.label} down`}
+                              disabled={idx === orderedBayItems.length - 1}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                moveWidgetOrder('bay', widget.id, 1);
+                              }}
+                              className="p-0.5 rounded text-[#7d9488] hover:text-white hover:bg-white/[0.08] disabled:opacity-25 cursor-pointer"
+                            >
+                              <ChevronDown className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={widget.onClick}
+                            aria-label={`Add ${widget.label}`}
+                            className="p-0.5 rounded text-[#8fa99b] hover:text-[#57d99f] cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
+            );
 
-              {/* Subsection: Keys (Instrument Set 1 — 7 Pianos & Keys) */}
+            const renderKeysSection = (sectionIndex: number) => (
               <div
+                key="keys"
                 data-testid="instruments-subsection-keys"
-                className="p-2.5 rounded-[6px] liquid-glass-card space-y-1.5"
+                onDragOver={(e) => {
+                  if (draggingWidgetRef.current?.group === 'section') {
+                    e.preventDefault();
+                    setDragOverWidgetKey('section:keys');
+                  }
+                }}
+                onDrop={(e) => {
+                  if (draggingWidgetRef.current?.group === 'section') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleWidgetDropReorder('section', 'keys');
+                  }
+                }}
+                className={`p-2.5 rounded-[8px] bg-[#111916]/85 border transition-colors space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] ${
+                  dragOverWidgetKey === 'section:keys'
+                    ? 'border-[#57d99f]/70'
+                    : 'border-white/[0.08]'
+                }`}
               >
                 <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-white/[0.06]">
-                  <div className="flex items-center gap-1.5">
+                  <div
+                    draggable
+                    onDragStart={(e) => {
+                      draggingWidgetRef.current = { group: 'section', id: 'keys' };
+                      e.dataTransfer.setData('text/plain', 'Keys');
+                    }}
+                    onDragEnd={() => {
+                      draggingWidgetRef.current = null;
+                      setDragOverWidgetKey(null);
+                    }}
+                    className="flex items-center gap-1.5 cursor-grab active:cursor-grabbing"
+                    title="Drag or use arrows to move Keys widget up/down"
+                  >
+                    <GripVertical className="w-3 h-3 text-[#65796e]" />
                     <Music className="w-3 h-3 text-[#d4a359]" />
                     <span className="text-[9.5px] font-bold text-[#e6ece9] uppercase tracking-wide">
                       Keys
                     </span>
                   </div>
-                  <span className="text-[8px] font-mono text-[#7c9085] px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07]">
-                    {PIANO_KEYS_SET_1.length} Instruments
-                  </span>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[8px] font-mono text-[#7c9085] px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07]">
+                      {PIANO_KEYS_SET_1.length} Instruments
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="move-section-keys-up"
+                      aria-label="Move Keys section up"
+                      disabled={sectionIndex === 0}
+                      onClick={() => moveWidgetOrder('section', 'keys', -1)}
+                      className="p-0.5 rounded text-[#7f9489] hover:text-white hover:bg-white/[0.08] disabled:opacity-25 cursor-pointer"
+                    >
+                      <ChevronUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="move-section-keys-down"
+                      aria-label="Move Keys section down"
+                      disabled={sectionIndex === instrumentSectionOrder.length - 1}
+                      onClick={() => moveWidgetOrder('section', 'keys', 1)}
+                      className="p-0.5 rounded text-[#7f9489] hover:text-white hover:bg-white/[0.08] disabled:opacity-25 cursor-pointer"
+                    >
+                      <ChevronDown className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-1 text-[8.5px]">
-                  {PIANO_KEYS_SET_1.map((item) => {
+                <div className="grid grid-cols-1 gap-1.5 text-[8.5px]" data-testid="keys-widget-list">
+                  {orderedKeys.map((item, idx) => {
                     const presetPayload = buildTrackPresetForPianoSkin(item.skinId);
+                    const dropKey = `keys:${item.skinId}`;
                     return (
-                      <button
+                      <div
                         key={item.skinId}
-                        type="button"
                         data-testid={`browser-key-instrument-${item.skinId}`}
                         draggable
                         onDragStart={(e) => {
+                          draggingWidgetRef.current = { group: 'keys', id: item.skinId };
                           e.dataTransfer.setData(
                             'application/json',
                             JSON.stringify({
@@ -1213,37 +1563,111 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           );
                           e.dataTransfer.setData('text/plain', item.name);
                         }}
-                        onClick={() => onAddInstrumentTrack?.(presetPayload)}
-                        className="group p-1.5 rounded-[5px] liquid-glass-item text-left flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing"
+                        onDragOver={(e) => {
+                          if (draggingWidgetRef.current?.group === 'keys') {
+                            e.preventDefault();
+                            setDragOverWidgetKey(dropKey);
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverWidgetKey === dropKey) setDragOverWidgetKey(null);
+                        }}
+                        onDrop={(e) => {
+                          if (draggingWidgetRef.current?.group === 'keys') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleWidgetDropReorder('keys', item.skinId);
+                          }
+                        }}
+                        onDragEnd={() => {
+                          draggingWidgetRef.current = null;
+                          setDragOverWidgetKey(null);
+                        }}
+                        className={`group px-2 py-1.5 rounded-[7px] bg-[#16201c]/90 hover:bg-[#1c2924] border transition-all flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                          dragOverWidgetKey === dropKey
+                            ? 'border-[#57d99f] shadow-[0_0_0_1px_rgba(87,217,159,0.28)]'
+                            : 'border-white/[0.08] hover:border-white/[0.17]'
+                        }`}
                         title={`${item.name} (${item.subtitle}) — Click to add track or drag onto any timeline lane`}
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="w-2.5 h-6 rounded-[2px] shrink-0 border border-white/20"
-                            style={{ backgroundColor: item.swatchColor }}
+                        <button
+                          type="button"
+                          onClick={() => onAddInstrumentTrack?.(presetPayload)}
+                          className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
+                        >
+                          <GripVertical className="w-3 h-3 text-[#5b6f64] group-hover:text-[#86a394] shrink-0" />
+                          <PianoKeysLogoBadge
+                            skinId={item.skinId}
+                            swatchColor={item.swatchColor}
+                            accentColor={item.accentColor}
                           />
                           <div className="min-w-0">
-                            <div className="text-[9px] font-semibold text-[#e6efe9] group-hover:text-white truncate">
+                            <div className="text-[9.5px] font-semibold text-[#edf3ef] group-hover:text-white truncate">
                               {item.name}
                             </div>
-                            <div className="text-[7.5px] font-mono text-[#7d9186] truncate">
+                            <div className="text-[7.5px] font-mono text-[#7f9489] truncate">
                               {item.subtitle}
                             </div>
                           </div>
-                        </div>
+                        </button>
                         <div className="flex items-center gap-1 shrink-0">
-                          <span className="text-[7.5px] font-mono px-1 py-0.5 rounded bg-white/[0.04] border border-white/[0.07] text-[#98b0a3]">
+                          <span className="text-[7.5px] font-mono px-1.5 py-0.5 rounded-[4px] bg-white/[0.05] border border-white/[0.09] text-[#a5bdb0]">
                             {item.gmLabel}
                           </span>
-                          <Plus className="w-3 h-3 text-[#7fa491] group-hover:text-[#57d99f]" />
+                          <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              data-testid={`move-key-${item.skinId}-up`}
+                              aria-label={`Move ${item.name} up`}
+                              disabled={idx === 0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                moveWidgetOrder('keys', item.skinId, -1);
+                              }}
+                              className="p-0.5 rounded text-[#7d9488] hover:text-white hover:bg-white/[0.08] disabled:opacity-25 cursor-pointer"
+                            >
+                              <ChevronUp className="w-2.5 h-2.5" />
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`move-key-${item.skinId}-down`}
+                              aria-label={`Move ${item.name} down`}
+                              disabled={idx === orderedKeys.length - 1}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                moveWidgetOrder('keys', item.skinId, 1);
+                              }}
+                              className="p-0.5 rounded text-[#7d9488] hover:text-white hover:bg-white/[0.08] disabled:opacity-25 cursor-pointer"
+                            >
+                              <ChevronDown className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onAddInstrumentTrack?.(presetPayload)}
+                            aria-label={`Add ${item.name}`}
+                            className="p-0.5 rounded text-[#8fa99b] group-hover:text-[#57d99f] cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
               </div>
-            </div>
-          )}
+            );
+
+            return (
+              <div className="space-y-2.5 liquid-tab-enter">
+                {instrumentSectionOrder.map((sectionId, sectionIdx) =>
+                  sectionId === 'track_bay'
+                    ? renderTrackBaySection(sectionIdx)
+                    : renderKeysSection(sectionIdx)
+                )}
+              </div>
+            );
+          })()}
 
           {/* TAB 2: LOOPS & SAMPLES */}
           {libraryTab === 'samples' && (

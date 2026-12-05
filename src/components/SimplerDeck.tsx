@@ -23,7 +23,7 @@ import {
   X,
   FolderOpen,
 } from 'lucide-react';
-import { Track, UniversalMacroKnob } from '../types/daw';
+import { AudioClipData, Track, UniversalMacroKnob } from '../types/daw';
 import { AudioEngine } from '../audio/AudioEngine';
 import { CanvasWaveform } from './CanvasWaveform';
 import { ClipEnvelopesDrawer, useClipEnvelopeDrawerState } from './ClipEnvelopesDrawer';
@@ -43,6 +43,7 @@ import {
 } from '../utils/waveformGeometry';
 import { mirrorTrimRange, reversePeaksArray } from '../utils/sampleReverse';
 import { deriveTrackVisualTokens } from '../utils/trackAppearance';
+import { buildAudioClipUpdates, getTrackAudioClips } from '../utils/timelineClips';
 import { WaveformFadeOverlay } from './WaveformFadeOverlay';
 import {
   clampNormalizedFades,
@@ -59,6 +60,7 @@ import { publishCompactHud } from '../utils/workspaceManager';
 
 interface SimplerDeckProps {
   selectedTrack: Track;
+  selectedClipId?: string | null;
   universalKnobs?: UniversalMacroKnob[];
   clipDurationBeats?: number;
   bpm?: number;
@@ -78,6 +80,7 @@ function formatZoomReadout(z: number): string {
 
 export const SimplerDeck: React.FC<SimplerDeckProps> = ({
   selectedTrack,
+  selectedClipId,
   universalKnobs,
   clipDurationBeats: clipDurationBeatsProp,
   bpm = 128,
@@ -133,11 +136,42 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
 
   const audioEngine = AudioEngine.getInstance();
 
-  const primaryAudioClip = selectedTrack.audioClips?.[0] || selectedTrack.audioClip;
+  const isAudioClipTrack = selectedTrack.type === 'audio';
+  const trackAudioClips = getTrackAudioClips(selectedTrack);
+  const primaryAudioClip =
+    (selectedClipId ? trackAudioClips.find((c) => c.id === selectedClipId) : undefined) ||
+    trackAudioClips[0] ||
+    selectedTrack.audioClip;
   const resolvedClipDurationBeats = Math.max(
     1,
     clipDurationBeatsProp || primaryAudioClip?.durationBeats || selectedTrack.clipDurationBeats || 4
   );
+
+  const updateAudioSettingsSynced = useCallback(
+    (trackPatch: Partial<Track>, clipPatch?: Partial<AudioClipData>) => {
+      if (clipPatch && primaryAudioClip) {
+        const nextClips = (trackAudioClips.length > 0 ? trackAudioClips : [primaryAudioClip]).map((c) =>
+          c.id === primaryAudioClip.id ? { ...c, ...clipPatch } : c
+        );
+        onUpdateTrack(selectedTrack.id, {
+          ...trackPatch,
+          ...buildAudioClipUpdates(nextClips),
+        });
+      } else {
+        onUpdateTrack(selectedTrack.id, trackPatch);
+      }
+    },
+    [onUpdateTrack, primaryAudioClip, selectedTrack.id, trackAudioClips]
+  );
+
+  const currentPitchSemitones = Math.round(
+    primaryAudioClip?.pitchSemitones ??
+      selectedTrack.samplePitchSemitones ??
+      selectedTrack.fx?.pitchSemitones ??
+      0
+  );
+  const currentFineTuneCents = Math.round(primaryAudioClip?.fineTuneCents ?? 0);
+  const isWarpToBpmEnabled = Boolean(primaryAudioClip?.warpToProjectBpm);
 
   // Audio Clip Envelopes & Relative Modulation Drawer State
   const [isAudioEnvelopeExpanded, setIsAudioEnvelopeExpanded] = useState<boolean>(
@@ -633,7 +667,8 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
             : selectedTrack.name,
       });
     } catch {
-      alert(`Could not decode "${file.name}". Please ensure it is a valid audio format.`);
+      setSaveSuccessNotice(`Could not decode "${file.name}". Please ensure it is a valid audio format.`);
+      window.setTimeout(() => setSaveSuccessNotice(null), 3500);
     }
   };
 
@@ -715,7 +750,9 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
         <div className="flex items-center gap-2.5 overflow-hidden">
           <div className="flex items-center gap-1.5 font-bold text-[#e6ece9] shrink-0">
             <span className="w-2.5 h-2.5 rounded-full bg-[#57d99f]" />
-            <span className="text-[#57d99f]">Simpler</span>
+            <span data-testid="simpler-mode-badge" className="text-[#57d99f]">
+              {isAudioClipTrack ? 'Audio Clip' : 'Simpler'}
+            </span>
             <span className="text-[#7e8f86] font-mono text-[10px]">|</span>
             <span className="text-white text-xs truncate max-w-[180px]" title={sampleName}>
               {sampleName}
@@ -723,7 +760,8 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
           </div>
 
           <span className="text-[9.5px] font-mono text-[#7e8f86] bg-[#1a201c] px-2 py-0.5 rounded border border-[#26312a] shrink-0">
-            Slice: <strong className="text-[#57d99f]">{trimmedDurationSec}s</strong> / {durationSec.toFixed(3)}s
+            {isAudioClipTrack ? 'Len' : 'Slice'}:{' '}
+            <strong className="text-[#57d99f]">{trimmedDurationSec}s</strong> / {durationSec.toFixed(3)}s
           </span>
 
           {/* Key & BPM Detection Badge with 1-Click Sync BPM & Shift Key */}
@@ -739,7 +777,10 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
               data-testid="simpler-sync-bpm-btn"
               onClick={() => {
                 onSyncProjectBpm?.(detectedSampleBpm);
-                onUpdateTrack(selectedTrack.id, { sampleDetectedBpm: detectedSampleBpm });
+                updateAudioSettingsSynced(
+                  { sampleDetectedBpm: detectedSampleBpm },
+                  { sourceBpm: detectedSampleBpm, detectedBpm: detectedSampleBpm }
+                );
               }}
               className="px-1.5 py-0.2 rounded bg-[#57d99f]/18 hover:bg-[#57d99f] text-[#57d99f] hover:text-[#08130e] font-semibold cursor-pointer transition-colors"
               title="Sync Project BPM to this sample's detected tempo"
@@ -751,10 +792,13 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
               data-testid="simpler-shift-key-btn"
               onClick={() => {
                 const semi = computeSemitonesToProjectKey(detectedSampleKey, projectKeyRoot);
-                onUpdateTrack(selectedTrack.id, {
-                  samplePitchSemitones: semi,
-                  fx: { ...selectedTrack.fx, pitchSemitones: semi },
-                });
+                updateAudioSettingsSynced(
+                  {
+                    samplePitchSemitones: semi,
+                    fx: { ...selectedTrack.fx, pitchSemitones: semi },
+                  },
+                  { pitchSemitones: semi }
+                );
               }}
               className="px-1.5 py-0.2 rounded bg-[#a78bfa]/18 hover:bg-[#a78bfa] text-[#c4b5fd] hover:text-[#0b0914] font-semibold cursor-pointer transition-colors"
               title="Shift sample pitch cleanly to match Project Key"
@@ -893,8 +937,9 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
             }}
           />
 
-          {onOpenPianoRoll && (
+          {!isAudioClipTrack && onOpenPianoRoll && (
             <button
+              data-testid="simpler-open-piano-roll-btn"
               onClick={onOpenPianoRoll}
               className="flex items-center gap-1 text-[10px] text-stone-950 bg-[#57d99f] hover:bg-[#6ef0b4] font-bold px-2.5 py-0.5 rounded shadow transition-all ml-0.5"
               title="Play your selected slice chromatically in the Piano Roll"
@@ -1402,6 +1447,121 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
               <span className="text-[#57d99f] font-bold">{trimmedDurationMs}ms</span>
             </div>
 
+            {/* Direct Pitch, Fine Tune, Warp & Clip BPM Controls */}
+            <div
+              data-testid="simpler-pitch-warp-controls"
+              className="flex flex-wrap items-center gap-2.5 bg-[#121614] px-2.5 py-0.5 rounded border border-[#222c25] text-[9.5px]"
+            >
+              <label
+                className="flex items-center gap-1 text-[#8e9e95] cursor-pointer"
+                onDoubleClick={() =>
+                  updateAudioSettingsSynced(
+                    { samplePitchSemitones: 0, fx: { ...selectedTrack.fx, pitchSemitones: 0 } },
+                    { pitchSemitones: 0 }
+                  )
+                }
+                title="Transpose audio pitch in semitones (-24 to +24 st, double-click label to reset)"
+              >
+                <span>Pitch</span>
+                <input
+                  type="range"
+                  aria-label="Audio Pitch Semitones"
+                  data-testid="simpler-pitch-slider"
+                  min={-24}
+                  max={24}
+                  step={1}
+                  value={currentPitchSemitones}
+                  onChange={(e) => {
+                    const semi = Math.max(-24, Math.min(24, Math.round(Number(e.target.value))));
+                    updateAudioSettingsSynced(
+                      { samplePitchSemitones: semi, fx: { ...selectedTrack.fx, pitchSemitones: semi } },
+                      { pitchSemitones: semi }
+                    );
+                  }}
+                  className="w-16 h-1 bg-[#252c28] rounded appearance-none cursor-pointer accent-[#57d99f]"
+                />
+                <span className="text-[#57d99f] font-bold tabular-nums w-9 text-right">
+                  {currentPitchSemitones > 0 ? `+${currentPitchSemitones}` : currentPitchSemitones}st
+                </span>
+              </label>
+
+              <label
+                className="flex items-center gap-1 text-[#8e9e95] cursor-pointer"
+                onDoubleClick={() => updateAudioSettingsSynced({}, { fineTuneCents: 0 })}
+                title="Fine tune in cents (-100 to +100 ct, double-click label to reset)"
+              >
+                <span>Fine</span>
+                <input
+                  type="range"
+                  aria-label="Audio Fine Tune Cents"
+                  data-testid="simpler-fine-slider"
+                  min={-100}
+                  max={100}
+                  step={1}
+                  value={currentFineTuneCents}
+                  onChange={(e) => {
+                    const ct = Math.max(-100, Math.min(100, Math.round(Number(e.target.value))));
+                    updateAudioSettingsSynced({}, { fineTuneCents: ct });
+                  }}
+                  className="w-12 h-1 bg-[#252c28] rounded appearance-none cursor-pointer accent-[#9be28f]"
+                />
+                <span className="text-[#9be28f] tabular-nums w-8 text-right">
+                  {currentFineTuneCents > 0 ? `+${currentFineTuneCents}` : currentFineTuneCents}c
+                </span>
+              </label>
+
+              {primaryAudioClip && (
+                <button
+                  type="button"
+                  data-testid="simpler-warp-toggle"
+                  aria-pressed={isWarpToBpmEnabled}
+                  onClick={() =>
+                    updateAudioSettingsSynced(
+                      {},
+                      {
+                        warpToProjectBpm: !isWarpToBpmEnabled,
+                        sourceBpm: primaryAudioClip.sourceBpm || detectedSampleBpm,
+                      }
+                    )
+                  }
+                  className={`px-1.5 py-0.2 rounded border text-[9px] font-bold transition-colors cursor-pointer ${
+                    isWarpToBpmEnabled
+                      ? 'bg-[#57d99f] border-[#57d99f] text-stone-950'
+                      : 'bg-[#1a201c] border-[#2b3730] text-[#8e9e95] hover:text-white'
+                  }`}
+                  title="Toggle Tempo Warp to Project BPM"
+                >
+                  Warp
+                </button>
+              )}
+
+              <label className="flex items-center gap-1 text-[#8e9e95]">
+                <span>BPM</span>
+                <input
+                  type="number"
+                  aria-label="Clip Source BPM"
+                  data-testid="simpler-source-bpm-input"
+                  min={30}
+                  max={300}
+                  step={1}
+                  value={Math.round(
+                    primaryAudioClip?.sourceBpm ||
+                      selectedTrack.sampleDetectedBpm ||
+                      detectedSampleBpm
+                  )}
+                  onChange={(e) => {
+                    const nextBpm = Math.max(30, Math.min(300, Number(e.target.value) || 120));
+                    updateAudioSettingsSynced(
+                      { sampleDetectedBpm: nextBpm },
+                      { sourceBpm: nextBpm, detectedBpm: nextBpm }
+                    );
+                  }}
+                  className="w-12 bg-[#111413] border border-[#28362e] rounded px-1 py-0.2 text-[9.5px] text-[#57d99f] font-mono text-right focus:outline-none focus:border-[#57d99f] tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  title="Original audio file BPM"
+                />
+              </label>
+            </div>
+
             {/* Direct Fade-In, Fade-Out & Sample Gain Faders */}
             <div className="flex items-center gap-2.5 bg-[#121614] px-2.5 py-0.5 rounded border border-[#222c25] text-[9.5px]">
               <label
@@ -1495,16 +1655,27 @@ export const SimplerDeck: React.FC<SimplerDeckProps> = ({
 
           <button
             onClick={() => {
-              onUpdateTrack(selectedTrack.id, {
-                sampleTrimStart: 0,
-                sampleTrimEnd: 1,
-                sampleFadeInNorm: 0,
-                sampleFadeOutNorm: 0,
-                sampleGain: 1,
-              });
+              updateAudioSettingsSynced(
+                {
+                  sampleTrimStart: 0,
+                  sampleTrimEnd: 1,
+                  sampleFadeInNorm: 0,
+                  sampleFadeOutNorm: 0,
+                  sampleGain: 1,
+                  samplePitchSemitones: 0,
+                  fx: { ...selectedTrack.fx, pitchSemitones: 0 },
+                },
+                {
+                  trimStart: 0,
+                  trimEnd: 1,
+                  pitchSemitones: 0,
+                  fineTuneCents: 0,
+                  warpToProjectBpm: false,
+                }
+              );
             }}
             className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] text-[#8e9e95] hover:text-[#57d99f] hover:bg-[#202723] transition-colors"
-            title="Reset Start, End, Fades & Gain to defaults"
+            title="Reset Start, End, Pitch, Fades & Gain to defaults"
           >
             <RotateCcw className="w-3 h-3" />
             <span>Reset Slice</span>

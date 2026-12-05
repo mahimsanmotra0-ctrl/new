@@ -33,6 +33,9 @@ import { AudioEngine } from '../audio/AudioEngine';
 import { DrumRackDeck } from './DrumRackDeck';
 import { DrumPadSymbolIcon } from './DrumPadSymbolIcon';
 import { SimplerDeck } from './SimplerDeck';
+import { MiniClipPreviewChip } from './MiniClipPreviewChip';
+import { BottomTrackControlsBar } from './BottomTrackControlsBar';
+import { getAvailableTabsForTrack } from '../utils/workspaceLayoutMath';
 import { ClipEnvelopesDrawer, useClipEnvelopeDrawerState } from './ClipEnvelopesDrawer';
 import { SpectrumAnalyzerPanel, SpectrumPlacementMode } from './SpectrumAnalyzerPanel';
 import { KeyInstrumentFaceplate, NoteActivityPing } from './KeyInstrumentFaceplate';
@@ -173,6 +176,7 @@ interface PianoRollDeckProps {
   onSelectMaster?: () => void;
   masterVolume?: number;
   onMasterVolumeChange?: (vol: number) => void;
+  selectedTimelineClip?: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' } | null;
 }
 
 export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
@@ -228,6 +232,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   onSelectMaster,
   masterVolume = 0.85,
   onMasterVolumeChange,
+  selectedTimelineClip = null,
 }) => {
   const [localMinimized, setLocalMinimized] = useState<boolean>(false);
   const isMinimized = controlledMinimized !== undefined ? controlledMinimized : localMinimized;
@@ -294,15 +299,34 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       ? Math.max(customDeckHeight, trackControlsPlacement === 'bottom' ? 416 : 390)
       : customDeckHeight;
 
+  const effectiveCompactEmptyDock =
+    !selectedTrack &&
+    !(isSpectrumOpen && spectrumPlacement === 'dock') &&
+    activeTab !== 'spectrum';
+  const showDeckMinimized = isMinimized || effectiveCompactEmptyDock;
+
   useLayoutEffect(() => {
     const isDockSpectrum = isSpectrumOpen && spectrumPlacement === 'dock';
-    const canShowDock = Boolean(selectedTrack || isDockSpectrum || activeTab === 'spectrum');
+    const canShowDock = Boolean(
+      selectedTrack || isDockSpectrum || activeTab === 'spectrum' || trackControlsPlacement === 'bottom'
+    );
     if (!canShowDock) {
       onOverlayHeightChange?.(0);
       return;
     }
-    onOverlayHeightChange?.(isFullScreen ? 0 : (isMinimized ? 46 : effectiveDeckHeight));
-  }, [selectedTrack, isSpectrumOpen, spectrumPlacement, activeTab, isFullScreen, isMinimized, effectiveDeckHeight, onOverlayHeightChange]);
+    const minimizedHeight = trackControlsPlacement === 'bottom' ? 94 : 46;
+    onOverlayHeightChange?.(isFullScreen ? 0 : (showDeckMinimized ? minimizedHeight : effectiveDeckHeight));
+  }, [
+    selectedTrack,
+    isSpectrumOpen,
+    spectrumPlacement,
+    activeTab,
+    isFullScreen,
+    showDeckMinimized,
+    effectiveDeckHeight,
+    trackControlsPlacement,
+    onOverlayHeightChange,
+  ]);
   const [isResizingVelocityLane, setIsResizingVelocityLane] = useState<boolean>(false);
   const [velResizeStartY, setVelResizeStartY] = useState<number>(0);
   const [velStartHeight, setVelStartHeight] = useState<number>(128);
@@ -782,10 +806,30 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     }
   }, [selectedTrack?.id, selectedTrack?.isSequencerTrack, selectedTrack?.instrumentType, selectedTrack?.keyInstrumentId, selectedTrack?.soundfontInstrumentId, hasWaveformEditorTab, isDrumTrack, isKeyInstrumentTrack, isSpectrumOpen, spectrumPlacement, isPinned]);
 
+  const allowedTabsForTrack = useMemo(
+    () =>
+      getAvailableTabsForTrack(selectedTrack, {
+        isSpectrumTopCeiling: isSpectrumOpen && spectrumPlacement === 'top-ceiling',
+        isPianoKeysSet1: selectedTrack ? isPianoKeysSet1Track(selectedTrack) : false,
+      }),
+    [selectedTrack, isSpectrumOpen, spectrumPlacement]
+  );
+
   useEffect(() => {
     if (!preferredTab) return;
+    if (selectedTrack && !allowedTabsForTrack.includes(preferredTab)) {
+      setActiveTab(allowedTabsForTrack[0] || 'simpler');
+      return;
+    }
     setActiveTab(preferredTab);
-  }, [preferredTab]);
+  }, [preferredTab, selectedTrack, allowedTabsForTrack]);
+
+  useEffect(() => {
+    if (!selectedTrack) return;
+    if (!allowedTabsForTrack.includes(activeTab)) {
+      setActiveTab(allowedTabsForTrack[0] || 'simpler');
+    }
+  }, [selectedTrack, allowedTabsForTrack, activeTab]);
 
   const clearDeckAutoHide = useCallback(() => {
     if (deckAutoHideTimerRef.current !== null) {
@@ -2437,7 +2481,11 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     }
   }, [audioEngine]);
 
-  if (!selectedTrack && !((isSpectrumOpen && spectrumPlacement === 'dock') || activeTab === 'spectrum')) {
+  if (
+    !selectedTrack &&
+    !((isSpectrumOpen && spectrumPlacement === 'dock') || activeTab === 'spectrum') &&
+    trackControlsPlacement !== 'bottom'
+  ) {
     return null;
   }
 
@@ -2608,24 +2656,24 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
         }
       }}
       onMouseLeave={scheduleDeckAutoHide}
-      className={`liquid-glass-surface flex flex-col select-none shrink-0 min-h-0 border-t border-white/[0.12] ${
+      className={`liquid-glass-surface flex flex-col justify-between select-none shrink-0 min-h-0 border-t border-white/[0.12] ${
         isFullScreen
           ? 'fixed inset-0 z-50 h-screen w-screen'
-          : isMinimized
-          ? 'absolute bottom-0 left-0 z-30 h-[46px] overflow-hidden'
+          : showDeckMinimized
+          ? `absolute bottom-0 left-0 z-30 ${trackControlsPlacement === 'bottom' ? 'h-[94px]' : 'h-[46px]'} overflow-hidden`
           : 'absolute bottom-0 left-0 z-30'
       }`}
       style={
         !isFullScreen
           ? {
-              height: isMinimized ? undefined : `${effectiveDeckHeight}px`,
+              height: showDeckMinimized ? undefined : `${effectiveDeckHeight}px`,
               right: sideSpectrumWidthPx > 0 ? `${sideSpectrumWidthPx}px` : '0px',
             }
           : {}
       }
     >
       {/* Draggable Top Splitter Bar for Custom Deck Height */}
-      {!isMinimized && !isFullScreen && (
+      {!showDeckMinimized && !isFullScreen && (
         <div
           onMouseDown={handleStartDeckResize}
           className="h-2 w-full bg-white/[0.04] hover:bg-[var(--daw-accent)] border-t border-white/[0.08] cursor-row-resize flex items-center justify-center transition-colors group z-40 select-none shrink-0"
@@ -2636,8 +2684,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       )}
 
       {/* Header Bar with View Switchers & Controls */}
-      <div className={`min-h-[46px] w-full bg-white/[0.02] border-b border-white/[0.08] px-4 py-1.5 flex ${isMinimized ? 'flex-nowrap overflow-hidden' : 'flex-wrap'} items-center justify-between gap-x-4 gap-y-2 text-xs text-[#a5b5ad] shrink-0`}>
-        <div className={`flex ${isMinimized ? 'flex-nowrap overflow-hidden' : 'flex-wrap'} items-center gap-2.5 min-w-0`}>
+      <div className={`${showDeckMinimized ? 'h-[46px] flex-nowrap overflow-hidden' : 'min-h-[46px] flex-wrap'} w-full bg-white/[0.02] border-b border-white/[0.08] px-4 py-1.5 flex items-center justify-between gap-x-4 gap-y-2 text-xs text-[#a5b5ad] shrink-0`}>
+        <div className={`flex ${showDeckMinimized ? 'flex-nowrap overflow-hidden' : 'flex-wrap'} items-center gap-2.5 min-w-0`}>
           <span className="font-bold text-xs text-[#e6ece9] flex items-center gap-2 whitespace-nowrap shrink-0 pr-1">
             {activeTab === 'spectrum' && spectrumTargetSource === 'master' ? (
               <>
@@ -2707,6 +2755,21 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             </div>
           )}
 
+          {/* Compact Miniature MIDI Notes / Audio Waveform Preview -> Click to Expand & Open */}
+          {selectedTrack && (
+            <MiniClipPreviewChip
+              track={selectedTrack}
+              selectedClip={selectedTimelineClip}
+              bpm={bpm}
+              isDeckMinimized={isMinimized}
+              onClickOpen={(targetTab) => {
+                setIsMinimized(false);
+                setActiveTab(targetTab);
+                if (spectrumPlacement === 'dock') onCloseSpectrum?.();
+              }}
+            />
+          )}
+
           {/* 0. NO TRACK SELECTED (Blank Project Master Spectrum Mode) */}
           {!selectedTrack && (
             <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shadow-inner">
@@ -2721,7 +2784,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             </div>
           )}
 
-          {/* 1. SIMPLER / AUDIO CLIP WAVEFORM TRACK: Simpler / Clip Waveform, Piano Roll Keys, FX Rack, Spectrum */}
+          {/* 1. SIMPLER / AUDIO CLIP WAVEFORM TRACK (Audio tracks stay strictly focused: Waveform, FX Rack, Spectrum) */}
           {selectedTrack && hasWaveformEditorTab && (
             <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10.5px] font-mono shadow-inner">
               <button
@@ -2730,54 +2793,58 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                   setActiveTab('simpler');
                   if (spectrumPlacement === 'dock') onCloseSpectrum?.();
                 }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
                   activeTab === 'simpler'
                     ? 'bg-[#57d99f] text-stone-950 font-bold'
                     : 'text-[#8e9e95] hover:text-white'
                 }`}
-                title="Waveform, Zoom, Slice & Clip Envelopes Editor"
+                title="Waveform, Pitch, BPM, Warp, Trim & Clip Envelopes Editor"
               >
                 <Sparkles className="w-3 h-3" />
-                <span>{isAudioClipTrack ? 'Clip Waveform' : 'Simpler'}</span>
+                <span>{isAudioClipTrack ? 'Audio Waveform' : 'Simpler'}</span>
               </button>
-              <button
-                onClick={() => {
-                  setActiveTab('piano');
-                  if (spectrumPlacement === 'dock') onCloseSpectrum?.();
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors ${
-                  activeTab === 'piano'
-                    ? 'bg-[#57d99f] text-stone-950 font-bold'
-                    : 'text-[#8e9e95] hover:text-white'
-                }`}
-                title="Play selected slice chromatically across Piano Roll"
-              >
-                <Music className="w-3 h-3" />
-                <span>Piano Roll Keys</span>
-              </button>
-              <button
-                data-testid="tab-lets-play"
-                onClick={() => {
-                  setActiveTab('letsplay');
-                  if (spectrumPlacement === 'dock') onCloseSpectrum?.();
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors ${
-                  activeTab === 'letsplay'
-                    ? 'bg-[#57d99f] text-stone-950 font-bold'
-                    : 'text-[#9bd4b8] hover:text-white'
-                }`}
-                title="Open Interactive Top-Down Let's Play Instrument View"
-              >
-                <Keyboard className="w-3 h-3 shrink-0" />
-                <span>Let's Play</span>
-              </button>
+              {!isAudioClipTrack && (
+                <>
+                  <button
+                    onClick={() => {
+                      setActiveTab('piano');
+                      if (spectrumPlacement === 'dock') onCloseSpectrum?.();
+                    }}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors ${
+                      activeTab === 'piano'
+                        ? 'bg-[#57d99f] text-stone-950 font-bold'
+                        : 'text-[#8e9e95] hover:text-white'
+                    }`}
+                    title="Play selected slice chromatically across Piano Roll"
+                  >
+                    <Music className="w-3 h-3" />
+                    <span>Piano Roll Keys</span>
+                  </button>
+                  <button
+                    data-testid="tab-lets-play"
+                    onClick={() => {
+                      setActiveTab('letsplay');
+                      if (spectrumPlacement === 'dock') onCloseSpectrum?.();
+                    }}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors ${
+                      activeTab === 'letsplay'
+                        ? 'bg-[#57d99f] text-stone-950 font-bold'
+                        : 'text-[#9bd4b8] hover:text-white'
+                    }`}
+                    title="Open Interactive Top-Down Let's Play Instrument View"
+                  >
+                    <Keyboard className="w-3 h-3 shrink-0" />
+                    <span>Let's Play</span>
+                  </button>
+                </>
+              )}
               <button
                 data-testid="tab-fx-rack"
                 onClick={() => {
                   setActiveTab('fx');
                   if (spectrumPlacement === 'dock') onCloseSpectrum?.();
                 }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
                   activeTab === 'fx'
                     ? 'bg-[#57d99f] text-stone-950 font-bold'
                     : 'text-[#8e9e95] hover:text-white'
@@ -2787,22 +2854,24 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 <SlidersHorizontal className="w-3 h-3" />
                 <span>FX Rack{selectedTrack.masterFxChain?.length ? ` (${selectedTrack.masterFxChain.length})` : ''}</span>
               </button>
-              <button
-                data-testid="tab-modulators"
-                onClick={() => {
-                  setActiveTab('modulators');
-                  if (spectrumPlacement === 'dock') onCloseSpectrum?.();
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
-                  activeTab === 'modulators'
-                    ? 'bg-[#38bdf8] text-stone-950 font-bold'
-                    : 'text-[#8e9e95] hover:text-white'
-                }`}
-                title="Track LFO & Envelope Follower Modulators"
-              >
-                <Activity className="w-3 h-3 shrink-0" />
-                <span>Mods{selectedTrack.modulators?.length ? ` (${selectedTrack.modulators.length})` : ''}</span>
-              </button>
+              {!isAudioClipTrack && (
+                <button
+                  data-testid="tab-modulators"
+                  onClick={() => {
+                    setActiveTab('modulators');
+                    if (spectrumPlacement === 'dock') onCloseSpectrum?.();
+                  }}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
+                    activeTab === 'modulators'
+                      ? 'bg-[#38bdf8] text-stone-950 font-bold'
+                      : 'text-[#8e9e95] hover:text-white'
+                  }`}
+                  title="Track LFO & Envelope Follower Modulators"
+                >
+                  <Activity className="w-3 h-3 shrink-0" />
+                  <span>Mods{selectedTrack.modulators?.length ? ` (${selectedTrack.modulators.length})` : ''}</span>
+                </button>
+              )}
               {!(isSpectrumOpen && spectrumPlacement === 'top-ceiling') && (
                 <button
                   data-testid="tab-spectrum-analyzer"
@@ -2810,7 +2879,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                     setActiveTab('spectrum');
                     onChangeSpectrumPlacement?.('dock');
                   }}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
                     activeTab === 'spectrum'
                       ? 'bg-[#57d99f] text-stone-950 font-bold'
                       : 'text-[#8e9e95] hover:text-white'
@@ -3247,14 +3316,14 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
         </div>
 
         {/* Right Controls: Unified interaction guide, Note Length, Infinite Bars Extension, Clear, Full Screen, Minimize */}
-        <div className={`flex ${isMinimized ? 'flex-nowrap shrink-0' : 'flex-wrap min-w-0'} items-center gap-2 text-[11px]`}>
+        <div className={`flex ${showDeckMinimized ? 'flex-nowrap shrink-0' : 'flex-wrap min-w-0'} items-center gap-2 text-[11px]`}>
           {/* Natural Interaction Guide Hint */}
           <span className="text-[9.5px] font-mono text-[#6c7d74] hidden 2xl:inline whitespace-nowrap pr-1">
             Click to add • Double-click to delete • Drag edge to resize • Hold to move
           </span>
 
           {/* Ghost Notes Toggle + Source Filter Popover */}
-          {!isMinimized && (activeTab === 'piano' || activeTab === 'drumlanes') && (
+          {!showDeckMinimized && (activeTab === 'piano' || activeTab === 'drumlanes') && (
             <div className="relative flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10px] font-mono">
               <button
                 data-testid="ghost-notes-toggle"
@@ -3365,7 +3434,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
           )}
 
           {/* Clip Envelopes / Velocity Drawer Toggle */}
-          {!isMinimized && (activeTab === 'piano' || activeTab === 'drumlanes') && (
+          {!showDeckMinimized && (activeTab === 'piano' || activeTab === 'drumlanes') && (
             <button
               type="button"
               data-testid="velocity-lane-toggle"
@@ -3384,7 +3453,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
           )}
 
           {/* Export MIDI (.mid) Button */}
-          {!isMinimized && selectedTrack && (activeTab === 'piano' || activeTab === 'drumlanes') && (
+          {!showDeckMinimized && selectedTrack && (activeTab === 'piano' || activeTab === 'drumlanes') && (
             <button
               onClick={() => exportTrackToMidiFile(selectedTrack.notes, bpm, selectedTrack.name)}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] bg-white/[0.04] hover:bg-white/[0.09] text-[#cfdad4] hover:text-[#57d99f] font-mono text-[10px] border border-white/[0.09] whitespace-nowrap shrink-0 transition-colors liquid-glass-interactive"
@@ -3396,7 +3465,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
           )}
 
           {/* Freehand Sketch Tool Toggle (Live Path Painting, Scale Lock, Legato/Chopped, Shift Ramps, Right-Drag Erase) */}
-          {!isMinimized && (activeTab === 'piano' || activeTab === 'drumlanes') && (
+          {!showDeckMinimized && (activeTab === 'piano' || activeTab === 'drumlanes') && (
             <button
               type="button"
               data-testid="piano-roll-sketch-toggle"
@@ -3424,7 +3493,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
           )}
 
           {/* Fold + Scale Lock Controls */}
-          {!isMinimized && activeTab === 'piano' && (
+          {!showDeckMinimized && activeTab === 'piano' && (
             <div className="flex items-center gap-1 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10px] font-mono shrink-0">
               <button
                 type="button"
@@ -3513,7 +3582,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
           )}
 
           {/* Note Duration & Grid Density Selector + Magnet Snap Toggle */}
-          {!isMinimized && (activeTab === 'piano' || activeTab === 'drumlanes') && (
+          {!showDeckMinimized && (activeTab === 'piano' || activeTab === 'drumlanes') && (
             <div className="flex items-center gap-0.5 bg-white/[0.04] p-1 rounded-[7px] border border-white/[0.09] text-[10px] font-mono">
               <button
                 type="button"
@@ -3715,7 +3784,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
           )}
 
           {/* Smooth Exponential Horizontal Zoom Slider & Reset */}
-          {!isMinimized && (activeTab === 'piano' || activeTab === 'drumlanes') && (
+          {!showDeckMinimized && (activeTab === 'piano' || activeTab === 'drumlanes') && (
             <div className="flex items-center gap-1 bg-[var(--daw-well-bg)] px-1.5 py-0.5 rounded-[7px] border border-[var(--daw-border)] text-[10px] font-mono shrink-0">
               <span className="text-[#6c7d74]">Zoom:</span>
               <button
@@ -3785,7 +3854,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
           )}
 
           {/* Clear Notes Button */}
-          {!isMinimized && selectedTrack && (activeTab === 'piano' || activeTab === 'drumlanes') && selectedTrack.notes.length > 0 && (
+          {!showDeckMinimized && selectedTrack && (activeTab === 'piano' || activeTab === 'drumlanes') && selectedTrack.notes.length > 0 && (
             <button
               onClick={onClearNotes}
               className="flex items-center gap-1.5 px-2 py-1 rounded border border-transparent hover:border-red-500/30 hover:bg-red-950/30 text-[10.5px] text-[#8e9e95] hover:text-red-400 transition-colors"
@@ -3911,7 +3980,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       </div>
 
       {/* Contextual Freehand Sketch Mode Controls Strip */}
-      {!isMinimized && isSketchMode && (activeTab === 'piano' || activeTab === 'drumlanes') && (
+      {!showDeckMinimized && isSketchMode && (activeTab === 'piano' || activeTab === 'drumlanes') && (
         <div
           data-testid="piano-roll-sketch-bar"
           title="Drag freely to paint notes live • Hold Shift for straight riser ramps • Right-click swipe to erase quickly • Esc cancels or exits"
@@ -4040,7 +4109,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       )}
 
       {/* Main Content Area */}
-      {!isMinimized && (
+      {!showDeckMinimized && (
         <div className="flex-1 flex overflow-hidden min-h-0">
           {activeTab === 'spectrum' && (!isSpectrumOpen || spectrumPlacement === 'dock') ? (
             <SpectrumAnalyzerPanel
@@ -4110,6 +4179,12 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
           ) : activeTab === 'simpler' && hasWaveformEditorTab ? (
             <SimplerDeck
               selectedTrack={selectedTrack}
+              selectedClipId={
+                selectedTimelineClip?.trackId === selectedTrack.id &&
+                selectedTimelineClip.clipKind === 'audio'
+                  ? selectedTimelineClip.clipId
+                  : null
+              }
               universalKnobs={universalKnobs}
               clipDurationBeats={resolvedClipDurationBeats}
               bpm={bpm}
@@ -5649,175 +5724,21 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
         </div>
       )}
 
-      {/* ABLETON-STYLE BOTTOM TRACK SWITCHER & CONTROL STRIP (Docked along Deck Bottom when trackControlsPlacement === 'bottom') */}
-      {!isMinimized && trackControlsPlacement === 'bottom' && (
-        <div
-          data-testid="bottom-track-controls-bar"
-          className="h-[34px] w-full bg-[var(--daw-surface-alt)] border-t border-[var(--daw-border)] px-2.5 flex items-center justify-between gap-2 text-[10px] font-mono shrink-0"
-        >
-          {/* Left: Restore button + Scrollable Track Tabs + Master Tab */}
-          <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar">
-            {onToggleTrackControlsPlacement && (
-              <button
-                type="button"
-                data-testid="bottom-controls-undock-btn"
-                onClick={onToggleTrackControlsPlacement}
-                className="px-1.5 py-0.5 rounded-[5px] bg-[var(--daw-control-bg)] border border-[var(--daw-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] hover:border-[var(--daw-accent)] shrink-0 cursor-pointer"
-                title="Move Track Controls back to Timeline Right Bay"
-              >
-                Timeline ↗
-              </button>
-            )}
-            {allTracks.map((trk) => {
-              const active = !isMasterSelected && trk.id === selectedTrack?.id;
-              return (
-                <button
-                  key={trk.id}
-                  type="button"
-                  data-testid={`bottom-track-tab-${trk.id}`}
-                  onClick={() => onSelectTrack?.(trk.id)}
-                  className={`flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] border transition-colors shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-text)] font-bold daw-accent-glow'
-                      : 'bg-[var(--daw-control-bg)] border-[var(--daw-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
-                  }`}
-                >
-                  <span
-                    className="w-1.5 h-3 rounded-full shrink-0"
-                    style={{ backgroundColor: trk.color || '#57d99f' }}
-                  />
-                  <span className="max-w-[92px] truncate">{trk.name}</span>
-                  {typeof trk.mixerChannel === 'number' && (
-                    <span className="text-[8px] px-1 rounded bg-[var(--daw-accent)]/20 text-[var(--daw-accent)] font-bold tabular-nums">
-                      M{trk.mixerChannel}
-                    </span>
-                  )}
-                  {trk.mute && (
-                    <span className="text-[8px] px-1 rounded bg-red-500/80 text-white font-bold">M</span>
-                  )}
-                  {trk.solo && (
-                    <span className="text-[8px] px-1 rounded bg-blue-400 text-stone-950 font-bold">S</span>
-                  )}
-                </button>
-              );
-            })}
-            {onSelectMaster && (
-              <button
-                type="button"
-                data-testid="bottom-track-tab-master"
-                onClick={onSelectMaster}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded-[6px] border transition-colors shrink-0 cursor-pointer ${
-                  isMasterSelected
-                    ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-text)] font-bold daw-accent-glow'
-                    : 'bg-[var(--daw-control-bg)] border-[var(--daw-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
-                }`}
-              >
-                <span className="w-1.5 h-3 rounded-full bg-[var(--daw-accent)] shrink-0" />
-                <span>Master</span>
-              </button>
-            )}
-          </div>
-
-          {/* Right: Inline Controls for Active Track or Master */}
-          {isMasterSelected ? (
-            <div className="flex items-center gap-2 shrink-0 pl-2 border-l border-[var(--daw-border)]">
-              <span className="text-[9px] uppercase font-bold text-[var(--daw-accent)]">Master Out</span>
-              <input
-                type="range"
-                aria-label="Master Volume"
-                min={0}
-                max={1.2}
-                step={0.01}
-                value={masterVolume}
-                onChange={(e) => onMasterVolumeChange?.(Number(e.target.value))}
-                className="w-24 h-1.5 accent-[var(--daw-accent)] cursor-pointer"
-              />
-              <span className="text-[9.5px] tabular-nums w-9 text-right text-[var(--daw-text)]">
-                {Math.round(masterVolume * 100)}%
-              </span>
-            </div>
-          ) : selectedTrack ? (
-            <div className="flex items-center gap-1.5 shrink-0 pl-2 border-l border-[var(--daw-border)]">
-              <button
-                type="button"
-                data-testid="bottom-track-solo-btn"
-                onClick={() => onUpdateTrack?.(selectedTrack.id, { solo: !selectedTrack.solo })}
-                className={`w-5 h-5 rounded-[4px] border text-[9px] font-bold cursor-pointer ${
-                  selectedTrack.solo
-                    ? 'bg-blue-400 border-blue-300 text-stone-950'
-                    : 'bg-[var(--daw-control-bg)] border-[var(--daw-border)] text-[var(--daw-text-muted)]'
-                }`}
-                title="Solo Selected Track"
-              >
-                S
-              </button>
-              <button
-                type="button"
-                data-testid="bottom-track-mute-btn"
-                onClick={() => onUpdateTrack?.(selectedTrack.id, { mute: !selectedTrack.mute })}
-                className={`w-5 h-5 rounded-[4px] border text-[9px] font-bold cursor-pointer ${
-                  selectedTrack.mute
-                    ? 'bg-red-500 border-red-400 text-white'
-                    : 'bg-[var(--daw-control-bg)] border-[var(--daw-border)] text-[var(--daw-text-muted)]'
-                }`}
-                title="Mute Selected Track"
-              >
-                M
-              </button>
-              <span className="text-[8.5px] text-[var(--daw-text-subtle)] ml-1">Vol</span>
-              <input
-                type="range"
-                aria-label="Selected Track Volume"
-                min={0}
-                max={1.2}
-                step={0.01}
-                value={selectedTrack.volume}
-                onChange={(e) =>
-                  onUpdateTrack?.(selectedTrack.id, { volume: Number(e.target.value) })
-                }
-                className="w-16 h-1.5 accent-[var(--daw-accent)] cursor-pointer"
-              />
-              <span className="text-[9px] tabular-nums w-8 text-[var(--daw-text)]">
-                {Math.round(selectedTrack.volume * 100)}%
-              </span>
-              <span className="text-[8.5px] text-[var(--daw-text-subtle)]">Pan</span>
-              <input
-                type="range"
-                aria-label="Selected Track Pan"
-                min={-1}
-                max={1}
-                step={0.02}
-                value={selectedTrack.pan}
-                onChange={(e) =>
-                  onUpdateTrack?.(selectedTrack.id, { pan: Number(e.target.value) })
-                }
-                className="w-12 h-1.5 accent-[var(--daw-accent)] cursor-pointer"
-              />
-              {onSplitTrackByChannel && (selectedTrack.notes?.length || 0) > 0 && (
-                <button
-                  type="button"
-                  data-testid="bottom-split-channel-btn"
-                  onClick={() => onSplitTrackByChannel(selectedTrack.id)}
-                  className="px-1.5 py-0.5 rounded-[5px] bg-[var(--daw-control-bg)] border border-[var(--daw-border)] hover:border-[var(--daw-accent)] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] font-semibold cursor-pointer"
-                  title="Split by Channel"
-                >
-                  Split Ch
-                </button>
-              )}
-              {onAutoRouteTrackMixer && (
-                <button
-                  type="button"
-                  data-testid="bottom-auto-route-btn"
-                  onClick={() => onAutoRouteTrackMixer(selectedTrack.id)}
-                  className="px-1.5 py-0.5 rounded-[5px] bg-[var(--daw-control-bg)] border border-[var(--daw-border)] hover:border-[var(--daw-accent)] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] font-semibold cursor-pointer"
-                  title="Instant Mixer Routing (Ctrl+L)"
-                >
-                  Mix ^L
-                </button>
-              )}
-            </div>
-          ) : null}
-        </div>
+      {/* ABLETON-STYLE BOTTOM TRACK SWITCHER & SIDE-RESIZABLE CONTROL STRIP (Always docked at bottom when trackControlsPlacement === 'bottom') */}
+      {trackControlsPlacement === 'bottom' && (
+        <BottomTrackControlsBar
+          allTracks={allTracks}
+          selectedTrack={selectedTrack}
+          isMasterSelected={isMasterSelected}
+          masterVolume={masterVolume}
+          onSelectTrack={onSelectTrack}
+          onSelectMaster={onSelectMaster}
+          onUpdateTrack={onUpdateTrack}
+          onMasterVolumeChange={onMasterVolumeChange}
+          onToggleTrackControlsPlacement={onToggleTrackControlsPlacement}
+          onSplitTrackByChannel={onSplitTrackByChannel}
+          onAutoRouteTrackMixer={onAutoRouteTrackMixer}
+        />
       )}
     </div>
   );

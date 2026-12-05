@@ -41,8 +41,9 @@ import { CanvasWaveform } from './CanvasWaveform';
 import { InstrumentSymbolIcon } from './InstrumentSymbolIcon';
 import { TrackAppearancePopover } from './TrackAppearancePopover';
 import { AnimatedSelectionTrace } from './AnimatedSelectionTrace';
-import { AutomationLanesOverlay } from './AutomationLanesOverlay';
+import { AutomationLanesOverlay, TrackAutomationSurfaceOverlay } from './AutomationLanesOverlay';
 import { LiveMasterStereoMeter, LiveMasterTruePeakBadge, LiveTrackStereoMeter } from './LiveEngineMeters';
+import { clampTrackControlsWidth, DEFAULT_TRACK_CONTROLS_WIDTH_PX } from '../utils/workspaceLayoutMath';
 import { deriveTrackVisualTokens, resolveTrackSymbolId } from '../utils/trackAppearance';
 import { DawColorMode } from '../utils/dawTheme';
 import { createDefaultAutomationLane } from '../utils/automationEngine';
@@ -464,6 +465,38 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     [controlledTrackControlsMinimized, onSetTrackControlsMinimized]
   );
   const hideRightTrackControls = trackControlsPlacement === 'bottom';
+  const [trackControlsWidth, setTrackControlsWidth] = useState<number>(() => {
+    try {
+      const saved = window.localStorage.getItem('ablemini_track_controls_width_px');
+      return saved ? clampTrackControlsWidth(Number(saved)) : DEFAULT_TRACK_CONTROLS_WIDTH_PX;
+    } catch {
+      return DEFAULT_TRACK_CONTROLS_WIDTH_PX;
+    }
+  });
+  const startTrackControlsResize = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startW = trackControlsWidth;
+      const onMove = (ev: MouseEvent) => {
+        const nextW = clampTrackControlsWidth(startW + (startX - ev.clientX));
+        setTrackControlsWidth(nextW);
+        try {
+          window.localStorage.setItem('ablemini_track_controls_width_px', String(nextW));
+        } catch {
+          // ignore storage error
+        }
+      };
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    },
+    [trackControlsWidth]
+  );
   const [overviewHeightPx, setOverviewHeightPx] = useState<number>(32);
   const [isResizingOverview, setIsResizingOverview] = useState<boolean>(false);
   const overviewResizeRef = useRef<{ startY: number; startH: number }>({ startY: 0, startH: 32 });
@@ -1088,6 +1121,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     viewportWidthPx: 1100,
     worldTimelineWidth: 64 * 84,
     isTrackControlsMinimized: false,
+    trackControlsWidth: DEFAULT_TRACK_CONTROLS_WIDTH_PX,
+    hideRightTrackControls: false,
   });
 
   liveNavRef.current = {
@@ -1097,6 +1132,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     viewportWidthPx,
     worldTimelineWidth,
     isTrackControlsMinimized,
+    trackControlsWidth,
+    hideRightTrackControls,
   };
 
   const applyAnchoredZoom = useCallback(
@@ -1259,7 +1296,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       const scroller = scrollContainerRef.current;
       const canvasEl = timelineCanvasRef.current;
       if (!scroller || !canvasEl) return;
-      const controlsW = isTrackControlsMinimized ? 36 : 256;
+      const controlsW = hideRightTrackControls ? 0 : isTrackControlsMinimized ? 36 : trackControlsWidth;
       const scrollerRect = scroller.getBoundingClientRect();
       if (
         !targetEl ||
@@ -2079,7 +2116,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     if (!container) return;
     let scrollLeft = container.scrollLeft;
     const scrollTop = container.scrollTop;
-    const visibleWidth = Math.max(100, container.clientWidth - (isTrackControlsMinimized ? 36 : 256));
+    const controlsW = hideRightTrackControls ? 0 : isTrackControlsMinimized ? 36 : trackControlsWidth;
+    const visibleWidth = Math.max(100, container.clientWidth - controlsW);
     const visibleHeight = Math.max(200, container.clientHeight - 60);
 
     // Seamlessly recenter virtual window when scrolling near edges during ultra-deep sample zoom
@@ -2148,7 +2186,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       lastSyncRef.current.widthNorm = widthNorm;
       setViewportLens({ leftNorm, widthNorm });
     }
-  }, [worldTimelineWidth, windowOriginPx, isTrackControlsMinimized, pixelsPerBar]);
+  }, [worldTimelineWidth, windowOriginPx, isTrackControlsMinimized, trackControlsWidth, hideRightTrackControls, pixelsPerBar]);
 
   const updateViewportLens = useCallback(() => {
     if (scrollRafRef.current !== null) return;
@@ -2186,11 +2224,13 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
         pixelsPerBar: curZoom,
         windowOriginPx: curOrigin,
         isTrackControlsMinimized: minimized,
+        trackControlsWidth: curControlsW,
+        hideRightTrackControls: curHideControls,
       } = liveNavRef.current;
 
       if (pending) {
         const rect = scroller.getBoundingClientRect();
-        const controlsW = minimized ? 36 : 256;
+        const controlsW = curHideControls ? 0 : minimized ? 36 : curControlsW;
         const timelineVisW = Math.max(100, rect.width - controlsW);
         const anchorViewportX = Math.max(0, Math.min(timelineVisW, pending.clientX - rect.left));
         const activeScrollLeft =
@@ -3962,7 +4002,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
         <div
           className="flex flex-col relative min-h-full"
           style={{
-            width: `${timelinePixelWidth + (hideRightTrackControls ? 0 : isTrackControlsMinimized ? 36 : 256)}px`,
+            width: `${timelinePixelWidth + (hideRightTrackControls ? 0 : isTrackControlsMinimized ? 36 : trackControlsWidth)}px`,
             minWidth: '100%',
           }}
         >
@@ -4176,8 +4216,18 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                   data-timeline-cursor-allow="true"
                   onMouseEnter={clearTrackControlsAutoHide}
                   onMouseLeave={scheduleTrackControlsAutoHide}
-                  className="sticky right-0 w-64 border-l border-[var(--daw-lane-divider)] px-2 flex items-center justify-between text-[10px] font-bold uppercase text-[var(--daw-text-muted)] liquid-glass-track-controls shrink-0 z-40 shadow-[-1px_0_0_var(--daw-lane-divider)]"
+                  className="sticky right-0 border-l border-[var(--daw-lane-divider)] px-2.5 flex items-center justify-between text-[10px] font-bold uppercase text-[var(--daw-text-muted)] liquid-glass-track-controls shrink-0 z-40 shadow-[-1px_0_0_var(--daw-lane-divider)] relative"
+                  style={{ width: `${trackControlsWidth}px` }}
                 >
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Resize Track Controls width"
+                    data-testid="track-controls-resize-handle"
+                    onMouseDown={startTrackControlsResize}
+                    className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-[#57d99f]/45 z-50 transition-colors"
+                    title="Drag side border to resize Track Controls width"
+                  />
                   <div className="flex items-center gap-1.5">
                     <button
                       onClick={() => setIsTrackControlsMinimized(true)}
@@ -5784,6 +5834,44 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       </div>
                     );
                   })}
+                  {automationVisible && !isTrackGroup && (
+                    <TrackAutomationSurfaceOverlay
+                      trackId={track.id}
+                      trackColor={track.color}
+                      lanes={track.automationLanes || []}
+                      totalBeats={totalBars * 4}
+                      pixelsPerBeat={pixelsPerBeat}
+                      windowOriginPx={windowOriginPx}
+                      surfaceWidthPx={timelinePixelWidth}
+                      laneHeightPx={trackH}
+                      volume={track.volume}
+                      pan={track.pan}
+                      fx={track.fx}
+                      focusedParamId={
+                        focusedAutomationParam?.trackId === track.id
+                          ? focusedAutomationParam.paramId
+                          : null
+                      }
+                      onCommitLane={(nextLanes) => {
+                        onUpdateTrack(track.id, { automationLanes: nextLanes });
+                      }}
+                      onAddSubLane={(materializedLane) => {
+                        const existing = track.automationLanes || [];
+                        const already = existing.some((l) => l.id === materializedLane.id || l.paramId === materializedLane.paramId);
+                        if (already) {
+                          onUpdateTrack(track.id, {
+                            automationLanes: existing.map((l) =>
+                              l.paramId === materializedLane.paramId ? { ...l, expanded: true } : l
+                            ),
+                          });
+                        } else {
+                          onUpdateTrack(track.id, {
+                            automationLanes: [...existing, { ...materializedLane, expanded: true }],
+                          });
+                        }
+                      }}
+                    />
+                  )}
                 </div>
                 {automationVisible && visibleAutoLanes.length > 0 && (
                   <AutomationLanesOverlay
@@ -5976,10 +6064,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         setSelectedClip(null);
                         setSelectedClips([]);
                       }}
-                      className={`sticky right-0 w-64 border-l border-[var(--daw-lane-divider)] py-1 flex flex-col justify-between shrink-0 liquid-glass-track-controls z-30 shadow-[-1px_0_0_var(--daw-lane-divider)] overflow-hidden ${
-                        isGroupedChild ? 'pl-3.5 pr-2' : 'px-2'
+                      className={`sticky right-0 border-l border-[var(--daw-lane-divider)] py-1.5 flex flex-col justify-between gap-1 shrink-0 liquid-glass-track-controls z-30 shadow-[-1px_0_0_var(--daw-lane-divider)] overflow-hidden relative ${
+                        isGroupedChild ? 'pl-4 pr-2.5' : 'px-2.5'
                       }`}
                       style={{
+                        width: `${trackControlsWidth}px`,
                         borderLeft: groupColorBar ? `4px solid ${groupColorBar}` : undefined,
                         borderRight: `3px solid ${ctrlTokens.railColor}`,
                         outline: isSelected
@@ -5988,6 +6077,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         outlineOffset: isSelected ? '-1px' : undefined,
                       }}
                     >
+                      <div
+                        onMouseDown={startTrackControlsResize}
+                        className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-[#57d99f]/45 z-50 transition-colors"
+                        title="Drag side border to resize Track Controls width"
+                      />
                       <div className="flex items-center justify-between gap-1">
                         <div className="flex items-center gap-1.5 overflow-hidden">
                           {isTrackGroup && onToggleGroupCollapse && (
@@ -6525,6 +6619,31 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           </span>
                         )}
                       </div>
+                      {automationVisible && (
+                        <TrackAutomationSurfaceOverlay
+                          trackId="master"
+                          trackColor="#57d99f"
+                          lanes={_masterAutomationLanes || []}
+                          totalBeats={totalBars * 4}
+                          pixelsPerBeat={pixelsPerBeat}
+                          windowOriginPx={windowOriginPx}
+                          surfaceWidthPx={timelinePixelWidth}
+                          laneHeightPx={66}
+                          volume={masterVolume}
+                          focusedParamId={
+                            focusedAutomationParam?.trackId === 'master'
+                              ? focusedAutomationParam.paramId
+                              : null
+                          }
+                          isMaster
+                          onCommitLane={(_nextLanes, editedLane) => {
+                            _onUpdateMasterAutomationLane?.(editedLane);
+                          }}
+                          onAddSubLane={(materializedLane) => {
+                            _onUpdateMasterAutomationLane?.({ ...materializedLane, expanded: true });
+                          }}
+                        />
+                      )}
                     </div>
                     {automationVisible && visibleMasterAutoLanes.length > 0 && (
                       <AutomationLanesOverlay
@@ -6590,8 +6709,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       data-track-controls="true"
                       data-selected={isMasterSelected ? 'true' : 'false'}
                       data-timeline-cursor-allow="true"
-                      className="sticky right-0 w-64 border-l border-[var(--daw-lane-divider)] px-2 py-1.5 flex flex-col justify-between shrink-0 liquid-glass-track-controls z-30 shadow-[-1px_0_0_var(--daw-lane-divider)] overflow-hidden"
+                      className="sticky right-0 border-l border-[var(--daw-lane-divider)] px-2.5 py-1.5 flex flex-col justify-between gap-1 shrink-0 liquid-glass-track-controls z-30 shadow-[-1px_0_0_var(--daw-lane-divider)] overflow-hidden relative"
                       style={{
+                        width: `${trackControlsWidth}px`,
                         borderRight: '3px solid var(--daw-accent)',
                         outline: isMasterSelected
                           ? '1px solid color-mix(in srgb, var(--daw-accent) 44%, transparent)'
@@ -6599,6 +6719,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         outlineOffset: isMasterSelected ? '-1px' : undefined,
                       }}
                     >
+                      <div
+                        onMouseDown={startTrackControlsResize}
+                        className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-[#57d99f]/45 z-50 transition-colors"
+                        title="Drag side border to resize Track Controls width"
+                      />
                       <div className="flex items-center justify-between gap-1 min-w-0">
                         <div className="flex items-center gap-1 shrink-0 min-w-0">
                           <span
@@ -6734,9 +6859,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     </div>
                     {!hideRightTrackControls && (
                     <div
-                      className={`sticky right-0 border-l border-[var(--daw-lane-divider)] px-2 flex items-center justify-between shrink-0 liquid-glass-track-controls z-30 ${
-                        isTrackControlsMinimized ? 'w-9 justify-center px-0' : 'w-64'
+                      className={`sticky right-0 border-l border-[var(--daw-lane-divider)] flex items-center justify-between shrink-0 liquid-glass-track-controls z-30 ${
+                        isTrackControlsMinimized ? 'w-9 justify-center px-0' : 'px-2.5'
                       }`}
+                      style={!isTrackControlsMinimized ? { width: `${trackControlsWidth}px` } : undefined}
                     >
                       {!isTrackControlsMinimized && (
                         <span className="text-[8.5px] font-mono text-[var(--daw-text-subtle)] uppercase tracking-wider">
@@ -6896,8 +7022,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               data-track-controls="true"
                               data-selected={isRetSelected ? 'true' : 'false'}
                               data-timeline-cursor-allow="true"
-                              className="sticky right-0 w-64 border-l border-[var(--daw-lane-divider)] px-2 py-1 flex flex-col justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
+                              className="sticky right-0 border-l border-[var(--daw-lane-divider)] px-2.5 py-1.5 flex flex-col justify-between gap-1 shrink-0 liquid-glass-track-controls z-30 overflow-hidden relative"
                               style={{
+                                width: `${trackControlsWidth}px`,
                                 borderRight: `3px solid #38bdf8`,
                                 outline: isRetSelected
                                   ? '1px solid rgba(56, 189, 248, 0.45)'
@@ -6905,6 +7032,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 outlineOffset: isRetSelected ? '-1px' : undefined,
                               }}
                             >
+                              <div
+                                onMouseDown={startTrackControlsResize}
+                                className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-[#57d99f]/45 z-50 transition-colors"
+                                title="Drag side border to resize Track Controls width"
+                              />
                               <div className="flex items-center justify-between gap-1">
                                 <div className="flex items-center gap-1.5 min-w-0">
                                   <span
