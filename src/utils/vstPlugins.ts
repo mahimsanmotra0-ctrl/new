@@ -306,7 +306,7 @@ export function detectPluginType(
 }
 
 /**
- * Create a new live VST plugin instance from definition
+ * Create a new live VST/CLAP plugin instance from definition
  */
 export function createVstInstance(definition: VstPluginDefinition): VstPluginInstance {
   const initialParams: Record<string, number> = {};
@@ -323,7 +323,17 @@ export function createVstInstance(definition: VstPluginDefinition): VstPluginIns
     type: definition.type,
     format: definition.format,
     enabled: true,
+    bypassed: false,
     mix: 1.0,
+    wetDry: 100,
+    sidechainSourceId: 'none',
+    latencySamples: definition.latencySamples ?? 0,
+    cpuLoadPct: 0.4,
+    activeSlot: 'A',
+    paramsA: { ...initialParams },
+    paramsB: { ...initialParams },
+    crashed: false,
+    isMissing: false,
     parameters: initialParams,
   };
 }
@@ -334,11 +344,28 @@ export function registerVstDefinition(def: VstPluginDefinition) {
   CUSTOM_REGISTRY.set(def.id, def);
 }
 
+export function registerVstDefinitions(defs: VstPluginDefinition[]) {
+  for (const def of defs) {
+    CUSTOM_REGISTRY.set(def.id, def);
+  }
+}
+
+export function getAllKnownVstDefinitions(): VstPluginDefinition[] {
+  const byId = new Map<string, VstPluginDefinition>();
+  for (const p of MY_VST_PLUGINS) byId.set(p.id, p);
+  for (const [id, p] of CUSTOM_REGISTRY.entries()) byId.set(id, p);
+  return Array.from(byId.values());
+}
+
 /**
  * Get definition by plugin ID
  */
 export function getVstDefinition(pluginId: string): VstPluginDefinition | undefined {
   return MY_VST_PLUGINS.find((p) => p.id === pluginId) || CUSTOM_REGISTRY.get(pluginId);
+}
+
+export function isPluginMissing(instance: VstPluginInstance): boolean {
+  return Boolean(instance.isMissing) || !getVstDefinition(instance.pluginId);
 }
 
 /**

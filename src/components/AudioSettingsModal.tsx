@@ -37,6 +37,7 @@ import {
 } from '../utils/audioDriverSettings';
 import type { WarpAlgorithm } from '../types/daw';
 import { AudioEngine } from '../audio/AudioEngine';
+import { NativeVstBridge, type BlacklistedPluginEntry } from '../utils/nativeVstBridge';
 
 interface AudioSettingsModalProps {
   isOpen: boolean;
@@ -82,6 +83,11 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
   });
 
   const audioEngine = AudioEngine.getInstance();
+  const nativeBridge = NativeVstBridge.getInstance();
+  const [blacklistedPlugins, setBlacklistedPlugins] = useState<BlacklistedPluginEntry[]>(() =>
+    nativeBridge.loadCachedIndex().blacklist
+  );
+  const [isRescanningBlacklisted, setIsRescanningBlacklisted] = useState(false);
   const latencyStats = calculateLatencyStats(settings.sampleRate, settings.bufferSize);
 
   // Helper to get electron ipcRenderer safely
@@ -726,6 +732,87 @@ export const AudioSettingsModal: React.FC<AudioSettingsModalProps> = ({
               <span>
                 Realtime safety active: ZERO heap allocations, zero mutex locks inside audio thread.
               </span>
+            </div>
+          </div>
+
+          {/* Section 5: Native CLAP / VST3 Plugin Host & Crash Sandbox */}
+          <div className="p-3.5 rounded-lg bg-[#191f1b] border border-[#27332c] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
+                  <Activity className="w-3.5 h-3.5 text-[#57d99f]" />
+                  CLAP & VST3 Plugin Host + Crash Isolation Sandbox
+                </h4>
+                <p className="text-[10.5px] text-[#7d8f85]">
+                  Runs third-party CLAP & VST3 plugins in an isolated child worker (`plugin-sandbox-worker`) via lock-free shared memory.
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="plugin-sandbox-toggle"
+                onClick={() =>
+                  onUpdateSettings({
+                    pluginSandboxEnabled: !(settings.pluginSandboxEnabled ?? true),
+                  })
+                }
+                className={`px-3 py-1.5 rounded text-[11px] font-bold border transition-colors cursor-pointer ${
+                  (settings.pluginSandboxEnabled ?? true)
+                    ? 'bg-[#57d99f]/20 border-[#57d99f] text-[#57d99f]'
+                    : 'bg-[#141815] border-[#27332c] text-[#8e9e95]'
+                }`}
+              >
+                {(settings.pluginSandboxEnabled ?? true) ? 'Sandbox: ON (Isolated)' : 'Sandbox: OFF (In-Process)'}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#27332c]">
+              <div className="text-[11px] text-[#8e9e95]">
+                Blacklisted plugins: <strong className="text-white font-mono">{blacklistedPlugins.length}</strong>
+                {blacklistedPlugins.length > 0 && (
+                  <span className="ml-2 text-[10px] text-amber-300 font-mono">
+                    ({blacklistedPlugins.map((b) => b.path.split(/[\\/]/).pop()).join(', ')})
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="add-custom-plugin-folder-btn"
+                  onClick={async () => {
+                    const folder = await nativeBridge.pickCustomPluginFolder();
+                    if (folder) {
+                      const prev = settings.customPluginFolders ?? [];
+                      if (!prev.includes(folder)) {
+                        onUpdateSettings({ customPluginFolders: [...prev, folder] });
+                      }
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded bg-[#202722] hover:bg-[#28322b] border border-[#2e3932] text-[11px] font-semibold text-[#d6ded9] cursor-pointer"
+                >
+                  + Add Custom Folder
+                </button>
+                <button
+                  type="button"
+                  data-testid="rescan-blacklisted-plugins-btn"
+                  disabled={isRescanningBlacklisted}
+                  onClick={async () => {
+                    setIsRescanningBlacklisted(true);
+                    try {
+                      const next = await nativeBridge.fetchOrScanNativePlugins({
+                        rescanBlacklisted: true,
+                        customFolders: settings.customPluginFolders,
+                      });
+                      setBlacklistedPlugins(next.blacklist);
+                    } finally {
+                      setIsRescanningBlacklisted(false);
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-[11px] font-semibold text-amber-300 flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isRescanningBlacklisted ? 'animate-spin' : ''}`} />
+                  <span>Rescan Blacklisted</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

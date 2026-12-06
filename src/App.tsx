@@ -2730,6 +2730,91 @@ export default function App() {
     }));
   };
 
+  const handleUpdateVstInstance = (instanceId: string, patch: Partial<VstPluginInstance>) => {
+    if (!activeVstModal) return;
+    const { trackId } = activeVstModal;
+    setProject((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((t) => {
+        if (t.id !== trackId) return t;
+        if (t.activeVstInstrument && t.activeVstInstrument.instanceId === instanceId) {
+          const updatedInst = { ...t.activeVstInstrument, ...patch };
+          setActiveVstModal((curr) => (curr ? { ...curr, instance: updatedInst } : null));
+          return { ...t, activeVstInstrument: updatedInst };
+        }
+        if (t.vstPlugins) {
+          const updatedPlugins = t.vstPlugins.map((p) =>
+            p.instanceId === instanceId ? { ...p, ...patch } : p
+          );
+          const found = updatedPlugins.find((p) => p.instanceId === instanceId);
+          if (found) {
+            setActiveVstModal((curr) => (curr ? { ...curr, instance: found } : null));
+          }
+          return { ...t, vstPlugins: updatedPlugins };
+        }
+        return t;
+      }),
+    }));
+  };
+
+  const handleReloadCrashedVst = (instanceId: string) => {
+    handleUpdateVstInstance(instanceId, {
+      crashed: false,
+      crashMessage: undefined,
+      enabled: true,
+      bypassed: false,
+    });
+  };
+
+  const handleAutomateVstParameter = (
+    trackId: string,
+    instanceId: string,
+    paramId: string,
+    paramName: string,
+    min: number,
+    max: number,
+    unit?: string
+  ) => {
+    const laneParamId = `vst:${instanceId}:${paramId}`;
+    pushUndoSnapshot();
+    setProject((prev) => ({
+      ...prev,
+      automationVisible: true,
+      tracks: prev.tracks.map((t) => {
+        if (t.id !== trackId) return t;
+        const existing = t.automationLanes ?? [];
+        const already = existing.find((l) => l.paramId === laneParamId);
+        if (already) {
+          return {
+            ...t,
+            automationLanes: existing.map((l) =>
+              l.id === already.id ? { ...l, expanded: true, bypassed: false } : l
+            ),
+          };
+        }
+        const newLane = {
+          id: `auto_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          trackId,
+          paramId: laneParamId,
+          paramLabel: paramName,
+          min,
+          max,
+          unit,
+          expanded: true,
+          bypassed: false,
+          color: '#38bdf8',
+          points: [
+            { id: `pt_${Date.now()}_0`, beat: 0, value: 0.5, curve: 'linear' as const, tension: 0 },
+          ],
+        };
+        return {
+          ...t,
+          automationLanes: [...existing, newLane],
+        };
+      }),
+    }));
+  };
+
   const handleUpdateDrumPads = (pads: DrumPad[]) => {
     setProject((p) => ({
       ...p,
@@ -6092,14 +6177,19 @@ export default function App() {
         }}
       />
 
-      {/* Floating VST 2 & 3 Plugin Window */}
+      {/* Floating CLAP / VST3 Plugin Wrapper Window */}
       <VstPluginWindow
         instance={activeVstModal?.instance || null}
         trackId={activeVstModal?.trackId}
         trackName={activeVstModal?.trackName || ''}
+        tracks={project.tracks}
+        sampleRate={audioSettings.sampleRate}
         isOpen={Boolean(activeVstModal)}
         onClose={handleCloseVstWindow}
         onUpdateParameters={handleUpdateVstParameters}
+        onUpdateInstance={handleUpdateVstInstance}
+        onReloadCrashed={handleReloadCrashedVst}
+        onAutomateParameter={handleAutomateVstParameter}
         onAuditionNote={(pitch) => {
           audioEngine.initContext();
           const trk = activeTrackRef.current;

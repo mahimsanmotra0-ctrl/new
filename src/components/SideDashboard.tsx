@@ -39,6 +39,9 @@ import {
   Search,
   X,
   Headphones,
+  Star,
+  RefreshCw,
+  Plug,
 } from 'lucide-react';
 import {
   KeyInstrumentId,
@@ -81,7 +84,9 @@ import {
   PianoKeySkinId,
   buildTrackPresetForPianoSkin,
 } from '../utils/pianoKeysStage';
-import { MY_VST_PLUGINS } from '../utils/vstPlugins';
+import { MY_VST_PLUGINS, registerVstDefinitions } from '../utils/vstPlugins';
+import { NativeVstBridge } from '../utils/nativeVstBridge';
+import type { VstPluginDefinition } from '../types/daw';
 import { createDefaultUltimateSequencer } from '../utils/ultimateSequencer';
 import {
   BrowserSearchResultGroup,
@@ -348,8 +353,20 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   const hoverPreviewTimerRef = useRef<number | null>(null);
   const hoverPreviewActiveIdRef = useRef<string | null>(null);
 
-  // 4 Primary Library Sections: Instruments, Loops & Sounds, FX Effects, My Library
-  const [libraryTab, setLibraryTab] = useState<'instruments' | 'samples' | 'fx' | 'mylibrary'>('instruments');
+  // 5 Primary Library Sections: Instruments, Loops & Sounds, FX Effects, Plugins (VST3/CLAP), My Library
+  const [libraryTab, setLibraryTab] = useState<'instruments' | 'samples' | 'fx' | 'plugins' | 'mylibrary'>('instruments');
+  const [pluginFormatFilter, setPluginFormatFilter] = useState<'ALL' | 'CLAP' | 'VST3'>('ALL');
+  const [pluginCategoryFilter, setPluginCategoryFilter] = useState<'all' | 'instrument' | 'effect'>('all');
+  const [pluginSearchQuery, setPluginSearchQuery] = useState<string>('');
+  const [pluginFavorites, setPluginFavorites] = useState<string[]>(() =>
+    NativeVstBridge.getInstance().getFavoritePluginIds()
+  );
+  const [nativePlugins, setNativePlugins] = useState<VstPluginDefinition[]>(() => {
+    const cached = NativeVstBridge.getInstance().loadCachedIndex().plugins;
+    registerVstDefinitions(cached);
+    return cached;
+  });
+  const [isScanningPlugins, setIsScanningPlugins] = useState<boolean>(false);
   const [sampleCategoryFilter, setSampleCategoryFilter] = useState<string>('Loops');
   const [browserCategoryFilter, setBrowserCategoryFilter] = useState<StudioBrowserFilterCategory>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -1055,6 +1072,24 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-[#a78bfa]" aria-hidden="true" />
               <Sparkles className="w-2.5 h-2.5 shrink-0" />
               <span>FX Effects</span>
+            </button>
+            <button
+              data-testid="browser-tab-plugins"
+              onClick={() => {
+                setSearchQuery('');
+                setBrowserCategoryFilter('all');
+                setLibraryTab('plugins');
+              }}
+              className={`col-span-2 relative overflow-hidden py-1.5 pl-3 pr-2 rounded-[6px] text-center uppercase font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                !hasActiveSearch && libraryTab === 'plugins'
+                  ? 'bg-[#1a2936]/95 border-[#38bdf8]/55 text-[#eef7fd] shadow-[0_0_0_1px_rgba(56,189,248,0.18)]'
+                  : 'bg-[#0e1512]/90 border-white/[0.08] text-[#8fa399] hover:text-[#dce7e1] hover:border-white/[0.16]'
+              }`}
+              title="Native CLAP & VST3 Plugins (Drag onto Tracks or Double-Click to Load)"
+            >
+              <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-[#38bdf8]" aria-hidden="true" />
+              <Plug className="w-2.5 h-2.5 shrink-0 text-[#38bdf8]" />
+              <span>Plugins (VST3 / CLAP)</span>
             </button>
             <button
               data-testid="browser-tab-mylibrary"
@@ -2061,6 +2096,196 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               </div>
             </div>
           )}
+
+          {/* TAB 2.75: PLUGINS (VST3 / CLAP) */}
+          {libraryTab === 'plugins' && (() => {
+            const bridge = NativeVstBridge.getInstance();
+            const allPlugins = [...MY_VST_PLUGINS, ...nativePlugins];
+            const favSet = new Set(pluginFavorites);
+            const q = pluginSearchQuery.trim().toLowerCase();
+            const filtered = allPlugins
+              .filter((p) => {
+                if (pluginFormatFilter !== 'ALL' && p.format !== pluginFormatFilter) return false;
+                if (pluginCategoryFilter !== 'all' && p.type !== pluginCategoryFilter) return false;
+                if (q) {
+                  const hay = `${p.name} ${p.vendor} ${p.category} ${p.format}`.toLowerCase();
+                  if (!hay.includes(q)) return false;
+                }
+                return true;
+              })
+              .sort((a, b) => {
+                const af = favSet.has(a.id) ? 0 : 1;
+                const bf = favSet.has(b.id) ? 0 : 1;
+                if (af !== bf) return af - bf;
+                return a.name.localeCompare(b.name);
+              });
+
+            return (
+              <div data-testid="plugins-browser-panel" className="space-y-2 liquid-tab-enter">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[8px] font-mono text-[#7fd2f7] uppercase font-bold">
+                    VST3 &amp; CLAP ({filtered.length})
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="scan-native-plugins-btn"
+                    disabled={isScanningPlugins}
+                    onClick={async () => {
+                      setIsScanningPlugins(true);
+                      try {
+                        const idx = await bridge.fetchOrScanNativePlugins();
+                        registerVstDefinitions(idx.plugins);
+                        setNativePlugins(idx.plugins);
+                      } finally {
+                        setIsScanningPlugins(false);
+                      }
+                    }}
+                    className="py-1 px-2 rounded-[5px] bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-[#9bc6f2] font-bold text-[8px] flex items-center gap-1 cursor-pointer"
+                    title="Scan OS CLAP & VST3 directories in isolated subprocess"
+                  >
+                    <RefreshCw className={`w-2.5 h-2.5 ${isScanningPlugins ? 'animate-spin' : ''}`} />
+                    <span>{isScanningPlugins ? 'Scanning...' : 'Scan Plugins'}</span>
+                  </button>
+                </div>
+
+                {/* Instant Search */}
+                <div className="relative">
+                  <Search className="w-3 h-3 text-[#7a8b82] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={pluginSearchQuery}
+                    onChange={(e) => setPluginSearchQuery(e.target.value)}
+                    placeholder="Filter CLAP / VST3 plugins..."
+                    data-testid="plugins-search-input"
+                    className="w-full pl-6 pr-6 py-1 rounded-[5px] bg-[#0e1512] border border-white/[0.08] text-[9.5px] text-white placeholder-[#6f8077] focus:outline-none focus:border-[#38bdf8]/60"
+                  />
+                  {pluginSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setPluginSearchQuery('')}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#7a8b82] hover:text-white cursor-pointer"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Format Filter Pills (All, CLAP, VST3) & Category Filter (All, Instruments, Effects) */}
+                <div className="flex flex-wrap items-center gap-1 text-[8px] font-mono">
+                  {(['ALL', 'CLAP', 'VST3'] as const).map((fmt) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      data-testid={`plugin-format-pill-${fmt.toLowerCase()}`}
+                      onClick={() => setPluginFormatFilter(fmt)}
+                      className={`px-2 py-0.5 rounded-full border transition-colors cursor-pointer ${
+                        pluginFormatFilter === fmt
+                          ? 'bg-[#38bdf8]/20 border-[#38bdf8]/60 text-[#9ee0fc] font-bold'
+                          : 'bg-white/[0.03] border-white/[0.08] text-[#8fa399] hover:text-white'
+                      }`}
+                    >
+                      {fmt === 'ALL' ? 'All' : fmt}
+                    </button>
+                  ))}
+                  <span className="text-white/15">|</span>
+                  {([
+                    { id: 'all', label: 'All' },
+                    { id: 'instrument', label: 'Instruments' },
+                    { id: 'effect', label: 'Effects' },
+                  ] as const).map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      data-testid={`plugin-category-pill-${cat.id}`}
+                      onClick={() => setPluginCategoryFilter(cat.id)}
+                      className={`px-2 py-0.5 rounded-full border transition-colors cursor-pointer ${
+                        pluginCategoryFilter === cat.id
+                          ? 'bg-[#57d99f]/20 border-[#57d99f]/60 text-[#a5f0ce] font-bold'
+                          : 'bg-white/[0.03] border-white/[0.08] text-[#8fa399] hover:text-white'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Discovered & Built-in Plugins List */}
+                <div className="space-y-1">
+                  {filtered.map((plugin) => {
+                    const isFav = favSet.has(plugin.id);
+                    return (
+                      <div
+                        key={plugin.id}
+                        draggable
+                        data-testid={`plugin-browser-item-${plugin.id}`}
+                        onDoubleClick={() => onAddVstPlugin?.(plugin.id)}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData(
+                            'application/json',
+                            JSON.stringify({
+                              dragKind: 'vst',
+                              pluginId: plugin.id,
+                              vstId: plugin.id,
+                              pluginType: plugin.type,
+                              format: plugin.format,
+                              name: plugin.name,
+                            })
+                          );
+                          e.dataTransfer.setData('text/plain', plugin.name);
+                        }}
+                        className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing group"
+                        title={`Double-click or drag ${plugin.name} (${plugin.format} ${plugin.type}) onto Timeline or Track`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPluginFavorites(bridge.toggleFavoritePlugin(plugin.id));
+                            }}
+                            className={`p-0.5 rounded cursor-pointer ${
+                              isFav ? 'text-amber-400' : 'text-[#5b6b63] hover:text-amber-300'
+                            }`}
+                            title={isFav ? 'Unpin favorite' : 'Pin as favorite'}
+                          >
+                            <Star className={`w-2.5 h-2.5 ${isFav ? 'fill-amber-400' : ''}`} />
+                          </button>
+                          <span
+                            className="w-2 h-2 rounded-[2px] shrink-0"
+                            style={{ backgroundColor: plugin.color }}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-[9px] font-semibold text-[#e6ece9] truncate">
+                              {plugin.name}
+                            </div>
+                            <div className="text-[7.5px] font-mono text-[#7a8b82] truncate">
+                              <span className={plugin.format === 'CLAP' ? 'text-sky-300' : 'text-violet-300'}>
+                                {plugin.format}
+                              </span>{' '}
+                              • {plugin.type === 'instrument' ? 'Instrument' : 'Effect'} • {plugin.vendor}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onAddVstPlugin?.(plugin.id)}
+                          className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 cursor-pointer shrink-0"
+                        >
+                          <Plus className="w-2.5 h-2.5" />
+                          <span>Load</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {filtered.length === 0 && (
+                    <div className="p-3 text-center text-[9px] font-mono text-[#7a8b82] border border-dashed border-white/[0.08] rounded">
+                      No plugins match current filters. Click Scan Plugins to discover CLAP/VST3 binaries.
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* TAB 3: PERMANENT USER CUSTOM SAMPLE LIBRARY */}
           {libraryTab === 'mylibrary' && (

@@ -297,6 +297,7 @@ export interface VstPluginPreset {
 
 export interface VstPluginDefinition {
   id: string;
+  pluginId?: string;
   name: string;
   vendor: string;
   version: string;
@@ -305,6 +306,12 @@ export interface VstPluginDefinition {
   category: string;
   description: string;
   color: string;
+  path?: string;
+  hasSidechain?: boolean;
+  numInputs?: number;
+  numOutputs?: number;
+  latencySamples?: number;
+  isNative?: boolean;
   parameters: VstParameter[];
   presets?: VstPluginPreset[];
 }
@@ -316,7 +323,25 @@ export interface VstPluginInstance {
   type: VstPluginType;
   format?: VstFormat;
   enabled: boolean;
+  bypassed?: boolean;
   mix: number; // 0 to 1 (dry/wet)
+  wetDry?: number; // 0 to 100 (%)
+  sidechainSourceId?: string; // 'none' or track id
+  latencySamples?: number;
+  cpuLoadPct?: number;
+  activeSlot?: 'A' | 'B';
+  paramsA?: Record<string, number>;
+  paramsB?: Record<string, number>;
+  stateBlobBase64?: string;
+  stateBlobA?: string;
+  stateBlobB?: string;
+  crashed?: boolean;
+  crashMessage?: string;
+  isMissing?: boolean;
+  pinnedAlwaysOnTop?: boolean;
+  lastTouchedParamId?: string;
+  lastTouchedParamName?: string;
+  lastTouchedParamValue?: string;
   parameters: Record<string, number>;
 }
 

@@ -1,0 +1,46 @@
+[package]
+name = "plugin-host"
+version = "0.1.0"
+edition = "2021"
+authors = ["AbleMini Pi Audio OS Team"]
+description = "Crash-isolated, zero-allocation native CLAP (clack-host) and VST3 (vst3) plugin host with PDC, wet/dry phase-aligned blend, and background scanner"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "plugin_host"
+path = "src/lib.rs"
+
+[[bin]]
+name = "plugin-scanner"
+path = "src/bin/plugin_scanner.rs"
+
+[[bin]]
+name = "plugin-sandbox-worker"
+path = "src/bin/plugin_sandbox_worker.rs"
+
+[dependencies]
+clack-host = "0.2.0"
+clack-extensions = { version = "0.2.0", features = [
+    "clack-host",
+    "audio-ports",
+    "note-ports",
+    "params",
+    "state",
+    "gui",
+    "latency",
+    "tail",
+    "thread-check",
+    "timer",
+    "posix-fd",
+    "preset-discovery",
+    "raw-window-handle_06",
+] }
+vst3 = "0.3.0"
+raw-window-handle = "0.6"
+rtrb = "0.3"
+shared_memory = "0.12"
+libloading = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+thiserror = "2"

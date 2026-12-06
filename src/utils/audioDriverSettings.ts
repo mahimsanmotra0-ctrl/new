@@ -38,6 +38,8 @@ export interface AudioSettingsState {
     exclusiveLock: boolean;
   };
   warping?: AudioWarpingSettings;
+  pluginSandboxEnabled?: boolean;
+  customPluginFolders?: string[];
 }
 
 export const DEFAULT_WARPING_SETTINGS: AudioWarpingSettings = {
