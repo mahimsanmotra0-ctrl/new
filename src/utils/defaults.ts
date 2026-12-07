@@ -5,11 +5,14 @@
 
 import {
   DrumPad,
+  MasterControlRoomState,
   MasterLimiterClipperState,
+  MixerViewMatrixState,
   ProjectState,
   ReturnSlotLetter,
   Track,
   UniversalMacroKnob,
+  VcaGroup,
 } from '../types/daw';
 import { createMasterFxCard } from './masterFxRack';
 
@@ -276,6 +279,45 @@ export function createDefaultDrumPads(kitName: string = '808'): DrumPad[] {
   }));
 }
 
+export function createDefaultVcaGroups(): VcaGroup[] {
+  return [
+    { id: 'vca_drums', name: 'Drums VCA', color: '#57d99f', volume: 1.0, mute: false, solo: false },
+    { id: 'vca_bass', name: 'Bass VCA', color: '#38bdf8', volume: 1.0, mute: false, solo: false },
+    { id: 'vca_vocals', name: 'Vocals VCA', color: '#f472b6', volume: 1.0, mute: false, solo: false },
+    { id: 'vca_fx', name: 'FX VCA', color: '#a78bfa', volume: 1.0, mute: false, solo: false },
+  ];
+}
+
+export function createDefaultMixerViewMatrix(): MixerViewMatrixState {
+  return {
+    showIo: true,
+    showRoutingStrings: true,
+    showFxSlots: true,
+    showConsoleStrip: false,
+    showTrackDelay: false,
+    showCrossfader: false,
+    showAllStrings: false,
+    stringsOpacity: 0.72,
+    meterMode: 'led',
+    widthMode: 'standard',
+    dockSide: 'left',
+    showCurrentTrack: true,
+    relativeTrimMode: false,
+  };
+}
+
+export function createDefaultMasterControlRoom(): MasterControlRoomState {
+  return {
+    monoCheck: false,
+    dimEnabled: false,
+    dimDb: -20,
+    referenceActive: false,
+    referenceTrackId: null,
+    referenceLabel: null,
+    referenceVolume: 0.85,
+  };
+}
+
 export function createDefaultProject(): ProjectState {
   return {
     id: `proj_${Date.now()}`,
@@ -295,6 +337,17 @@ export function createDefaultProject(): ProjectState {
     masterFxChain: [],
     masterDynamics: createDefaultMasterDynamics(),
     musicalKey: { root: 0, scale: 'Natural Minor' },
+    vcaGroups: createDefaultVcaGroups(),
+    vcaGroupsSuspended: false,
+    spilledBusId: null,
+    faderFlipBusId: null,
+    crossfaderPosition: 0,
+    mixerViewMatrix: createDefaultMixerViewMatrix(),
+    mixerSnapshots: [],
+    activeMixerSnapshotId: null,
+    channelStripPresets: [],
+    masterControlRoom: createDefaultMasterControlRoom(),
   };
 }
+
 

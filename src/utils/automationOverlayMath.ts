@@ -14,7 +14,7 @@ export interface OverlayParamCandidate {
   unit?: string;
 }
 
-export function getOverlayParamCandidates(track?: { volume?: number; pan?: number; fx?: Track['fx'] }): OverlayParamCandidate[] {
+export function getOverlayParamCandidates(track?: { volume?: number; pan?: number; fx?: Track['fx']; relativeTrimDb?: number; stereoSeparation?: number; inputGainDb?: number }): OverlayParamCandidate[] {
   return [
     {
       paramId: 'track:volume',
@@ -25,12 +25,36 @@ export function getOverlayParamCandidates(track?: { volume?: number; pan?: numbe
       unit: '%',
     },
     {
+      paramId: 'track:relativeTrimDb',
+      paramLabel: 'Relative Trim',
+      min: -12,
+      max: 12,
+      defaultValue: track?.relativeTrimDb ?? 0,
+      unit: 'dB',
+    },
+    {
       paramId: 'track:pan',
       paramLabel: 'Pan',
       min: -1,
       max: 1,
       defaultValue: track?.pan ?? 0,
       unit: '',
+    },
+    {
+      paramId: 'track:stereoSeparation',
+      paramLabel: 'Stereo Sep',
+      min: -1,
+      max: 1,
+      defaultValue: track?.stereoSeparation ?? 0,
+      unit: '%',
+    },
+    {
+      paramId: 'track:inputGainDb',
+      paramLabel: 'Input Trim',
+      min: -24,
+      max: 24,
+      defaultValue: track?.inputGainDb ?? 0,
+      unit: 'dB',
     },
     {
       paramId: 'fx:filterCutoff',

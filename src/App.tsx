@@ -31,6 +31,11 @@ import {
   Track,
   UltimateSequencerState,
   UniversalMacroKnob,
+  VcaGroup,
+  MixerViewMatrixState,
+  MixerSnapshot,
+  ChannelStripPreset,
+  MasterControlRoomState,
   VstPluginDefinition,
   VstPluginInstance,
 } from './types/daw';
@@ -182,6 +187,11 @@ import { CompactHudPill } from './components/CompactHudPill';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { HistorySnapshotsDrawer } from './components/HistorySnapshotsDrawer';
 import { computeAutoMixerRoute, splitTrackIntoChannelTracks } from './utils/midiWorkflows';
+import {
+  cloneFxCardForTrackCopy,
+  computeSequentialAutoMixerRoutes,
+  reorderFxChainSlot,
+} from './utils/ableConsolePro';
 import { resolvePrimaryTabForTrackDoubleClick } from './utils/mixerRoutingMath';
 import type { PitchEditorSessionState } from './types/pitchEditor';
 import type { HarmonyTrackSpec } from './utils/pitchEditorMath';
@@ -829,6 +839,34 @@ export default function App() {
   }, [project.masterFxChain, project.masterDynamics, audioEngine]);
 
   useEffect(() => {
+    audioEngine.setConsoleMixState({
+      vcaGroups: project.vcaGroups,
+      vcaGroupsSuspended: project.vcaGroupsSuspended,
+      crossfaderPosition: project.crossfaderPosition,
+      controlRoom: project.masterControlRoom,
+    });
+  }, [
+    project.vcaGroups,
+    project.vcaGroupsSuspended,
+    project.crossfaderPosition,
+    project.masterControlRoom,
+    audioEngine,
+  ]);
+
+  useEffect(() => {
+    if (
+      isPlaying &&
+      project.masterControlRoom?.referenceActive &&
+      audioEngine.hasLoadedReferenceBuffer()
+    ) {
+      const secPerBeat = 60 / Math.max(40, project.bpm || 120);
+      audioEngine.startReferencePlayback(audioEngine.getPlayheadBeat() * secPerBeat);
+    } else {
+      audioEngine.stopReferencePlayback();
+    }
+  }, [isPlaying, project.masterControlRoom?.referenceActive, project.bpm, audioEngine]);
+
+  useEffect(() => {
     audioEngine.applyLiveAutomationAndUniversalKnobs(
       project,
       audioEngine.getExactContinuousBeat()
@@ -912,8 +950,12 @@ export default function App() {
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'l' || e.key === 'L')) {
         e.preventDefault();
-        const tid = projectRef.current.selectedTrackId;
-        if (tid) handleAutoRouteTrackMixerRef.current(tid);
+        if (e.shiftKey) {
+          handleAutoRouteTracksSequentialRef.current();
+        } else {
+          const tid = projectRef.current.selectedTrackId;
+          if (tid) handleAutoRouteTrackMixerRef.current(tid);
+        }
         return;
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'h' || e.key === 'H')) {
@@ -1445,6 +1487,30 @@ export default function App() {
             } else if (updates.pan !== undefined && updates.pan !== t.pan) {
               changedParamId = 'track:pan';
               changedDomainVal = updates.pan;
+            } else if (
+              updates.relativeTrimDb !== undefined &&
+              updates.relativeTrimDb !== t.relativeTrimDb
+            ) {
+              changedParamId = 'track:relativeTrimDb';
+              changedDomainVal = updates.relativeTrimDb;
+            } else if (updates.inputGainDb !== undefined && updates.inputGainDb !== t.inputGainDb) {
+              changedParamId = 'track:inputGainDb';
+              changedDomainVal = updates.inputGainDb;
+            } else if (updates.panLeft !== undefined && updates.panLeft !== t.panLeft) {
+              changedParamId = 'track:panLeft';
+              changedDomainVal = updates.panLeft;
+            } else if (updates.panRight !== undefined && updates.panRight !== t.panRight) {
+              changedParamId = 'track:panRight';
+              changedDomainVal = updates.panRight;
+            } else if (
+              updates.stereoSeparation !== undefined &&
+              updates.stereoSeparation !== t.stereoSeparation
+            ) {
+              changedParamId = 'track:stereoSeparation';
+              changedDomainVal = updates.stereoSeparation;
+            } else if (updates.mute !== undefined && updates.mute !== t.mute) {
+              changedParamId = 'track:mute';
+              changedDomainVal = updates.mute ? 1 : 0;
             } else if (updates.attack !== undefined && updates.attack !== t.attack) {
               changedParamId = 'fx:attack';
               changedDomainVal = updates.attack;
@@ -2179,6 +2245,60 @@ export default function App() {
   };
   const handleAutoRouteTrackMixerRef = useRef(handleAutoRouteTrackMixer);
   handleAutoRouteTrackMixerRef.current = handleAutoRouteTrackMixer;
+
+  // FL-Style Sequential Multi-Track Routing (Shift+Ctrl+L)
+  const handleAutoRouteTracksSequential = () => {
+    const cur = projectRef.current;
+    pushUndoSnapshot('Route Selected Tracks Sequentially');
+    const nextTracks = computeSequentialAutoMixerRoutes(cur.tracks, selectedTrackIds);
+    setProject((p) => {
+      const nextProj = { ...p, tracks: nextTracks };
+      projectRef.current = nextProj;
+      return nextProj;
+    });
+  };
+  const handleAutoRouteTracksSequentialRef = useRef(handleAutoRouteTracksSequential);
+  handleAutoRouteTracksSequentialRef.current = handleAutoRouteTracksSequential;
+
+  const handleUpdateProjectConsole = (
+    updates: Partial<ProjectState>,
+    undoLabel?: string
+  ) => {
+    if (undoLabel) {
+      pushUndoSnapshot(undoLabel);
+    }
+    const beat = audioEngine.getExactContinuousBeat();
+    setProject((p) => {
+      let nextLanes = updates.automationLanes ?? p.automationLanes;
+      if (
+        updates.crossfaderPosition !== undefined &&
+        updates.crossfaderPosition !== p.crossfaderPosition &&
+        nextLanes?.some((l) => l.trackId === 'master' && l.paramId === 'master:crossfader')
+      ) {
+        const edited = applyLiveKnobAutomationEdit({
+          lanes: nextLanes,
+          targetId: 'master',
+          paramId: 'master:crossfader',
+          domainValue: updates.crossfaderPosition,
+          beat,
+          isPlaying: audioEngine.isRunning(),
+          recordMode: p.automationRecordMode || 'off',
+          isTouching: false,
+          latchedActive: false,
+          preferredColor: '#57d99f',
+        });
+        nextLanes = edited.lanes;
+      }
+      const nextProj: ProjectState = {
+        ...p,
+        ...updates,
+        automationLanes: nextLanes,
+      };
+      projectRef.current = nextProj;
+      audioEngine.applyLiveAutomationAndUniversalKnobs(nextProj, beat);
+      return nextProj;
+    });
+  };
 
   // FL-Style Kill Lingering Reverb / Delay / Voices (Ctrl+H)
   const handleKillLingeringTails = () => {
@@ -3151,6 +3271,79 @@ export default function App() {
       fxInstanceId,
       seq: prev.seq + 1,
     }));
+  };
+
+  const handleReorderTrackFx = (
+    targetId: 'master' | string,
+    fromIdx: number,
+    toIdx: number
+  ) => {
+    pushUndoSnapshot('Reorder FX Slot');
+    setProject((p) => {
+      if (targetId === 'master') {
+        const res = reorderFxChainSlot(p.masterFxChain || [], fromIdx, toIdx);
+        return { ...p, masterFxChain: res.chain };
+      }
+      return {
+        ...p,
+        tracks: p.tracks.map((t) => {
+          if (t.id !== targetId) return t;
+          const res = reorderFxChainSlot(
+            t.masterFxChain || [],
+            fromIdx,
+            toIdx,
+            t.postFaderFxStartIndex
+          );
+          return {
+            ...t,
+            masterFxChain: res.chain,
+            postFaderFxStartIndex: res.postFaderStartIndex,
+          };
+        }),
+      };
+    });
+  };
+
+  const handleCopyFxToTrack = (
+    sourceTargetId: 'master' | string,
+    instanceId: string,
+    destTargetId: 'master' | string
+  ) => {
+    const cur = projectRef.current;
+    const srcChain =
+      sourceTargetId === 'master'
+        ? cur.masterFxChain || []
+        : cur.tracks.find((t) => t.id === sourceTargetId)?.masterFxChain || [];
+    let found: MasterFxCardNode | undefined;
+    for (const node of srcChain) {
+      if (node.kind === 'effect' && node.instanceId === instanceId) {
+        found = node;
+        break;
+      }
+      if (node.kind === 'rack') {
+        const hit = node.children.find((c) => c.instanceId === instanceId);
+        if (hit) {
+          found = hit;
+          break;
+        }
+      }
+    }
+    if (!found) return;
+    const cloned = cloneFxCardForTrackCopy(found);
+    pushUndoSnapshot('Copy FX Across Channel');
+    setProject((p) => {
+      if (destTargetId === 'master') {
+        return { ...p, masterFxChain: [...(p.masterFxChain || []), cloned] };
+      }
+      return {
+        ...p,
+        tracks: p.tracks.map((t) =>
+          t.id === destTargetId
+            ? { ...t, masterFxChain: [...(t.masterFxChain || []), cloned] }
+            : t
+        ),
+      };
+    });
   };
 
   const findParametricEqCard = (chain?: MasterFxChainNode[]): MasterFxCardNode | null => {
@@ -6708,6 +6901,21 @@ export default function App() {
             }
           }}
           onOpenMasterLimiter={() => setIsMasterLimiterOpen(true)}
+          vcaGroups={project.vcaGroups}
+          vcaGroupsSuspended={project.vcaGroupsSuspended}
+          spilledBusId={project.spilledBusId}
+          faderFlipBusId={project.faderFlipBusId}
+          crossfaderPosition={project.crossfaderPosition}
+          mixerViewMatrix={project.mixerViewMatrix}
+          mixerSnapshots={project.mixerSnapshots}
+          activeMixerSnapshotId={project.activeMixerSnapshotId}
+          channelStripPresets={project.channelStripPresets}
+          masterControlRoom={project.masterControlRoom}
+          selectedTrackIds={selectedTrackIds}
+          onUpdateProjectConsole={handleUpdateProjectConsole}
+          onAutoRouteTracksSequential={handleAutoRouteTracksSequential}
+          onReorderTrackFx={handleReorderTrackFx}
+          onCopyFxToTrack={handleCopyFxToTrack}
         />
 
         {/* Bottom-Right Side-by-Side Spectrum Analyzer (Live alongside Instrument / Piano Roll / Clips) */}

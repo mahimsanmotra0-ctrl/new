@@ -33,12 +33,18 @@ import {
   LayoutGrid,
 } from 'lucide-react';
 import {
+  ChannelStripPreset,
   DrumPad,
+  MasterControlRoomState,
   MasterFxCardNode,
   MasterFxChainNode,
   MidiNote,
+  MixerSnapshot,
+  MixerViewMatrixState,
+  ProjectState,
   Track,
   UniversalMacroKnob,
+  VcaGroup,
 } from '../types/daw';
 import type { AbleEqProState } from '../types/ableEqPro';
 import { createDefaultAbleEqProState } from '../utils/ableEqProDsp';
@@ -244,6 +250,21 @@ interface PianoRollDeckProps {
   onToggleMasterFxCard?: (targetId: 'master' | string, instanceId: string) => void;
   onUpdateMasterFxCardMix?: (targetId: 'master' | string, instanceId: string, mix: number) => void;
   onOpenMasterLimiter?: () => void;
+  vcaGroups?: VcaGroup[];
+  vcaGroupsSuspended?: boolean;
+  spilledBusId?: string | null;
+  faderFlipBusId?: string | null;
+  crossfaderPosition?: number;
+  mixerViewMatrix?: MixerViewMatrixState;
+  mixerSnapshots?: MixerSnapshot[];
+  activeMixerSnapshotId?: string | null;
+  channelStripPresets?: ChannelStripPreset[];
+  masterControlRoom?: MasterControlRoomState;
+  selectedTrackIds?: string[];
+  onUpdateProjectConsole?: (updates: Partial<ProjectState>, undoLabel?: string) => void;
+  onAutoRouteTracksSequential?: () => void;
+  onReorderTrackFx?: (targetId: 'master' | string, fromIdx: number, toIdx: number) => void;
+  onCopyFxToTrack?: (sourceTargetId: 'master' | string, instanceId: string, destTargetId: 'master' | string) => void;
 }
 
 export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
@@ -323,6 +344,21 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   onToggleMasterFxCard,
   onUpdateMasterFxCardMix,
   onOpenMasterLimiter,
+  vcaGroups,
+  vcaGroupsSuspended,
+  spilledBusId,
+  faderFlipBusId,
+  crossfaderPosition,
+  mixerViewMatrix,
+  mixerSnapshots,
+  activeMixerSnapshotId,
+  channelStripPresets,
+  masterControlRoom,
+  selectedTrackIds,
+  onUpdateProjectConsole,
+  onAutoRouteTracksSequential,
+  onReorderTrackFx,
+  onCopyFxToTrack,
 }) => {
   const [localMinimized, setLocalMinimized] = useState<boolean>(false);
   const isMinimized = controlledMinimized !== undefined ? controlledMinimized : localMinimized;
@@ -6271,6 +6307,21 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             openTabExplicitly(resolvePrimaryTabForTrackDoubleClick(targetTrack));
           }}
           onMixerHeightChange={setBottomMixerHeightPx}
+          vcaGroups={vcaGroups}
+          vcaGroupsSuspended={vcaGroupsSuspended}
+          spilledBusId={spilledBusId}
+          faderFlipBusId={faderFlipBusId}
+          crossfaderPosition={crossfaderPosition}
+          mixerViewMatrix={mixerViewMatrix}
+          mixerSnapshots={mixerSnapshots}
+          activeMixerSnapshotId={activeMixerSnapshotId}
+          channelStripPresets={channelStripPresets}
+          masterControlRoom={masterControlRoom}
+          selectedTrackIds={selectedTrackIds}
+          onUpdateProjectConsole={onUpdateProjectConsole}
+          onAutoRouteTracksSequential={onAutoRouteTracksSequential}
+          onReorderTrackFx={onReorderTrackFx}
+          onCopyFxToTrack={onCopyFxToTrack}
         />
       )}
 

@@ -22,9 +22,12 @@ import { retrogradeNotes } from './midiTransforms';
 import { mirrorTrimRange, reversePeaksArray } from './sampleReverse';
 import { getNotesInClip, getTrackAudioClips, getTrackMidiClips, buildAudioClipUpdates } from './timelineClips';
 import {
+  createDefaultMasterControlRoom,
   createDefaultMasterDynamics,
+  createDefaultMixerViewMatrix,
   createDefaultReturnTracks,
   createDefaultUniversalKnobs,
+  createDefaultVcaGroups,
 } from './defaults';
 
 /**
@@ -322,6 +325,28 @@ export function normalizeLoadedProjectState(raw: Partial<ProjectState> | null | 
     timelineMarkers: Array.isArray(raw?.timelineMarkers) ? raw.timelineMarkers : [],
     markerJumpQuantize: raw?.markerJumpQuantize || '1bar',
     markerGuidesVisible: raw?.markerGuidesVisible ?? false,
+    vcaGroups:
+      Array.isArray(raw?.vcaGroups) && raw.vcaGroups.length > 0
+        ? raw.vcaGroups
+        : createDefaultVcaGroups(),
+    vcaGroupsSuspended: raw?.vcaGroupsSuspended ?? false,
+    spilledBusId: raw?.spilledBusId ?? null,
+    faderFlipBusId: raw?.faderFlipBusId ?? null,
+    crossfaderPosition:
+      typeof raw?.crossfaderPosition === 'number'
+        ? Math.max(-1, Math.min(1, raw.crossfaderPosition))
+        : 0,
+    mixerViewMatrix: {
+      ...createDefaultMixerViewMatrix(),
+      ...(raw?.mixerViewMatrix || {}),
+    },
+    mixerSnapshots: Array.isArray(raw?.mixerSnapshots) ? raw.mixerSnapshots : [],
+    activeMixerSnapshotId: raw?.activeMixerSnapshotId ?? null,
+    channelStripPresets: Array.isArray(raw?.channelStripPresets) ? raw.channelStripPresets : [],
+    masterControlRoom: {
+      ...createDefaultMasterControlRoom(),
+      ...(raw?.masterControlRoom || {}),
+    },
   };
 
   // Ensure default Return A & B tracks exist for Sends A-L workflows if saved project had none

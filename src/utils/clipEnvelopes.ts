@@ -268,7 +268,12 @@ export function resolveClipEnvelopeDevices(params: {
     const devId = 'mixer';
     const mixerParams = markParams(devId, [
       { id: 'track:volume', label: 'Track Volume', bipolar: true, min: -100, max: 100, unit: '%' },
+      { id: 'track:relativeTrimDb', label: 'Relative Trim', bipolar: true, min: -12, max: 12, unit: 'dB' },
+      { id: 'track:inputGainDb', label: 'Input Trim', bipolar: true, min: -24, max: 24, unit: 'dB' },
       { id: 'track:pan', label: 'Pan', bipolar: true, min: -100, max: 100, unit: '%' },
+      { id: 'track:panLeft', label: 'Split Pan L', bipolar: true, min: -100, max: 100, unit: '%' },
+      { id: 'track:panRight', label: 'Split Pan R', bipolar: true, min: -100, max: 100, unit: '%' },
+      { id: 'track:stereoSeparation', label: 'Stereo Separation', bipolar: true, min: -100, max: 100, unit: '%' },
       { id: 'fx:filterCutoff', label: 'Filter Cutoff', bipolar: true, min: -100, max: 100, unit: '%' },
       { id: 'fx:resonance', label: 'Resonance', bipolar: true, min: -100, max: 100, unit: '%' },
       { id: 'fx:drive', label: 'Drive', bipolar: true, min: -100, max: 100, unit: '%' },

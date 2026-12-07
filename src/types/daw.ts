@@ -170,8 +170,9 @@ export type SlicerChokeGroup = '' | 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H
 export type SlicerFilterType = 'lowpass' | 'highpass' | 'bandpass';
 
 export interface TrackSendConfig {
-  level: number; // 0 to 1
+  level: number; // 0 to 1.25 (FL-style up to 125%)
   preFader: boolean;
+  isSidechain?: boolean; // silent sidechain feed (level effectively 0 audio sum)
 }
 
 export interface DrumSliceItem {
@@ -990,6 +991,100 @@ export type ReturnSlotLetter = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | '
 export type AudioInputChannelMode = 'mono-left' | 'mono-right' | 'stereo';
 export type AudioInputMonitoringMode = 'off' | 'auto' | 'in';
 
+export type MixerPanMode = 'balance' | 'split';
+export type CrossfaderAssign = 'none' | 'A' | 'B';
+export type MixerWidthMode = 'compact' | 'standard' | 'wide';
+export type MixerMeterMode = 'led' | 'waveform';
+
+export interface ChannelConsoleEqState {
+  enabled: boolean;
+  hpfHz: number; // 20..500
+  lowGainDb: number; // -15..+15
+  midFreqHz: number; // 180..7500
+  midGainDb: number; // -15..+15
+  highGainDb: number; // -15..+15
+}
+
+export interface VcaGroup {
+  id: string;
+  name: string;
+  color: string;
+  volume: number; // 0..1.2 (1.0 = unity 0dB scaling)
+  mute: boolean;
+  solo: boolean;
+}
+
+export interface MixerSnapshotTrackState {
+  volume: number;
+  pan: number;
+  panLeft?: number;
+  panRight?: number;
+  panMode?: MixerPanMode;
+  relativeTrimDb?: number;
+  mute: boolean;
+  solo: boolean;
+  soloSafe?: boolean;
+  inputGainDb?: number;
+  stereoSeparation?: number;
+  phaseInvert?: boolean;
+  delayMs?: number;
+  fxBypassed?: boolean;
+  crossfaderAssign?: CrossfaderAssign;
+  outputTargetId?: string;
+  sends?: Record<string, TrackSendConfig>;
+}
+
+export interface MixerSnapshot {
+  id: string;
+  name: string;
+  timestamp?: number;
+  isolatedTrackIds: string[];
+  tracks: Record<string, MixerSnapshotTrackState>;
+  masterVolume: number;
+}
+
+export interface ChannelStripPreset {
+  id: string;
+  name: string;
+  category?: string;
+  createdAt?: number;
+  inputGainDb?: number;
+  phaseInvert?: boolean;
+  stereoSeparation?: number;
+  consoleEq?: ChannelConsoleEqState;
+  consoleCompDrive?: number;
+  fx: Partial<TrackEffects>;
+  masterFxChain: MasterFxChainNode[];
+  postFaderFxStartIndex?: number;
+  vstPlugins?: VstPluginInstance[];
+}
+
+export interface MixerViewMatrixState {
+  showIo: boolean;
+  showRoutingStrings: boolean;
+  showFxSlots: boolean;
+  showConsoleStrip: boolean;
+  showTrackDelay: boolean;
+  showCrossfader: boolean;
+  showAllStrings: boolean;
+  stringsOpacity: number; // 0.15..1.0
+  meterMode: MixerMeterMode;
+  widthMode: MixerWidthMode;
+  dockSide: 'left' | 'right';
+  showCurrentTrack: boolean;
+  relativeTrimMode: boolean;
+}
+
+export interface MasterControlRoomState {
+  monoCheck: boolean;
+  dimEnabled: boolean;
+  dimDb: number; // e.g. -20
+  referenceActive: boolean;
+  referenceTrackId?: string | null;
+  referenceLabel?: string | null;
+  referenceVolume?: number; // 0..1.2
+}
+
 export interface Track {
   id: string;
   name: string;
@@ -1022,8 +1117,22 @@ export interface Track {
   prePostRecording?: 'pre' | 'post';
   volume: number; // 0 to 1.2
   pan: number; // -1 to 1
+  panMode?: MixerPanMode;
+  panLeft?: number; // -1 to 1 (split stereo left channel pan)
+  panRight?: number; // -1 to 1 (split stereo right channel pan)
+  relativeTrimDb?: number; // -12 to +12 dB trim over volume automation
+  inputGainDb?: number; // -24 to +24 dB pre-fader console input trim
   mute: boolean;
   solo: boolean;
+  soloSafe?: boolean;
+  pflCue?: boolean;
+  crossfaderAssign?: CrossfaderAssign;
+  delayMs?: number; // -100 to +100 ms per-track delay
+  notepad?: string;
+  vcaGroupId?: string | null;
+  consoleEq?: ChannelConsoleEqState;
+  consoleCompDrive?: number; // 0 to 1 single-knob channel comp / console drive
+  postFaderFxStartIndex?: number; // Cubase-style Pre/Post divider index in masterFxChain
   // Instrument preset
   instrumentType: 'lead' | 'bass' | 'pad' | 'keys' | 'piano' | 'rhodes' | 'pluck' | 'harpsichord' | 'organ' | 'guitar' | 'strings' | 'brass' | 'drums' | 'vocal' | 'sampler' | 'synth' | 'custom' | 'empty' | 'none';
   keyInstrumentId?: KeyInstrumentId;
@@ -1125,4 +1234,14 @@ export interface ProjectState {
   timelineMarkers?: TimelineMarker[];
   markerJumpQuantize?: MarkerJumpQuantize;
   markerGuidesVisible?: boolean;
+  vcaGroups?: VcaGroup[];
+  vcaGroupsSuspended?: boolean;
+  spilledBusId?: string | null;
+  faderFlipBusId?: string | null;
+  crossfaderPosition?: number; // -1 (A) to +1 (B)
+  mixerViewMatrix?: MixerViewMatrixState;
+  mixerSnapshots?: MixerSnapshot[];
+  activeMixerSnapshotId?: string | null;
+  channelStripPresets?: ChannelStripPreset[];
+  masterControlRoom?: MasterControlRoomState;
 }

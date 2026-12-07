@@ -6,11 +6,13 @@
 import {
   AudioClipData,
   DrumPad,
+  MasterControlRoomState,
   MasterFxCardNode,
   MasterFxChainNode,
   MasterLimiterClipperState,
   ProjectState,
   Track,
+  VcaGroup,
 } from '../types/daw';
 import { SoundfontManager } from './SoundfontManager';
 import { EffectNodeChain, MODULAR_EFFECTS_REGISTRY } from './ModularEffectsRack';
@@ -78,7 +80,15 @@ import {
   dbToLinear,
   evaluateMasterDynamicsSnapshot,
 } from '../utils/clipWarping';
-import { createDefaultMasterDynamics } from '../utils/defaults';
+import {
+  createDefaultMasterControlRoom,
+  createDefaultMasterDynamics,
+} from '../utils/defaults';
+import {
+  computeConsoleStereoMatrix,
+  dbToLinearSafe,
+  resolveEffectiveTrackOutputGain,
+} from '../utils/ableConsolePro';
 import {
   denormalizeAutomationValue,
   evaluateAllUniversalKnobTargets,
@@ -132,6 +142,19 @@ export class AudioEngine {
   private masterSpecAnalyserL: AnalyserNode | null = null;
   private masterSpecAnalyserR: AnalyserNode | null = null;
   private masterDryGain: GainNode | null = null;
+  private masterMixMonitorGain: GainNode | null = null;
+  private masterMonoGainLL: GainNode | null = null;
+  private masterMonoGainLR: GainNode | null = null;
+  private masterMonoGainRL: GainNode | null = null;
+  private masterMonoGainRR: GainNode | null = null;
+  private masterDimGain: GainNode | null = null;
+  private masterControlRoomState: MasterControlRoomState = createDefaultMasterControlRoom();
+  private consoleVcaGroups: VcaGroup[] = [];
+  private consoleVcaSuspended: boolean = false;
+  private consoleCrossfaderPos: number = 0;
+  private referenceAudioBuffer: AudioBuffer | null = null;
+  private referenceSourceNode: AudioBufferSourceNode | null = null;
+  private referenceGainNode: GainNode | null = null;
   private masterSweepFilter: BiquadFilterNode | null = null;
   private masterSweepMakeUp: GainNode | null = null;
   private masterSweepWetGain: GainNode | null = null;
@@ -167,6 +190,13 @@ export class AudioEngine {
     string,
     {
       input: GainNode;
+      inputTrimGain: GainNode;
+      consoleHpf: BiquadFilterNode;
+      consoleLow: BiquadFilterNode;
+      consoleMid: BiquadFilterNode;
+      consoleHigh: BiquadFilterNode;
+      trackDelayNode: DelayNode;
+      sidechainDuckGain: GainNode;
       output: GainNode;
       panner: StereoPannerNode;
       splitter: ChannelSplitterNode;
@@ -195,9 +225,10 @@ export class AudioEngine {
       matrixGainRR: GainNode;
       matrixMerger: ChannelMergerNode;
       destinationGroupId: string | null;
-      sendTaps: Map<string, { gain: GainNode; preFader: boolean }>;
+      sendTaps: Map<string, { gain: GainNode; preFader: boolean; isSidechain?: boolean }>;
     }
   > = new Map();
+  private sidechainSourcesByTarget: Map<string, Set<string>> = new Map();
 
   // Active drum pad / slice voices for Trigger/Gate/Thru & Choke Group control
   private activeDrumPadVoices: Map<
@@ -622,6 +653,24 @@ export class AudioEngine {
       this.masterDryGain = this.ctx.createGain();
       this.masterDryGain.gain.setValueAtTime(1, this.ctx.currentTime);
 
+      // Master Control Room Monitor Matrix (Mono Check, -20dB Dim, Reference Track A/B)
+      this.masterMixMonitorGain = this.ctx.createGain();
+      this.masterMixMonitorGain.gain.setValueAtTime(1, this.ctx.currentTime);
+      const monSplitter = this.ctx.createChannelSplitter(2);
+      const monMerger = this.ctx.createChannelMerger(2);
+      this.masterMonoGainLL = this.ctx.createGain();
+      this.masterMonoGainLR = this.ctx.createGain();
+      this.masterMonoGainRL = this.ctx.createGain();
+      this.masterMonoGainRR = this.ctx.createGain();
+      this.masterMonoGainLL.gain.setValueAtTime(1, this.ctx.currentTime);
+      this.masterMonoGainLR.gain.setValueAtTime(0, this.ctx.currentTime);
+      this.masterMonoGainRL.gain.setValueAtTime(0, this.ctx.currentTime);
+      this.masterMonoGainRR.gain.setValueAtTime(1, this.ctx.currentTime);
+      this.masterDimGain = this.ctx.createGain();
+      this.masterDimGain.gain.setValueAtTime(1, this.ctx.currentTime);
+      this.referenceGainNode = this.ctx.createGain();
+      this.referenceGainNode.gain.setValueAtTime(0, this.ctx.currentTime);
+
       this.masterSweepFilter = this.ctx.createBiquadFilter();
       this.masterSweepFilter.type = 'bandpass';
       this.masterSweepFilter.frequency.setValueAtTime(1000, this.ctx.currentTime);
@@ -633,7 +682,7 @@ export class AudioEngine {
       this.masterSweepWetGain = this.ctx.createGain();
       this.masterSweepWetGain.gain.setValueAtTime(0, this.ctx.currentTime);
 
-      // Master graph: masterGain -> masterAbleEq -> masterFilter -> [SoftClip Wet | Dry] -> Lookahead -> Drive -> Limiter -> SafetyClamp -> Out/Analysers
+      // Master graph: masterGain -> masterAbleEq -> masterFilter -> [SoftClip Wet | Dry] -> Lookahead -> Drive -> Limiter -> SafetyClamp -> ControlRoom -> Out/Analysers
       this.masterGain.connect(this.masterAbleEq.input);
       this.masterAbleEq.output.connect(this.masterFilter);
 
@@ -650,7 +699,19 @@ export class AudioEngine {
       this.masterLimiter.connect(this.masterSafetyClamp);
 
       this.masterSafetyClamp.connect(this.masterDryGain);
-      this.masterDryGain.connect(this.ctx.destination);
+      this.masterDryGain.connect(monSplitter);
+      monSplitter.connect(this.masterMonoGainLL, 0);
+      monSplitter.connect(this.masterMonoGainLR, 1);
+      monSplitter.connect(this.masterMonoGainRL, 0);
+      monSplitter.connect(this.masterMonoGainRR, 1);
+      this.masterMonoGainLL.connect(monMerger, 0, 0);
+      this.masterMonoGainLR.connect(monMerger, 0, 0);
+      this.masterMonoGainRL.connect(monMerger, 0, 1);
+      this.masterMonoGainRR.connect(monMerger, 0, 1);
+      monMerger.connect(this.masterMixMonitorGain);
+      this.masterMixMonitorGain.connect(this.masterDimGain);
+      this.masterDimGain.connect(this.ctx.destination);
+      this.referenceGainNode.connect(this.masterDimGain);
 
       this.masterSafetyClamp.connect(this.masterSweepFilter);
       this.masterSweepFilter.connect(this.masterSweepMakeUp);
@@ -660,6 +721,8 @@ export class AudioEngine {
       this.masterSafetyClamp.connect(this.masterSplitter);
       this.masterSplitter.connect(this.masterAnalyserL, 0);
       this.masterSplitter.connect(this.masterAnalyserR, 1);
+
+      this.applyControlRoomState(this.masterControlRoomState);
 
       this.applyLiveMasterBusState(this.masterFxChainState, this.masterDynamicsState);
 
@@ -1538,6 +1601,181 @@ export class AudioEngine {
     };
   }
 
+  public resetIntegratedLufs() {
+    this.masterIntegratedLufsSum = 0;
+    this.masterIntegratedLufsCount = 0;
+  }
+
+  public setConsoleMixState(opts: {
+    vcaGroups?: VcaGroup[];
+    vcaGroupsSuspended?: boolean;
+    crossfaderPosition?: number;
+    controlRoom?: MasterControlRoomState;
+  }) {
+    if (opts.vcaGroups) this.consoleVcaGroups = opts.vcaGroups;
+    if (opts.vcaGroupsSuspended !== undefined) this.consoleVcaSuspended = opts.vcaGroupsSuspended;
+    if (opts.crossfaderPosition !== undefined) this.consoleCrossfaderPos = opts.crossfaderPosition;
+    if (opts.controlRoom) {
+      this.applyControlRoomState(opts.controlRoom);
+    }
+    if (this.ctx) {
+      const now = this.ctx.currentTime;
+      const allTracksList = Array.from(this.pendingTracks.values());
+      this.pendingTracks.forEach((pt) => {
+        const ptNodes = this.trackNodes.get(pt.id);
+        if (!ptNodes) return;
+        const muted = evaluateGroupAndTrackMute(pt, allTracksList);
+        const eff = resolveEffectiveTrackOutputGain({
+          track: pt,
+          vcaGroups: this.consoleVcaGroups,
+          vcaGroupsSuspended: this.consoleVcaSuspended,
+          crossfaderPosition: this.consoleCrossfaderPos,
+        });
+        const target = muted || eff.vcaMuted ? 0 : eff.gain;
+        ptNodes.output.gain.setTargetAtTime(target, now, 0.008);
+      });
+    }
+  }
+
+  public applyControlRoomState(state: MasterControlRoomState) {
+    this.masterControlRoomState = { ...state };
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const tc = 0.01;
+    if (this.masterMonoGainLL && this.masterMonoGainLR && this.masterMonoGainRL && this.masterMonoGainRR) {
+      if (state.monoCheck) {
+        this.masterMonoGainLL.gain.setTargetAtTime(0.5, now, tc);
+        this.masterMonoGainLR.gain.setTargetAtTime(0.5, now, tc);
+        this.masterMonoGainRL.gain.setTargetAtTime(0.5, now, tc);
+        this.masterMonoGainRR.gain.setTargetAtTime(0.5, now, tc);
+      } else {
+        this.masterMonoGainLL.gain.setTargetAtTime(1, now, tc);
+        this.masterMonoGainLR.gain.setTargetAtTime(0, now, tc);
+        this.masterMonoGainRL.gain.setTargetAtTime(0, now, tc);
+        this.masterMonoGainRR.gain.setTargetAtTime(1, now, tc);
+      }
+    }
+    if (this.masterDimGain) {
+      const dimMul = state.dimEnabled ? dbToLinearSafe(state.dimDb ?? -20) : 1;
+      this.masterDimGain.gain.setTargetAtTime(dimMul, now, tc);
+    }
+    const useRefFile = Boolean(state.referenceActive && this.referenceAudioBuffer);
+    if (this.masterMixMonitorGain && this.referenceGainNode) {
+      this.masterMixMonitorGain.gain.setTargetAtTime(useRefFile ? 0 : 1, now, tc);
+      this.referenceGainNode.gain.setTargetAtTime(
+        useRefFile ? Math.max(0, Math.min(1.2, state.referenceVolume ?? 0.85)) : 0,
+        now,
+        tc
+      );
+    }
+  }
+
+  public async loadReferenceTrackFile(file: File): Promise<{ label: string; durationSec: number }> {
+    const ctx = await this.initContext();
+    const arr = await file.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(arr);
+    this.referenceAudioBuffer = decoded;
+    return { label: file.name.replace(/\.[^.]+$/, ''), durationSec: decoded.duration };
+  }
+
+  public hasLoadedReferenceBuffer(): boolean {
+    return Boolean(this.referenceAudioBuffer);
+  }
+
+  public startReferencePlayback(offsetSec: number = 0) {
+    if (!this.ctx || !this.referenceAudioBuffer || !this.referenceGainNode) return;
+    this.stopReferencePlayback();
+    try {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.referenceAudioBuffer;
+      src.loop = true;
+      src.connect(this.referenceGainNode);
+      const safeOffset =
+        this.referenceAudioBuffer.duration > 0.1
+          ? Math.max(0, offsetSec % this.referenceAudioBuffer.duration)
+          : 0;
+      src.start(this.ctx.currentTime, safeOffset);
+      this.referenceSourceNode = src;
+    } catch {
+      // ignore
+    }
+  }
+
+  public stopReferencePlayback() {
+    if (this.referenceSourceNode) {
+      try {
+        this.referenceSourceNode.stop();
+        this.referenceSourceNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.referenceSourceNode = null;
+    }
+  }
+
+  /**
+   * Computes live Master Control Room telemetry (LUFS, Peak/RMS dB, Stereo Phase Correlation & Balance).
+   */
+  public getControlRoomTelemetry(): {
+    shortTermLufs: number;
+    integratedLufs: number;
+    peakDb: number;
+    rmsDb: number;
+    correlation: number;
+    balance: number;
+  } {
+    const dyn = this.getMasterDynamicsTelemetry();
+    let sumL2 = 0;
+    let sumR2 = 0;
+    let sumLR = 0;
+    let peak = 0;
+    const n = this.masterPeakBufL.length;
+    if (this.masterAnalyserL && this.masterAnalyserR) {
+      for (let i = 0; i < n; i++) {
+        const l = this.masterPeakBufL[i];
+        const r = this.masterPeakBufR[i];
+        sumL2 += l * l;
+        sumR2 += r * r;
+        sumLR += l * r;
+        const aL = Math.abs(l);
+        const aR = Math.abs(r);
+        if (aL > peak) peak = aL;
+        if (aR > peak) peak = aR;
+      }
+    }
+    const rmsL = Math.sqrt(sumL2 / Math.max(1, n));
+    const rmsR = Math.sqrt(sumR2 / Math.max(1, n));
+    const rmsAvg = 0.5 * (rmsL + rmsR);
+    const denom = Math.sqrt(sumL2 * sumR2);
+    const correlation = denom > 1e-8 ? Math.max(-1, Math.min(1, sumLR / denom)) : 1;
+    const balSum = rmsL + rmsR;
+    const balance = balSum > 1e-6 ? Math.max(-1, Math.min(1, (rmsR - rmsL) / balSum)) : 0;
+    const peakDb = peak > 1e-5 ? 20 * Math.log10(peak) : -96;
+    const rmsDb = rmsAvg > 1e-5 ? 20 * Math.log10(rmsAvg) : -96;
+    return {
+      shortTermLufs: dyn.shortTermLufs,
+      integratedLufs: dyn.integratedLufs,
+      peakDb: Number(peakDb.toFixed(1)),
+      rmsDb: Number(rmsDb.toFixed(1)),
+      correlation: Number(correlation.toFixed(2)),
+      balance: Number(balance.toFixed(2)),
+    };
+  }
+
+  /**
+   * Zero-allocation per-track time-domain samples for Alt/Opt+W scrolling waveform meter mode.
+   */
+  public readTrackMeterTimeDomain(trackId: string, outSamples: Float32Array<ArrayBuffer>): boolean {
+    if (!this.ctx) return false;
+    const nodes = this.trackNodes.get(trackId);
+    if (!nodes) return false;
+    if (typeof nodes.analyserL.getFloatTimeDomainData === 'function') {
+      nodes.analyserL.getFloatTimeDomainData(outSamples);
+      return true;
+    }
+    return false;
+  }
+
   public getMasterPeakLevels(): StereoLevels {
     if (!this.masterAnalyserL || !this.masterAnalyserR) return { left: 0, right: 0 };
     const peakL = this.readAnalyserPeak(this.masterAnalyserL, this.masterSampleBuf);
@@ -1815,6 +2053,37 @@ export class AudioEngine {
     let nodes = this.trackNodes.get(track.id);
     if (!nodes) {
       const input = this.ctx.createGain();
+      const inputTrimGain = this.ctx.createGain();
+      inputTrimGain.gain.value = dbToLinearSafe(track.inputGainDb ?? 0);
+
+      // Console Strip 4-Band EQ (HPF + Low Shelf + Mid Bell + High Shelf)
+      const consoleHpf = this.ctx.createBiquadFilter();
+      consoleHpf.type = 'highpass';
+      consoleHpf.frequency.value = track.consoleEq?.enabled ? Math.max(20, track.consoleEq.hpfHz) : 20;
+      consoleHpf.Q.value = 0.707;
+
+      const consoleLow = this.ctx.createBiquadFilter();
+      consoleLow.type = 'lowshelf';
+      consoleLow.frequency.value = 120;
+      consoleLow.gain.value = track.consoleEq?.enabled ? track.consoleEq.lowGainDb : 0;
+
+      const consoleMid = this.ctx.createBiquadFilter();
+      consoleMid.type = 'peaking';
+      consoleMid.frequency.value = track.consoleEq?.midFreqHz ?? 1100;
+      consoleMid.Q.value = 1.1;
+      consoleMid.gain.value = track.consoleEq?.enabled ? track.consoleEq.midGainDb : 0;
+
+      const consoleHigh = this.ctx.createBiquadFilter();
+      consoleHigh.type = 'highshelf';
+      consoleHigh.frequency.value = 6500;
+      consoleHigh.gain.value = track.consoleEq?.enabled ? track.consoleEq.highGainDb : 0;
+
+      const sidechainDuckGain = this.ctx.createGain();
+      sidechainDuckGain.gain.value = 1;
+
+      const trackDelayNode = this.ctx.createDelay(0.25);
+      trackDelayNode.delayTime.value = Math.max(0, (track.delayMs ?? 0) / 1000);
+
       const output = this.ctx.createGain();
       const panner = this.ctx.createStereoPanner();
 
@@ -1904,8 +2173,13 @@ export class AudioEngine {
       widthDelayR.delayTime.value = 0.015;
       const widthMerger = this.ctx.createChannelMerger(2);
 
-      // Routing: Input -> HPF -> LowShelf -> HighShelf -> AbleEQ Pro -> Filter -> [Drive & Clean] -> Compressor -> [Reverb, Delay, Dry] -> Output
-      input.connect(highpass);
+      // Routing: Input -> Trim -> Console 4-Band EQ -> HPF -> LowShelf -> HighShelf -> AbleEQ Pro -> Filter -> [Drive & Clean] -> Compressor -> [Reverb, Delay, Dry] -> SidechainDuck -> TrackDelay -> Output
+      input.connect(inputTrimGain);
+      inputTrimGain.connect(consoleHpf);
+      consoleHpf.connect(consoleLow);
+      consoleLow.connect(consoleMid);
+      consoleMid.connect(consoleHigh);
+      consoleHigh.connect(highpass);
       highpass.connect(lowShelf);
       lowShelf.connect(highShelf);
       highShelf.connect(ableEq.input);
@@ -1921,17 +2195,19 @@ export class AudioEngine {
       delay.connect(delayFeedback);
       delayFeedback.connect(delay);
       delay.connect(delayGain);
-      delayGain.connect(output);
+      delayGain.connect(sidechainDuckGain);
 
       // Compressor to Reverb
       compressor.connect(reverb);
       reverb.connect(reverbGain);
-      reverbGain.connect(output);
+      reverbGain.connect(sidechainDuckGain);
 
-      // Compressor Dry to Output
-      compressor.connect(output);
+      // Compressor Dry -> SidechainDuck -> TrackDelay -> Output
+      compressor.connect(sidechainDuckGain);
+      sidechainDuckGain.connect(trackDelayNode);
+      trackDelayNode.connect(output);
 
-      // Stereo Width Stage -> FL-Style 2x2 Stereo Matrix (Phase Invert, Swap L/R, Stereo Separation) -> Panner
+      // Stereo Width Stage -> FL-Style 2x2 Stereo Matrix (Phase Invert, Swap L/R, Stereo Separation, Split Pan) -> Panner
       const matrixSplitter = this.ctx.createChannelSplitter(2);
       const matrixGainLL = this.ctx.createGain();
       const matrixGainLR = this.ctx.createGain();
@@ -1978,6 +2254,13 @@ export class AudioEngine {
 
       nodes = {
         input,
+        inputTrimGain,
+        consoleHpf,
+        consoleLow,
+        consoleMid,
+        consoleHigh,
+        trackDelayNode,
+        sidechainDuckGain,
         output,
         panner,
         splitter,
@@ -2011,31 +2294,36 @@ export class AudioEngine {
       this.trackNodes.set(track.id, nodes);
     }
 
-    // Dynamic Output / Group Bus Routing: outputTargetId or parent group bus -> input (or masterGain)
+    // Dynamic Output / Group Bus Routing: supports 'master', 'none' (sidechain-only), or another bus/track id
+    const isMutedOutput = track.outputTargetId === 'none';
     const explicitOutId =
       track.outputTargetId &&
       track.outputTargetId !== 'master' &&
+      track.outputTargetId !== 'none' &&
       track.outputTargetId !== track.id &&
       this.trackNodes.has(track.outputTargetId)
         ? track.outputTargetId
         : null;
-    const desiredGroupId =
-      explicitOutId ||
-      (track.groupId && track.groupId !== track.id && this.trackNodes.has(track.groupId)
-        ? track.groupId
-        : null);
+    const desiredGroupId = isMutedOutput
+      ? '__none__'
+      : explicitOutId ||
+        (track.groupId && track.groupId !== track.id && this.trackNodes.has(track.groupId)
+          ? track.groupId
+          : null);
     if (nodes.destinationGroupId !== desiredGroupId) {
       try {
         nodes.panner.disconnect();
       } catch {
         // ignore
       }
-      const groupTarget = desiredGroupId ? this.trackNodes.get(desiredGroupId)?.input : null;
-      nodes.panner.connect(groupTarget || this.masterGain);
+      if (desiredGroupId !== '__none__') {
+        const groupTarget = desiredGroupId ? this.trackNodes.get(desiredGroupId)?.input : null;
+        nodes.panner.connect(groupTarget || this.masterGain);
+      }
       nodes.panner.connect(nodes.splitter);
       // Reconnect post-fader sends cleanly after panner disconnect
       nodes.sendTaps.forEach((tap, retId) => {
-        if (!tap.preFader) {
+        if (!tap.preFader && !tap.isSidechain) {
           const retNode = this.trackNodes.get(retId);
           if (retNode) {
             try {
@@ -2053,7 +2341,10 @@ export class AudioEngine {
       nodes.destinationGroupId = desiredGroupId;
     }
 
-    // Dynamic Send -> Return (Aux A..L) Bus Routing (Pre-Fader & Post-Fader)
+    // Dynamic Send -> Return / Bus Routing (Pre/Post-Fader, up to 125%, plus silent Sidechain feeds)
+    this.sidechainSourcesByTarget.forEach((srcSet) => {
+      srcSet.delete(track.id);
+    });
     if (!isReturnTrack(track)) {
       const desiredSends = track.sends || {};
       const allReturnIds = new Set(Object.keys(desiredSends));
@@ -2067,6 +2358,20 @@ export class AudioEngine {
         const cfg = desiredSends[retId];
         let tap = nodes!.sendTaps.get(retId);
 
+        if (cfg?.isSidechain) {
+          let scSet = this.sidechainSourcesByTarget.get(retId);
+          if (!scSet) {
+            scSet = new Set();
+            this.sidechainSourcesByTarget.set(retId, scSet);
+          }
+          scSet.add(track.id);
+          if (tap) {
+            tap.gain.gain.setTargetAtTime(0, this.ctx!.currentTime, 0.008);
+            tap.isSidechain = true;
+          }
+          return;
+        }
+
         if (!retNodes || !cfg || cfg.level <= 0.001) {
           if (tap) {
             tap.gain.gain.setTargetAtTime(0, this.ctx!.currentTime, 0.01);
@@ -2074,7 +2379,8 @@ export class AudioEngine {
           return;
         }
 
-        if (!tap || tap.preFader !== Boolean(cfg.preFader)) {
+        const clampedSend = Math.max(0, Math.min(1.25, cfg.level));
+        if (!tap || tap.preFader !== Boolean(cfg.preFader) || tap.isSidechain) {
           if (tap) {
             try {
               tap.gain.disconnect();
@@ -2083,17 +2389,17 @@ export class AudioEngine {
             }
           }
           const sendGain = this.ctx!.createGain();
-          sendGain.gain.setValueAtTime(Math.max(0, Math.min(1, cfg.level)), this.ctx!.currentTime);
+          sendGain.gain.setValueAtTime(clampedSend, this.ctx!.currentTime);
           if (cfg.preFader) {
             nodes!.filter.connect(sendGain);
           } else {
             nodes!.panner.connect(sendGain);
           }
           sendGain.connect(retNodes.input);
-          tap = { gain: sendGain, preFader: Boolean(cfg.preFader) };
+          tap = { gain: sendGain, preFader: Boolean(cfg.preFader), isSidechain: false };
           nodes!.sendTaps.set(retId, tap);
         } else {
-          tap.gain.gain.setTargetAtTime(Math.max(0, Math.min(1, cfg.level)), this.ctx!.currentTime, 0.01);
+          tap.gain.gain.setTargetAtTime(clampedSend, this.ctx!.currentTime, 0.01);
         }
       });
     }
@@ -2101,7 +2407,7 @@ export class AudioEngine {
     // Also refresh any child tracks waiting for this group track to register
     if (track.type === 'group' || track.isGroup) {
       this.pendingTracks.forEach((child) => {
-        if (child.groupId === track.id) {
+        if (child.groupId === track.id && (!child.outputTargetId || child.outputTargetId === 'master')) {
           const childNodes = this.trackNodes.get(child.id);
           if (childNodes && childNodes.destinationGroupId !== track.id) {
             try {
@@ -2126,23 +2432,56 @@ export class AudioEngine {
     const rampSec = 0.004; // Sample-accurate 4ms ramp for click-free mute/solo transitions
     const allTracksList = Array.from(this.pendingTracks.values());
     const effectiveMute = evaluateGroupAndTrackMute(track, allTracksList);
+    const effGain = resolveEffectiveTrackOutputGain({
+      track,
+      vcaGroups: this.consoleVcaGroups,
+      vcaGroupsSuspended: this.consoleVcaSuspended,
+      crossfaderPosition: this.consoleCrossfaderPos,
+    });
 
-    const targetOutGain = effectiveMute ? 0 : track.volume;
+    const targetOutGain = effectiveMute || effGain.vcaMuted ? 0 : effGain.gain;
     nodes.output.gain.cancelScheduledValues(now);
     nodes.output.gain.setValueAtTime(nodes.output.gain.value, now);
     nodes.output.gain.linearRampToValueAtTime(targetOutGain, now + rampSec);
-    nodes.panner.pan.setTargetAtTime(track.pan, now, tc);
+    nodes.panner.pan.setTargetAtTime(track.panMode === 'split' ? 0 : track.pan, now, tc);
 
-    // Apply 2x2 Stereo Matrix (Phase Invert, Swap L/R Stereo, Stereo Separation)
-    const polarity = track.phaseInvert ? -1 : 1;
-    const sep = Math.max(-1, Math.min(1, track.stereoSeparation ?? 0));
-    const sepWidth = sep < 0 ? 1 + sep : 1 + sep * 0.65;
-    const sameGain = ((1 + sepWidth) * 0.5) * polarity;
-    const crossGain = ((1 - sepWidth) * 0.5) * polarity;
-    nodes.matrixGainLL.gain.setTargetAtTime(track.swapStereo ? crossGain : sameGain, now, tc);
-    nodes.matrixGainLR.gain.setTargetAtTime(track.swapStereo ? sameGain : crossGain, now, tc);
-    nodes.matrixGainRL.gain.setTargetAtTime(track.swapStereo ? sameGain : crossGain, now, tc);
-    nodes.matrixGainRR.gain.setTargetAtTime(track.swapStereo ? crossGain : sameGain, now, tc);
+    // Input Trim, Track Delay & Console Strip 4-Band EQ
+    nodes.inputTrimGain.gain.setTargetAtTime(dbToLinearSafe(track.inputGainDb ?? 0), now, tc);
+    nodes.trackDelayNode.delayTime.setTargetAtTime(
+      Math.max(0, Math.min(0.15, (track.delayMs ?? 0) / 1000)),
+      now,
+      tc
+    );
+
+    const cEq = track.consoleEq;
+    const cEqOn = Boolean(cEq?.enabled && !track.fxBypassed);
+    nodes.consoleHpf.frequency.setTargetAtTime(
+      cEqOn ? Math.max(20, Math.min(500, cEq?.hpfHz ?? 20)) : 20,
+      now,
+      tc
+    );
+    nodes.consoleLow.gain.setTargetAtTime(cEqOn ? Math.max(-15, Math.min(15, cEq?.lowGainDb ?? 0)) : 0, now, tc);
+    nodes.consoleMid.frequency.setTargetAtTime(
+      Math.max(180, Math.min(7500, cEq?.midFreqHz ?? 1100)),
+      now,
+      tc
+    );
+    nodes.consoleMid.gain.setTargetAtTime(cEqOn ? Math.max(-15, Math.min(15, cEq?.midGainDb ?? 0)) : 0, now, tc);
+    nodes.consoleHigh.gain.setTargetAtTime(cEqOn ? Math.max(-15, Math.min(15, cEq?.highGainDb ?? 0)) : 0, now, tc);
+
+    // Apply 2x2 Stereo Matrix (Phase Invert, Swap L/R Stereo, Stereo Separation, Split L/R Pan)
+    const mat = computeConsoleStereoMatrix({
+      phaseInvert: track.phaseInvert,
+      swapStereo: track.swapStereo,
+      stereoSeparation: track.stereoSeparation,
+      panMode: track.panMode,
+      panLeft: track.panLeft,
+      panRight: track.panRight,
+    });
+    nodes.matrixGainLL.gain.setTargetAtTime(mat.ll, now, tc);
+    nodes.matrixGainLR.gain.setTargetAtTime(mat.lr, now, tc);
+    nodes.matrixGainRL.gain.setTargetAtTime(mat.rl, now, tc);
+    nodes.matrixGainRR.gain.setTargetAtTime(mat.rr, now, tc);
 
     const allFxBypassed = Boolean(track.fxBypassed);
     nodes.highpass.frequency.setTargetAtTime(allFxBypassed ? 20 : Math.max(20, Math.min(2500, track.fx.highpassHz ?? 20)), now, tc);
@@ -2173,9 +2512,10 @@ export class AudioEngine {
     let fxDelayMix = track.fx.delayMix || 0;
     let fxDelayTime = track.fx.delayTime || 0.28;
     let fxDelayFb = track.fx.delayFeedback ?? 0.38;
-    let fxDrive = track.fx.drive || 0;
+    const consoleDrive = Math.max(0, Math.min(1, track.consoleCompDrive ?? 0));
+    let fxDrive = (track.fx.drive || 0) + consoleDrive * 0.32;
     let fxWidth = track.fx.chorus ?? 0;
-    let fxComp = track.fx.compression ?? 0;
+    let fxComp = (track.fx.compression ?? 0) + consoleDrive * 0.55;
 
     let fxGraillonPitchSt = 0;
 
@@ -2365,12 +2705,63 @@ export class AudioEngine {
     switch (targetKey) {
       case 'track:volume': {
         const muted = evaluateGroupAndTrackMute(track, Array.from(this.pendingTracks.values()));
-        nodes.output.gain.setTargetAtTime(muted ? 0 : Math.max(0, Math.min(1.2, modulatedVal)), now, tc);
+        const eff = resolveEffectiveTrackOutputGain({
+          track,
+          vcaGroups: this.consoleVcaGroups,
+          vcaGroupsSuspended: this.consoleVcaSuspended,
+          crossfaderPosition: this.consoleCrossfaderPos,
+          baseVolumeOverride: modulatedVal,
+        });
+        nodes.output.gain.setTargetAtTime(muted || eff.vcaMuted ? 0 : eff.gain, now, tc);
+        break;
+      }
+      case 'track:relativeTrimDb': {
+        const muted = evaluateGroupAndTrackMute(track, Array.from(this.pendingTracks.values()));
+        const eff = resolveEffectiveTrackOutputGain({
+          track: { ...track, relativeTrimDb: modulatedVal },
+          vcaGroups: this.consoleVcaGroups,
+          vcaGroupsSuspended: this.consoleVcaSuspended,
+          crossfaderPosition: this.consoleCrossfaderPos,
+        });
+        nodes.output.gain.setTargetAtTime(muted || eff.vcaMuted ? 0 : eff.gain, now, tc);
+        break;
+      }
+      case 'track:inputGainDb':
+        nodes.inputTrimGain.gain.setTargetAtTime(dbToLinearSafe(modulatedVal), now, tc);
+        break;
+      case 'track:mute': {
+        const isMuted = modulatedVal >= 0.5;
+        const eff = resolveEffectiveTrackOutputGain({
+          track,
+          vcaGroups: this.consoleVcaGroups,
+          vcaGroupsSuspended: this.consoleVcaSuspended,
+          crossfaderPosition: this.consoleCrossfaderPos,
+        });
+        nodes.output.gain.setTargetAtTime(isMuted || eff.vcaMuted ? 0 : eff.gain, now, tc);
         break;
       }
       case 'track:pan':
-        nodes.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, modulatedVal)), now, tc);
+        if (track.panMode !== 'split') {
+          nodes.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, modulatedVal)), now, tc);
+        }
         break;
+      case 'track:panLeft':
+      case 'track:panRight':
+      case 'track:stereoSeparation': {
+        const mat = computeConsoleStereoMatrix({
+          phaseInvert: track.phaseInvert,
+          swapStereo: track.swapStereo,
+          stereoSeparation: targetKey === 'track:stereoSeparation' ? modulatedVal : track.stereoSeparation,
+          panMode: track.panMode,
+          panLeft: targetKey === 'track:panLeft' ? modulatedVal : track.panLeft,
+          panRight: targetKey === 'track:panRight' ? modulatedVal : track.panRight,
+        });
+        nodes.matrixGainLL.gain.setTargetAtTime(mat.ll, now, tc);
+        nodes.matrixGainLR.gain.setTargetAtTime(mat.lr, now, tc);
+        nodes.matrixGainRL.gain.setTargetAtTime(mat.rl, now, tc);
+        nodes.matrixGainRR.gain.setTargetAtTime(mat.rr, now, tc);
+        break;
+      }
       case 'fx:filterCutoff': {
         const hz = Math.max(20, Math.min(18000, modulatedVal));
         nodes.filter.frequency.setTargetAtTime(hz, now, tc);
@@ -2445,6 +2836,16 @@ export class AudioEngine {
       case 'fx:release':
         track.release = Math.max(0.02, Math.min(3.0, modulatedVal));
         break;
+      default: {
+        if (targetKey.startsWith('send:')) {
+          const destId = targetKey.slice(5);
+          const tap = nodes.sendTaps.get(destId);
+          if (tap && !tap.isSidechain) {
+            tap.gain.gain.setTargetAtTime(Math.max(0, Math.min(1.25, modulatedVal)), now, tc);
+          }
+        }
+        break;
+      }
     }
   }
 
@@ -4851,6 +5252,10 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
     const tc = 0.014;
 
+    if (project.vcaGroups) this.consoleVcaGroups = project.vcaGroups;
+    if (project.vcaGroupsSuspended !== undefined) this.consoleVcaSuspended = project.vcaGroupsSuspended;
+    if (project.crossfaderPosition !== undefined) this.consoleCrossfaderPos = project.crossfaderPosition;
+
     // 1. Apply Universal Knobs mapped targets smoothly
     if (project.universalKnobs && project.universalKnobs.length > 0) {
       const overrides = evaluateAllUniversalKnobTargets(project.universalKnobs);
@@ -4860,6 +5265,8 @@ export class AudioEngine {
             this.masterGain?.gain.setTargetAtTime(Math.max(0, Math.min(1.5, ov.value)), now, tc);
           } else if (ov.paramPath === 'master:filterCutoff') {
             this.masterFilter?.frequency.setTargetAtTime(Math.max(40, Math.min(20000, ov.value)), now, tc);
+          } else if (ov.paramPath === 'master:crossfader') {
+            this.consoleCrossfaderPos = Math.max(-1, Math.min(1, ov.value));
           }
         } else {
           this.applyModulatedTrackParam(ov.targetTrackId, ov.paramPath, ov.value);
@@ -4882,16 +5289,41 @@ export class AudioEngine {
           this.masterGain?.gain.setTargetAtTime(Math.max(0, Math.min(1.5, domainVal)), now, tc);
         } else if (lane.paramId === 'master:filterCutoff') {
           this.masterFilter?.frequency.setTargetAtTime(Math.max(40, Math.min(20000, domainVal)), now, tc);
+        } else if (lane.paramId === 'master:crossfader') {
+          this.consoleCrossfaderPos = Math.max(-1, Math.min(1, domainVal));
         }
       } else {
         this.applyModulatedTrackParam(lane.trackId, lane.paramId, domainVal);
       }
     }
+
+    // 3. Live Sidechain Ducking (tracks receiving silent FL sidechain triggers)
+    this.sidechainSourcesByTarget.forEach((sources, targetId) => {
+      const targetNodes = this.trackNodes.get(targetId);
+      if (!targetNodes) return;
+      if (sources.size === 0) {
+        targetNodes.sidechainDuckGain.gain.setTargetAtTime(1, now, 0.025);
+        return;
+      }
+      let keyPeak = 0;
+      sources.forEach((srcId) => {
+        const p = this.getRawBusPeakLinear(srcId);
+        if (p > keyPeak) keyPeak = p;
+      });
+      const duckAmt = Math.max(0, Math.min(0.82, (keyPeak - 0.06) * 1.4));
+      const gainTarget = 1 - duckAmt;
+      targetNodes.sidechainDuckGain.gain.setTargetAtTime(
+        gainTarget,
+        now,
+        gainTarget < targetNodes.sidechainDuckGain.gain.value ? 0.004 : 0.045
+      );
+    });
   }
 
   public stopPlayback() {
     this.playbackSessionId += 1;
     this.isPlaying = false;
+    this.stopReferencePlayback();
     this.clearScheduledTransportTimers();
 
     try {

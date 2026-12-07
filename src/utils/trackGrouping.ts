@@ -55,6 +55,7 @@ export function isDescendantOfGroup(
  * - Soloing an individual child track keeps all its ancestor group buses open so audio passes to master.
  */
 export function evaluateGroupAndTrackMute(track: Track, allTracks: ReadonlyArray<Track>): boolean {
+  const hasAnyPfl = allTracks.some((t) => Boolean(t.pflCue));
   const hasAnySolo = allTracks.some((t) => t.solo);
   const byId = new Map<string, Track>();
   for (const t of allTracks) byId.set(t.id, t);
@@ -63,12 +64,30 @@ export function evaluateGroupAndTrackMute(track: Track, allTracks: ReadonlyArray
     .map((id) => byId.get(id))
     .filter((t): t is Track => Boolean(t));
 
-  // If the track or any ancestor group is muted, it is effectively muted.
-  if (track.mute || ancestors.some((a) => a.mute)) {
+  // If the track or any ancestor group is muted, it is effectively muted (unless PFL cue overrides mute on cued track).
+  if (!track.pflCue && (track.mute || ancestors.some((a) => a.mute))) {
     return true;
   }
 
+  // PFL / Cue listening isolates cued tracks + their ancestor buses + return effects
+  if (hasAnyPfl) {
+    if (track.pflCue) return false;
+    if (isReturnTrack(track)) return track.mute;
+    if (isGroupTrack(track)) {
+      const hasPflDescendant = allTracks.some(
+        (c) => Boolean(c.pflCue) && isDescendantOfGroup(c, track.id, allTracks)
+      );
+      return !(hasPflDescendant || ancestors.some((a) => Boolean(a.pflCue)));
+    }
+    return !ancestors.some((a) => Boolean(a.pflCue));
+  }
+
   if (!hasAnySolo) {
+    return false;
+  }
+
+  // Solo-Safe tracks remain audible when any other track is soloed (unless explicitly muted)
+  if (track.soloSafe && !track.mute) {
     return false;
   }
 

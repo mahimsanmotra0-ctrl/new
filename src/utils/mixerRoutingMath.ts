@@ -91,15 +91,15 @@ export function computeStereoMatrixGains(opts: {
 export function toggleTrackSendLink(
   sends: Record<string, TrackSendConfig> | undefined,
   targetId: string,
-  defaultLevel: number = 0.45
+  defaultLevel: number = 1.0
 ): Record<string, TrackSendConfig> {
   const next: Record<string, TrackSendConfig> = { ...(sends || {}) };
   const current = next[targetId];
-  if (current && current.level > 0.001) {
+  if (current && (current.level > 0.001 || current.isSidechain)) {
     delete next[targetId];
   } else {
     next[targetId] = {
-      level: Math.max(0.05, Math.min(1, defaultLevel)),
+      level: Math.max(0.05, Math.min(1.25, defaultLevel)),
       preFader: current?.preFader ?? false,
     };
   }

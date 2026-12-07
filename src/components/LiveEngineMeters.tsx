@@ -731,31 +731,137 @@ export const LiveMixerStereoMeter: React.FC<{
   isMaster?: boolean;
   heightClass?: string;
   showDbBoxes?: boolean;
-}> = React.memo(({ track, isMaster = false, heightClass = 'h-[112px]', showDbBoxes = true }) => {
+  meterMode?: 'led' | 'waveform';
+  accentColor?: string;
+}> = React.memo(({ track, isMaster = false, heightClass = 'h-[112px]', showDbBoxes = true, meterMode = 'led', accentColor = '#57d99f' }) => {
   const leftBarRef = useRef<HTMLDivElement | null>(null);
   const rightBarRef = useRef<HTMLDivElement | null>(null);
+  const leftHoldRef = useRef<HTMLDivElement | null>(null);
+  const rightHoldRef = useRef<HTMLDivElement | null>(null);
+  const clipDotRef = useRef<HTMLButtonElement | null>(null);
   const peakReadoutRef = useRef<HTMLSpanElement | null>(null);
-  const peakHoldRef = useRef<number>(-96);
+  const waveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const waveHistoryRef = useRef<Float32Array>(new Float32Array(96));
+  const scratchBufRef = useRef<Float32Array<ArrayBuffer>>(new Float32Array(256));
   const peakNumRef = useRef<number>(0);
+  const holdLRef = useRef<number>(0);
+  const holdRRef = useRef<number>(0);
+  const clippedRef = useRef<boolean>(false);
+
+  const resetClipAndHold = (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    peakNumRef.current = 0;
+    holdLRef.current = 0;
+    holdRRef.current = 0;
+    clippedRef.current = false;
+    if (peakReadoutRef.current) peakReadoutRef.current.textContent = '-inf';
+    if (leftHoldRef.current) leftHoldRef.current.style.bottom = '0%';
+    if (rightHoldRef.current) rightHoldRef.current.style.bottom = '0%';
+    if (clipDotRef.current) {
+      clipDotRef.current.style.backgroundColor = 'rgba(255,255,255,0.06)';
+      clipDotRef.current.style.boxShadow = 'none';
+    }
+  };
 
   useEffect(() => {
     const hub = LiveMeterHub.getInstance();
+    const engine = AudioEngine.getInstance();
     const applyLevels = (levels: StereoLevels) => {
       if (leftBarRef.current) leftBarRef.current.style.height = `${levels.left}%`;
       if (rightBarRef.current) rightBarRef.current.style.height = `${levels.right}%`;
+
+      holdLRef.current = levels.left >= holdLRef.current ? levels.left : Math.max(levels.left, holdLRef.current - 1.3);
+      holdRRef.current = levels.right >= holdRRef.current ? levels.right : Math.max(levels.right, holdRRef.current - 1.3);
+      if (leftHoldRef.current) leftHoldRef.current.style.bottom = `${Math.min(98, holdLRef.current)}%`;
+      if (rightHoldRef.current) rightHoldRef.current.style.bottom = `${Math.min(98, holdRRef.current)}%`;
+
       const maxPct = Math.max(levels.left, levels.right);
+      if (maxPct >= 98) {
+        clippedRef.current = true;
+      }
+      if (clipDotRef.current) {
+        clipDotRef.current.style.backgroundColor = clippedRef.current ? '#ef4444' : 'rgba(255,255,255,0.06)';
+        clipDotRef.current.style.boxShadow = clippedRef.current ? '0 0 6px rgba(239,68,68,0.8)' : 'none';
+      }
+
       if (maxPct > peakNumRef.current) {
         peakNumRef.current = maxPct;
       } else {
         peakNumRef.current = Math.max(maxPct, peakNumRef.current * 0.94);
       }
       if (peakReadoutRef.current) {
-        const label = meterPercentToDbReadout(peakNumRef.current);
+        const label = meterPercentToDbReadout(clippedRef.current ? 99.5 : peakNumRef.current);
         peakReadoutRef.current.textContent = label;
         peakReadoutRef.current.style.color =
-          peakNumRef.current >= 95 ? '#ef4444' : peakNumRef.current > 2 ? 'var(--daw-text)' : 'var(--daw-text-subtle)';
+          clippedRef.current || peakNumRef.current >= 95
+            ? '#ef4444'
+            : peakNumRef.current > 2
+            ? 'var(--daw-text)'
+            : 'var(--daw-text-subtle)';
       }
-      peakHoldRef.current = peakNumRef.current;
+
+      if (meterMode === 'waveform' && waveCanvasRef.current) {
+        const canvas = waveCanvasRef.current;
+        const hist = waveHistoryRef.current;
+        let sampleAmp = maxPct / 100;
+        if (!isMaster && track) {
+          const ok = engine.readTrackMeterTimeDomain(track.id, scratchBufRef.current);
+          if (ok) {
+            let pk = 0;
+            const buf = scratchBufRef.current;
+            for (let i = 0; i < buf.length; i += 2) {
+              const a = Math.abs(buf[i]);
+              if (a > pk) pk = a;
+            }
+            sampleAmp = Math.max(sampleAmp * 0.4, Math.min(1, pk));
+          }
+        }
+        hist.copyWithin(0, 1);
+        hist[hist.length - 1] = sampleAmp;
+
+        const rect = canvas.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const w = Math.max(12, Math.round(rect.width * dpr));
+        const h = Math.max(40, Math.round(rect.height * dpr));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.clearRect(0, 0, w, h);
+          const grad = ctx.createLinearGradient(0, h, 0, 0);
+          grad.addColorStop(0, `${accentColor}22`);
+          grad.addColorStop(0.65, `${accentColor}66`);
+          grad.addColorStop(1, '#ef4444aa');
+          ctx.fillStyle = grad;
+
+          // Subtle spectral glow backdrop proportional to current energy
+          if (sampleAmp > 0.02) {
+            ctx.fillRect(0, h * (1 - Math.min(1, sampleAmp * 0.9)), w, h * Math.min(1, sampleAmp * 0.9));
+          }
+
+          ctx.strokeStyle = accentColor;
+          ctx.lineWidth = Math.max(1, dpr * 1.1);
+          ctx.beginPath();
+          const midX = w * 0.5;
+          for (let i = 0; i < hist.length; i++) {
+            const y = h - (i / (hist.length - 1)) * h;
+            const amp = hist[i] * (w * 0.46);
+            if (i === 0) ctx.moveTo(midX - amp, y);
+            else ctx.lineTo(midX - amp, y);
+          }
+          for (let i = hist.length - 1; i >= 0; i--) {
+            const y = h - (i / (hist.length - 1)) * h;
+            const amp = hist[i] * (w * 0.46);
+            ctx.lineTo(midX + amp, y);
+          }
+          ctx.closePath();
+          ctx.fillStyle = `${accentColor}44`;
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
     };
 
     if (isMaster) {
@@ -764,42 +870,62 @@ export const LiveMixerStereoMeter: React.FC<{
     if (!track) return;
     hub.updateTrackRef(track);
     return hub.subscribeTrack(track, applyLevels);
-  }, [isMaster, track?.id, track]);
+  }, [isMaster, track?.id, track, meterMode, accentColor]);
 
   return (
     <div className="flex flex-col items-center gap-0.5 shrink-0 select-none">
       {showDbBoxes && (
         <span
           ref={peakReadoutRef}
-          onClick={(e) => {
-            e.stopPropagation();
-            peakNumRef.current = 0;
-            if (peakReadoutRef.current) peakReadoutRef.current.textContent = '-inf';
-          }}
+          onClick={resetClipAndHold}
           className="w-[34px] text-center px-0.5 py-[1px] rounded-[3px] bg-black/50 border border-white/[0.08] font-mono text-[8px] leading-tight text-[var(--daw-text-subtle)] tabular-nums cursor-pointer"
-          title="Live peak dB readout (click to reset peak)"
+          title="Live peak dB readout (click to reset peak & clip)"
         >
           -inf
         </span>
       )}
-      <div
-        className={`flex items-end gap-[2px] ${heightClass} w-[12px] p-[1.5px] rounded-[3px] bg-[#0b0e0d] border border-white/[0.1] shadow-inner`}
-      >
-        <div className="flex-1 h-full flex items-end bg-[#151a18] rounded-[1px] overflow-hidden">
-          <div
-            ref={leftBarRef}
-            className="w-full bg-gradient-to-t from-[#57d99f] via-[#a3e635] to-[#ef4444] transition-none"
-            style={{ height: '0%' }}
-          />
-        </div>
-        <div className="flex-1 h-full flex items-end bg-[#151a18] rounded-[1px] overflow-hidden">
-          <div
-            ref={rightBarRef}
-            className="w-full bg-gradient-to-t from-[#57d99f] via-[#a3e635] to-[#ef4444] transition-none"
-            style={{ height: '0%' }}
-          />
-        </div>
+      <div className={`flex flex-col items-center gap-[2px] ${heightClass}`}>
+        <button
+          ref={clipDotRef}
+          type="button"
+          onClick={resetClipAndHold}
+          className="w-[14px] h-[4px] rounded-[1px] border border-white/[0.1] cursor-pointer shrink-0 transition-colors"
+          title="Clip indicator (click to clear)"
+        />
+        {meterMode === 'waveform' ? (
+          <div className="relative flex-1 w-[16px] rounded-[3px] bg-[#0b0e0d] border border-white/[0.1] overflow-hidden">
+            <canvas ref={waveCanvasRef} className="w-full h-full block" />
+          </div>
+        ) : (
+          <div className="flex-1 flex items-end gap-[2px] w-[14px] p-[1.5px] rounded-[3px] bg-[#0b0e0d] border border-white/[0.1] shadow-inner relative">
+            <div className="flex-1 h-full flex items-end bg-[#151a18] rounded-[1px] overflow-hidden relative">
+              <div
+                ref={leftBarRef}
+                className="w-full bg-gradient-to-t from-[#57d99f] via-[#a3e635] to-[#ef4444] transition-none"
+                style={{ height: '0%' }}
+              />
+              <div
+                ref={leftHoldRef}
+                className="absolute left-0 right-0 h-[1.5px] bg-white/80 pointer-events-none"
+                style={{ bottom: '0%' }}
+              />
+            </div>
+            <div className="flex-1 h-full flex items-end bg-[#151a18] rounded-[1px] overflow-hidden relative">
+              <div
+                ref={rightBarRef}
+                className="w-full bg-gradient-to-t from-[#57d99f] via-[#a3e635] to-[#ef4444] transition-none"
+                style={{ height: '0%' }}
+              />
+              <div
+                ref={rightHoldRef}
+                className="absolute left-0 right-0 h-[1.5px] bg-white/80 pointer-events-none"
+                style={{ bottom: '0%' }}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
 });
+

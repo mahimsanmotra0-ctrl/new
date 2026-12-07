@@ -402,7 +402,13 @@ export interface AutomationParamSpec {
 
 export const AUTOMATION_PARAM_SPECS: Record<string, AutomationParamSpec> = {
   'track:volume': { paramId: 'track:volume', label: 'Volume', min: 0, max: 1.2, defaultValue: 0.85, unit: '%', color: '#57d99f' },
+  'track:relativeTrimDb': { paramId: 'track:relativeTrimDb', label: 'Rel Trim', min: -12, max: 12, defaultValue: 0, unit: 'dB', color: '#86efac' },
+  'track:inputGainDb': { paramId: 'track:inputGainDb', label: 'Input Trim', min: -24, max: 24, defaultValue: 0, unit: 'dB', color: '#fbbf24' },
   'track:pan': { paramId: 'track:pan', label: 'Pan', min: -1, max: 1, defaultValue: 0, unit: '', color: '#4ea881' },
+  'track:panLeft': { paramId: 'track:panLeft', label: 'Pan Left', min: -1, max: 1, defaultValue: -1, unit: '', color: '#38bdf8' },
+  'track:panRight': { paramId: 'track:panRight', label: 'Pan Right', min: -1, max: 1, defaultValue: 1, unit: '', color: '#818cf8' },
+  'track:stereoSeparation': { paramId: 'track:stereoSeparation', label: 'Stereo Sep', min: -1, max: 1, defaultValue: 0, unit: '%', color: '#a78bfa' },
+  'track:mute': { paramId: 'track:mute', label: 'Mute', min: 0, max: 1, defaultValue: 0, unit: '', color: '#ef4444' },
   'fx:filterCutoff': { paramId: 'fx:filterCutoff', label: 'Cutoff', min: 100, max: 18000, defaultValue: 16000, unit: 'Hz', color: '#57d99f' },
   'fx:resonance': { paramId: 'fx:resonance', label: 'Resonance', min: 0.1, max: 12, defaultValue: 1, unit: 'Q', color: '#4ade80' },
   'fx:highpassHz': { paramId: 'fx:highpassHz', label: 'HPF', min: 20, max: 2500, defaultValue: 20, unit: 'Hz', color: '#6ee7b7' },
@@ -421,18 +427,42 @@ export const AUTOMATION_PARAM_SPECS: Record<string, AutomationParamSpec> = {
   'fx:fineTuneCents': { paramId: 'fx:fineTuneCents', label: 'Detune', min: -100, max: 100, defaultValue: 0, unit: 'ct', color: '#a78bfa' },
   'master:volume': { paramId: 'master:volume', label: 'Master Volume', min: 0, max: 1.5, defaultValue: 0.85, unit: '%', color: '#57d99f' },
   'master:filterCutoff': { paramId: 'master:filterCutoff', label: 'Master Filter', min: 40, max: 20000, defaultValue: 18000, unit: 'Hz', color: '#9be28f' },
+  'master:crossfader': { paramId: 'master:crossfader', label: 'DJ Crossfader', min: -1, max: 1, defaultValue: 0, unit: '', color: '#38bdf8' },
 };
 
 export function resolveAutomationParamSpec(paramId: string): AutomationParamSpec {
-  return (
-    AUTOMATION_PARAM_SPECS[paramId] || {
+  if (AUTOMATION_PARAM_SPECS[paramId]) {
+    return AUTOMATION_PARAM_SPECS[paramId];
+  }
+  if (paramId.startsWith('send:')) {
+    return {
       paramId,
-      label: paramId.replace(/^(track:|fx:|master:)/, ''),
+      label: `Send (${paramId.slice(5, 11)})`,
       min: 0,
-      max: 1,
-      defaultValue: 0.5,
-    }
-  );
+      max: 1.25,
+      defaultValue: 0,
+      unit: '%',
+      color: '#38bdf8',
+    };
+  }
+  if (paramId.startsWith('fxslot:') && paramId.endsWith(':mix')) {
+    return {
+      paramId,
+      label: 'Slot Mix',
+      min: 0,
+      max: 100,
+      defaultValue: 100,
+      unit: '%',
+      color: '#57d99f',
+    };
+  }
+  return {
+    paramId,
+    label: paramId.replace(/^(track:|fx:|master:)/, ''),
+    min: 0,
+    max: 1,
+    defaultValue: 0.5,
+  };
 }
 
 /**

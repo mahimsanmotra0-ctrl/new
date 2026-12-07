@@ -20,6 +20,10 @@ import {
   ChevronRight,
   ChevronUp,
   ChevronDown,
+  ArrowLeft,
+  ArrowRight,
+  History,
+  MousePointerClick,
   GripVertical,
   Music,
   Sparkles,
@@ -100,6 +104,23 @@ import {
   resolveOrderedIds,
   resolveOrderedItems,
 } from '../utils/browserWidgetOrder';
+import {
+  type BrowserHistoryActionKind,
+  type BrowserSelectedItemRef,
+  type StudioBrowserHistoryState,
+  type StudioBrowserPluginFormatFilter,
+  type StudioBrowserSnapshot,
+  canStepBrowserHistoryBack,
+  canStepBrowserHistoryForward,
+  clearBrowserHistoryState,
+  formatHistoryRelativeTime,
+  jumpToBrowserHistoryEntry,
+  loadStudioBrowserHistory,
+  recordBrowserHistoryState,
+  saveStudioBrowserHistory,
+  stepBrowserHistoryBack,
+  stepBrowserHistoryForward,
+} from '../utils/studioBrowserHistory';
 
 const DEFAULT_INSTRUMENT_BAY_ORDER = [
   'blank_midi',
@@ -360,8 +381,11 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
   // 5 Primary Library Sections: Instruments, Loops & Sounds, FX Effects, Plugins (VST3/CLAP), My Library
   const [libraryTab, setLibraryTab] = useState<'instruments' | 'samples' | 'fx' | 'plugins' | 'mylibrary'>('instruments');
-  const [pluginFormatFilter, setPluginFormatFilter] = useState<'ALL' | 'CLAP' | 'VST3'>('ALL');
+  const [pluginFormatFilter, setPluginFormatFilter] = useState<StudioBrowserPluginFormatFilter>('ALL');
+  const [pluginDeveloperFilter, setPluginDeveloperFilter] = useState<string>('ALL');
   const [pluginCategoryFilter, setPluginCategoryFilter] = useState<'all' | 'instrument' | 'effect'>('all');
+  const [fxVstFormatFilter, setFxVstFormatFilter] = useState<StudioBrowserPluginFormatFilter>('ALL');
+  const [fxVstDeveloperFilter, setFxVstDeveloperFilter] = useState<string>('ALL');
   const [pluginSearchQuery, setPluginSearchQuery] = useState<string>('');
   const [pluginFavorites, setPluginFavorites] = useState<string[]>(() =>
     NativeVstBridge.getInstance().getFavoritePluginIds()
@@ -387,6 +411,142 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   const [browserCategoryFilter, setBrowserCategoryFilter] = useState<StudioBrowserFilterCategory>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [hoverPreviewEnabled, setHoverPreviewEnabled] = useState<boolean>(false);
+
+  // Ableton-style Infinite Studio Browser History (searches, filters, tabs & selected items)
+  const [selectedBrowserItem, setSelectedBrowserItem] = useState<BrowserSelectedItemRef | null>(null);
+  const [browserHistory, setBrowserHistory] = useState<StudioBrowserHistoryState>(() =>
+    loadStudioBrowserHistory({
+      libraryTab: 'instruments',
+      searchQuery: '',
+      browserCategoryFilter: 'all',
+      sampleCategoryFilter: 'Loops',
+      pluginFormatFilter: 'ALL',
+      pluginDeveloperFilter: 'ALL',
+      pluginCategoryFilter: 'all',
+      pluginSearchQuery: '',
+      selectedItem: null,
+    })
+  );
+  const [isHistoryPanelOpen, setIsHistoryPanelOpen] = useState<boolean>(false);
+  const [historyFilterQuery, setHistoryFilterQuery] = useState<string>('');
+  const searchDebounceTimerRef = useRef<number | null>(null);
+  const historyPanelRef = useRef<HTMLDivElement | null>(null);
+
+  const getCurrentBrowserSnapshot = (
+    overrides?: Partial<StudioBrowserSnapshot>
+  ): StudioBrowserSnapshot => ({
+    libraryTab,
+    searchQuery,
+    browserCategoryFilter,
+    sampleCategoryFilter,
+    pluginFormatFilter,
+    pluginDeveloperFilter,
+    pluginCategoryFilter,
+    pluginSearchQuery,
+    selectedItem: selectedBrowserItem,
+    ...overrides,
+  });
+
+  const cancelPendingSearchHistory = () => {
+    if (searchDebounceTimerRef.current !== null) {
+      window.clearTimeout(searchDebounceTimerRef.current);
+      searchDebounceTimerRef.current = null;
+    }
+  };
+
+  const commitBrowserHistory = (
+    action: BrowserHistoryActionKind,
+    overrides?: Partial<StudioBrowserSnapshot>
+  ) => {
+    cancelPendingSearchHistory();
+    const snap = getCurrentBrowserSnapshot(overrides);
+    setBrowserHistory((prev) => recordBrowserHistoryState(prev, action, snap));
+  };
+
+  const scheduleSearchHistoryCommit = (overrides: Partial<StudioBrowserSnapshot>) => {
+    cancelPendingSearchHistory();
+    searchDebounceTimerRef.current = window.setTimeout(() => {
+      searchDebounceTimerRef.current = null;
+      const snap = getCurrentBrowserSnapshot(overrides);
+      setBrowserHistory((prev) => recordBrowserHistoryState(prev, 'search', snap));
+    }, 400);
+  };
+
+  const applyBrowserSnapshot = (snap: StudioBrowserSnapshot) => {
+    cancelPendingSearchHistory();
+    setLibraryTab(snap.libraryTab);
+    setSearchQuery(snap.searchQuery);
+    setBrowserCategoryFilter(snap.browserCategoryFilter);
+    setSampleCategoryFilter(snap.sampleCategoryFilter);
+    setPluginFormatFilter(snap.pluginFormatFilter);
+    setPluginDeveloperFilter(snap.pluginDeveloperFilter || 'ALL');
+    setPluginCategoryFilter(snap.pluginCategoryFilter);
+    setPluginSearchQuery(snap.pluginSearchQuery);
+    setSelectedBrowserItem(snap.selectedItem ? { ...snap.selectedItem } : null);
+  };
+
+  const handleBrowserHistoryBack = () => {
+    setBrowserHistory((prev) => {
+      if (!canStepBrowserHistoryBack(prev)) return prev;
+      const next = stepBrowserHistoryBack(prev);
+      const target = next.navEntries[next.navCursor];
+      if (target) applyBrowserSnapshot(target.snapshot);
+      return next;
+    });
+  };
+
+  const handleBrowserHistoryForward = () => {
+    setBrowserHistory((prev) => {
+      if (!canStepBrowserHistoryForward(prev)) return prev;
+      const next = stepBrowserHistoryForward(prev);
+      const target = next.navEntries[next.navCursor];
+      if (target) applyBrowserSnapshot(target.snapshot);
+      return next;
+    });
+  };
+
+  const handleJumpToHistoryEntry = (entryId: string) => {
+    setBrowserHistory((prev) => {
+      const next = jumpToBrowserHistoryEntry(prev, entryId);
+      const target = next.navEntries[next.navCursor];
+      if (target) applyBrowserSnapshot(target.snapshot);
+      return next;
+    });
+    setIsHistoryPanelOpen(false);
+  };
+
+  const recordBrowserItemSelection = (
+    item: BrowserSelectedItemRef,
+    action: 'select' | 'audition' | 'add' = 'select',
+    overrides?: Partial<StudioBrowserSnapshot>
+  ) => {
+    setSelectedBrowserItem(item);
+    commitBrowserHistory(action, {
+      ...overrides,
+      selectedItem: item,
+    });
+  };
+
+  useEffect(() => {
+    saveStudioBrowserHistory(browserHistory);
+  }, [browserHistory]);
+
+  useEffect(() => {
+    if (!isHistoryPanelOpen) return;
+    const handlePointerDown = (ev: MouseEvent) => {
+      if (historyPanelRef.current && !historyPanelRef.current.contains(ev.target as Node)) {
+        setIsHistoryPanelOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    return () => window.removeEventListener('mousedown', handlePointerDown);
+  }, [isHistoryPanelOpen]);
+
+  useEffect(() => {
+    return () => {
+      cancelPendingSearchHistory();
+    };
+  }, []);
 
   // Studio preset widget vertical ordering (movable up/down & persisted)
   const [instrumentBayOrder, setInstrumentBayOrder] = useState<string[]>(() =>
@@ -708,6 +868,16 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
       return;
     }
 
+    recordBrowserItemSelection(
+      {
+        id: sample.id,
+        name: sample.name,
+        kind: 'sample',
+        subtitle: sample.bpm ? `${sample.durationSeconds}s • ${sample.bpm} BPM` : `${sample.durationSeconds}s`,
+      },
+      'audition'
+    );
+
     try {
       await audioEngine.initContext();
       const ctx = audioEngine.getContext();
@@ -725,6 +895,16 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
       stopAudition(false);
       return;
     }
+
+    recordBrowserItemSelection(
+      {
+        id: smp.id,
+        name: smp.name,
+        kind: 'user_sample',
+        subtitle: smp.fileSizeFormatted,
+      },
+      'audition'
+    );
 
     try {
       await audioEngine.initContext();
@@ -797,6 +977,15 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   };
 
   const executeSearchItemAdd = (entry: BrowserSearchResultGroup) => {
+    recordBrowserItemSelection(
+      {
+        id: entry.id,
+        name: entry.name,
+        kind: entry.kind,
+        subtitle: entry.subtitle,
+      },
+      'add'
+    );
     if (entry.kind === 'core_instrument') {
       if (entry.instrumentPresetId === 'blank_midi') {
         onAddMidiTrack();
@@ -972,81 +1161,384 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
           }}
         />
 
-        {/* UNIFIED STUDIO SEARCH + HOVER PREVIEW TOGGLE */}
-        <div className="space-y-1.5 pt-1 border-t border-white/[0.07]">
-          <div className="flex items-center gap-1.5">
-            <div className="relative flex-1 min-w-0">
-              <Search className="w-3 h-3 text-[#7b9085] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                data-testid="studio-browser-search"
-                aria-label="Search Instruments, Loops, FX & Samples"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search synths, loops, FX..."
-                className="w-full h-7 pl-6 pr-6 rounded-[5px] bg-black/35 border border-white/[0.1] text-[10px] text-[#e6ece9] placeholder:text-[#6f8378] focus:outline-none focus:border-[var(--daw-accent-ring)]"
-              />
-              {hasActiveSearch && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear studio browser search"
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-[#82968b] hover:text-white cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-            <button
-              type="button"
-              data-testid="browser-hover-preview-toggle"
-              onClick={() => {
-                setHoverPreviewEnabled((prev) => {
-                  if (prev) cancelHoverPreview();
-                  return !prev;
-                });
-              }}
-              className={`h-7 px-1.5 rounded-[5px] border text-[8.5px] font-mono font-bold flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
-                hoverPreviewEnabled
-                  ? 'bg-[#284a40] border-[var(--daw-accent-ring)] text-[#e7f3ed]'
-                  : 'bg-white/[0.03] border-white/[0.08] text-[#83958b] hover:text-white hover:bg-white/[0.07]'
-              }`}
-              title="Ghost / Hover Preview: lightly audition samples when hovering"
-            >
-              <Headphones className="w-3 h-3 shrink-0" />
-              <span>Hover</span>
-            </button>
-          </div>
+        {/* UNIFIED STUDIO SEARCH + ABLETON-STYLE INFINITE HISTORY ARROWS + HOVER PREVIEW */}
+        <div
+          ref={historyPanelRef}
+          className="relative space-y-1.5 pt-1 border-t border-white/[0.07]"
+          onKeyDown={(e) => {
+            if (e.altKey && e.key === 'ArrowLeft') {
+              e.preventDefault();
+              handleBrowserHistoryBack();
+            } else if (e.altKey && e.key === 'ArrowRight') {
+              e.preventDefault();
+              handleBrowserHistoryForward();
+            }
+          }}
+        >
+          {(() => {
+            const canGoBack = canStepBrowserHistoryBack(browserHistory);
+            const canGoForward = canStepBrowserHistoryForward(browserHistory);
+            const prevEntry = canGoBack ? browserHistory.navEntries[browserHistory.navCursor - 1] : null;
+            const nextEntry = canGoForward ? browserHistory.navEntries[browserHistory.navCursor + 1] : null;
+            const activeEntry = browserHistory.navEntries[browserHistory.navCursor] ?? null;
+            const totalInfiniteCount = browserHistory.archiveEntries.length;
 
-          {/* Quick Category Filter Chips: All | MIDI | Audio | Vocal */}
-          <div className="flex items-center gap-1 pt-0.5" role="group" aria-label="Studio Browser Category Filter">
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'midi', label: 'MIDI' },
-                { id: 'audio', label: 'Audio' },
-                { id: 'vocal', label: 'Vocal' },
-              ] as const
-            ).map((chip) => {
-              const active = browserCategoryFilter === chip.id;
-              return (
-                <button
-                  key={chip.id}
-                  type="button"
-                  data-testid={`browser-filter-${chip.id}`}
-                  aria-pressed={active}
-                  onClick={() => setBrowserCategoryFilter(chip.id)}
-                  className={`px-2 py-0.5 rounded-full text-[9px] font-semibold transition-colors cursor-pointer border ${
-                    active
-                      ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-[var(--daw-accent)] shadow-xs'
-                      : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
-                  }`}
-                >
-                  {chip.label}
-                </button>
-              );
-            })}
-          </div>
+            const navEntryIndexById = new Map<string, number>();
+            browserHistory.navEntries.forEach((entry, index) => {
+              navEntryIndexById.set(entry.id, index);
+            });
+
+            const cleanHistoryFilter = historyFilterQuery.trim().toLowerCase();
+            const visibleInfiniteHistory = [...browserHistory.archiveEntries]
+              .reverse()
+              .filter((entry) => {
+                if (!cleanHistoryFilter) return true;
+                return `${entry.label} ${entry.detail} ${entry.snapshot.searchQuery} ${
+                  entry.snapshot.selectedItem?.name || ''
+                }`
+                  .toLowerCase()
+                  .includes(cleanHistoryFilter);
+              });
+
+            return (
+              <>
+                <div className="flex items-center gap-1">
+                  {/* Two History Navigation Arrows (Back / Forward) */}
+                  <div
+                    className="flex items-center h-7 rounded-[5px] bg-black/35 border border-white/[0.1] overflow-hidden shrink-0"
+                    role="group"
+                    aria-label="Studio Browser History Navigation"
+                  >
+                    <button
+                      type="button"
+                      data-testid="browser-history-back"
+                      disabled={!canGoBack}
+                      onClick={handleBrowserHistoryBack}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setIsHistoryPanelOpen((prev) => !prev);
+                      }}
+                      aria-label="Previous browser search or selection"
+                      title={
+                        prevEntry
+                          ? `Back: ${prevEntry.label} (${prevEntry.detail}) • Alt+Left • Right-click for full history`
+                          : 'No previous browser history'
+                      }
+                      className="w-[21px] h-full flex items-center justify-center text-[#b7cbc0] hover:text-white hover:bg-white/[0.08] disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-default cursor-pointer transition-colors"
+                    >
+                      <ArrowLeft className="w-3 h-3" />
+                    </button>
+                    <span className="w-px h-4 bg-white/[0.08]" aria-hidden="true" />
+                    <button
+                      type="button"
+                      data-testid="browser-history-forward"
+                      disabled={!canGoForward}
+                      onClick={handleBrowserHistoryForward}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setIsHistoryPanelOpen((prev) => !prev);
+                      }}
+                      aria-label="Forward browser search or selection"
+                      title={
+                        nextEntry
+                          ? `Forward: ${nextEntry.label} (${nextEntry.detail}) • Alt+Right • Right-click for full history`
+                          : 'No forward browser history'
+                      }
+                      className="w-[21px] h-full flex items-center justify-center text-[#b7cbc0] hover:text-white hover:bg-white/[0.08] disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-default cursor-pointer transition-colors"
+                    >
+                      <ArrowRight className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  {/* Unified Search Box */}
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-3 h-3 text-[#7b9085] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      data-testid="studio-browser-search"
+                      aria-label="Search Instruments, Loops, FX & Samples"
+                      value={searchQuery}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSearchQuery(val);
+                        scheduleSearchHistoryCommit({
+                          searchQuery: val,
+                          selectedItem: null,
+                        });
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          commitBrowserHistory('search', {
+                            searchQuery,
+                            selectedItem: null,
+                          });
+                        }
+                      }}
+                      placeholder="Search synths, FX..."
+                      className="w-full h-7 pl-6 pr-5 rounded-[5px] bg-black/35 border border-white/[0.1] text-[10px] text-[#e6ece9] placeholder:text-[#6f8378] focus:outline-none focus:border-[var(--daw-accent-ring)]"
+                    />
+                    {searchQuery.trim().length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          commitBrowserHistory('search', {
+                            searchQuery: '',
+                            selectedItem: null,
+                          });
+                        }}
+                        aria-label="Clear studio browser search"
+                        className="absolute right-1 top-1/2 -translate-y-1/2 p-0.5 rounded text-[#82968b] hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Full Infinite History Toggle */}
+                  <button
+                    type="button"
+                    data-testid="browser-history-toggle"
+                    aria-expanded={isHistoryPanelOpen}
+                    onClick={() => setIsHistoryPanelOpen((prev) => !prev)}
+                    className={`h-7 px-1.5 rounded-[5px] border text-[8.5px] font-mono font-bold flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+                      isHistoryPanelOpen
+                        ? 'bg-[#284a40] border-[var(--daw-accent-ring)] text-[#e7f3ed]'
+                        : 'bg-white/[0.03] border-white/[0.08] text-[#9eb4a8] hover:text-white hover:bg-white/[0.07]'
+                    }`}
+                    title="View full infinite search & selection history"
+                  >
+                    <History className="w-3 h-3 shrink-0" />
+                    <span className="tabular-nums">{totalInfiniteCount}</span>
+                  </button>
+
+                  {/* Hover Preview Toggle */}
+                  <button
+                    type="button"
+                    data-testid="browser-hover-preview-toggle"
+                    onClick={() => {
+                      setHoverPreviewEnabled((prev) => {
+                        if (prev) cancelHoverPreview();
+                        return !prev;
+                      });
+                    }}
+                    className={`h-7 px-1.5 rounded-[5px] border text-[8.5px] font-mono font-bold flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+                      hoverPreviewEnabled
+                        ? 'bg-[#284a40] border-[var(--daw-accent-ring)] text-[#e7f3ed]'
+                        : 'bg-white/[0.03] border-white/[0.08] text-[#83958b] hover:text-white hover:bg-white/[0.07]'
+                    }`}
+                    title="Ghost / Hover Preview: lightly audition samples when hovering"
+                  >
+                    <Headphones className="w-3 h-3 shrink-0" />
+                    <span>Hover</span>
+                  </button>
+                </div>
+
+                {/* Quick Category Filter Chips: All | MIDI | Audio | Vocal */}
+                <div className="flex items-center gap-1 pt-0.5" role="group" aria-label="Studio Browser Category Filter">
+                  {(
+                    [
+                      { id: 'all', label: 'All' },
+                      { id: 'midi', label: 'MIDI' },
+                      { id: 'audio', label: 'Audio' },
+                      { id: 'vocal', label: 'Vocal' },
+                    ] as const
+                  ).map((chip) => {
+                    const active = browserCategoryFilter === chip.id;
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        data-testid={`browser-filter-${chip.id}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          setBrowserCategoryFilter(chip.id);
+                          commitBrowserHistory('filter', {
+                            browserCategoryFilter: chip.id,
+                          });
+                        }}
+                        className={`px-2 py-0.5 rounded-full text-[9px] font-semibold transition-colors cursor-pointer border ${
+                          active
+                            ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-[var(--daw-accent)] shadow-xs'
+                            : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Compact Active History / Selection Strip */}
+                {(totalInfiniteCount > 1 || selectedBrowserItem) && activeEntry && (
+                  <button
+                    type="button"
+                    data-testid="browser-history-status-strip"
+                    onClick={() => setIsHistoryPanelOpen((prev) => !prev)}
+                    className="w-full px-1.5 py-1 rounded-[4px] bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] flex items-center justify-between gap-1.5 text-left cursor-pointer transition-colors"
+                    title="Click to open full infinite browser history"
+                  >
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span
+                        className="w-1.5 h-1.5 rounded-full bg-[var(--daw-accent)] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="text-[8.5px] font-mono text-[#d9e7df] truncate">
+                        {activeEntry.label}
+                      </span>
+                    </div>
+                    <span className="text-[7.5px] font-mono text-[#7c9085] shrink-0 tabular-nums">
+                      {browserHistory.navCursor + 1}/{browserHistory.navEntries.length}
+                    </span>
+                  </button>
+                )}
+
+                {/* Full Infinite History Popover Panel */}
+                {isHistoryPanelOpen && (
+                  <div
+                    data-testid="browser-history-panel"
+                    className="rounded-[7px] bg-[#101614]/98 border border-[var(--daw-accent-ring)] shadow-[0_12px_28px_rgba(0,0,0,0.65)] p-2 space-y-1.5 z-30"
+                  >
+                    <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-white/[0.08]">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <History className="w-3 h-3 text-[var(--daw-accent)] shrink-0" />
+                        <span className="text-[9px] font-bold text-[#e6ece9] truncate">
+                          Full History (Infinite)
+                        </span>
+                        <span className="text-[7.5px] font-mono text-[#7c9085] tabular-nums shrink-0">
+                          {totalInfiniteCount}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {totalInfiniteCount > 1 && (
+                          <button
+                            type="button"
+                            data-testid="browser-history-clear"
+                            onClick={() => {
+                              setBrowserHistory(clearBrowserHistoryState(getCurrentBrowserSnapshot()));
+                              setHistoryFilterQuery('');
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-white/[0.04] hover:bg-red-950/50 border border-white/[0.08] hover:border-red-500/40 text-[7.5px] font-mono text-[#96aba0] hover:text-red-200 cursor-pointer"
+                            title="Clear saved browser history"
+                          >
+                            Clear
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setIsHistoryPanelOpen(false)}
+                          aria-label="Close browser history"
+                          className="p-0.5 rounded text-[#82968b] hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {totalInfiniteCount > 4 && (
+                      <div className="relative">
+                        <Search className="w-2.5 h-2.5 text-[#73887d] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          data-testid="browser-history-filter-input"
+                          value={historyFilterQuery}
+                          onChange={(e) => setHistoryFilterQuery(e.target.value)}
+                          placeholder="Filter past searches & selections..."
+                          className="w-full h-6 pl-5 pr-5 rounded-[4px] bg-black/40 border border-white/[0.08] text-[9px] text-[#e6ece9] placeholder:text-[#687b71] focus:outline-none focus:border-[var(--daw-accent-ring)]"
+                        />
+                        {historyFilterQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setHistoryFilterQuery('')}
+                            className="absolute right-1 top-1/2 -translate-y-1/2 text-[#7a8e83] hover:text-white cursor-pointer"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="max-h-60 overflow-y-auto space-y-1 pr-0.5 scrollbar-thin scrollbar-thumb-[#33473d]">
+                      {visibleInfiniteHistory.length === 0 ? (
+                        <div className="py-3 text-center text-[8.5px] font-mono text-[#768a80]">
+                          No history entries match "{historyFilterQuery.trim()}".
+                        </div>
+                      ) : (
+                        visibleInfiniteHistory.map((entry) => {
+                          const navIdx = navEntryIndexById.get(entry.id);
+                          const isCurrent = navIdx !== undefined && navIdx === browserHistory.navCursor;
+                          const isFuture = navIdx !== undefined && navIdx > browserHistory.navCursor;
+                          const ActionIcon =
+                            entry.action === 'search'
+                              ? Search
+                              : entry.action === 'audition'
+                              ? Play
+                              : entry.action === 'add'
+                              ? Plus
+                              : entry.action === 'select'
+                              ? MousePointerClick
+                              : entry.action === 'filter'
+                              ? SlidersHorizontal
+                              : Layers;
+
+                          return (
+                            <button
+                              key={entry.id}
+                              type="button"
+                              data-testid={`browser-history-entry-${entry.id}`}
+                              onClick={() => handleJumpToHistoryEntry(entry.id)}
+                              className={`w-full p-1.5 rounded-[5px] border text-left flex items-start justify-between gap-1.5 cursor-pointer transition-colors ${
+                                isCurrent
+                                  ? 'bg-[#193329]/95 border-[#57d99f]/55 text-[#f0f7f3]'
+                                  : isFuture
+                                  ? 'bg-[#13222b]/70 border-[#38bdf8]/30 text-[#cbe3f0] hover:bg-[#172b36]'
+                                  : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.06] text-[#c7d6ce]'
+                              }`}
+                            >
+                              <div className="flex items-start gap-1.5 min-w-0">
+                                <ActionIcon
+                                  className={`w-3 h-3 mt-0.5 shrink-0 ${
+                                    isCurrent
+                                      ? 'text-[#57d99f]'
+                                      : isFuture
+                                      ? 'text-[#38bdf8]'
+                                      : 'text-[#839a8e]'
+                                  }`}
+                                />
+                                <div className="min-w-0">
+                                  <div className="text-[9px] font-semibold truncate">
+                                    {entry.label}
+                                  </div>
+                                  <div className="text-[7.5px] font-mono text-[#7c9085] truncate">
+                                    {entry.detail}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex flex-col items-end gap-0.5 shrink-0">
+                                <span className="text-[7px] font-mono text-[#74887d] tabular-nums">
+                                  {formatHistoryRelativeTime(entry.timestamp)}
+                                </span>
+                                {isCurrent && (
+                                  <span className="px-1 rounded bg-[#57d99f]/20 text-[#8ef0c2] text-[6.5px] font-mono font-bold uppercase">
+                                    Current
+                                  </span>
+                                )}
+                                {isFuture && (
+                                  <span className="px-1 rounded bg-[#38bdf8]/20 text-[#7fd6fb] text-[6.5px] font-mono font-bold uppercase">
+                                    Forward
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         {/* 4 CLEAN LIBRARY TABS: INSTRUMENTS, LOOPS & SOUNDS, FX EFFECTS, MY LIBRARY */}
@@ -1058,6 +1550,13 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 setSearchQuery('');
                 setBrowserCategoryFilter('all');
                 setLibraryTab('instruments');
+                setSelectedBrowserItem(null);
+                commitBrowserHistory('tab', {
+                  libraryTab: 'instruments',
+                  searchQuery: '',
+                  browserCategoryFilter: 'all',
+                  selectedItem: null,
+                });
               }}
               className={`relative overflow-hidden py-1.5 pl-3 pr-2 rounded-[6px] text-center uppercase font-bold border transition-all cursor-pointer ${
                 !hasActiveSearch && libraryTab === 'instruments'
@@ -1074,6 +1573,13 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 setSearchQuery('');
                 setBrowserCategoryFilter('all');
                 setLibraryTab('samples');
+                setSelectedBrowserItem(null);
+                commitBrowserHistory('tab', {
+                  libraryTab: 'samples',
+                  searchQuery: '',
+                  browserCategoryFilter: 'all',
+                  selectedItem: null,
+                });
               }}
               className={`relative overflow-hidden py-1.5 pl-3 pr-2 rounded-[6px] text-center uppercase font-bold border transition-all cursor-pointer ${
                 !hasActiveSearch && libraryTab === 'samples'
@@ -1090,6 +1596,13 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 setSearchQuery('');
                 setBrowserCategoryFilter('all');
                 setLibraryTab('fx');
+                setSelectedBrowserItem(null);
+                commitBrowserHistory('tab', {
+                  libraryTab: 'fx',
+                  searchQuery: '',
+                  browserCategoryFilter: 'all',
+                  selectedItem: null,
+                });
               }}
               className={`relative overflow-hidden py-1.5 pl-3 pr-2 rounded-[6px] text-center uppercase font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
                 !hasActiveSearch && libraryTab === 'fx'
@@ -1108,6 +1621,13 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 setSearchQuery('');
                 setBrowserCategoryFilter('all');
                 setLibraryTab('plugins');
+                setSelectedBrowserItem(null);
+                commitBrowserHistory('tab', {
+                  libraryTab: 'plugins',
+                  searchQuery: '',
+                  browserCategoryFilter: 'all',
+                  selectedItem: null,
+                });
               }}
               className={`col-span-2 relative overflow-hidden py-1.5 pl-3 pr-2 rounded-[6px] text-center uppercase font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
                 !hasActiveSearch && libraryTab === 'plugins'
@@ -1126,6 +1646,13 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 setSearchQuery('');
                 setBrowserCategoryFilter('all');
                 setLibraryTab('mylibrary');
+                setSelectedBrowserItem(null);
+                commitBrowserHistory('tab', {
+                  libraryTab: 'mylibrary',
+                  searchQuery: '',
+                  browserCategoryFilter: 'all',
+                  selectedItem: null,
+                });
               }}
               className={`relative overflow-hidden py-1.5 pl-3 pr-2 rounded-[6px] text-center uppercase font-bold border transition-all flex items-center justify-center gap-1 cursor-pointer ${
                 !hasActiveSearch && libraryTab === 'mylibrary'
@@ -1172,11 +1699,25 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                             const isAuditioning =
                               (isSample && auditioningSampleId === entry.sample.id) ||
                               (isUserSample && auditioningSampleId === entry.userSample.id);
+                            const isSelected =
+                              selectedBrowserItem?.id === entry.id &&
+                              selectedBrowserItem?.kind === entry.kind;
                             return (
                               <div
                                 key={`${entry.kind}_${entry.id}`}
                                 data-testid={`browser-search-item-${entry.id}`}
                                 draggable
+                                onClick={() =>
+                                  recordBrowserItemSelection(
+                                    {
+                                      id: entry.id,
+                                      name: entry.name,
+                                      kind: entry.kind,
+                                      subtitle: entry.subtitle,
+                                    },
+                                    'select'
+                                  )
+                                }
                                 onMouseEnter={() => {
                                   if (entry.kind === 'sample') scheduleHoverPreviewSample(entry.sample);
                                   else if (entry.kind === 'user_sample') scheduleHoverPreviewUserSample(entry.userSample);
@@ -1211,13 +1752,18 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                                   }
                                   e.dataTransfer.setData('text/plain', entry.name);
                                 }}
-                                className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing"
+                                className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing ${
+                                  isSelected
+                                    ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
+                                    : ''
+                                }`}
                               >
                                 <div className="flex items-center gap-1.5 min-w-0">
                                   {(isSample || isUserSample) && (
                                     <button
                                       type="button"
-                                      onClick={() => {
+                                      onClick={(e) => {
+                                        e.stopPropagation();
                                         if (entry.kind === 'sample') void handleToggleAuditionSample(entry.sample);
                                         else if (entry.kind === 'user_sample') void handleToggleAuditionUserSample(entry.userSample);
                                       }}
@@ -1236,7 +1782,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() => executeSearchItemAdd(entry)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    executeSearchItemAdd(entry);
+                                  }}
                                   className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 shrink-0 cursor-pointer"
                                 >
                                   <Plus className="w-2.5 h-2.5" />
@@ -1487,7 +2036,9 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           setDragOverWidgetKey(null);
                         }}
                         className={`group rounded-[7px] liquid-glass-item transition-all flex items-center justify-between gap-1 px-2 py-1.5 cursor-grab active:cursor-grabbing ${
-                          dragOverWidgetKey === dropKey
+                          dragOverWidgetKey === dropKey ||
+                          (selectedBrowserItem?.id === `core_${widget.id}` &&
+                            selectedBrowserItem?.kind === 'core_instrument')
                             ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)]'
                             : ''
                         }`}
@@ -1495,7 +2046,17 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       >
                         <button
                           type="button"
-                          onClick={widget.onClick}
+                          onClick={() => {
+                            recordBrowserItemSelection(
+                              {
+                                id: `core_${widget.id}`,
+                                name: widget.label.replace(/^\+\s*/, ''),
+                                kind: 'core_instrument',
+                              },
+                              'add'
+                            );
+                            widget.onClick();
+                          }}
                           className={`flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer ${widget.textClass}`}
                         >
                           <GripVertical className="w-3 h-3 text-[#5b6f64] group-hover:text-[#86a394] shrink-0" />
@@ -1533,7 +2094,17 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           </div>
                           <button
                             type="button"
-                            onClick={widget.onClick}
+                            onClick={() => {
+                              recordBrowserItemSelection(
+                                {
+                                  id: `core_${widget.id}`,
+                                  name: widget.label.replace(/^\+\s*/, ''),
+                                  kind: 'core_instrument',
+                                },
+                                'add'
+                              );
+                              widget.onClick();
+                            }}
                             aria-label={`Add ${widget.label}`}
                             className="p-0.5 rounded text-[#8fa99b] hover:text-[#57d99f] cursor-pointer"
                           >
@@ -1658,7 +2229,9 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           setDragOverWidgetKey(null);
                         }}
                         className={`group px-2 py-1.5 rounded-[7px] liquid-glass-item transition-all flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
-                          dragOverWidgetKey === dropKey
+                          dragOverWidgetKey === dropKey ||
+                          (selectedBrowserItem?.id === `key_${item.skinId}` &&
+                            selectedBrowserItem?.kind === 'key_instrument')
                             ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)]'
                             : ''
                         }`}
@@ -1666,7 +2239,18 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       >
                         <button
                           type="button"
-                          onClick={() => onAddInstrumentTrack?.(presetPayload)}
+                          onClick={() => {
+                            recordBrowserItemSelection(
+                              {
+                                id: `key_${item.skinId}`,
+                                name: item.name,
+                                kind: 'key_instrument',
+                                subtitle: item.subtitle,
+                              },
+                              'add'
+                            );
+                            onAddInstrumentTrack?.(presetPayload);
+                          }}
                           className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
                         >
                           <GripVertical className="w-3 h-3 text-[#5b6f64] group-hover:text-[#86a394] shrink-0" />
@@ -1718,7 +2302,18 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           </div>
                           <button
                             type="button"
-                            onClick={() => onAddInstrumentTrack?.(presetPayload)}
+                            onClick={() => {
+                              recordBrowserItemSelection(
+                                {
+                                  id: `key_${item.skinId}`,
+                                  name: item.name,
+                                  kind: 'key_instrument',
+                                  subtitle: item.subtitle,
+                                },
+                                'add'
+                              );
+                              onAddInstrumentTrack?.(presetPayload);
+                            }}
                             aria-label={`Add ${item.name}`}
                             className="p-0.5 rounded text-[#8fa99b] group-hover:text-[#57d99f] cursor-pointer"
                           >
@@ -1751,7 +2346,14 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 {sampleCategories.map((cat) => (
                   <button
                     key={cat}
-                    onClick={() => setSampleCategoryFilter(cat)}
+                    onClick={() => {
+                      setSampleCategoryFilter(cat);
+                      setSelectedBrowserItem(null);
+                      commitBrowserHistory('category', {
+                        sampleCategoryFilter: cat,
+                        selectedItem: null,
+                      });
+                    }}
                     className={`px-1.5 py-0.5 rounded-[4px] shrink-0 border liquid-glass-interactive cursor-pointer ${
                       sampleCategoryFilter === cat
                         ? 'bg-[#284a40] border-white/[0.16] text-[#e7f3ed] font-bold'
@@ -1767,10 +2369,25 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
               <div className="space-y-1 pr-0.5">
                 {currentSamples.map((smp) => {
                   const isAuditioning = auditioningSampleId === smp.id;
+                  const isSelected =
+                    selectedBrowserItem?.id === smp.id && selectedBrowserItem?.kind === 'sample';
                   return (
                     <div
                       key={smp.id}
                       draggable
+                      onClick={() =>
+                        recordBrowserItemSelection(
+                          {
+                            id: smp.id,
+                            name: smp.name,
+                            kind: 'sample',
+                            subtitle: smp.bpm
+                              ? `${smp.durationSeconds}s • ${smp.bpm} BPM`
+                              : `${smp.durationSeconds}s`,
+                          },
+                          'select'
+                        )
+                      }
                       onMouseEnter={() => scheduleHoverPreviewSample(smp)}
                       onMouseLeave={() => cancelHoverPreview(smp.id)}
                       onDragStart={(e) => {
@@ -1780,14 +2397,21 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         );
                         e.dataTransfer.setData('text/plain', smp.name);
                       }}
-                      className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between group cursor-grab"
+                      className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between group cursor-grab ${
+                        isSelected
+                          ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
+                          : ''
+                      }`}
                       title={`Drag ${smp.name} onto any timeline track`}
                     >
                       <div className="flex items-center gap-1.5 truncate">
                         <button
                           type="button"
                           data-testid={`audition-sample-btn-${smp.id}`}
-                          onClick={() => handleToggleAuditionSample(smp)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleToggleAuditionSample(smp);
+                          }}
                           className={`w-5 h-5 rounded-[4px] flex items-center justify-center liquid-glass-interactive shrink-0 cursor-pointer ${
                             isAuditioning
                               ? 'bg-[#284a40] text-white'
@@ -1808,7 +2432,21 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       </div>
 
                       <button
-                        onClick={() => onAddSampleItemTrack?.(smp)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          recordBrowserItemSelection(
+                            {
+                              id: smp.id,
+                              name: smp.name,
+                              kind: 'sample',
+                              subtitle: smp.bpm
+                                ? `${smp.durationSeconds}s • ${smp.bpm} BPM`
+                                : `${smp.durationSeconds}s`,
+                            },
+                            'add'
+                          );
+                          onAddSampleItemTrack?.(smp);
+                        }}
                         className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] text-[#9ec9b5] hover:text-white font-semibold text-[8px] flex items-center gap-0.5 liquid-glass-interactive shrink-0 cursor-pointer"
                         title="Add as audio track"
                       >
@@ -1854,8 +2492,23 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     );
                     e.dataTransfer.setData('text/plain', 'Master Limiter & Soft Clipper');
                   }}
-                  onClick={() => onOpenMasterLimiter?.()}
-                  className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
+                  onClick={() => {
+                    recordBrowserItemSelection(
+                      {
+                        id: 'master_dynamics',
+                        name: 'Master Bus Limiter & Clipper',
+                        kind: 'fx',
+                        subtitle: 'Dual-Stage True-Peak Brickwall',
+                      },
+                      'add'
+                    );
+                    onOpenMasterLimiter?.();
+                  }}
+                  className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                    selectedBrowserItem?.id === 'master_dynamics' && selectedBrowserItem?.kind === 'fx'
+                      ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
+                      : ''
+                  }`}
                   title="Click to open Master Limiter & Soft Clipper or drag onto Master track"
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -1874,6 +2527,15 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     data-testid="fx-browser-open-limiter-btn"
                     onClick={(e) => {
                       e.stopPropagation();
+                      recordBrowserItemSelection(
+                        {
+                          id: 'master_dynamics',
+                          name: 'Master Bus Limiter & Clipper',
+                          kind: 'fx',
+                          subtitle: 'Dual-Stage True-Peak Brickwall',
+                        },
+                        'add'
+                      );
                       onOpenMasterLimiter?.();
                     }}
                     className="px-1.5 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] font-bold text-[8px] cursor-pointer whitespace-nowrap shrink-0"
@@ -1897,8 +2559,23 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       );
                       e.dataTransfer.setData('text/plain', 'Equalizer (AbleEQ Pro)');
                     }}
-                    onClick={() => onOpenAbleEqPro('master')}
-                    className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
+                    onClick={() => {
+                      recordBrowserItemSelection(
+                        {
+                          id: 'parametric_eq',
+                          name: 'Equalizer · AbleEQ Pro',
+                          kind: 'fx',
+                          subtitle: '24-Band Dynamic EQ',
+                        },
+                        'add'
+                      );
+                      onOpenAbleEqPro('master');
+                    }}
+                    className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                      selectedBrowserItem?.id === 'parametric_eq' && selectedBrowserItem?.kind === 'fx'
+                        ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
+                        : ''
+                    }`}
                     title="Drag Equalizer onto any Clip, Track, or Master Bus — or click to open AbleEQ Pro"
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
@@ -1919,6 +2596,15 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           data-testid="fx-browser-add-track-able-eq-btn"
                           onClick={(e) => {
                             e.stopPropagation();
+                            recordBrowserItemSelection(
+                              {
+                                id: 'parametric_eq',
+                                name: 'Equalizer · AbleEQ Pro',
+                                kind: 'fx',
+                                subtitle: '24-Band Dynamic EQ',
+                              },
+                              'add'
+                            );
                             onAddMasterFxEffect('parametric_eq');
                           }}
                           className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
@@ -1933,6 +2619,15 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         data-testid="fx-browser-open-master-able-eq-btn"
                         onClick={(e) => {
                           e.stopPropagation();
+                          recordBrowserItemSelection(
+                            {
+                              id: 'parametric_eq',
+                              name: 'Equalizer · AbleEQ Pro',
+                              kind: 'fx',
+                              subtitle: '24-Band Dynamic EQ',
+                            },
+                            'add'
+                          );
                           onOpenAbleEqPro('master');
                         }}
                         className="px-1.5 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] font-bold text-[8px] cursor-pointer whitespace-nowrap shrink-0"
@@ -1945,6 +2640,17 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 <div
                   draggable
                   data-testid="fx-browser-item-brickwall-limiter"
+                  onClick={() =>
+                    recordBrowserItemSelection(
+                      {
+                        id: 'brickwall_limiter',
+                        name: 'Track Brickwall Limiter',
+                        kind: 'fx',
+                        subtitle: 'Ceiling · Gain Boost · True Peak',
+                      },
+                      'select'
+                    )
+                  }
                   onDragStart={(e) => {
                     e.dataTransfer.setData(
                       'application/json',
@@ -1956,7 +2662,11 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     );
                     e.dataTransfer.setData('text/plain', 'Brickwall Limiter');
                   }}
-                  className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
+                  className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                    selectedBrowserItem?.id === 'brickwall_limiter' && selectedBrowserItem?.kind === 'fx'
+                      ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
+                      : ''
+                  }`}
                   title="Drag Brickwall Limiter onto any Clip, Track, Return Bus, or Master"
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -1972,7 +2682,19 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => onAddMasterFxEffect?.('brickwall_limiter')}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      recordBrowserItemSelection(
+                        {
+                          id: 'brickwall_limiter',
+                          name: 'Track Brickwall Limiter',
+                          kind: 'fx',
+                          subtitle: 'Ceiling · Gain Boost · True Peak',
+                        },
+                        'add'
+                      );
+                      onAddMasterFxEffect?.('brickwall_limiter');
+                    }}
                     className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Plus className="w-2.5 h-2.5" />
@@ -2002,11 +2724,20 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     </div>
 
                     <div className="space-y-1">
-                      {items.map((fx) => (
+                      {items.map((fx) => {
+                        const isSelected =
+                          selectedBrowserItem?.id === fx.id && selectedBrowserItem?.kind === 'fx';
+                        return (
                         <div
                           key={fx.id}
                           draggable
                           data-testid={`fx-browser-item-${fx.id}`}
+                          onClick={() =>
+                            recordBrowserItemSelection(
+                              { id: fx.id, name: fx.name, kind: 'fx', subtitle: fx.subtitle },
+                              'select'
+                            )
+                          }
                           onDragStart={(e) => {
                             e.dataTransfer.setData(
                               'application/json',
@@ -2019,7 +2750,11 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                             );
                             e.dataTransfer.setData('text/plain', fx.name);
                           }}
-                          className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
+                          className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                            isSelected
+                              ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
+                              : ''
+                          }`}
                           title={`Drag ${fx.name} onto any clip or track lane`}
                         >
                           <div className="flex items-center gap-1.5 min-w-0">
@@ -2040,7 +2775,14 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           <button
                             type="button"
                             data-testid={`add-fx-${fx.id}`}
-                            onClick={() => onAddMasterFxEffect?.(fx.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              recordBrowserItemSelection(
+                                { id: fx.id, name: fx.name, kind: 'fx', subtitle: fx.subtitle },
+                                'add'
+                              );
+                              onAddMasterFxEffect?.(fx.id);
+                            }}
                             className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 shrink-0 cursor-pointer liquid-glass-interactive"
                             title={`Insert ${fx.name} onto track FX Rack`}
                           >
@@ -2048,7 +2790,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                             <span>Add</span>
                           </button>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -2066,11 +2809,21 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   {([
                     { kind: 'lfo' as const, name: 'LFO Modulator', sub: 'BPM-Synced Multi-Shape LFO', color: '#38bdf8' },
                     { kind: 'env_follower' as const, name: 'Envelope Follower', sub: 'Audio-Driven Dynamic Mapper', color: '#f59e0b' },
-                  ]).map((mod) => (
+                  ]).map((mod) => {
+                    const isSelected =
+                      selectedBrowserItem?.id === `mod_${mod.kind}` &&
+                      selectedBrowserItem?.kind === 'modulator';
+                    return (
                     <div
                       key={mod.kind}
                       draggable
                       data-testid={`fx-browser-item-mod-${mod.kind}`}
+                      onClick={() =>
+                        recordBrowserItemSelection(
+                          { id: `mod_${mod.kind}`, name: mod.name, kind: 'modulator', subtitle: mod.sub },
+                          'select'
+                        )
+                      }
                       onDragStart={(e) => {
                         e.dataTransfer.setData(
                           'application/json',
@@ -2082,7 +2835,11 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         );
                         e.dataTransfer.setData('text/plain', mod.name);
                       }}
-                      className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
+                      className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                        isSelected
+                          ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
+                          : ''
+                      }`}
                       title={`Drag ${mod.name} onto any track lane`}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
@@ -2094,33 +2851,100 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => onAddModulator?.(mod.kind)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          recordBrowserItemSelection(
+                            { id: `mod_${mod.kind}`, name: mod.name, kind: 'modulator', subtitle: mod.sub },
+                            'add'
+                          );
+                          onAddModulator?.(mod.kind);
+                        }}
                         className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 cursor-pointer"
                       >
                         <Plus className="w-2.5 h-2.5" />
                         <span>Add</span>
                       </button>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
-              {/* Section F: VST3 Audio Effects (Draggable onto Clips, Tracks & Master) */}
+              {/* Section F: VST3 / CLAP Audio Effects (Draggable onto Clips, Tracks & Master) */}
+              {(() => {
+                const effectPlugins = [
+                  ...nativePlugins.filter((p) => p.type === 'effect'),
+                  ...MY_VST_PLUGINS.filter((p) => p.type === 'effect' && !nativePlugins.some((n) => n.id === p.id)),
+                ];
+                const fxFormats = ['ALL', ...Array.from(new Set(effectPlugins.map((p) => p.format))).sort()] as StudioBrowserPluginFormatFilter[];
+                const fxVendors = Array.from(new Set(effectPlugins.map((p) => p.vendor || 'Unknown'))).sort((a, b) => a.localeCompare(b));
+                const filteredFxVsts = effectPlugins.filter((vst) => {
+                  if (fxVstFormatFilter !== 'ALL' && vst.format !== fxVstFormatFilter) return false;
+                  if (fxVstDeveloperFilter !== 'ALL' && (vst.vendor || 'Unknown') !== fxVstDeveloperFilter) return false;
+                  return true;
+                });
+
+                return (
               <div className="p-2 rounded-[6px] liquid-glass-card space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[9px] font-bold text-[#e6ece9] tracking-wide">
-                    E. VST3 & Pro Effects
+                    E. VST &amp; Pro Effects
                   </span>
-                  <span className="text-[8px] font-mono text-[#7a8b82]">
-                    {MY_VST_PLUGINS.filter((p) => p.type === 'effect').length}
+                  <span className="text-[8px] font-mono text-[#7a8b82] tabular-nums">
+                    {filteredFxVsts.length} / {effectPlugins.length}
                   </span>
                 </div>
+
+                {/* Format + Developer Filter Controls for FX VST Section */}
+                <div className="flex flex-wrap items-center gap-1 text-[8px] font-mono">
+                  <div className="flex items-center gap-0.5 bg-black/30 p-0.5 rounded-[5px] border border-white/[0.07]">
+                    {fxFormats.map((fmt) => (
+                      <button
+                        key={fmt}
+                        type="button"
+                        data-testid={`fx-vst-format-filter-${fmt.toLowerCase()}`}
+                        onClick={() => setFxVstFormatFilter(fmt)}
+                        className={`px-1.5 py-0.5 rounded-[3px] cursor-pointer whitespace-nowrap transition-colors ${
+                          fxVstFormatFilter === fmt
+                            ? 'bg-[#38bdf8]/20 text-[#9ee0fc] font-bold'
+                            : 'text-[#8fa399] hover:text-white'
+                        }`}
+                      >
+                        {fmt === 'ALL' ? 'All' : fmt}
+                      </button>
+                    ))}
+                  </div>
+                  <select
+                    aria-label="Filter VST Effects by Developer"
+                    data-testid="fx-vst-developer-filter"
+                    value={fxVstDeveloperFilter}
+                    onChange={(e) => setFxVstDeveloperFilter(e.target.value)}
+                    className="flex-1 min-w-[96px] px-1.5 py-0.5 rounded-[5px] bg-[#0e1512] border border-white/[0.1] text-[8px] text-[#c5d6ce] focus:outline-none focus:border-[#38bdf8]/60 cursor-pointer"
+                  >
+                    <option value="ALL">All Developers</option>
+                    {fxVendors.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div className="space-y-1">
-                  {MY_VST_PLUGINS.filter((p) => p.type === 'effect').map((vst) => (
+                  {filteredFxVsts.map((vst) => {
+                    const isSelected =
+                      selectedBrowserItem?.id === vst.id && selectedBrowserItem?.kind === 'vst';
+                    return (
                     <div
                       key={vst.id}
                       draggable
                       data-testid={`fx-browser-item-vst-${vst.id}`}
+                      onClick={() =>
+                        recordBrowserItemSelection(
+                          { id: vst.id, name: vst.name, kind: 'vst', subtitle: `${vst.format} • ${vst.vendor}` },
+                          'select'
+                        )
+                      }
                       onDragStart={(e) => {
                         e.dataTransfer.setData(
                           'application/json',
@@ -2133,8 +2957,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         );
                         e.dataTransfer.setData('text/plain', vst.name);
                       }}
-                      className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
-                      title={`Drag ${vst.name} onto any Clip, Track, or Master`}
+                      className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                        isSelected
+                          ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
+                          : ''
+                      }`}
+                      title={`Drag ${vst.name} (${vst.format} • ${vst.vendor}) onto any Clip, Track, or Master`}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span
@@ -2146,34 +2974,63 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                             {vst.name}
                           </div>
                           <div className="text-[7.5px] font-mono text-[#7a8b82] truncate">
-                            {vst.format} • {vst.category}
+                            {vst.format} · {vst.vendor} · {vst.category}
                           </div>
                         </div>
                       </div>
                       <button
                         type="button"
-                        onClick={() => onAddVstPlugin?.(vst.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          recordBrowserItemSelection(
+                            { id: vst.id, name: vst.name, kind: 'vst', subtitle: `${vst.format} • ${vst.vendor}` },
+                            'add'
+                          );
+                          onAddVstPlugin?.(vst.id);
+                        }}
                         className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 cursor-pointer"
                       >
                         <Plus className="w-2.5 h-2.5" />
                         <span>Add</span>
                       </button>
                     </div>
-                  ))}
+                    );
+                  })}
+                  {filteredFxVsts.length === 0 && (
+                    <div className="p-2 text-center text-[8px] font-mono text-[#7a8b82] border border-dashed border-white/[0.08] rounded">
+                      No VST effects match this format &amp; developer filter.
+                    </div>
+                  )}
                 </div>
               </div>
+                );
+              })()}
             </div>
           )}
 
-          {/* TAB 2.75: PLUGINS (VST3 / CLAP — Real Drive Plugins Only) */}
+          {/* TAB 2.75: PLUGINS (VST3 / VST2 / CLAP / AU — Native + Built-In) */}
           {libraryTab === 'plugins' && (() => {
             const bridge = NativeVstBridge.getInstance();
-            const allPlugins = nativePlugins;
+            const mergedMap = new Map<string, VstPluginDefinition>();
+            for (const p of nativePlugins) mergedMap.set(p.id, p);
+            for (const p of MY_VST_PLUGINS) {
+              if (!mergedMap.has(p.id)) mergedMap.set(p.id, p);
+            }
+            const allPlugins = Array.from(mergedMap.values());
+            const availableFormats = (['ALL', ...Array.from(new Set(['VST3', 'CLAP', 'VST2', 'AU', ...allPlugins.map((p) => p.format)]))] as StudioBrowserPluginFormatFilter[]);
+            const developerCounts = new Map<string, number>();
+            for (const p of allPlugins) {
+              const dev = p.vendor?.trim() || 'Unknown Vendor';
+              developerCounts.set(dev, (developerCounts.get(dev) || 0) + 1);
+            }
+            const availableDevelopers = Array.from(developerCounts.keys()).sort((a, b) => a.localeCompare(b));
             const favSet = new Set(pluginFavorites);
             const q = pluginSearchQuery.trim().toLowerCase();
             const filtered = allPlugins
               .filter((p) => {
                 if (pluginFormatFilter !== 'ALL' && p.format !== pluginFormatFilter) return false;
+                const dev = p.vendor?.trim() || 'Unknown Vendor';
+                if (pluginDeveloperFilter !== 'ALL' && dev !== pluginDeveloperFilter) return false;
                 if (pluginCategoryFilter !== 'all' && p.type !== pluginCategoryFilter) return false;
                 if (q) {
                   const hay = `${p.name} ${p.vendor} ${p.category} ${p.format}`.toLowerCase();
@@ -2268,7 +3125,14 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   <input
                     type="text"
                     value={pluginSearchQuery}
-                    onChange={(e) => setPluginSearchQuery(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setPluginSearchQuery(val);
+                      scheduleSearchHistoryCommit({
+                        pluginSearchQuery: val,
+                        selectedItem: null,
+                      });
+                    }}
                     placeholder="Filter CLAP / VST3 plugins..."
                     data-testid="plugins-search-input"
                     className="w-full pl-6 pr-6 py-1 rounded-[5px] bg-[#0e1512] border border-white/[0.08] text-[9.5px] text-white placeholder-[#6f8077] focus:outline-none focus:border-[#38bdf8]/60"
@@ -2276,7 +3140,13 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   {pluginSearchQuery && (
                     <button
                       type="button"
-                      onClick={() => setPluginSearchQuery('')}
+                      onClick={() => {
+                        setPluginSearchQuery('');
+                        commitBrowserHistory('search', {
+                          pluginSearchQuery: '',
+                          selectedItem: null,
+                        });
+                      }}
                       className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#7a8b82] hover:text-white cursor-pointer"
                     >
                       <X className="w-2.5 h-2.5" />
@@ -2284,55 +3154,113 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   )}
                 </div>
 
-                {/* Format Filter Pills (All, CLAP, VST3) & Category Filter (All, Instruments, Effects) */}
-                <div className="flex flex-wrap items-center gap-1 text-[8px] font-mono">
-                  {(['ALL', 'CLAP', 'VST3'] as const).map((fmt) => (
-                    <button
-                      key={fmt}
-                      type="button"
-                      data-testid={`plugin-format-pill-${fmt.toLowerCase()}`}
-                      onClick={() => setPluginFormatFilter(fmt)}
-                      className={`px-2 py-0.5 rounded-full border transition-colors cursor-pointer ${
-                        pluginFormatFilter === fmt
-                          ? 'bg-[#38bdf8]/20 border-[#38bdf8]/60 text-[#9ee0fc] font-bold'
-                          : 'bg-white/[0.03] border-white/[0.08] text-[#8fa399] hover:text-white'
-                      }`}
+                {/* Format Filter Segmented Bar (All, VST3, CLAP, VST2, AU) & Category Filter */}
+                <div className="space-y-1.5 text-[8px] font-mono">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-0.5 bg-black/30 p-0.5 rounded-[5px] border border-white/[0.08]">
+                      {availableFormats.map((fmt) => (
+                        <button
+                          key={fmt}
+                          type="button"
+                          data-testid={`plugin-format-pill-${fmt.toLowerCase()}`}
+                          onClick={() => {
+                            setPluginFormatFilter(fmt);
+                            commitBrowserHistory('filter', { pluginFormatFilter: fmt });
+                          }}
+                          className={`px-2 py-0.5 rounded-[4px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                            pluginFormatFilter === fmt
+                              ? 'bg-[#38bdf8]/20 text-[#9ee0fc] font-bold'
+                              : 'text-[#8fa399] hover:text-white'
+                          }`}
+                        >
+                          {fmt === 'ALL' ? 'All Formats' : fmt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Developer Filter Dropdown + Category Segmented Switch */}
+                  <div className="flex items-center gap-1">
+                    <select
+                      aria-label="Filter plugins by developer"
+                      data-testid="plugin-developer-filter"
+                      value={pluginDeveloperFilter}
+                      onChange={(e) => {
+                        const dev = e.target.value;
+                        setPluginDeveloperFilter(dev);
+                        commitBrowserHistory('filter', { pluginDeveloperFilter: dev });
+                      }}
+                      className="flex-1 min-w-0 px-1.5 py-1 rounded-[5px] bg-[#0e1512] border border-white/[0.1] text-[8.5px] text-[#d6e4dd] focus:outline-none focus:border-[#38bdf8]/60 cursor-pointer"
                     >
-                      {fmt === 'ALL' ? 'All' : fmt}
-                    </button>
-                  ))}
-                  <span className="text-white/15">|</span>
-                  {([
-                    { id: 'all', label: 'All' },
-                    { id: 'instrument', label: 'Instruments' },
-                    { id: 'effect', label: 'Effects' },
-                  ] as const).map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      data-testid={`plugin-category-pill-${cat.id}`}
-                      onClick={() => setPluginCategoryFilter(cat.id)}
-                      className={`px-2 py-0.5 rounded-full border transition-colors cursor-pointer ${
-                        pluginCategoryFilter === cat.id
-                          ? 'bg-[#57d99f]/20 border-[#57d99f]/60 text-[#a5f0ce] font-bold'
-                          : 'bg-white/[0.03] border-white/[0.08] text-[#8fa399] hover:text-white'
-                      }`}
-                    >
-                      {cat.label}
-                    </button>
-                  ))}
+                      <option value="ALL">All Developers ({allPlugins.length})</option>
+                      {availableDevelopers.map((dev) => (
+                        <option key={dev} value={dev}>
+                          {dev} ({developerCounts.get(dev) || 0})
+                        </option>
+                      ))}
+                    </select>
+
+                    <div className="flex items-center gap-0.5 bg-black/30 p-0.5 rounded-[5px] border border-white/[0.08] shrink-0">
+                      {([
+                        { id: 'all', label: 'All' },
+                        { id: 'instrument', label: 'Inst' },
+                        { id: 'effect', label: 'FX' },
+                      ] as const).map((cat) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          data-testid={`plugin-category-pill-${cat.id}`}
+                          onClick={() => {
+                            setPluginCategoryFilter(cat.id);
+                            commitBrowserHistory('filter', { pluginCategoryFilter: cat.id });
+                          }}
+                          className={`px-1.5 py-0.5 rounded-[4px] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                            pluginCategoryFilter === cat.id
+                              ? 'bg-[#57d99f]/20 text-[#a5f0ce] font-bold'
+                              : 'text-[#8fa399] hover:text-white'
+                          }`}
+                        >
+                          {cat.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 {/* Discovered & Built-in Plugins List */}
                 <div className="space-y-1">
                   {filtered.map((plugin) => {
                     const isFav = favSet.has(plugin.id);
+                    const isSelected =
+                      selectedBrowserItem?.id === plugin.id && selectedBrowserItem?.kind === 'plugin';
                     return (
                       <div
                         key={plugin.id}
                         draggable
                         data-testid={`plugin-browser-item-${plugin.id}`}
-                        onDoubleClick={() => onAddVstPlugin?.(plugin.id)}
+                        onClick={() =>
+                          recordBrowserItemSelection(
+                            {
+                              id: plugin.id,
+                              name: plugin.name,
+                              kind: 'plugin',
+                              subtitle: `${plugin.format} • ${plugin.vendor}`,
+                            },
+                            'select'
+                          )
+                        }
+                        onDoubleClick={() => {
+                          recordBrowserItemSelection(
+                            {
+                              id: plugin.id,
+                              name: plugin.name,
+                              kind: 'plugin',
+                              subtitle: `${plugin.format} • ${plugin.vendor}`,
+                            },
+                            'add'
+                          );
+                          onAddVstPlugin?.(plugin.id);
+                        }}
                         onDragStart={(e) => {
                           e.dataTransfer.setData(
                             'application/json',
@@ -2347,7 +3275,11 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           );
                           e.dataTransfer.setData('text/plain', plugin.name);
                         }}
-                        className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing group"
+                        className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing group ${
+                          isSelected
+                            ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
+                            : ''
+                        }`}
                         title={`Double-click or drag ${plugin.name} (${plugin.format} ${plugin.type}) onto Timeline or Track`}
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -2382,7 +3314,19 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         </div>
                         <button
                           type="button"
-                          onClick={() => onAddVstPlugin?.(plugin.id)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            recordBrowserItemSelection(
+                              {
+                                id: plugin.id,
+                                name: plugin.name,
+                                kind: 'plugin',
+                                subtitle: `${plugin.format} • ${plugin.vendor}`,
+                              },
+                              'add'
+                            );
+                            onAddVstPlugin?.(plugin.id);
+                          }}
                           className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 cursor-pointer shrink-0"
                         >
                           <Plus className="w-2.5 h-2.5" />
@@ -2449,10 +3393,24 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 <div className="space-y-1 pr-0.5">
                   {userSamples.map((smp) => {
                     const isAuditioning = auditioningSampleId === smp.id;
+                    const isSelected =
+                      selectedBrowserItem?.id === smp.id &&
+                      selectedBrowserItem?.kind === 'user_sample';
                     return (
                       <div
                         key={smp.id}
                         draggable
+                        onClick={() =>
+                          recordBrowserItemSelection(
+                            {
+                              id: smp.id,
+                              name: smp.name,
+                              kind: 'user_sample',
+                              subtitle: smp.fileSizeFormatted,
+                            },
+                            'select'
+                          )
+                        }
                         onMouseEnter={() => scheduleHoverPreviewUserSample(smp)}
                         onMouseLeave={() => cancelHoverPreview(smp.id)}
                         onDragStart={(e) => {
@@ -2471,12 +3429,19 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           );
                           e.dataTransfer.setData('text/plain', smp.name);
                         }}
-                        className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between group cursor-grab"
+                        className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between group cursor-grab ${
+                          isSelected
+                            ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
+                            : ''
+                        }`}
                         title={`Drag ${smp.name} onto any timeline track`}
                       >
                         <div className="flex items-center gap-1.5 truncate">
                           <button
-                            onClick={() => handleToggleAuditionUserSample(smp)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleToggleAuditionUserSample(smp);
+                            }}
                             className={`w-5 h-5 rounded-[4px] flex items-center justify-center liquid-glass-interactive shrink-0 ${
                               isAuditioning
                                 ? 'bg-sky-500/30 border border-sky-400/50 text-sky-100'
@@ -2498,7 +3463,19 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
                         <div className="flex items-center gap-1 shrink-0">
                           <button
-                            onClick={() => onAddUserSampleTrack?.(smp)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              recordBrowserItemSelection(
+                                {
+                                  id: smp.id,
+                                  name: smp.name,
+                                  kind: 'user_sample',
+                                  subtitle: smp.fileSizeFormatted,
+                                },
+                                'add'
+                              );
+                              onAddUserSampleTrack?.(smp);
+                            }}
                             className="px-1.5 py-0.5 rounded-[4px] bg-sky-500/12 hover:bg-sky-500/24 border border-sky-400/25 text-[#9bc6f2] font-semibold text-[8px] flex items-center gap-0.5 liquid-glass-interactive cursor-pointer"
                             title="Add to song as audio track"
                           >
