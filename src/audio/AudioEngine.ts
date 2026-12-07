@@ -28,6 +28,7 @@ import { isSynthInstrumentId } from '../utils/synthInstruments';
 import { isOrchestraInstrumentId } from '../utils/orchestraInstruments';
 import { isDrumVocalInstrumentId } from '../utils/drumVocalInstruments';
 import { isAetherWaveInstrumentId } from '../utils/aetherWave';
+import { NativeVstBridge } from '../utils/nativeVstBridge';
 import {
   StereoLevels,
   computePeakFromSamples,
@@ -158,6 +159,7 @@ export class AudioEngine {
   private playbackStartTime: number = 0;
   private startPlaybackBeat: number = 0;
   private pendingTracks: Map<string, Track> = new Map();
+  private trackNativeVstMap: Map<string, string> = new Map();
   public onContextInitialized?: (ctx: AudioContext) => void;
 
   // Track nodes: trackId -> { input, output, panner, splitter, analyserL, analyserR, ... }
@@ -2446,6 +2448,26 @@ export class AudioEngine {
    * Polyphonic Note Synthesis & Real Instruments (Piano, Rhodes, Pluck, Lead, Bass, Pad)
    */
   public noteOn(pitch: number, velocity: number = 100, track: Track, time: number = 0) {
+    // Native CLAP / VST3 Instrument (e.g. Vital via Tauri Host): forward MIDI immediately even before WebAudio ctx starts
+    const nativeInstId = track.activeVstInstrument?.nativeInstanceId;
+    if (nativeInstId && !track.activeVstInstrument?.bypassed && !track.mute) {
+      this.trackNativeVstMap.set(track.id, nativeInstId);
+      if (time === 0) {
+        globalScoreLog.recordNoteOn(pitch, velocity, track.id);
+      }
+      const delayMs = time > 0 && this.ctx ? Math.max(0, (time - this.ctx.currentTime) * 1000) : 0;
+      const p = Math.max(0, Math.min(127, Math.round(pitch)));
+      const v = Math.max(1, Math.min(127, Math.round(velocity)));
+      if (delayMs > 4) {
+        setTimeout(() => {
+          void NativeVstBridge.getInstance().auditionNativeNote(nativeInstId, p, v, true);
+        }, delayMs);
+      } else {
+        void NativeVstBridge.getInstance().auditionNativeNote(nativeInstId, p, v, true);
+      }
+      return;
+    }
+
     // Group C, Group D, and Group E are UI preview instruments (no sound for now)
     if (
       isSynthInstrumentId(track.keyInstrumentId) ||
@@ -3144,6 +3166,22 @@ export class AudioEngine {
   }
 
   public noteOff(pitch: number, trackId: string, time: number = 0, releaseTime: number = 0.15) {
+    const nativeInstId = this.trackNativeVstMap.get(trackId);
+    if (nativeInstId) {
+      if (time === 0) {
+        globalScoreLog.recordNoteOff(pitch, trackId);
+      }
+      const delayMs = time > 0 && this.ctx ? Math.max(0, (time - this.ctx.currentTime) * 1000) : 0;
+      const p = Math.max(0, Math.min(127, Math.round(pitch)));
+      if (delayMs > 4) {
+        setTimeout(() => {
+          void NativeVstBridge.getInstance().auditionNativeNote(nativeInstId, p, 0, false);
+        }, delayMs);
+      } else {
+        void NativeVstBridge.getInstance().auditionNativeNote(nativeInstId, p, 0, false);
+      }
+      return;
+    }
     if (!this.ctx) return;
     if (time === 0) {
       globalScoreLog.recordNoteOff(pitch, trackId);

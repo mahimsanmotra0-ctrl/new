@@ -8,15 +8,16 @@ use libloading::Library;
 use raw_window_handle::RawWindowHandle;
 use vst3::Steinberg::Vst::{
     AudioBusBuffers, Event, Event_, IAudioProcessor, IAudioProcessorTrait, IComponent,
-    IComponentHandler, IComponentHandlerTrait, IComponentTrait, IEditController,
-    IEditControllerTrait, IEventList, IEventListTrait, IParamValueQueue, IParamValueQueueTrait,
-    IParameterChanges, IParameterChangesTrait, MediaTypes_, NoteOnEvent, ParameterInfo,
-    ProcessContext, ProcessData, ProcessModes_, SymbolicSampleSizes_,
+    IComponentHandler, IComponentHandlerTrait, IComponentTrait, IConnectionPoint,
+    IConnectionPointTrait, IEditController, IEditControllerTrait, IEventList, IEventListTrait,
+    IHostApplication, IHostApplicationTrait, IParamValueQueue, IParamValueQueueTrait,
+    IParameterChanges, IParameterChangesTrait, MediaTypes_, NoteOffEvent, NoteOnEvent,
+    ParameterInfo, ProcessContext, ProcessData, ProcessModes_, SymbolicSampleSizes_,
 };
 use vst3::Steinberg::{
-    kResultOk, tresult, IBStream, IBStreamTrait, IPlugView, IPlugViewTrait, IPluginBaseTrait,
-    IPluginFactory, IPluginFactory2, IPluginFactory2Trait, IPluginFactoryTrait, PClassInfo,
-    PClassInfo2, ViewRect,
+    kResultOk, tresult, FUnknown, IBStream, IBStreamTrait, IPlugView, IPlugViewTrait,
+    IPluginBaseTrait, IPluginFactory, IPluginFactory2, IPluginFactory2Trait, IPluginFactoryTrait,
+    PClassInfo, PClassInfo2, TUID, ViewRect,
 };
 use vst3::{Class, ComPtr, ComWrapper, Interface};
 
@@ -167,6 +168,36 @@ impl IBStreamTrait for MemoryBStream {
             *pos_out = *pos as i64;
         }
         kResultOk
+    }
+}
+
+struct HostApplication;
+
+impl Class for HostApplication {
+    type Interfaces = (IHostApplication,);
+}
+
+impl IHostApplicationTrait for HostApplication {
+    unsafe fn getName(&self, name: *mut [u16; 128]) -> tresult {
+        if !name.is_null() {
+            let app_name: Vec<u16> = "AbleMini Pi Audio OS\0".encode_utf16().collect();
+            let dst = &mut *name;
+            let len = app_name.len().min(128);
+            dst[..len].copy_from_slice(&app_name[..len]);
+        }
+        kResultOk
+    }
+
+    unsafe fn createInstance(
+        &self,
+        _cid: *mut TUID,
+        _iid: *mut TUID,
+        obj: *mut *mut c_void,
+    ) -> tresult {
+        if !obj.is_null() {
+            *obj = null_mut();
+        }
+        vst3::Steinberg::kNotImplemented
     }
 }
 
@@ -333,18 +364,25 @@ impl RtEventList {
                     e.sampleOffset = ev.sample_offset as i32;
                     e.ppqPosition = 0.0;
                     e.flags = 1; // kIsLive
-                    e.__field0.noteOn = NoteOnEvent {
-                        channel: ev.channel as i16,
-                        pitch: ev.data1 as i16,
-                        tuning: 0.0,
-                        velocity: if msg == 0x90 { ev.data2 as f32 / 127.0 } else { 0.0 },
-                        length: 0,
-                        noteId: -1,
-                    };
-                    e.r#type = if msg == 0x90 && ev.data2 > 0 {
-                        Event_::EventTypes_::kNoteOnEvent as u16
+                    if msg == 0x90 && ev.data2 > 0 {
+                        e.__field0.noteOn = NoteOnEvent {
+                            channel: ev.channel as i16,
+                            pitch: ev.data1 as i16,
+                            tuning: 0.0,
+                            velocity: ev.data2 as f32 / 127.0,
+                            length: 0,
+                            noteId: -1,
+                        };
+                        e.r#type = Event_::EventTypes_::kNoteOnEvent as u16;
                     } else {
-                        Event_::EventTypes_::kNoteOffEvent as u16
+                        e.__field0.noteOff = NoteOffEvent {
+                            channel: ev.channel as i16,
+                            pitch: ev.data1 as i16,
+                            velocity: 0.0,
+                            noteId: -1,
+                            tuning: 0.0,
+                        };
+                        e.r#type = Event_::EventTypes_::kNoteOffEvent as u16;
                     };
                     list[n] = e;
                     n += 1;
@@ -384,12 +422,15 @@ impl IEventListTrait for RtEventList {
 
 /// Zero-allocation VST3 COM plugin runner implementing `HostedPlugin`.
 pub struct Vst3PluginRunner {
-    _library: Library,
-    component: ComPtr<IComponent>,
-    processor: ComPtr<IAudioProcessor>,
-    controller: Option<ComPtr<IEditController>>,
-    _handler: ComWrapper<Vst3ComponentHandler>,
+    // IMPORTANT: Rust drops fields in declaration order (top-to-bottom).
+    // `_library` MUST be last so all COM pointers (`plug_view`, `controller`,
+    // `processor`, `component`) are Released BEFORE `FreeLibrary` unloads the DLL!
     plug_view: Option<ComPtr<IPlugView>>,
+    controller: Option<ComPtr<IEditController>>,
+    processor: Option<ComPtr<IAudioProcessor>>,
+    component: Option<ComPtr<IComponent>>,
+    _handler: ComWrapper<Vst3ComponentHandler>,
+    _host_app: ComWrapper<HostApplication>,
     metadata: PluginMetadata,
     params: Arc<Vec<PluginParamDescriptor>>,
     latency_changed: Arc<AtomicBool>,
@@ -408,11 +449,148 @@ pub struct Vst3PluginRunner {
     cached_latency: u32,
     cached_tail: u32,
     max_block_size: usize,
+    controller_separate: bool,
+    _library: Library,
+}
+
+impl Drop for Vst3PluginRunner {
+    fn drop(&mut self) {
+        if let Some(view) = self.plug_view.take() {
+            unsafe {
+                view.removed();
+            }
+        }
+        self.processor = None;
+        if let Some(ctrl) = self.controller.take() {
+            if self.controller_separate {
+                unsafe {
+                    ctrl.terminate();
+                }
+            }
+        }
+        if let Some(comp) = self.component.take() {
+            unsafe {
+                comp.terminate();
+            }
+        }
+        #[cfg(target_os = "windows")]
+        unsafe {
+            type ExitDllFn = unsafe extern "system" fn() -> bool;
+            if let Ok(exit_dll) = self._library.get::<ExitDllFn>(b"ExitDll") {
+                let _ = exit_dll();
+            }
+        }
+    }
 }
 
 unsafe impl Send for Vst3PluginRunner {}
 
 impl Vst3PluginRunner {
+    /// Fast, crash-safe metadata probe using only `IPluginFactory` / `IPluginFactory2`
+    /// without instantiating DSP or GUI components.
+    pub fn probe_metadata(path: &Path) -> Result<Vec<PluginMetadata>, HostError> {
+        let bin_path = resolve_vst3_binary(path);
+        let library = unsafe {
+            Library::new(&bin_path).map_err(|e| HostError::LoadFailed {
+                path: bin_path.display().to_string(),
+                reason: e.to_string(),
+            })?
+        };
+
+        #[cfg(target_os = "windows")]
+        unsafe {
+            type InitDllFn = unsafe extern "system" fn() -> bool;
+            if let Ok(init_dll) = library.get::<InitDllFn>(b"InitDll") {
+                let _ = init_dll();
+            }
+        }
+
+        let mut results = Vec::new();
+        {
+            type GetFactoryFn = unsafe extern "system" fn() -> *mut c_void;
+            let get_factory: libloading::Symbol<GetFactoryFn> = unsafe {
+                library.get(b"GetPluginFactory").map_err(|e| HostError::LoadFailed {
+                    path: bin_path.display().to_string(),
+                    reason: format!("Missing GetPluginFactory: {e}"),
+                })?
+            };
+
+            let factory_raw = unsafe { get_factory() } as *mut IPluginFactory;
+            let factory = unsafe {
+                ComPtr::from_raw(factory_raw).ok_or_else(|| HostError::LoadFailed {
+                    path: bin_path.display().to_string(),
+                    reason: "GetPluginFactory returned null".to_string(),
+                })?
+            };
+
+            let class_count = unsafe { factory.countClasses() };
+            let factory2 = factory.cast::<IPluginFactory2>();
+
+            for i in 0..class_count {
+                let mut info: PClassInfo = unsafe { std::mem::zeroed() };
+                if unsafe { factory.getClassInfo(i, &mut info) } != kResultOk {
+                    continue;
+                }
+                let cat = cstr_from_i8(&info.category);
+                if cat != "Audio Module Class" {
+                    continue;
+                }
+
+                let cid_hex: String = info.cid.iter().map(|b| format!("{:02X}", *b as u8)).collect();
+                let name = cstr_from_i8(&info.name);
+                let mut vendor = String::from("Unknown Vendor");
+                let mut version = String::from("1.0.0");
+                let mut category = PluginCategory::Effect;
+
+                if let Some(ref f2) = factory2 {
+                    let mut info2: PClassInfo2 = unsafe { std::mem::zeroed() };
+                    if unsafe { f2.getClassInfo2(i, &mut info2) } == kResultOk {
+                        let v = cstr_from_i8(&info2.vendor);
+                        if !v.is_empty() {
+                            vendor = v;
+                        }
+                        let ver = cstr_from_i8(&info2.version);
+                        if !ver.is_empty() {
+                            version = ver;
+                        }
+                        let subcats = cstr_from_i8(&info2.subCategories).to_lowercase();
+                        if subcats.contains("instrument") || subcats.contains("synth") {
+                            category = PluginCategory::Instrument;
+                        } else if subcats.contains("analyzer") {
+                            category = PluginCategory::Analyzer;
+                        }
+                    }
+                }
+
+                results.push(PluginMetadata {
+                    plugin_id: cid_hex,
+                    name,
+                    vendor,
+                    format: PluginFormat::Vst3,
+                    category,
+                    version,
+                    path: path.display().to_string(),
+                    has_sidechain: false,
+                    num_inputs: if category == PluginCategory::Instrument { 0 } else { 2 },
+                    num_outputs: 2,
+                });
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        unsafe {
+            type ExitDllFn = unsafe extern "system" fn() -> bool;
+            if let Ok(exit_dll) = library.get::<ExitDllFn>(b"ExitDll") {
+                let _ = exit_dll();
+            }
+        }
+
+        if results.is_empty() {
+            return Err(HostError::PluginNotFound("Audio Module Class".to_string()));
+        }
+        Ok(results)
+    }
+
     pub fn load(path: &Path, plugin_id: Option<&str>) -> Result<Self, HostError> {
         let bin_path = resolve_vst3_binary(path);
         let library = unsafe {
@@ -421,6 +599,14 @@ impl Vst3PluginRunner {
                 reason: e.to_string(),
             })?
         };
+
+        #[cfg(target_os = "windows")]
+        unsafe {
+            type InitDllFn = unsafe extern "system" fn() -> bool;
+            if let Ok(init_dll) = library.get::<InitDllFn>(b"InitDll") {
+                let _ = init_dll();
+            }
+        }
 
         type GetFactoryFn = unsafe extern "system" fn() -> *mut c_void;
         let get_factory: libloading::Symbol<GetFactoryFn> = unsafe {
@@ -501,7 +687,12 @@ impl Vst3PluginRunner {
         }
 
         let component = unsafe { ComPtr::from_raw(component_raw as *mut IComponent).unwrap() };
-        let init_res = unsafe { component.initialize(null_mut()) };
+        let host_app = ComWrapper::new(HostApplication);
+        let host_app_ptr = host_app
+            .to_com_ptr::<IHostApplication>()
+            .map(|p| p.as_ptr() as *mut FUnknown)
+            .unwrap_or(null_mut());
+        let init_res = unsafe { component.initialize(host_app_ptr) };
         if init_res != kResultOk {
             return Err(HostError::LoadFailed {
                 path: bin_path.display().to_string(),
@@ -514,7 +705,42 @@ impl Vst3PluginRunner {
             reason: "Plugin does not implement IAudioProcessor".to_string(),
         })?;
 
-        let controller = component.cast::<IEditController>();
+        let mut controller_separate = false;
+        let controller = if let Some(ctrl) = component.cast::<IEditController>() {
+            Some(ctrl)
+        } else {
+            let mut ctrl_cid: TUID = [0; 16];
+            if unsafe { component.getControllerClassId(&mut ctrl_cid) } == kResultOk {
+                let mut ctrl_raw: *mut c_void = null_mut();
+                let cres = unsafe {
+                    factory.createInstance(
+                        ctrl_cid.as_ptr() as *const i8,
+                        IEditController::IID.as_ptr() as *const i8,
+                        &mut ctrl_raw,
+                    )
+                };
+                if cres == kResultOk && !ctrl_raw.is_null() {
+                    let ctrl = unsafe { ComPtr::from_raw(ctrl_raw as *mut IEditController).unwrap() };
+                    let _ = unsafe { ctrl.initialize(host_app_ptr) };
+                    // Connect IComponent <-> IEditController via IConnectionPoint if supported
+                    if let (Some(cp_comp), Some(cp_ctrl)) = (
+                        component.cast::<IConnectionPoint>(),
+                        ctrl.cast::<IConnectionPoint>(),
+                    ) {
+                        unsafe {
+                            let _ = cp_comp.connect(cp_ctrl.as_ptr());
+                            let _ = cp_ctrl.connect(cp_comp.as_ptr());
+                        }
+                    }
+                    controller_separate = true;
+                    Some(ctrl)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
         let mut params_vec = Vec::new();
         if let Some(ctrl) = &controller {
             let count = unsafe { ctrl.getParameterCount() };
@@ -574,12 +800,12 @@ impl Vst3PluginRunner {
         };
 
         Ok(Self {
-            _library: library,
-            component,
-            processor,
-            controller,
-            _handler: handler,
             plug_view: None,
+            controller,
+            processor: Some(processor),
+            component: Some(component),
+            _handler: handler,
+            _host_app: host_app,
             metadata,
             params,
             latency_changed,
@@ -597,6 +823,8 @@ impl Vst3PluginRunner {
             cached_latency,
             cached_tail,
             max_block_size: 0,
+            controller_separate,
+            _library: library,
         })
     }
 }
@@ -641,12 +869,21 @@ impl HostedPlugin for Vst3PluginRunner {
             sampleRate: sample_rate,
         };
 
+        let proc = self
+            .processor
+            .as_ref()
+            .ok_or_else(|| HostError::ActivationFailed("Missing IAudioProcessor".into()))?;
+        let comp = self
+            .component
+            .as_ref()
+            .ok_or_else(|| HostError::ActivationFailed("Missing IComponent".into()))?;
+
         unsafe {
-            self.processor.setupProcessing(&mut setup);
-            self.component.setActive(1);
-            self.processor.setProcessing(1);
-            self.cached_latency = self.processor.getLatencySamples();
-            self.cached_tail = self.processor.getTailSamples();
+            proc.setupProcessing(&mut setup);
+            comp.setActive(1);
+            proc.setProcessing(1);
+            self.cached_latency = proc.getLatencySamples();
+            self.cached_tail = proc.getTailSamples();
         }
 
         Ok(())
@@ -654,8 +891,12 @@ impl HostedPlugin for Vst3PluginRunner {
 
     fn deactivate(&mut self) {
         unsafe {
-            self.processor.setProcessing(0);
-            self.component.setActive(0);
+            if let Some(proc) = &self.processor {
+                proc.setProcessing(0);
+            }
+            if let Some(comp) = &self.component {
+                comp.setActive(0);
+            }
         }
     }
 
@@ -733,9 +974,9 @@ impl HostedPlugin for Vst3PluginRunner {
             processMode: ProcessModes_::kRealtime as i32,
             symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
             numSamples: frames as i32,
-            numInputs: 1,
+            numInputs: if self.metadata.num_inputs == 0 { 0 } else { 1 },
             numOutputs: 1,
-            inputs: &mut self.in_bus_buf,
+            inputs: if self.metadata.num_inputs == 0 { null_mut() } else { &mut self.in_bus_buf },
             outputs: &mut self.out_bus_buf,
             inputParameterChanges: in_params_ptr,
             outputParameterChanges: null_mut(),
@@ -744,7 +985,11 @@ impl HostedPlugin for Vst3PluginRunner {
             processContext: &mut ctx,
         };
 
-        let res = unsafe { self.processor.process(&mut data) };
+        let proc = self
+            .processor
+            .as_ref()
+            .ok_or_else(|| HostError::ProcessFailed("Missing IAudioProcessor".into()))?;
+        let res = unsafe { proc.process(&mut data) };
         if res != kResultOk {
             return Err(HostError::ProcessFailed(format!("VST3 process() returned {res}")));
         }
@@ -790,11 +1035,15 @@ impl HostedPlugin for Vst3PluginRunner {
     }
 
     fn get_state(&self) -> Result<Vec<u8>, HostError> {
+        let comp = self
+            .component
+            .as_ref()
+            .ok_or_else(|| HostError::StateError("Missing IComponent".into()))?;
         let stream = ComWrapper::new(MemoryBStream::new(Vec::new()));
         let stream_ptr = stream
             .to_com_ptr::<IBStream>()
             .ok_or_else(|| HostError::StateError("Failed to create IBStream".to_string()))?;
-        let res = unsafe { self.component.getState(stream_ptr.as_ptr()) };
+        let res = unsafe { comp.getState(stream_ptr.as_ptr()) };
         if res != kResultOk {
             return Err(HostError::StateError(format!("IComponent::getState failed: {res}")));
         }
@@ -802,11 +1051,15 @@ impl HostedPlugin for Vst3PluginRunner {
     }
 
     fn set_state(&mut self, blob: &[u8]) -> Result<(), HostError> {
+        let comp = self
+            .component
+            .as_ref()
+            .ok_or_else(|| HostError::StateError("Missing IComponent".into()))?;
         let stream = ComWrapper::new(MemoryBStream::new(blob.to_vec()));
         let stream_ptr = stream
             .to_com_ptr::<IBStream>()
             .ok_or_else(|| HostError::StateError("Failed to create IBStream".to_string()))?;
-        let res = unsafe { self.component.setState(stream_ptr.as_ptr()) };
+        let res = unsafe { comp.setState(stream_ptr.as_ptr()) };
         if res != kResultOk {
             return Err(HostError::StateError(format!("IComponent::setState failed: {res}")));
         }
@@ -880,7 +1133,9 @@ impl HostedPlugin for Vst3PluginRunner {
     fn take_latency_changed(&mut self) -> bool {
         let changed = self.latency_changed.swap(false, Ordering::AcqRel);
         if changed {
-            self.cached_latency = unsafe { self.processor.getLatencySamples() };
+            if let Some(proc) = &self.processor {
+                self.cached_latency = unsafe { proc.getLatencySamples() };
+            }
         }
         changed
     }

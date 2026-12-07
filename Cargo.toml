@@ -3,4 +3,5 @@ resolver = "2"
 members = [
     "crates/rust-audio-dsp",
     "crates/plugin-host",
+    "src-tauri",
 ]

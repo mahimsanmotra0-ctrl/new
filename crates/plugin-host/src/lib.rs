@@ -10,7 +10,7 @@ pub use clap_host::ClapPluginRunner;
 pub use pdc::{PdcDelayLine, PdcGraph, PdcGraphResult, PdcNodeCompensation, PdcNodeInput, PdcNodeKind};
 pub use sandbox::{SandboxCrashReport, SandboxSharedMemory, SandboxedPluginHost};
 pub use scanner::{
-    collect_plugin_bundles, default_plugin_directories, probe_single_plugin,
+    collect_plugin_bundles, default_plugin_directories, probe_plugin_bundle, probe_single_plugin,
     scan_directories_isolated, BlacklistedPlugin, PluginIndexCache,
 };
 pub use traits::{HostedPlugin, WetDryProcessor};

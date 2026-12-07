@@ -318,6 +318,8 @@ export interface VstPluginDefinition {
 
 export interface VstPluginInstance {
   instanceId: string;
+  nativeInstanceId?: string;
+  nativePath?: string;
   pluginId: string;
   name: string;
   type: VstPluginType;

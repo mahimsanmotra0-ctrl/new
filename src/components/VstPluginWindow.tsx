@@ -631,6 +631,21 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
               <div className="p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.06] flex items-center justify-between gap-2">
                 <span className="text-[11px] text-[#8e9e95]">{definition.description}</span>
                 <div className="flex items-center gap-2 shrink-0">
+                  {instance.nativeInstanceId && (
+                    <button
+                      type="button"
+                      data-testid="open-native-plugin-gui-btn"
+                      onClick={() => {
+                        void NativeVstBridge.getInstance().reopenNativePluginGui(
+                          instance.nativeInstanceId!
+                        );
+                      }}
+                      className="px-2.5 py-1 rounded bg-[#57d99f] hover:bg-[#6be3ad] text-stone-950 font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <Maximize2 className="w-3 h-3" />
+                      <span>Open Native Plugin Window</span>
+                    </button>
+                  )}
                   {instance.pluginId === 'vst_pro_eq' && trackId && onOpenAbleEqProForTrack && (
                     <button
                       type="button"

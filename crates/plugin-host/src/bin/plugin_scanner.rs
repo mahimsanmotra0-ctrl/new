@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use plugin_host::{
-    probe_single_plugin, scan_directories_isolated, PluginFormat, PluginIndexCache,
+    probe_plugin_bundle, scan_directories_isolated, PluginFormat, PluginIndexCache,
 };
 
 fn main() {
@@ -27,9 +27,9 @@ fn main() {
             PluginFormat::Vst3
         };
 
-        match probe_single_plugin(&PathBuf::from(path_arg), format) {
-            Ok(meta) => {
-                println!("{}", serde_json::to_string(&meta).unwrap_or_default());
+        match probe_plugin_bundle(&PathBuf::from(path_arg), format) {
+            Ok(metas) => {
+                println!("{}", serde_json::to_string(&metas).unwrap_or_default());
                 std::process::exit(0);
             }
             Err(err) => {

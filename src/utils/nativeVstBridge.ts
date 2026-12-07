@@ -91,17 +91,31 @@ function mapRawPluginToDefinition(raw: any): VstPluginDefinition {
 export class NativeVstBridge {
   private static instance: NativeVstBridge;
   private isElectron: boolean = false;
+  private isTauri: boolean = false;
   private ipcRenderer: any = null;
 
   private constructor() {
-    if (typeof window !== 'undefined' && (window as any).process?.type === 'renderer') {
-      try {
-        this.ipcRenderer = (window as any).require('electron').ipcRenderer;
-        this.isElectron = true;
-      } catch {
-        this.isElectron = false;
+    if (typeof window !== 'undefined') {
+      if ((window as any).__TAURI__?.core?.invoke || (window as any).__TAURI_INTERNALS__) {
+        this.isTauri = true;
+      } else if ((window as any).process?.type === 'renderer') {
+        try {
+          this.ipcRenderer = (window as any).require('electron').ipcRenderer;
+          this.isElectron = true;
+        } catch {
+          this.isElectron = false;
+        }
       }
     }
+  }
+
+  private async tauriInvoke<T = any>(cmd: string, args?: Record<string, any>): Promise<T | null> {
+    if (typeof window === 'undefined') return null;
+    const invoke = (window as any).__TAURI__?.core?.invoke;
+    if (typeof invoke === 'function') {
+      return await invoke(cmd, args);
+    }
+    return null;
   }
 
   public static getInstance(): NativeVstBridge {
@@ -112,7 +126,7 @@ export class NativeVstBridge {
   }
 
   public isNativeHostAvailable(): boolean {
-    return this.isElectron && Boolean(this.ipcRenderer);
+    return this.isTauri || (this.isElectron && Boolean(this.ipcRenderer));
   }
 
   public loadCachedIndex(): NativePluginIndex {
@@ -170,11 +184,92 @@ export class NativeVstBridge {
     return next;
   }
 
+  public async getNativeIndex(): Promise<NativePluginIndex> {
+    const local = this.loadCachedIndex();
+    if (this.isTauri) {
+      try {
+        const res = await this.tauriInvoke<any>('get_plugin_index');
+        if (res) {
+          const mapped: NativePluginIndex = {
+            plugins: (res.plugins || []).map(mapRawPluginToDefinition),
+            blacklist: res.blacklist || [],
+            customFolders: res.custom_folders || local.customFolders,
+            lastScanTimestamp: Date.now(),
+          };
+          this.saveCachedIndex(mapped);
+          return mapped;
+        }
+      } catch {
+        // fallback to local cache
+      }
+    }
+    if (this.isElectron && this.ipcRenderer) {
+      try {
+        const res = await this.ipcRenderer.invoke('plugin-host:get-index');
+        if (res?.index) {
+          const mapped: NativePluginIndex = {
+            plugins: (res.index.plugins || []).map(mapRawPluginToDefinition),
+            blacklist: res.index.blacklist || [],
+            customFolders: res.index.custom_folders || local.customFolders,
+            lastScanTimestamp: Date.now(),
+          };
+          this.saveCachedIndex(mapped);
+          return mapped;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return local;
+  }
+
+  public async pickAndProbePluginFile(): Promise<VstPluginDefinition[]> {
+    if (this.isTauri) {
+      const metas = await this.tauriInvoke<any[]>('pick_plugin_file');
+      if (Array.isArray(metas) && metas.length > 0) {
+        return metas.map(mapRawPluginToDefinition);
+      }
+    }
+    return [];
+  }
+
+  public async reopenNativePluginGui(nativeInstanceId: string): Promise<boolean> {
+    if (this.isTauri && nativeInstanceId) {
+      try {
+        await this.tauriInvoke('reopen_native_plugin_gui', { instanceId: nativeInstanceId });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
   public async fetchOrScanNativePlugins(options?: {
     rescanBlacklisted?: boolean;
     customFolders?: string[];
   }): Promise<NativePluginIndex> {
     const local = this.loadCachedIndex();
+    if (this.isTauri) {
+      try {
+        const res = await this.tauriInvoke<any>('scan_plugins', {
+          rescanBlacklisted: Boolean(options?.rescanBlacklisted),
+          customFolders: options?.customFolders ?? local.customFolders,
+        });
+        if (res) {
+          const mapped: NativePluginIndex = {
+            plugins: (res.plugins || []).map(mapRawPluginToDefinition),
+            blacklist: res.blacklist || [],
+            customFolders: res.custom_folders || local.customFolders,
+            lastScanTimestamp: Date.now(),
+          };
+          this.saveCachedIndex(mapped);
+          return mapped;
+        }
+      } catch (err) {
+        console.error('Tauri scan_plugins failed:', err);
+      }
+    }
     if (this.isElectron && this.ipcRenderer) {
       try {
         const res = await this.ipcRenderer.invoke('plugin-host:scan', {
@@ -232,8 +327,31 @@ export class NativeVstBridge {
   public async instantiatePlugin(
     pluginPath: string,
     format: VstFormat = 'VST3',
-    sandboxed: boolean = true
-  ): Promise<{ instanceId: string } | null> {
+    sandboxed: boolean = true,
+    pluginId?: string,
+    title?: string,
+    openGui: boolean = true
+  ): Promise<{ instanceId: string; latencySamples?: number; error?: string } | null> {
+    if (this.isTauri && pluginPath) {
+      try {
+        const res = await this.tauriInvoke<any>('open_native_plugin', {
+          path: pluginPath,
+          format,
+          pluginId: pluginId || null,
+          title: title || null,
+          openGui,
+        });
+        if (res?.instance_id) {
+          return {
+            instanceId: res.instance_id,
+            latencySamples: res.latency_samples ?? 0,
+          };
+        }
+      } catch (err: any) {
+        console.error('Tauri open_native_plugin failed:', err);
+        return { instanceId: '', error: String(err?.message || err || 'Failed to open native plugin') };
+      }
+    }
     if (this.isElectron && this.ipcRenderer) {
       try {
         return await this.ipcRenderer.invoke('vst:instantiate', {
@@ -246,6 +364,26 @@ export class NativeVstBridge {
       }
     }
     return { instanceId: `vst_web_${Date.now()}` };
+  }
+
+  public async auditionNativeNote(
+    instanceId: string,
+    pitch: number,
+    velocity: number = 100,
+    noteOn: boolean = true
+  ): Promise<void> {
+    if (this.isTauri) {
+      try {
+        await this.tauriInvoke('audition_native_plugin', {
+          instanceId,
+          pitch,
+          velocity,
+          noteOn,
+        });
+      } catch {
+        // ignore
+      }
+    }
   }
 
   public async savePresetDialog(

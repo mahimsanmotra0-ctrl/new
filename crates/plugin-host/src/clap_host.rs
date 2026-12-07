@@ -2,7 +2,8 @@ use std::ffi::CString;
 use std::io::Cursor;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+use std::thread::ThreadId;
 
 use clack_extensions::audio_ports::PluginAudioPorts;
 use clack_extensions::gui::{
@@ -17,9 +18,9 @@ use clack_extensions::params::{
 use clack_extensions::state::{HostState, HostStateImpl, PluginState};
 use clack_extensions::thread_check::{HostThreadCheck, HostThreadCheckImpl};
 use clack_host::events::event_types::{
-    MidiEvent, ParamValueEvent, TransportEvent, TransportFlags,
+    MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent, TransportEvent, TransportFlags,
 };
-use clack_host::events::EventFlags;
+use clack_host::events::{EventFlags, Match};
 use clack_host::prelude::*;
 use clack_host::utils::{BeatTime, SecondsTime};
 use raw_window_handle::RawWindowHandle;
@@ -34,6 +35,8 @@ pub struct ClapHostShared {
     latency_changed: AtomicBool,
     params_rescan_needed: AtomicBool,
     last_touched: Mutex<Option<LastTouchedParam>>,
+    main_thread_id: ThreadId,
+    audio_thread_id: OnceLock<ThreadId>,
 }
 
 impl ClapHostShared {
@@ -42,6 +45,8 @@ impl ClapHostShared {
             latency_changed: AtomicBool::new(false),
             params_rescan_needed: AtomicBool::new(false),
             last_touched: Mutex::new(None),
+            main_thread_id: std::thread::current().id(),
+            audio_thread_id: OnceLock::new(),
         }
     }
 }
@@ -64,11 +69,14 @@ impl HostParamsImplShared for ClapHostShared {
 
 impl HostThreadCheckImpl for ClapHostShared {
     fn is_main_thread(&self) -> bool {
-        true
+        std::thread::current().id() == self.main_thread_id
     }
 
     fn is_audio_thread(&self) -> bool {
-        false
+        self.audio_thread_id
+            .get()
+            .map(|id| *id == std::thread::current().id())
+            .unwrap_or(false)
     }
 }
 
@@ -133,11 +141,15 @@ pub struct ClapAudioProcessorHandler;
 
 impl<'a> AudioProcessorHandler<'a> for ClapAudioProcessorHandler {}
 
+enum ClapAudioProcState {
+    Stopped(StoppedPluginAudioProcessor<ClapHostHandlers>),
+    Started(StartedPluginAudioProcessor<ClapHostHandlers>),
+}
+
 /// Zero-allocation CLAP plugin runner implementing `HostedPlugin`.
 pub struct ClapPluginRunner {
-    _entry: PluginEntry,
+    audio_processor: Option<ClapAudioProcState>,
     instance: Mutex<PluginInstance<ClapHostHandlers>>,
-    audio_processor: Option<StartedPluginAudioProcessor<ClapHostHandlers>>,
     metadata: PluginMetadata,
     params: Vec<PluginParamDescriptor>,
     // Pre-allocated RT buffers (allocated during activate(), zero-alloc in process())
@@ -153,11 +165,92 @@ pub struct ClapPluginRunner {
     cached_tail: u32,
     editor_open: bool,
     max_block_size: usize,
+    _entry: PluginEntry,
+}
+
+impl Drop for ClapPluginRunner {
+    fn drop(&mut self) {
+        let _ = self.close_editor();
+        self.deactivate();
+    }
 }
 
 unsafe impl Send for ClapPluginRunner {}
 
 impl ClapPluginRunner {
+    /// Fast metadata-only probe without instantiating plugin DSP or GUI.
+    pub fn probe_metadata(path: &Path) -> Result<Vec<PluginMetadata>, HostError> {
+        let entry = unsafe {
+            PluginEntry::load(path).map_err(|e| HostError::LoadFailed {
+                path: path.display().to_string(),
+                reason: e.to_string(),
+            })?
+        };
+        let factory = entry
+            .get_plugin_factory()
+            .ok_or_else(|| HostError::LoadFailed {
+                path: path.display().to_string(),
+                reason: "Missing CLAP plugin factory".to_string(),
+            })?;
+
+        let mut results = Vec::new();
+        for descriptor in factory.plugin_descriptors() {
+            let id_str = descriptor
+                .id()
+                .and_then(|s| s.to_str().ok())
+                .unwrap_or("unknown.clap")
+                .to_string();
+            let name = descriptor
+                .name()
+                .and_then(|s| s.to_str().ok())
+                .unwrap_or("Unnamed CLAP")
+                .to_string();
+            let vendor = descriptor
+                .vendor()
+                .and_then(|s| s.to_str().ok())
+                .unwrap_or("Unknown Vendor")
+                .to_string();
+            let version = descriptor
+                .version()
+                .and_then(|s| s.to_str().ok())
+                .unwrap_or("1.0.0")
+                .to_string();
+
+            let is_instrument = descriptor
+                .features()
+                .any(|f| f.to_str().ok().map(|s| s == "instrument").unwrap_or(false));
+            let is_analyzer = descriptor
+                .features()
+                .any(|f| f.to_str().ok().map(|s| s == "analyzer").unwrap_or(false));
+
+            let category = if is_instrument {
+                PluginCategory::Instrument
+            } else if is_analyzer {
+                PluginCategory::Analyzer
+            } else {
+                PluginCategory::Effect
+            };
+
+            results.push(PluginMetadata {
+                plugin_id: id_str,
+                name,
+                vendor,
+                format: PluginFormat::Clap,
+                category,
+                version,
+                path: path.display().to_string(),
+                has_sidechain: false,
+                num_inputs: if category == PluginCategory::Instrument { 0 } else { 2 },
+                num_outputs: 2,
+            });
+        }
+
+        if results.is_empty() {
+            return Err(HostError::PluginNotFound("default".to_string()));
+        }
+        Ok(results)
+    }
+
     pub fn load(path: &Path, plugin_id: Option<&str>) -> Result<Self, HostError> {
         let entry = unsafe {
             PluginEntry::load(path).map_err(|e| HostError::LoadFailed {
@@ -253,7 +346,7 @@ impl ClapPluginRunner {
         let mut num_outputs = 2u32;
         let mut has_sidechain = false;
         let mut params = Vec::new();
-        let mut cached_latency = 0u32;
+        let cached_latency = 0u32;
 
         {
             let mut handle = instance.plugin_handle();
@@ -295,9 +388,6 @@ impl ClapPluginRunner {
                         });
                     }
                 }
-            }
-            if let Some(ext_lat) = handle.get_extension::<PluginLatency>() {
-                cached_latency = ext_lat.get(&mut handle);
             }
         }
 
@@ -364,11 +454,7 @@ impl HostedPlugin for ClapPluginRunner {
             .activate(|_, _| ClapAudioProcessorHandler, cfg)
             .map_err(|e| HostError::ActivationFailed(e.to_string()))?;
 
-        let started = stopped
-            .start_processing()
-            .map_err(|e| HostError::ActivationFailed(e.to_string()))?;
-
-        self.audio_processor = Some(started);
+        self.audio_processor = Some(ClapAudioProcState::Stopped(stopped));
 
         let mut handle = inst.plugin_handle();
         if let Some(ext_lat) = handle.get_extension::<PluginLatency>() {
@@ -379,8 +465,11 @@ impl HostedPlugin for ClapPluginRunner {
     }
 
     fn deactivate(&mut self) {
-        if let Some(started) = self.audio_processor.take() {
-            let stopped = started.stop_processing();
+        if let Some(proc_state) = self.audio_processor.take() {
+            let stopped = match proc_state {
+                ClapAudioProcState::Stopped(s) => s,
+                ClapAudioProcState::Started(s) => s.stop_processing(),
+            };
             if let Ok(mut inst) = self.instance.lock() {
                 inst.deactivate(stopped);
             }
@@ -396,10 +485,26 @@ impl HostedPlugin for ClapPluginRunner {
         param_changes: &[PluginParamChange],
         transport: &TransportContext,
     ) -> Result<(), HostError> {
-        let proc = self
-            .audio_processor
-            .as_mut()
-            .ok_or_else(|| HostError::ProcessFailed("Plugin not activated".to_string()))?;
+        // Record audio thread ID for HostThreadCheck and call start_processing() on the audio thread!
+        if let Ok(inst) = self.instance.try_lock() {
+            inst.access_shared_handler(|s| {
+                let _ = s.audio_thread_id.set(std::thread::current().id());
+            });
+        }
+
+        if let Some(ClapAudioProcState::Stopped(_)) = self.audio_processor {
+            if let Some(ClapAudioProcState::Stopped(stopped)) = self.audio_processor.take() {
+                let started = stopped
+                    .start_processing()
+                    .map_err(|e| HostError::ProcessFailed(e.to_string()))?;
+                self.audio_processor = Some(ClapAudioProcState::Started(started));
+            }
+        }
+
+        let proc = match self.audio_processor.as_mut() {
+            Some(ClapAudioProcState::Started(started)) => started,
+            _ => return Err(HostError::ProcessFailed("Plugin not activated".to_string())),
+        };
 
         let frames = outputs
             .first()
@@ -446,6 +551,22 @@ impl HostedPlugin for ClapPluginRunner {
 
         self.input_events.clear();
         for ev in midi_in {
+            let msg = ev.status & 0xF0;
+            if msg == 0x90 && ev.data2 > 0 {
+                let note_on = NoteOnEvent::new(
+                    ev.sample_offset,
+                    Pckn::new(0u16, ev.channel as u16, ev.data1 as u16, Match::All),
+                    (ev.data2 as f64) / 127.0,
+                );
+                let _ = self.input_events.push(&note_on);
+            } else if msg == 0x80 || (msg == 0x90 && ev.data2 == 0) {
+                let note_off = NoteOffEvent::new(
+                    ev.sample_offset,
+                    Pckn::new(0u16, ev.channel as u16, ev.data1 as u16, Match::All),
+                    0.0,
+                );
+                let _ = self.input_events.push(&note_off);
+            }
             let midi = MidiEvent::new(ev.sample_offset, 0, [ev.status | (ev.channel & 0x0F), ev.data1, ev.data2]);
             let _ = self.input_events.push(&midi);
         }
@@ -468,12 +589,16 @@ impl HostedPlugin for ClapPluginRunner {
         let in_channels: [&mut [f32]; 2] = [&mut self.in_buf_l[..frames], &mut self.in_buf_r[..frames]];
         let out_channels: [&mut [f32]; 2] = [&mut self.out_buf_l[..frames], &mut self.out_buf_r[..frames]];
 
-        let input_audio = in_ports.with_input_buffers([AudioPortBuffer {
-            latency: 0,
-            channels: AudioPortBufferType::f32_input_only(
-                in_channels.into_iter().map(InputChannel::constant),
-            ),
-        }]);
+        let input_audio = in_ports.with_input_buffers(if self.metadata.num_inputs == 0 {
+            None
+        } else {
+            Some(AudioPortBuffer {
+                latency: 0,
+                channels: AudioPortBufferType::f32_input_only(
+                    in_channels.into_iter().map(InputChannel::constant),
+                ),
+            })
+        });
         let mut output_audio = out_ports.with_output_buffers([AudioPortBuffer {
             latency: 0,
             channels: AudioPortBufferType::f32_output_only(out_channels),

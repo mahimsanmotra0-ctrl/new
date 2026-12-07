@@ -83,7 +83,8 @@ import {
 } from './utils/pianoKeysStage';
 import { VstPluginWindow } from './components/VstPluginWindow';
 import { SpecularCursorGlow } from './components/SpecularCursorGlow';
-import { BUILTIN_VST_PLUGINS, createVstInstance } from './utils/vstPlugins';
+import { BUILTIN_VST_PLUGINS, createVstInstance, getVstDefinition } from './utils/vstPlugins';
+import { NativeVstBridge } from './utils/nativeVstBridge';
 import {
   MidiManager,
   WebMidiDevice,
@@ -2456,11 +2457,43 @@ export default function App() {
       selectedTrackId: newTrack.id,
     }));
 
-    setActiveVstModal({
-      instance: inst,
-      trackName: newTrack.name,
-      trackId: newTrack.id,
-    });
+    if (definition.isNative && definition.path) {
+      void NativeVstBridge.getInstance()
+        .instantiatePlugin(
+          definition.path,
+          definition.format,
+          audioSettings.pluginSandboxEnabled ?? true,
+          definition.pluginId,
+          definition.name,
+          true
+        )
+        .then((res) => {
+          if (!res) return;
+          if (res.error) {
+            setActiveVstModal({
+              instance: { ...inst, crashed: true, crashMessage: res.error },
+              trackName: newTrack.name,
+              trackId: newTrack.id,
+            });
+            handleUpdateVstInstanceForTrack(newTrack.id, inst.instanceId, {
+              crashed: true,
+              crashMessage: res.error,
+            });
+          } else if (res.instanceId) {
+            handleUpdateVstInstanceForTrack(newTrack.id, inst.instanceId, {
+              nativeInstanceId: res.instanceId,
+              nativePath: definition.path,
+              latencySamples: res.latencySamples ?? 0,
+            });
+          }
+        });
+    } else {
+      setActiveVstModal({
+        instance: inst,
+        trackName: newTrack.name,
+        trackId: newTrack.id,
+      });
+    }
   };
 
   // Add VST Effect to specified track & open GUI
@@ -2522,13 +2555,82 @@ export default function App() {
 
       return { ...p, tracks: updated };
     });
+
+    if (definition.isNative && definition.path) {
+      const targetId = trackId === 'new_track' ? projectRef.current.selectedTrackId : trackId;
+      void NativeVstBridge.getInstance()
+        .instantiatePlugin(
+          definition.path,
+          definition.format,
+          audioSettings.pluginSandboxEnabled ?? true,
+          definition.pluginId,
+          definition.name
+        )
+        .then((res) => {
+          if (!res) return;
+          const resolvedId = targetId || projectRef.current.selectedTrackId;
+          if (res.error) {
+            handleUpdateVstInstanceForTrack(resolvedId, inst.instanceId, {
+              crashed: true,
+              crashMessage: res.error,
+            });
+          } else if (res.instanceId) {
+            handleUpdateVstInstanceForTrack(resolvedId, inst.instanceId, {
+              nativeInstanceId: res.instanceId,
+              nativePath: definition.path,
+              latencySamples: res.latencySamples ?? 0,
+            });
+          }
+        });
+    }
   };
 
   const handleDropVstEffect = (trackId: string, vstPluginId: string) => {
-    const def = BUILTIN_VST_PLUGINS.find((p) => p.id === vstPluginId);
-    if (def) {
-      handleAddVstEffectToTrack(trackId, def);
+    const def = getVstDefinition(vstPluginId);
+    if (!def) return;
+    if (def.type === 'instrument') {
+      const trk = projectRef.current.tracks.find((t) => t.id === trackId);
+      if (trk && trk.type === 'midi') {
+        const inst = createVstInstance(def);
+        pushUndoSnapshot();
+        setProject((p) => ({
+          ...p,
+          tracks: p.tracks.map((t) =>
+            t.id === trackId ? { ...t, activeVstInstrument: inst } : t
+          ),
+        }));
+        setActiveVstModal({ instance: inst, trackName: trk.name, trackId });
+        if (def.isNative && def.path) {
+          void NativeVstBridge.getInstance()
+            .instantiatePlugin(
+              def.path,
+              def.format,
+              audioSettings.pluginSandboxEnabled ?? true,
+              def.pluginId,
+              def.name
+            )
+            .then((res) => {
+              if (!res) return;
+              if (res.error) {
+                handleUpdateVstInstanceForTrack(trackId, inst.instanceId, {
+                  crashed: true,
+                  crashMessage: res.error,
+                });
+              } else if (res.instanceId) {
+                handleUpdateVstInstanceForTrack(trackId, inst.instanceId, {
+                  nativeInstanceId: res.instanceId,
+                  nativePath: def.path,
+                  latencySamples: res.latencySamples ?? 0,
+                });
+              }
+            });
+        }
+      } else {
+        handleAddVstInstrumentTrack(def);
+      }
+      return;
     }
+    handleAddVstEffectToTrack(trackId, def);
   };
 
   const handleAddMasterFxEffect = (
@@ -2692,8 +2794,59 @@ export default function App() {
   };
 
   const handleOpenVstWindow = (instance: VstPluginInstance, trackName: string, trackId: string) => {
+    const bridge = NativeVstBridge.getInstance();
+    if (bridge.isNativeHostAvailable() && (instance.nativeInstanceId || instance.nativePath)) {
+      void (async () => {
+        if (instance.nativeInstanceId) {
+          const ok = await bridge.reopenNativePluginGui(instance.nativeInstanceId);
+          if (ok) return;
+        }
+        const path = instance.nativePath || getVstDefinition(instance.pluginId)?.path;
+        if (path) {
+          const res = await bridge.instantiatePlugin(
+            path,
+            instance.format || 'VST3',
+            true,
+            instance.pluginId,
+            instance.name,
+            true
+          );
+          if (res?.instanceId) {
+            handleUpdateVstInstanceForTrack(trackId, instance.instanceId, {
+              nativeInstanceId: res.instanceId,
+              nativePath: path,
+              latencySamples: res.latencySamples ?? 0,
+            });
+          }
+        }
+      })();
+      return;
+    }
     setActiveVstModal({ instance, trackName, trackId });
   };
+
+  // Restore saved native plugins silently in background on startup so Piano Roll plays immediately
+  useEffect(() => {
+    const bridge = NativeVstBridge.getInstance();
+    if (!bridge.isNativeHostAvailable()) return;
+    for (const trk of projectRef.current.tracks) {
+      const inst = trk.activeVstInstrument;
+      const path = inst?.nativePath || (inst ? getVstDefinition(inst.pluginId)?.path : undefined);
+      if (inst && path) {
+        void bridge
+          .instantiatePlugin(path, inst.format || 'VST3', true, inst.pluginId, inst.name, false)
+          .then((res) => {
+            if (res?.instanceId) {
+              handleUpdateVstInstanceForTrack(trk.id, inst.instanceId, {
+                nativeInstanceId: res.instanceId,
+                nativePath: path,
+                latencySamples: res.latencySamples ?? 0,
+              });
+            }
+          });
+      }
+    }
+  }, []);
 
   const handleCloseVstWindow = () => {
     setActiveVstModal(null);
@@ -2730,16 +2883,20 @@ export default function App() {
     }));
   };
 
-  const handleUpdateVstInstance = (instanceId: string, patch: Partial<VstPluginInstance>) => {
-    if (!activeVstModal) return;
-    const { trackId } = activeVstModal;
+  const handleUpdateVstInstanceForTrack = (
+    targetTrackId: string,
+    instanceId: string,
+    patch: Partial<VstPluginInstance>
+  ) => {
     setProject((prev) => ({
       ...prev,
       tracks: prev.tracks.map((t) => {
-        if (t.id !== trackId) return t;
+        if (t.id !== targetTrackId) return t;
         if (t.activeVstInstrument && t.activeVstInstrument.instanceId === instanceId) {
           const updatedInst = { ...t.activeVstInstrument, ...patch };
-          setActiveVstModal((curr) => (curr ? { ...curr, instance: updatedInst } : null));
+          setActiveVstModal((curr) =>
+            curr && curr.instance.instanceId === instanceId ? { ...curr, instance: updatedInst } : curr
+          );
           return { ...t, activeVstInstrument: updatedInst };
         }
         if (t.vstPlugins) {
@@ -2748,13 +2905,20 @@ export default function App() {
           );
           const found = updatedPlugins.find((p) => p.instanceId === instanceId);
           if (found) {
-            setActiveVstModal((curr) => (curr ? { ...curr, instance: found } : null));
+            setActiveVstModal((curr) =>
+              curr && curr.instance.instanceId === instanceId ? { ...curr, instance: found } : curr
+            );
           }
           return { ...t, vstPlugins: updatedPlugins };
         }
         return t;
       }),
     }));
+  };
+
+  const handleUpdateVstInstance = (instanceId: string, patch: Partial<VstPluginInstance>) => {
+    if (!activeVstModal) return;
+    handleUpdateVstInstanceForTrack(activeVstModal.trackId, instanceId, patch);
   };
 
   const handleReloadCrashedVst = (instanceId: string) => {
@@ -4472,8 +4636,14 @@ export default function App() {
         return;
       }
       if (targetTrackId === '__new__') {
-        const def = BUILTIN_VST_PLUGINS.find((p) => p.id === payload.vstPluginId);
-        if (def) handleAddVstEffectToTrack('new_track', def);
+        const def = getVstDefinition(payload.vstPluginId);
+        if (def) {
+          if (def.type === 'instrument') {
+            handleAddVstInstrumentTrack(def);
+          } else {
+            handleAddVstEffectToTrack('new_track', def);
+          }
+        }
         return;
       }
       handleDropVstEffect(targetTrackId, payload.vstPluginId);
@@ -5732,8 +5902,11 @@ export default function App() {
           onAddMasterFxEffect={(fxId) => handleAddMasterFxEffect(fxId)}
           onAddModulator={(kind) => handleAddModulatorToTrack(kind)}
           onAddVstPlugin={(pluginId) => {
-            const def = BUILTIN_VST_PLUGINS.find((p) => p.id === pluginId);
-            if (def) {
+            const def = getVstDefinition(pluginId);
+            if (!def) return;
+            if (def.type === 'instrument') {
+              handleAddVstInstrumentTrack(def);
+            } else {
               handleAddVstEffectToTrack(activeTrack?.id || 'new_track', def);
             }
           }}
@@ -6196,6 +6369,15 @@ export default function App() {
           if (trk) {
             audioEngine.noteOn(pitch, 100, trk);
             setTimeout(() => audioEngine.noteOff(pitch, trk.id), 250);
+          }
+          if (activeVstModal?.instance) {
+            const targetId =
+              activeVstModal.instance.nativeInstanceId || activeVstModal.instance.instanceId;
+            const bridge = NativeVstBridge.getInstance();
+            void bridge.auditionNativeNote(targetId, pitch, 100, true);
+            setTimeout(() => {
+              void bridge.auditionNativeNote(targetId, pitch, 0, false);
+            }, 250);
           }
         }}
         onOpenAbleEqProForTrack={(trkId) => handleOpenAbleEqPro(trkId)}

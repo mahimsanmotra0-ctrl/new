@@ -362,11 +362,22 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
     NativeVstBridge.getInstance().getFavoritePluginIds()
   );
   const [nativePlugins, setNativePlugins] = useState<VstPluginDefinition[]>(() => {
-    const cached = NativeVstBridge.getInstance().loadCachedIndex().plugins;
+    const cached = NativeVstBridge.getInstance().loadCachedIndex().plugins.filter((p) => p.isNative);
     registerVstDefinitions(cached);
     return cached;
   });
   const [isScanningPlugins, setIsScanningPlugins] = useState<boolean>(false);
+  const [pluginScanMessage, setPluginScanMessage] = useState<string>('');
+
+  useEffect(() => {
+    const bridge = NativeVstBridge.getInstance();
+    if (!bridge.isNativeHostAvailable()) return;
+    void bridge.getNativeIndex().then((idx) => {
+      const onlyNative = idx.plugins.filter((p) => p.isNative);
+      registerVstDefinitions(onlyNative);
+      setNativePlugins(onlyNative);
+    });
+  }, []);
   const [sampleCategoryFilter, setSampleCategoryFilter] = useState<string>('Loops');
   const [browserCategoryFilter, setBrowserCategoryFilter] = useState<StudioBrowserFilterCategory>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -2097,10 +2108,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
             </div>
           )}
 
-          {/* TAB 2.75: PLUGINS (VST3 / CLAP) */}
+          {/* TAB 2.75: PLUGINS (VST3 / CLAP — Real Drive Plugins Only) */}
           {libraryTab === 'plugins' && (() => {
             const bridge = NativeVstBridge.getInstance();
-            const allPlugins = [...MY_VST_PLUGINS, ...nativePlugins];
+            const allPlugins = nativePlugins;
             const favSet = new Set(pluginFavorites);
             const q = pluginSearchQuery.trim().toLowerCase();
             const filtered = allPlugins
@@ -2122,31 +2133,77 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
             return (
               <div data-testid="plugins-browser-panel" className="space-y-2 liquid-tab-enter">
-                <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center justify-between gap-1">
                   <span className="text-[8px] font-mono text-[#7fd2f7] uppercase font-bold">
-                    VST3 &amp; CLAP ({filtered.length})
+                    My Plugins ({filtered.length})
                   </span>
-                  <button
-                    type="button"
-                    data-testid="scan-native-plugins-btn"
-                    disabled={isScanningPlugins}
-                    onClick={async () => {
-                      setIsScanningPlugins(true);
-                      try {
-                        const idx = await bridge.fetchOrScanNativePlugins();
-                        registerVstDefinitions(idx.plugins);
-                        setNativePlugins(idx.plugins);
-                      } finally {
-                        setIsScanningPlugins(false);
-                      }
-                    }}
-                    className="py-1 px-2 rounded-[5px] bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-[#9bc6f2] font-bold text-[8px] flex items-center gap-1 cursor-pointer"
-                    title="Scan OS CLAP & VST3 directories in isolated subprocess"
-                  >
-                    <RefreshCw className={`w-2.5 h-2.5 ${isScanningPlugins ? 'animate-spin' : ''}`} />
-                    <span>{isScanningPlugins ? 'Scanning...' : 'Scan Plugins'}</span>
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      data-testid="pick-plugin-file-btn"
+                      onClick={async () => {
+                        setPluginScanMessage('');
+                        try {
+                          const picked = await bridge.pickAndProbePluginFile();
+                          if (picked.length > 0) {
+                            registerVstDefinitions(picked);
+                            setNativePlugins((prev) => {
+                              const merged = [...prev];
+                              for (const item of picked) {
+                                if (!merged.some((x) => x.path === item.path && x.id === item.id)) {
+                                  merged.push(item);
+                                }
+                              }
+                              return merged;
+                            });
+                            onAddVstPlugin?.(picked[0].id);
+                          }
+                        } catch (err: any) {
+                          setPluginScanMessage(String(err?.message || err || 'Failed to open plugin file'));
+                        }
+                      }}
+                      className="py-1 px-2 rounded-[5px] bg-[#57d99f]/15 hover:bg-[#57d99f]/25 border border-[#57d99f]/35 text-[#8ee9bf] font-bold text-[8px] flex items-center gap-1 cursor-pointer"
+                      title="Pick a .vst3 or .clap plugin directly from your drive and open it"
+                    >
+                      <FolderOpen className="w-2.5 h-2.5" />
+                      <span>Open File...</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="scan-native-plugins-btn"
+                      disabled={isScanningPlugins}
+                      onClick={async () => {
+                        setIsScanningPlugins(true);
+                        setPluginScanMessage('');
+                        try {
+                          const idx = await bridge.fetchOrScanNativePlugins();
+                          const onlyNative = idx.plugins.filter((p) => p.isNative);
+                          registerVstDefinitions(onlyNative);
+                          setNativePlugins(onlyNative);
+                          setPluginScanMessage(
+                            onlyNative.length > 0
+                              ? `Found ${onlyNative.length} plugins on drive`
+                              : 'No plugins found. Use Open File... or add a folder in Settings.'
+                          );
+                        } catch (err: any) {
+                          setPluginScanMessage(String(err?.message || err || 'Scan failed'));
+                        } finally {
+                          setIsScanningPlugins(false);
+                        }
+                      }}
+                      className="py-1 px-2 rounded-[5px] bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-[#9bc6f2] font-bold text-[8px] flex items-center gap-1 cursor-pointer"
+                      title="Scan OS CLAP & VST3 directories in isolated subprocess"
+                    >
+                      <RefreshCw className={`w-2.5 h-2.5 ${isScanningPlugins ? 'animate-spin' : ''}`} />
+                      <span>{isScanningPlugins ? 'Scanning...' : 'Scan'}</span>
+                    </button>
+                  </div>
                 </div>
+                {pluginScanMessage && (
+                  <div className="text-[8px] font-mono text-[#9ec9b5] px-1.5 py-1 rounded bg-white/[0.04] border border-white/[0.06]">
+                    {pluginScanMessage}
+                  </div>
+                )}
 
                 {/* Instant Search */}
                 <div className="relative">

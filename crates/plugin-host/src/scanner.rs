@@ -1,11 +1,15 @@
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 
 use serde::{Deserialize, Serialize};
 
 use crate::clap_host::ClapPluginRunner;
-use crate::traits::HostedPlugin;
 use crate::types::{HostError, PluginFormat, PluginMetadata};
 use crate::vst3_host::Vst3PluginRunner;
 
@@ -54,6 +58,16 @@ pub fn default_plugin_directories(custom_folders: &[String]) -> Vec<PathBuf> {
     {
         dirs.push(PathBuf::from(r"C:\Program Files\Common Files\VST3"));
         dirs.push(PathBuf::from(r"C:\Program Files\Common Files\CLAP"));
+        dirs.push(PathBuf::from(r"C:\Program Files (x86)\Common Files\VST3"));
+        dirs.push(PathBuf::from(r"C:\Program Files (x86)\Common Files\CLAP"));
+        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(&local_app).join("Programs").join("Common").join("VST3"));
+            dirs.push(PathBuf::from(&local_app).join("Programs").join("Common").join("CLAP"));
+        }
+        if let Ok(app_data) = std::env::var("APPDATA") {
+            dirs.push(PathBuf::from(&app_data).join("VST3"));
+            dirs.push(PathBuf::from(&app_data).join("CLAP"));
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -118,22 +132,24 @@ pub fn collect_plugin_bundles(dir: &Path) -> Vec<(PathBuf, PluginFormat)> {
     found
 }
 
-/// Probes a single plugin binary in-process (called by the isolated `plugin-scanner --probe` subprocess).
-pub fn probe_single_plugin(path: &Path, format: PluginFormat) -> Result<PluginMetadata, HostError> {
+/// Probes a single plugin binary in-process using fast metadata-only inspection
+/// (called by the isolated `plugin-scanner --probe` subprocess).
+pub fn probe_plugin_bundle(path: &Path, format: PluginFormat) -> Result<Vec<PluginMetadata>, HostError> {
     match format {
-        PluginFormat::Clap => {
-            let runner = ClapPluginRunner::load(path, None)?;
-            Ok(runner.metadata().clone())
-        }
-        PluginFormat::Vst3 => {
-            let runner = Vst3PluginRunner::load(path, None)?;
-            Ok(runner.metadata().clone())
-        }
+        PluginFormat::Clap => ClapPluginRunner::probe_metadata(path),
+        PluginFormat::Vst3 => Vst3PluginRunner::probe_metadata(path),
     }
 }
 
-/// Scans all directories by spawning an isolated `plugin-scanner --probe` child process per binary.
-/// Any binary that segfaults or exits abnormally during probe is blacklisted and scanning continues.
+pub fn probe_single_plugin(path: &Path, format: PluginFormat) -> Result<PluginMetadata, HostError> {
+    let list = probe_plugin_bundle(path, format)?;
+    list.into_iter()
+        .next()
+        .ok_or_else(|| HostError::PluginNotFound("default".to_string()))
+}
+
+/// Scans all directories by spawning isolated `plugin-scanner --probe` child processes
+/// in parallel (up to 4 workers) with a 3-second per-plugin timeout.
 pub fn scan_directories_isolated(
     scanner_bin: &Path,
     cache: &mut PluginIndexCache,
@@ -144,57 +160,127 @@ pub fn scan_directories_isolated(
     }
 
     let dirs = default_plugin_directories(&cache.custom_folders);
-    let mut discovered = Vec::new();
-
+    let mut candidates = Vec::new();
     for dir in dirs {
         for (bundle_path, format) in collect_plugin_bundles(&dir) {
             let path_str = bundle_path.display().to_string();
-            if cache.blacklist.iter().any(|b| b.path == path_str) {
-                continue;
-            }
-
-            let fmt_arg = match format {
-                PluginFormat::Clap => "clap",
-                PluginFormat::Vst3 => "vst3",
-            };
-
-            let output = Command::new(scanner_bin)
-                .arg("--probe")
-                .arg(&bundle_path)
-                .arg("--format")
-                .arg(fmt_arg)
-                .output();
-
-            match output {
-                Ok(out) if out.status.success() => {
-                    if let Ok(meta) = serde_json::from_slice::<PluginMetadata>(&out.stdout) {
-                        discovered.push(meta);
-                    }
-                }
-                Ok(out) => {
-                    let reason = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    cache.blacklist.push(BlacklistedPlugin {
-                        path: path_str,
-                        format,
-                        reason: if reason.is_empty() {
-                            format!("Probe exited with status {}", out.status)
-                        } else {
-                            reason
-                        },
-                        timestamp: 0,
-                    });
-                }
-                Err(e) => {
-                    cache.blacklist.push(BlacklistedPlugin {
-                        path: path_str,
-                        format,
-                        reason: format!("Failed to spawn probe: {e}"),
-                        timestamp: 0,
-                    });
-                }
+            if !cache.blacklist.iter().any(|b| b.path == path_str) {
+                candidates.push((bundle_path, path_str, format));
             }
         }
     }
 
-    cache.plugins = discovered;
+    let queue = std::sync::Mutex::new(candidates.into_iter());
+    let discovered = std::sync::Mutex::new(Vec::new());
+    let new_blacklist = std::sync::Mutex::new(Vec::new());
+
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                loop {
+                    let next = {
+                        let mut q = queue.lock().unwrap();
+                        q.next()
+                    };
+                    let Some((bundle_path, path_str, format)) = next else {
+                        break;
+                    };
+
+                    let fmt_arg = match format {
+                        PluginFormat::Clap => "clap",
+                        PluginFormat::Vst3 => "vst3",
+                    };
+
+                    let mut cmd = Command::new(scanner_bin);
+                    cmd.arg("--probe")
+                        .arg(&bundle_path)
+                        .arg("--format")
+                        .arg(fmt_arg)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped());
+
+                    #[cfg(target_os = "windows")]
+                    {
+                        const CREATE_NO_WINDOW: u32 = 0x08000000;
+                        cmd.creation_flags(CREATE_NO_WINDOW);
+                    }
+
+                    match cmd.spawn() {
+                        Ok(mut child) => {
+                            let deadline = Instant::now() + Duration::from_secs(3);
+                            let mut exited_status = None;
+                            loop {
+                                match child.try_wait() {
+                                    Ok(Some(status)) => {
+                                        exited_status = Some(status);
+                                        break;
+                                    }
+                                    Ok(None) => {
+                                        if Instant::now() >= deadline {
+                                            let _ = child.kill();
+                                            let _ = child.wait();
+                                            break;
+                                        }
+                                        std::thread::sleep(Duration::from_millis(25));
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+
+                            match exited_status {
+                                Some(status) if status.success() => {
+                                    let mut stdout_buf = Vec::new();
+                                    if let Some(mut out) = child.stdout.take() {
+                                        let _ = out.read_to_end(&mut stdout_buf);
+                                    }
+                                    if let Ok(metas) = serde_json::from_slice::<Vec<PluginMetadata>>(&stdout_buf) {
+                                        discovered.lock().unwrap().extend(metas);
+                                    } else if let Ok(meta) = serde_json::from_slice::<PluginMetadata>(&stdout_buf) {
+                                        discovered.lock().unwrap().push(meta);
+                                    }
+                                }
+                                Some(status) => {
+                                    let mut stderr_buf = Vec::new();
+                                    if let Some(mut err) = child.stderr.take() {
+                                        let _ = err.read_to_end(&mut stderr_buf);
+                                    }
+                                    let reason = String::from_utf8_lossy(&stderr_buf).trim().to_string();
+                                    new_blacklist.lock().unwrap().push(BlacklistedPlugin {
+                                        path: path_str,
+                                        format,
+                                        reason: if reason.is_empty() {
+                                            format!("Probe exited with status {status}")
+                                        } else {
+                                            reason
+                                        },
+                                        timestamp: 0,
+                                    });
+                                }
+                                None => {
+                                    new_blacklist.lock().unwrap().push(BlacklistedPlugin {
+                                        path: path_str,
+                                        format,
+                                        reason: "Probe timed out after 3s".to_string(),
+                                        timestamp: 0,
+                                    });
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            new_blacklist.lock().unwrap().push(BlacklistedPlugin {
+                                path: path_str,
+                                format,
+                                reason: format!("Failed to spawn probe: {e}"),
+                                timestamp: 0,
+                            });
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    cache.plugins = discovered.into_inner().unwrap();
+    cache.blacklist.extend(new_blacklist.into_inner().unwrap());
 }
