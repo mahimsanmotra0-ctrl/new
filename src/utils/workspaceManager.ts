@@ -19,6 +19,7 @@ export type BottomDeckTabId =
   | 'drumrack'
   | 'drumlanes'
   | 'fx'
+  | 'equalizer'
   | 'modulators'
   | 'spectrum';
 
@@ -355,16 +356,23 @@ export function searchStudioBrowserItems(
 
   const fx: BrowserSearchResultGroup[] = [];
   for (const item of MASTER_FX_CATALOG) {
-    const hay = `${item.name} ${item.subtitle} ${item.category} effect fx`;
+    const extraKeywords =
+      item.id === 'parametric_eq'
+        ? 'equalizer eq ableeq able eq pro dynamic spectral linear phase'
+        : '';
+    const hay = `${item.name} ${item.subtitle} ${item.category} ${extraKeywords} effect fx`;
     if (
-      matchesTokens(item.name, item.subtitle, item.category, 'effect fx') &&
+      matchesTokens(item.name, item.subtitle, item.category, extraKeywords, 'effect fx') &&
       matchesBrowserCategoryFilter(categoryFilter, 'fx', hay)
     ) {
       fx.push({
         kind: 'fx',
         id: item.id,
-        name: item.name,
-        subtitle: `${item.category} • ${item.subtitle}`,
+        name: item.id === 'parametric_eq' ? 'Equalizer · AbleEQ Pro / Parametric EQ' : item.name,
+        subtitle:
+          item.id === 'parametric_eq'
+            ? `${item.category} • 24-Band Dynamic, Spectral & 4-Band EQ`
+            : `${item.category} • ${item.subtitle}`,
         fx: item,
       });
     }

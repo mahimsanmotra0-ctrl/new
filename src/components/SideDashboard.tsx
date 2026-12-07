@@ -1191,7 +1191,15 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                                   } else if (entry.kind === 'user_sample') {
                                     e.dataTransfer.setData('application/json', JSON.stringify({ ...entry.userSample, dragKind: 'userSample', category: 'User Custom' }));
                                   } else if (entry.kind === 'fx') {
-                                    e.dataTransfer.setData('application/json', JSON.stringify({ dragKind: 'masterFx', effectId: entry.fx.id, name: entry.fx.name }));
+                                    e.dataTransfer.setData(
+                                      'application/json',
+                                      JSON.stringify({
+                                        dragKind: 'masterFx',
+                                        effectId: entry.fx.id,
+                                        name: entry.fx.name,
+                                        openEqEditor: entry.fx.id === 'parametric_eq',
+                                      })
+                                    );
                                   } else if (entry.kind === 'modulator') {
                                     e.dataTransfer.setData('application/json', JSON.stringify({ dragKind: 'modulator', modulatorKind: entry.modKind, name: entry.name }));
                                   } else if (entry.kind === 'vst') {
@@ -1393,10 +1401,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     handleWidgetDropReorder('section', 'track_bay');
                   }
                 }}
-                className={`p-2.5 rounded-[8px] bg-[#111916]/85 border transition-colors space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] ${
+                className={`p-2.5 rounded-[8px] liquid-glass-frost-panel transition-colors space-y-2 ${
                   dragOverWidgetKey === 'section:track_bay'
-                    ? 'border-[#57d99f]/70'
-                    : 'border-white/[0.08]'
+                    ? '!border-[var(--daw-accent)]'
+                    : ''
                 }`}
               >
                 <div className="flex items-center justify-between gap-1.5">
@@ -1478,10 +1486,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           draggingWidgetRef.current = null;
                           setDragOverWidgetKey(null);
                         }}
-                        className={`group rounded-[7px] bg-[#16201c]/90 hover:bg-[#1c2924] border transition-all flex items-center justify-between gap-1 px-2 py-1.5 cursor-grab active:cursor-grabbing ${
+                        className={`group rounded-[7px] liquid-glass-item transition-all flex items-center justify-between gap-1 px-2 py-1.5 cursor-grab active:cursor-grabbing ${
                           dragOverWidgetKey === dropKey
-                            ? 'border-[#57d99f] shadow-[0_0_0_1px_rgba(87,217,159,0.28)]'
-                            : 'border-white/[0.08] hover:border-white/[0.17]'
+                            ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)]'
+                            : ''
                         }`}
                         title={widget.title}
                       >
@@ -1556,10 +1564,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     handleWidgetDropReorder('section', 'keys');
                   }
                 }}
-                className={`p-2.5 rounded-[8px] bg-[#111916]/85 border transition-colors space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] ${
+                className={`p-2.5 rounded-[8px] liquid-glass-frost-panel transition-colors space-y-2 ${
                   dragOverWidgetKey === 'section:keys'
-                    ? 'border-[#57d99f]/70'
-                    : 'border-white/[0.08]'
+                    ? '!border-[var(--daw-accent)]'
+                    : ''
                 }`}
               >
                 <div className="flex items-center justify-between gap-1.5 pb-1 border-b border-white/[0.06]">
@@ -1649,10 +1657,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           draggingWidgetRef.current = null;
                           setDragOverWidgetKey(null);
                         }}
-                        className={`group px-2 py-1.5 rounded-[7px] bg-[#16201c]/90 hover:bg-[#1c2924] border transition-all flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                        className={`group px-2 py-1.5 rounded-[7px] liquid-glass-item transition-all flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
                           dragOverWidgetKey === dropKey
-                            ? 'border-[#57d99f] shadow-[0_0_0_1px_rgba(87,217,159,0.28)]'
-                            : 'border-white/[0.08] hover:border-white/[0.17]'
+                            ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)]'
+                            : ''
                         }`}
                         title={`${item.name} (${item.subtitle}) — Click to add track or drag onto any timeline lane`}
                       >
@@ -1875,33 +1883,63 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 </div>
                 {onOpenAbleEqPro && (
                   <div
+                    draggable
                     data-testid="fx-browser-item-master-able-eq"
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(
+                        'application/json',
+                        JSON.stringify({
+                          dragKind: 'masterFx',
+                          effectId: 'parametric_eq',
+                          name: 'Equalizer (AbleEQ Pro)',
+                          openEqEditor: true,
+                        })
+                      );
+                      e.dataTransfer.setData('text/plain', 'Equalizer (AbleEQ Pro)');
+                    }}
                     onClick={() => onOpenAbleEqPro('master')}
-                    className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-pointer"
-                    title="Click to open Flagship 24-Band AbleEQ Pro on Master Bus"
+                    className="p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
+                    title="Drag Equalizer onto any Clip, Track, or Master Bus — or click to open AbleEQ Pro"
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
                       <SlidersHorizontal className="w-3 h-3 text-[#57d99f] shrink-0" />
                       <div className="min-w-0">
                         <div className="text-[9px] font-semibold text-[#e6ece9] truncate">
-                          AbleEQ Pro (Master Bus)
+                          Equalizer · AbleEQ Pro
                         </div>
                         <div className="text-[7.5px] font-mono text-[#7a8b82] truncate">
-                          24-Band Dynamic · Spectral · Linear Phase
+                          24-Band Dynamic · Drag to any Track/Master
                         </div>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      data-testid="fx-browser-open-master-able-eq-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenAbleEqPro('master');
-                      }}
-                      className="px-1.5 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] font-bold text-[8px] cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      Open Pro EQ
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onAddMasterFxEffect && (
+                        <button
+                          type="button"
+                          data-testid="fx-browser-add-track-able-eq-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onAddMasterFxEffect('parametric_eq');
+                          }}
+                          className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
+                          title="Add Equalizer to selected track"
+                        >
+                          <Plus className="w-2.5 h-2.5" />
+                          <span>Track</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="fx-browser-open-master-able-eq-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenAbleEqPro('master');
+                        }}
+                        className="px-1.5 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] font-bold text-[8px] cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Open EQ
+                      </button>
+                    </div>
                   </div>
                 )}
                 <div
@@ -1976,6 +2014,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                                 dragKind: 'masterFx',
                                 effectId: fx.id,
                                 name: fx.name,
+                                openEqEditor: fx.id === 'parametric_eq',
                               })
                             );
                             e.dataTransfer.setData('text/plain', fx.name);

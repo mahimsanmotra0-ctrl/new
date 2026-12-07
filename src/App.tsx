@@ -9,7 +9,7 @@
  * - Real hardware MIDI controller support (Novation MK4, MPK, KeyLab) with MIDI Learn
  */
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AudioEngine } from './audio/AudioEngine';
 import { LiveAudioRecorder, type LiveRecordingPreviewSnapshot } from './audio/LiveAudioRecorder';
 import { ModulationEngine } from './audio/ModulationEngine';
@@ -45,14 +45,8 @@ import {
 import { getRandomDarkTrackColor } from './utils/trackAppearance';
 import {
   MASTER_FX_CATALOG,
-  copyAbleEqSlotAToB,
   createMasterFxCard,
-  getCardActiveAbleEqPro,
-  toggleMasterFxAbSlot,
-  updateCardAbleEqPro,
 } from './utils/masterFxRack';
-import { createDefaultAbleEqProState } from './utils/ableEqProDsp';
-import { AbleEqProState } from './types/ableEqPro';
 import { AETHER_WAVE_CATALOG_ITEM } from './utils/aetherWave';
 import { createDefaultKeyInstrumentSettings } from './utils/keyInstruments';
 import { TopBar } from './components/TopBar';
@@ -66,7 +60,6 @@ import {
 import { PianoRollDeck } from './components/PianoRollDeck';
 import { UniversalKnobsPanel } from './components/UniversalKnobsPanel';
 import { MasterDynamicsModal } from './components/MasterDynamicsModal';
-import { AbleEqProModal } from './components/AbleEqProModal';
 import { SpectrumPlacementMode } from './components/SpectrumAnalyzerPanel';
 import {
   BottomRightSpectrumDims,
@@ -113,7 +106,7 @@ import {
   restoreUserCustomSamplesToAudioEngine,
 } from './utils/customSampleStorage';
 import { computeSampleDurationBeats } from './utils/customSampleMath';
-import { FloatingSequencerRect, SequencerFloatingOverlay } from './components/SequencerFloatingOverlay';
+import { FloatingDeckWindowRect } from './components/FloatingDeckWindow';
 import { snapSplitBeatToZeroCrossing } from './utils/audioDeclick';
 import {
   GridClipSliceRef,
@@ -163,7 +156,7 @@ import {
 } from './utils/dawTheme';
 import { computeWarpedClipDurationBeats } from './utils/bpmDetector';
 import { evaluateAutoWarpDecision } from './utils/clipWarping';
-import { compileSequencerToMidiNotes, createDefaultUltimateSequencer } from './utils/ultimateSequencer';
+import { createDefaultUltimateSequencer } from './utils/ultimateSequencer';
 import {
   applyLiveKnobAutomationEdit,
   focusAutomationLaneForParam,
@@ -189,6 +182,7 @@ import { CompactHudPill } from './components/CompactHudPill';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { HistorySnapshotsDrawer } from './components/HistorySnapshotsDrawer';
 import { computeAutoMixerRoute, splitTrackIntoChannelTracks } from './utils/midiWorkflows';
+import { resolvePrimaryTabForTrackDoubleClick } from './utils/mixerRoutingMath';
 import type { PitchEditorSessionState } from './types/pitchEditor';
 import type { HarmonyTrackSpec } from './utils/pitchEditorMath';
 import {
@@ -319,7 +313,7 @@ export default function App() {
       // ignore
     }
   }, [trackControlsPlacement]);
-  const [isDeckMinimized, setIsDeckMinimized] = useState<boolean>(false);
+  const [isDeckMinimized, setIsDeckMinimized] = useState<boolean>(true);
   const deckAutoHideGraceUntilRef = useRef<number>(0);
   const manualDeckMinimizeUntilRef = useRef<number>(0);
   const [isDeckPinned, setIsDeckPinned] = useState<boolean>(false);
@@ -414,19 +408,46 @@ export default function App() {
       height,
     };
   });
-  const [isSequencerFloating, setIsSequencerFloating] = useState<boolean>(false);
-  const [floatingSequencerRect, setFloatingSequencerRect] = useState<FloatingSequencerRect>(() => {
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
-    const width = Math.min(980, Math.max(660, vw - 220));
-    const height = Math.min(480, Math.max(380, vh - 210));
-    return {
-      x: Math.max(32, Math.round((vw - width) / 2)),
-      y: Math.max(64, Math.round((vh - height) / 2)),
-      width,
-      height,
-    };
-  });
+  const [floatingDeckTabs, setFloatingDeckTabs] = useState<BottomDeckTabId[]>([]);
+  const [floatingTabRects, setFloatingTabRects] = useState<
+    Partial<Record<BottomDeckTabId, FloatingDeckWindowRect>>
+  >({});
+
+  const handleToggleTabFloating = useCallback((tabId: BottomDeckTabId) => {
+    if (tabId === 'spectrum') {
+      setIsSpectrumDeckOpen(true);
+      setSpectrumPlacement((prev) => (prev === 'floating' ? 'dock' : 'floating'));
+      return;
+    }
+    setFloatingDeckTabs((prev) => {
+      if (prev.includes(tabId)) {
+        return prev.filter((id) => id !== tabId);
+      }
+      // Piano roll & drum lanes share scrollRef, so keep at most one roll grid floating
+      const conflictTab = tabId === 'piano' ? 'drumlanes' : tabId === 'drumlanes' ? 'piano' : null;
+      const filtered = conflictTab ? prev.filter((id) => id !== conflictTab) : prev;
+      return [...filtered, tabId];
+    });
+  }, []);
+
+  const handleFocusFloatingTab = useCallback((tabId: BottomDeckTabId) => {
+    setFloatingDeckTabs((prev) => {
+      if (!prev.includes(tabId) || prev[prev.length - 1] === tabId) return prev;
+      return [...prev.filter((id) => id !== tabId), tabId];
+    });
+  }, []);
+
+  const handleChangeFloatingTabRect = useCallback(
+    (tabId: BottomDeckTabId, nextRect: FloatingDeckWindowRect) => {
+      setFloatingTabRects((prev) => ({ ...prev, [tabId]: nextRect }));
+    },
+    []
+  );
+
+  const handleDockAllFloatingTabs = useCallback(() => {
+    setFloatingDeckTabs([]);
+    setSpectrumPlacement((prev) => (prev === 'floating' ? 'dock' : prev));
+  }, []);
   const [focusedAutomationParam, setFocusedAutomationParam] = useState<{
     trackId: string;
     paramId: string;
@@ -439,14 +460,8 @@ export default function App() {
   } | null>(null);
   const isMasterSelected = isSpectrumDeckOpen && spectrumTargetSource === 'master';
 
-  const getDefaultTabForTrack = (trk?: Track): 'piano' | 'sequencer' | 'letsplay' | 'instrument' | 'simpler' | 'drumlanes' => {
-    if (!trk) return 'piano';
-    if (trk.isSequencerTrack) return 'sequencer';
-    if (trk.instrumentType === 'sampler' || Boolean(trk.sampleBufferId)) return 'simpler';
-    if (trk.instrumentType === 'drums') return 'drumlanes';
-    if (isPianoKeysSet1Track(trk)) return 'letsplay';
-    if (trk.keyInstrumentId) return 'instrument';
-    return 'piano';
+  const getDefaultTabForTrack = (trk?: Track): BottomDeckTabId => {
+    return resolvePrimaryTabForTrackDoubleClick(trk);
   };
 
   const handleOpenSpectrumAnalyzer = (target: 'auto' | 'master' | 'all' | string = 'master') => {
@@ -3150,34 +3165,6 @@ export default function App() {
     return null;
   };
 
-  const mapParametricEqCardInChain = (
-    chain: MasterFxChainNode[] | undefined,
-    mapper: (card: MasterFxCardNode) => MasterFxCardNode
-  ): MasterFxChainNode[] => {
-    const base = chain ? [...chain] : [];
-    let updated = false;
-    const next = base.map((node) => {
-      if (!updated && node.kind === 'effect' && node.effectId === 'parametric_eq') {
-        updated = true;
-        return mapper(node);
-      }
-      if (!updated && node.kind === 'rack') {
-        const childIdx = node.children.findIndex((c) => c.effectId === 'parametric_eq');
-        if (childIdx >= 0) {
-          updated = true;
-          const nextChildren = [...node.children];
-          nextChildren[childIdx] = mapper(nextChildren[childIdx]);
-          return { ...node, children: nextChildren };
-        }
-      }
-      return node;
-    });
-    if (!updated) {
-      next.push(mapper(createMasterFxCard('parametric_eq', '< Default >')));
-    }
-    return next;
-  };
-
   const handleOpenAbleEqPro = (targetId: 'master' | string) => {
     const cur = projectRef.current;
     if (targetId === 'master') {
@@ -3190,6 +3177,7 @@ export default function App() {
         }));
       }
       setAbleEqTarget('master');
+      setFloatingDeckTabs((prev) => [...prev.filter((id) => id !== 'equalizer'), 'equalizer']);
       return;
     }
 
@@ -3200,14 +3188,18 @@ export default function App() {
       const card = createMasterFxCard('parametric_eq', '< Default >');
       setProject((p) => ({
         ...p,
+        selectedTrackId: targetId,
         tracks: p.tracks.map((t) =>
           t.id === targetId
             ? { ...t, masterFxChain: [...(t.masterFxChain || []), card] }
             : t
         ),
       }));
+    } else {
+      setProject((p) => ({ ...p, selectedTrackId: targetId }));
     }
     setAbleEqTarget(targetId);
+    setFloatingDeckTabs((prev) => [...prev.filter((id) => id !== 'equalizer'), 'equalizer']);
   };
 
   const handleOpenVstWindow = (instance: VstPluginInstance, trackName: string, trackId: string) => {
@@ -5001,6 +4993,7 @@ export default function App() {
     }
 
     if (payload.kind === 'masterFx' && payload.masterFxId) {
+      const isEqualizerDrop = payload.masterFxId === 'parametric_eq';
       if (targetClip && targetTrackId !== '__new__' && targetTrackId !== 'master') {
         pushUndoSnapshot();
         const card = createMasterFxCard(payload.masterFxId);
@@ -5013,9 +5006,17 @@ export default function App() {
               : t
           ),
         }));
+        if (isEqualizerDrop && payload.openEqEditor) {
+          setAbleEqTarget(targetTrackId);
+          setFloatingDeckTabs((prev) => [...prev.filter((id) => id !== 'equalizer'), 'equalizer']);
+        }
         return;
       }
       if (targetTrackId === 'master') {
+        if (isEqualizerDrop && payload.openEqEditor) {
+          handleOpenAbleEqPro('master');
+          return;
+        }
         pushUndoSnapshot();
         const card = createMasterFxCard(payload.masterFxId);
         setProject((p) => ({
@@ -5024,7 +5025,17 @@ export default function App() {
         }));
         return;
       }
-      handleAddMasterFxEffect(payload.masterFxId, targetTrackId, { openDeck: false });
+      const resolvedTrackId =
+        targetTrackId === '__new__'
+          ? activeTrack?.id || projectRef.current.tracks[0]?.id
+          : targetTrackId;
+      if (resolvedTrackId) {
+        if (isEqualizerDrop && payload.openEqEditor) {
+          handleOpenAbleEqPro(resolvedTrackId);
+          return;
+        }
+        handleAddMasterFxEffect(payload.masterFxId, resolvedTrackId, { openDeck: false });
+      }
       return;
     }
 
@@ -5340,7 +5351,7 @@ export default function App() {
         prev.clipKind === target.clipKind);
     if (same) return;
     setSelectedTimelineClip(target);
-    if (!target || isDeckPinned) return;
+    if (!target || isDeckPinned || isDeckMinimized) return;
     const trk = projectRef.current.tracks.find((t) => t.id === target.trackId);
     if (!trk) return;
     const nextTab = resolveAdaptiveBottomTabForClip({
@@ -5350,15 +5361,6 @@ export default function App() {
         trk.instrumentType === 'drums' || Boolean(trk.drumPads && trk.drumPads.length > 0),
     });
     setPreferredDeckTab(nextTab);
-    setOpenPianoRollSignal((prevSig) => ({
-      trackId: trk.id,
-      openTab: nextTab,
-      seq: prevSig.seq + 1,
-    }));
-    if (!focusModeSnapshot.active) {
-      deckAutoHideGraceUntilRef.current = Date.now() + 2500;
-      setIsDeckMinimized(false);
-    }
   };
 
   // Centralized Edge Proximity Wake + Forgiving Dwell Auto-Hide Manager
@@ -5371,7 +5373,7 @@ export default function App() {
     isTutorialOpen ||
     isWelcomeOpen ||
     isMasterLimiterOpen ||
-    Boolean(ableEqTarget) ||
+    floatingDeckTabs.length > 0 ||
     Boolean(activeVstModal);
 
   useEffect(() => {
@@ -5498,9 +5500,6 @@ export default function App() {
         clearTimer('deck');
       } else if (nearBottomEdge || insideDeck) {
         clearTimer('deck');
-        if (Date.now() >= manualDeckMinimizeUntilRef.current) {
-          setIsDeckMinimized(false);
-        }
       } else if (deckTimer === null) {
         deckTimer = window.setTimeout(() => {
           deckTimer = null;
@@ -6374,12 +6373,6 @@ export default function App() {
             setProject((p) => ({ ...p, selectedTrackId: trkId }));
             if (isMasterSelected && spectrumPlacement === 'dock') {
               setIsSpectrumDeckOpen(false);
-              const trk = projectRef.current.tracks.find((t) => t.id === trkId);
-              setOpenPianoRollSignal((prev) => ({
-                trackId: trkId,
-                openTab: getDefaultTabForTrack(trk),
-                seq: prev.seq + 1,
-              }));
             }
           }}
           onSelectTracks={handleSelectTracks}
@@ -6428,7 +6421,8 @@ export default function App() {
             setProject((p) => ({ ...p, selectedTrackId: trkId }));
             if (isMasterSelected && spectrumPlacement === 'dock') setIsSpectrumDeckOpen(false);
             if (forcePianoRoll) {
-              const resolvedTab = openTab || 'piano';
+              const targetTrack = projectRef.current.tracks.find((t) => t.id === trkId);
+              const resolvedTab = openTab || getDefaultTabForTrack(targetTrack);
               deckAutoHideGraceUntilRef.current = Date.now() + 4500;
               setPreferredDeckTab(resolvedTab);
               setIsDeckMinimized(false);
@@ -6588,8 +6582,20 @@ export default function App() {
           onChangeSpectrumPlacement={handleChangeSpectrumPlacement}
           onToggleSideSpectrum={handleToggleSideSpectrum}
           onCloseSpectrum={() => setIsSpectrumDeckOpen(false)}
-          isSequencerFloating={isSequencerFloating}
-          onToggleSequencerFloating={() => setIsSequencerFloating((v) => !v)}
+          floatingTabs={floatingDeckTabs}
+          floatingTabRects={floatingTabRects}
+          onToggleTabFloating={handleToggleTabFloating}
+          onFocusFloatingTab={handleFocusFloatingTab}
+          onChangeFloatingTabRect={handleChangeFloatingTabRect}
+          onDockAllFloatingTabs={handleDockAllFloatingTabs}
+          isSequencerFloating={floatingDeckTabs.includes('sequencer')}
+          onToggleSequencerFloating={() => handleToggleTabFloating('sequencer')}
+          masterFxChain={project.masterFxChain}
+          onUpdateMasterFxChain={(nextChain) =>
+            setProject((p) => ({ ...p, masterFxChain: nextChain }))
+          }
+          ableEqTargetId={ableEqTarget}
+          onChangeAbleEqTargetId={(nextTarget) => setAbleEqTarget(nextTarget)}
           universalKnobs={project.universalKnobs}
           onSyncProjectBpmFromClip={handleSyncProjectBpmFromClip}
           isMinimized={isDeckMinimized}
@@ -6629,6 +6635,79 @@ export default function App() {
           onExtractBlobsToMidiTrack={handleExtractBlobsToMidiTrack}
           onCommitPitchEditorClip={handleCommitPitchEditorClip}
           onOpenAbleEqPro={handleOpenAbleEqPro}
+          onAddMidiTrack={handleAddMidiTrack}
+          onAddAudioTrack={handleAddAudioTrack}
+          onAddReturnTrack={handleAddReturnTrack}
+          onInspectTrackFx={handleInspectTrackFx}
+          onAddMasterFxToTarget={(targetId, effectId) => {
+            if (targetId === 'master') {
+              pushUndoSnapshot();
+              const newCard = createMasterFxCard(effectId as any);
+              setProject((p) => ({
+                ...p,
+                masterFxChain: [...(p.masterFxChain || []), newCard],
+              }));
+            } else {
+              handleAddMasterFxEffect(effectId as any, targetId, { openDeck: false });
+            }
+          }}
+          onToggleMasterFxCard={(targetId, instanceId) => {
+            if (targetId === 'master') {
+              setProject((p) => ({
+                ...p,
+                masterFxChain: (p.masterFxChain || []).map((n) =>
+                  n.kind === 'effect' && n.instanceId === instanceId
+                    ? { ...n, enabled: !n.enabled }
+                    : n
+                ),
+              }));
+            } else {
+              setProject((p) => ({
+                ...p,
+                tracks: p.tracks.map((t) =>
+                  t.id === targetId
+                    ? {
+                        ...t,
+                        masterFxChain: (t.masterFxChain || []).map((n) =>
+                          n.kind === 'effect' && n.instanceId === instanceId
+                            ? { ...n, enabled: !n.enabled }
+                            : n
+                        ),
+                      }
+                    : t
+                ),
+              }));
+            }
+          }}
+          onUpdateMasterFxCardMix={(targetId, instanceId, mix) => {
+            if (targetId === 'master') {
+              setProject((p) => ({
+                ...p,
+                masterFxChain: (p.masterFxChain || []).map((n) =>
+                  n.kind === 'effect' && n.instanceId === instanceId
+                    ? { ...n, mix: Math.max(0, Math.min(100, mix)) }
+                    : n
+                ),
+              }));
+            } else {
+              setProject((p) => ({
+                ...p,
+                tracks: p.tracks.map((t) =>
+                  t.id === targetId
+                    ? {
+                        ...t,
+                        masterFxChain: (t.masterFxChain || []).map((n) =>
+                          n.kind === 'effect' && n.instanceId === instanceId
+                            ? { ...n, mix: Math.max(0, Math.min(100, mix)) }
+                            : n
+                        ),
+                      }
+                    : t
+                ),
+              }));
+            }
+          }}
+          onOpenMasterLimiter={() => setIsMasterLimiterOpen(true)}
         />
 
         {/* Bottom-Right Side-by-Side Spectrum Analyzer (Live alongside Instrument / Piano Roll / Clips) */}
@@ -6671,47 +6750,6 @@ export default function App() {
           onChangeCeilingHeight={setCeilingSpectrumHeight}
           floatingRect={floatingSpectrumRect}
           onChangeFloatingRect={setFloatingSpectrumRect}
-        />
-      )}
-
-      {/* Freely Movable & 8-Way Resizable Floating FL-Style Channel Rack Sequencer Window */}
-      {isSequencerFloating && activeTrack && (
-        <SequencerFloatingOverlay
-          track={activeTrack}
-          currentBeat={audioEngine.getPlayheadBeat()}
-          isPlaying={isPlaying}
-          rect={floatingSequencerRect}
-          onChangeRect={setFloatingSequencerRect}
-          onUpdateTrack={(updated) => handleUpdateTrack(activeTrack.id, updated)}
-          onPushToTimelineMidi={() => {
-            if (!activeTrack?.sequencer) return;
-            const compiled = compileSequencerToMidiNotes(activeTrack.sequencer, 16, 0);
-            handleRecordNotesUndoSnapshot(activeTrack.id, activeTrack.notes);
-            const maxEnd = compiled.reduce(
-              (m, n) => Math.max(m, n.startBeat + n.durationBeats),
-              4
-            );
-            const durBeats = Math.max(4, Math.ceil(maxEnd));
-            handleUpdateTrack(activeTrack.id, {
-              notes: compiled,
-              midiClips:
-                activeTrack.midiClips && activeTrack.midiClips.length > 0
-                  ? activeTrack.midiClips.map((c, idx) =>
-                      idx === 0 ? { ...c, durationBeats: Math.max(c.durationBeats, durBeats) } : c
-                    )
-                  : [
-                      {
-                        id: `mclip_seq_${Date.now()}`,
-                        name: `${activeTrack.name} Pattern`,
-                        startBeat: 0,
-                        durationBeats: durBeats,
-                        color: activeTrack.color,
-                      },
-                    ],
-            });
-          }}
-          onDock={() => setIsSequencerFloating(false)}
-          onClose={() => setIsSequencerFloating(false)}
         />
       )}
 
@@ -6888,58 +6926,6 @@ export default function App() {
           onClose={() => setIsMasterLimiterOpen(false)}
         />
       )}
-
-      {/* AbleEQ Pro — Flagship 24-Band Parametric, Dynamic, Spectral & M/S EQ Modal */}
-      {ableEqTarget && (() => {
-        const isMasterTarget = ableEqTarget === 'master';
-        const targetTrack = isMasterTarget
-          ? undefined
-          : project.tracks.find((t) => t.id === ableEqTarget);
-        if (!isMasterTarget && !targetTrack) return null;
-
-        const targetChain = isMasterTarget ? project.masterFxChain : targetTrack?.masterFxChain;
-        const eqCard = findParametricEqCard(targetChain);
-        const eqState: AbleEqProState = eqCard
-          ? getCardActiveAbleEqPro(eqCard)
-          : createDefaultAbleEqProState();
-        const activeSlot: 'A' | 'B' = eqCard?.activeSlot ?? 'A';
-
-        const mutateCard = (mapper: (card: MasterFxCardNode) => MasterFxCardNode) => {
-          setProject((p) => {
-            if (isMasterTarget) {
-              return {
-                ...p,
-                masterFxChain: mapParametricEqCardInChain(p.masterFxChain, mapper),
-              };
-            }
-            return {
-              ...p,
-              tracks: p.tracks.map((t) =>
-                t.id === ableEqTarget
-                  ? { ...t, masterFxChain: mapParametricEqCardInChain(t.masterFxChain, mapper) }
-                  : t
-              ),
-            };
-          });
-        };
-
-        return (
-          <AbleEqProModal
-            isOpen
-            targetId={ableEqTarget}
-            targetName={isMasterTarget ? 'Master Bus (Out 1/2)' : targetTrack?.name || 'Track'}
-            tracks={project.tracks}
-            state={eqState}
-            activeSlot={activeSlot}
-            onChangeState={(nextState) =>
-              mutateCard((card) => updateCardAbleEqPro(card, nextState))
-            }
-            onToggleAbSlot={() => mutateCard((card) => toggleMasterFxAbSlot(card))}
-            onCopyAToB={() => mutateCard((card) => copyAbleEqSlotAToB(card))}
-            onClose={() => setAbleEqTarget(null)}
-          />
-        );
-      })()}
 
       {/* Non-Blocking Smart-Warp Prompt Toast when a loop is dropped */}
       {smartWarpPrompt && (

@@ -38,34 +38,34 @@ export function getAvailableTabsForTrack(
   const isSpectrumTopCeiling = Boolean(opts?.isSpectrumTopCeiling);
 
   if (!track) {
-    return ['spectrum'];
+    return ['equalizer', 'spectrum'];
   }
 
   if (track.type === 'audio') {
-    const audioTabs: BottomDeckTabId[] = ['simpler', 'pitcheditor', 'fx'];
+    const audioTabs: BottomDeckTabId[] = ['simpler', 'pitcheditor', 'fx', 'equalizer'];
     if (!isSpectrumTopCeiling) audioTabs.push('spectrum');
     return audioTabs;
   }
 
   if (track.instrumentType === 'sampler' || Boolean(track.sampleBufferId)) {
-    const samplerTabs: BottomDeckTabId[] = ['simpler', 'pitcheditor', 'piano', 'letsplay', 'fx', 'modulators'];
+    const samplerTabs: BottomDeckTabId[] = ['simpler', 'pitcheditor', 'piano', 'letsplay', 'fx', 'equalizer', 'modulators'];
     if (!isSpectrumTopCeiling) samplerTabs.push('spectrum');
     return samplerTabs;
   }
 
   if (track.instrumentType === 'drums' || Boolean(track.drumPads && track.drumPads.length > 0)) {
-    const drumTabs: BottomDeckTabId[] = ['drumlanes', 'piano', 'letsplay', 'drumrack', 'sequencer', 'pitcheditor', 'fx', 'modulators'];
+    const drumTabs: BottomDeckTabId[] = ['drumlanes', 'piano', 'letsplay', 'drumrack', 'sequencer', 'pitcheditor', 'fx', 'equalizer', 'modulators'];
     if (!isSpectrumTopCeiling) drumTabs.push('spectrum');
     return drumTabs;
   }
 
   if (track.keyInstrumentId || opts?.isPianoKeysSet1) {
-    const keyTabs: BottomDeckTabId[] = ['letsplay', 'piano', 'pitcheditor', 'instrument', 'fx', 'modulators'];
+    const keyTabs: BottomDeckTabId[] = ['letsplay', 'piano', 'pitcheditor', 'instrument', 'fx', 'equalizer', 'modulators'];
     if (!isSpectrumTopCeiling) keyTabs.push('spectrum');
     return keyTabs;
   }
 
-  const synthTabs: BottomDeckTabId[] = ['sequencer', 'piano', 'pitcheditor', 'letsplay', 'fx', 'modulators'];
+  const synthTabs: BottomDeckTabId[] = ['sequencer', 'piano', 'pitcheditor', 'letsplay', 'fx', 'equalizer', 'modulators'];
   if (!isSpectrumTopCeiling) synthTabs.push('spectrum');
   return synthTabs;
 }

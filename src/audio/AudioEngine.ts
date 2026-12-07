@@ -188,6 +188,12 @@ export class AudioEngine {
       compressor: DynamicsCompressorNode;
       widthDryGain: GainNode;
       widthWetGain: GainNode;
+      matrixSplitter: ChannelSplitterNode;
+      matrixGainLL: GainNode;
+      matrixGainLR: GainNode;
+      matrixGainRL: GainNode;
+      matrixGainRR: GainNode;
+      matrixMerger: ChannelMergerNode;
       destinationGroupId: string | null;
       sendTaps: Map<string, { gain: GainNode; preFader: boolean }>;
     }
@@ -1925,16 +1931,37 @@ export class AudioEngine {
       // Compressor Dry to Output
       compressor.connect(output);
 
-      // Stereo Width Stage -> Panner -> Master
+      // Stereo Width Stage -> FL-Style 2x2 Stereo Matrix (Phase Invert, Swap L/R, Stereo Separation) -> Panner
+      const matrixSplitter = this.ctx.createChannelSplitter(2);
+      const matrixGainLL = this.ctx.createGain();
+      const matrixGainLR = this.ctx.createGain();
+      const matrixGainRL = this.ctx.createGain();
+      const matrixGainRR = this.ctx.createGain();
+      matrixGainLL.gain.value = 1;
+      matrixGainLR.gain.value = 0;
+      matrixGainRL.gain.value = 0;
+      matrixGainRR.gain.value = 1;
+      const matrixMerger = this.ctx.createChannelMerger(2);
+
+      matrixSplitter.connect(matrixGainLL, 0);
+      matrixSplitter.connect(matrixGainLR, 1);
+      matrixSplitter.connect(matrixGainRL, 0);
+      matrixSplitter.connect(matrixGainRR, 1);
+      matrixGainLL.connect(matrixMerger, 0, 0);
+      matrixGainLR.connect(matrixMerger, 0, 0);
+      matrixGainRL.connect(matrixMerger, 0, 1);
+      matrixGainRR.connect(matrixMerger, 0, 1);
+      matrixMerger.connect(panner);
+
       output.connect(widthDryGain);
-      widthDryGain.connect(panner);
+      widthDryGain.connect(matrixSplitter);
 
       output.connect(widthWetGain);
       widthWetGain.connect(widthDelayL);
       widthWetGain.connect(widthDelayR);
       widthDelayL.connect(widthMerger, 0, 0);
       widthDelayR.connect(widthMerger, 0, 1);
-      widthMerger.connect(panner);
+      widthMerger.connect(matrixSplitter);
 
       const splitter = this.ctx.createChannelSplitter(2);
       const analyserL = this.ctx.createAnalyser();
@@ -1972,16 +1999,31 @@ export class AudioEngine {
         compressor,
         widthDryGain,
         widthWetGain,
+        matrixSplitter,
+        matrixGainLL,
+        matrixGainLR,
+        matrixGainRL,
+        matrixGainRR,
+        matrixMerger,
         destinationGroupId: null,
         sendTaps: new Map(),
       };
       this.trackNodes.set(track.id, nodes);
     }
 
-    // Dynamic Group Bus Routing: connect child track panner -> parent group's input bus (or masterGain if ungrouped)
-    const desiredGroupId = track.groupId && track.groupId !== track.id && this.trackNodes.has(track.groupId)
-      ? track.groupId
-      : null;
+    // Dynamic Output / Group Bus Routing: outputTargetId or parent group bus -> input (or masterGain)
+    const explicitOutId =
+      track.outputTargetId &&
+      track.outputTargetId !== 'master' &&
+      track.outputTargetId !== track.id &&
+      this.trackNodes.has(track.outputTargetId)
+        ? track.outputTargetId
+        : null;
+    const desiredGroupId =
+      explicitOutId ||
+      (track.groupId && track.groupId !== track.id && this.trackNodes.has(track.groupId)
+        ? track.groupId
+        : null);
     if (nodes.destinationGroupId !== desiredGroupId) {
       try {
         nodes.panner.disconnect();
@@ -2090,19 +2132,32 @@ export class AudioEngine {
     nodes.output.gain.setValueAtTime(nodes.output.gain.value, now);
     nodes.output.gain.linearRampToValueAtTime(targetOutGain, now + rampSec);
     nodes.panner.pan.setTargetAtTime(track.pan, now, tc);
-    nodes.highpass.frequency.setTargetAtTime(Math.max(20, Math.min(2500, track.fx.highpassHz ?? 20)), now, tc);
-    nodes.lowShelf.gain.setTargetAtTime(Math.max(-12, Math.min(12, track.fx.lowShelfGainDb ?? 0)), now, tc);
-    nodes.highShelf.gain.setTargetAtTime(Math.max(-12, Math.min(12, track.fx.highShelfGainDb ?? 0)), now, tc);
 
-    const activeAbleEqPro = getActiveAbleEqProFromChain(track.masterFxChain);
+    // Apply 2x2 Stereo Matrix (Phase Invert, Swap L/R Stereo, Stereo Separation)
+    const polarity = track.phaseInvert ? -1 : 1;
+    const sep = Math.max(-1, Math.min(1, track.stereoSeparation ?? 0));
+    const sepWidth = sep < 0 ? 1 + sep : 1 + sep * 0.65;
+    const sameGain = ((1 + sepWidth) * 0.5) * polarity;
+    const crossGain = ((1 - sepWidth) * 0.5) * polarity;
+    nodes.matrixGainLL.gain.setTargetAtTime(track.swapStereo ? crossGain : sameGain, now, tc);
+    nodes.matrixGainLR.gain.setTargetAtTime(track.swapStereo ? sameGain : crossGain, now, tc);
+    nodes.matrixGainRL.gain.setTargetAtTime(track.swapStereo ? sameGain : crossGain, now, tc);
+    nodes.matrixGainRR.gain.setTargetAtTime(track.swapStereo ? crossGain : sameGain, now, tc);
+
+    const allFxBypassed = Boolean(track.fxBypassed);
+    nodes.highpass.frequency.setTargetAtTime(allFxBypassed ? 20 : Math.max(20, Math.min(2500, track.fx.highpassHz ?? 20)), now, tc);
+    nodes.lowShelf.gain.setTargetAtTime(allFxBypassed ? 0 : Math.max(-12, Math.min(12, track.fx.lowShelfGainDb ?? 0)), now, tc);
+    nodes.highShelf.gain.setTargetAtTime(allFxBypassed ? 0 : Math.max(-12, Math.min(12, track.fx.highShelfGainDb ?? 0)), now, tc);
+
+    const activeAbleEqPro = allFxBypassed ? null : getActiveAbleEqProFromChain(track.masterFxChain);
     nodes.ableEq.applyState(activeAbleEqPro, !activeAbleEqPro);
 
-    const activeEqBands = getActiveParametricEqBands(track.masterFxChain);
+    const activeEqBands = allFxBypassed ? null : getActiveParametricEqBands(track.masterFxChain);
     if (!activeAbleEqPro) {
       for (let i = 0; i < 4; i++) {
         const filterNode = nodes.eqFilters[i];
         const band = activeEqBands?.[i];
-        if (band && band.enabled) {
+        if (!allFxBypassed && band && band.enabled) {
           if (filterNode.type !== band.type) filterNode.type = band.type;
           filterNode.frequency.setTargetAtTime(Math.max(20, Math.min(20000, band.freqHz)), now, tc);
           filterNode.Q.setTargetAtTime(Math.max(0.25, Math.min(18, band.q)), now, tc);
@@ -2124,7 +2179,7 @@ export class AudioEngine {
 
     let fxGraillonPitchSt = 0;
 
-    if (track.masterFxChain && track.masterFxChain.length > 0) {
+    if (!allFxBypassed && track.masterFxChain && track.masterFxChain.length > 0) {
       const flatten = (ns: MasterFxChainNode[]): MasterFxCardNode[] =>
         ns.flatMap((n) => (n.kind === 'effect' ? [n] : n.enabled ? flatten(n.children) : []));
       for (const card of flatten(track.masterFxChain)) {
@@ -2157,20 +2212,20 @@ export class AudioEngine {
       }
     }
 
-    nodes.filter.frequency.setTargetAtTime(track.fx.filterCutoff || 16000, now, tc);
-    nodes.filter.Q.setTargetAtTime(track.fx.resonance ?? 1, now, tc);
-    nodes.reverbGain.gain.setTargetAtTime(fxReverbMix, now, tc);
-    nodes.delayGain.gain.setTargetAtTime(fxDelayMix, now, tc);
+    nodes.filter.frequency.setTargetAtTime(allFxBypassed ? 18000 : (track.fx.filterCutoff || 16000), now, tc);
+    nodes.filter.Q.setTargetAtTime(allFxBypassed ? 1 : (track.fx.resonance ?? 1), now, tc);
+    nodes.reverbGain.gain.setTargetAtTime(allFxBypassed ? 0 : fxReverbMix, now, tc);
+    nodes.delayGain.gain.setTargetAtTime(allFxBypassed ? 0 : fxDelayMix, now, tc);
     nodes.delay.delayTime.setTargetAtTime(Math.max(0.02, Math.min(1.5, fxDelayTime)), now, tc);
     nodes.delayFeedback.gain.setTargetAtTime(Math.max(0, Math.min(0.88, fxDelayFb)), now, tc);
-    nodes.driveGain.gain.setTargetAtTime(fxDrive * 1.35, now, tc);
+    nodes.driveGain.gain.setTargetAtTime(allFxBypassed ? 0 : fxDrive * 1.35, now, tc);
 
-    const widthAmt = Math.max(0, Math.min(1, fxWidth));
+    const widthAmt = allFxBypassed ? 0 : Math.max(0, Math.min(1, fxWidth));
     nodes.widthWetGain.gain.setTargetAtTime(widthAmt * 0.65, now, tc);
     nodes.widthDryGain.gain.setTargetAtTime(1 - widthAmt * 0.25, now, tc);
 
-    nodes.compressor.threshold.setTargetAtTime(-8 - (fxComp * 28), now, tc);
-    nodes.compressor.ratio.setTargetAtTime(1 + (fxComp * 12), now, tc);
+    nodes.compressor.threshold.setTargetAtTime(allFxBypassed ? 0 : -8 - (fxComp * 28), now, tc);
+    nodes.compressor.ratio.setTargetAtTime(allFxBypassed ? 1 : 1 + (fxComp * 12), now, tc);
 
     // Real-time modulation on actively sounding synth voices, sample voices, and playing audio clips!
     const totalPitchOffset = (track.fx.pitchSemitones ?? 0) + ((track.fx.fineTuneCents ?? 0) / 100) + fxGraillonPitchSt;

@@ -67,7 +67,7 @@ export const MASTER_FX_CATALOG: MasterFxCatalogItem[] = [
     shortName: 'EQ-4',
     category: 'Dynamics & EQ',
     accentColor: '#57d99f',
-    subtitle: '4-Band + Frequency Response Curve',
+    subtitle: 'Equalizer · 4-Band + AbleEQ Pro',
     defaultMix: 100,
     defaultParams: { tilt: 0, analyzerEnabled: true },
     numericParams: [{ key: 'tilt', label: 'Spectral Tilt', min: -6, max: 6, defaultValue: 0, unit: 'dB' }],

@@ -79,6 +79,7 @@ interface AbleEqProModalProps {
   onToggleAbSlot: () => void;
   onCopyAToB: () => void;
   onClose: () => void;
+  embedded?: boolean;
 }
 
 const SPEC_COLS = 180;
@@ -122,6 +123,7 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
   onToggleAbSlot,
   onCopyAToB,
   onClose,
+  embedded = false,
 }) => {
   const audioEngine = useMemo(() => AudioEngine.getInstance(), []);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1188,12 +1190,22 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
   return (
     <div
       data-testid="able-eq-pro-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-md p-2.5 sm:p-4 select-none"
+      className={
+        embedded
+          ? 'relative w-full h-full flex flex-col text-[#dce5df] overflow-hidden select-none bg-[#0d110f]/75'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-md p-2.5 sm:p-4 select-none'
+      }
       onClick={() => setContextMenu(null)}
     >
       <div
-        className="relative w-full max-w-[1160px] max-h-[94vh] liquid-glass-popover rounded-xl shadow-2xl border border-white/[0.08] flex flex-col text-[#dce5df] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
+        className={
+          embedded
+            ? 'relative w-full h-full flex flex-col overflow-hidden'
+            : 'relative w-full max-w-[1160px] max-h-[94vh] liquid-glass-popover rounded-xl shadow-2xl border border-white/[0.08] flex flex-col text-[#dce5df] overflow-hidden'
+        }
+        onClick={(e) => {
+          if (!embedded) e.stopPropagation();
+        }}
       >
         {/* TOP HEADER BAR */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-white/[0.03] border-b border-white/[0.08]">
@@ -1397,14 +1409,16 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded bg-black/35 border border-white/[0.08] text-[#8e9e95] hover:text-white cursor-pointer"
-              title="Close AbleEQ Pro"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            {!embedded && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1.5 rounded bg-black/35 border border-white/[0.08] text-[#8e9e95] hover:text-white cursor-pointer"
+                title="Close AbleEQ Pro"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -1529,7 +1543,11 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
         )}
 
         {/* MAIN EQ GRAPH + FLOATING GAIN SCALE OVERLAY */}
-        <div className="relative w-full h-[310px] sm:h-[340px] border-b border-white/[0.08]">
+        <div
+          className={`relative w-full border-b border-white/[0.08] ${
+            embedded ? 'flex-1 min-h-[145px]' : 'h-[310px] sm:h-[340px]'
+          }`}
+        >
           <canvas
             ref={canvasRef}
             data-testid="able-eq-pro-canvas"

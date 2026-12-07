@@ -1009,9 +1009,17 @@ export interface Track {
   isGroupCollapsed?: boolean;
   // Return bus slot (when type === 'return')
   returnSlot?: ReturnSlotLetter;
-  // Send levels to Return A..L (keyed by return track id)
+  // Send levels to Return A..L or sidechain/send target tracks (keyed by target track id)
   sends?: Record<string, TrackSendConfig>;
   mixerChannel?: number;
+  mixerDock?: 'left' | 'middle' | 'right';
+  outputTargetId?: string; // 'master' or track/group id
+  phaseInvert?: boolean;
+  swapStereo?: boolean;
+  stereoSeparation?: number; // -1 (merged mono) .. 0 (neutral) .. +1 (wide separation)
+  fxBypassed?: boolean;
+  inputLatencyMs?: number; // PDC latency compensation (-50 .. +50 ms)
+  prePostRecording?: 'pre' | 'post';
   volume: number; // 0 to 1.2
   pan: number; // -1 to 1
   mute: boolean;

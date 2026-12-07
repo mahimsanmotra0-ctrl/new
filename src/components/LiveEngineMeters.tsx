@@ -3,6 +3,7 @@ import { Volume2 } from 'lucide-react';
 import { AudioEngine } from '../audio/AudioEngine';
 import { Track } from '../types/daw';
 import { StereoLevels, stepMeterBallistics } from '../utils/trackMetering';
+import { meterPercentToDbReadout } from '../utils/mixerRoutingMath';
 import { formatDbTP } from '../utils/truePeak';
 import { isResetModifierClick, parseAndClampParameterInput } from '../utils/parameterControl';
 
@@ -717,6 +718,88 @@ export const LiveMasterTruePeakBadge: React.FC<{
       >
         {tp.ceilingDbtp.toFixed(0)}dB
       </button>
+    </div>
+  );
+});
+
+/**
+ * Direct-DOM-updated Vertical Stereo Peak Meter + Live dB Readout for the Hybrid Mixer Strip.
+ * Zero React re-renders during playback!
+ */
+export const LiveMixerStereoMeter: React.FC<{
+  track?: Track;
+  isMaster?: boolean;
+  heightClass?: string;
+  showDbBoxes?: boolean;
+}> = React.memo(({ track, isMaster = false, heightClass = 'h-[112px]', showDbBoxes = true }) => {
+  const leftBarRef = useRef<HTMLDivElement | null>(null);
+  const rightBarRef = useRef<HTMLDivElement | null>(null);
+  const peakReadoutRef = useRef<HTMLSpanElement | null>(null);
+  const peakHoldRef = useRef<number>(-96);
+  const peakNumRef = useRef<number>(0);
+
+  useEffect(() => {
+    const hub = LiveMeterHub.getInstance();
+    const applyLevels = (levels: StereoLevels) => {
+      if (leftBarRef.current) leftBarRef.current.style.height = `${levels.left}%`;
+      if (rightBarRef.current) rightBarRef.current.style.height = `${levels.right}%`;
+      const maxPct = Math.max(levels.left, levels.right);
+      if (maxPct > peakNumRef.current) {
+        peakNumRef.current = maxPct;
+      } else {
+        peakNumRef.current = Math.max(maxPct, peakNumRef.current * 0.94);
+      }
+      if (peakReadoutRef.current) {
+        const label = meterPercentToDbReadout(peakNumRef.current);
+        peakReadoutRef.current.textContent = label;
+        peakReadoutRef.current.style.color =
+          peakNumRef.current >= 95 ? '#ef4444' : peakNumRef.current > 2 ? 'var(--daw-text)' : 'var(--daw-text-subtle)';
+      }
+      peakHoldRef.current = peakNumRef.current;
+    };
+
+    if (isMaster) {
+      return hub.subscribeMaster(applyLevels);
+    }
+    if (!track) return;
+    hub.updateTrackRef(track);
+    return hub.subscribeTrack(track, applyLevels);
+  }, [isMaster, track?.id, track]);
+
+  return (
+    <div className="flex flex-col items-center gap-0.5 shrink-0 select-none">
+      {showDbBoxes && (
+        <span
+          ref={peakReadoutRef}
+          onClick={(e) => {
+            e.stopPropagation();
+            peakNumRef.current = 0;
+            if (peakReadoutRef.current) peakReadoutRef.current.textContent = '-inf';
+          }}
+          className="w-[34px] text-center px-0.5 py-[1px] rounded-[3px] bg-black/50 border border-white/[0.08] font-mono text-[8px] leading-tight text-[var(--daw-text-subtle)] tabular-nums cursor-pointer"
+          title="Live peak dB readout (click to reset peak)"
+        >
+          -inf
+        </span>
+      )}
+      <div
+        className={`flex items-end gap-[2px] ${heightClass} w-[12px] p-[1.5px] rounded-[3px] bg-[#0b0e0d] border border-white/[0.1] shadow-inner`}
+      >
+        <div className="flex-1 h-full flex items-end bg-[#151a18] rounded-[1px] overflow-hidden">
+          <div
+            ref={leftBarRef}
+            className="w-full bg-gradient-to-t from-[#57d99f] via-[#a3e635] to-[#ef4444] transition-none"
+            style={{ height: '0%' }}
+          />
+        </div>
+        <div className="flex-1 h-full flex items-end bg-[#151a18] rounded-[1px] overflow-hidden">
+          <div
+            ref={rightBarRef}
+            className="w-full bg-gradient-to-t from-[#57d99f] via-[#a3e635] to-[#ef4444] transition-none"
+            style={{ height: '0%' }}
+          />
+        </div>
+      </div>
     </div>
   );
 });

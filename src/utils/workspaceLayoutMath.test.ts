@@ -31,7 +31,7 @@ test('getAvailableTabsForTrack includes pitcheditor and hides piano/sequencer/le
     instrumentType: 'sampler',
     sampleBufferId: 'buf_123',
   });
-  assert.deepEqual(audioTabs, ['simpler', 'pitcheditor', 'fx', 'spectrum']);
+  assert.deepEqual(audioTabs, ['simpler', 'pitcheditor', 'fx', 'equalizer', 'spectrum']);
   assert.equal(audioTabs.includes('piano'), false);
   assert.equal(audioTabs.includes('sequencer'), false);
   assert.equal(audioTabs.includes('letsplay'), false);
