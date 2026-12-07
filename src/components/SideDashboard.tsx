@@ -42,6 +42,7 @@ import {
   Star,
   RefreshCw,
   Plug,
+  Mic,
 } from 'lucide-react';
 import {
   KeyInstrumentId,
@@ -234,6 +235,7 @@ function extractAuditionPeaks(buffer: AudioBuffer, bars: number = 64): number[] 
 interface SideDashboardProps {
   selectedTrack?: Track;
   onAddMidiTrack: () => void;
+  onAddVocalTrack?: () => void;
   onAddAudioSampleFile: (file: File) => void;
   onAddSampleItemTrack?: (sample: SampleItem) => void;
   onAddUserSampleTrack?: (userSample: UserCustomSample) => void;
@@ -266,6 +268,7 @@ interface SideDashboardProps {
   focusedAutomationParam?: { trackId: string; paramId: string } | null;
   onFocusTrackKnobAutomation?: (trackId: string, paramId: string, currentDomainVal?: number) => void;
   onEndTrackKnobAutomation?: (trackId: string, paramId: string) => void;
+  onKnobAreaHoverChange?: (hovering: boolean) => void;
   bottomClearancePx?: number;
   isMinimized?: boolean;
   onSetMinimized?: (minimized: boolean) => void;
@@ -319,6 +322,7 @@ function removeFxCardInChain(chain: MasterFxChainNode[], instanceId: string): Ma
 export const SideDashboard: React.FC<SideDashboardProps> = ({
   selectedTrack,
   onAddMidiTrack,
+  onAddVocalTrack,
   onAddAudioSampleFile,
   onAddSampleItemTrack,
   onAddUserSampleTrack,
@@ -334,6 +338,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   focusedAutomationParam,
   onFocusTrackKnobAutomation,
   onEndTrackKnobAutomation,
+  onKnobAreaHoverChange,
   bottomClearancePx = 0,
   isMinimized: controlledMinimized,
   onSetMinimized,
@@ -919,24 +924,37 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
           paddingBottom: '16px',
         }}
       >
-        {/* TWO PRIMARY MAIN ACTIONS AT THE TOP */}
-        <div className="grid grid-cols-2 gap-1.5 shrink-0">
+        {/* PRIMARY MAIN ACTIONS AT THE TOP */}
+        <div className="grid grid-cols-3 gap-1 shrink-0">
           <button
+            type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="py-1.5 px-2 rounded-[5px] liquid-glass-item text-[#89cbb0] hover:text-[#b7e8d3] font-bold text-[9.5px] flex items-center justify-center gap-1.5 cursor-pointer"
+            className="py-1.5 px-1.5 rounded-[5px] liquid-glass-item text-[#89cbb0] hover:text-[#b7e8d3] font-bold text-[9px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
             title="Load Audio File (.wav, .mp3, .flac, .ogg)"
           >
-            <Upload className="w-3 h-3 text-[#89cbb0]" />
-            <span>+ Load Audio</span>
+            <Upload className="w-2.5 h-2.5 text-[#89cbb0] shrink-0" />
+            <span>+ Audio</span>
           </button>
 
           <button
+            type="button"
             onClick={onAddMidiTrack}
-            className="py-1.5 px-2 rounded-[5px] liquid-glass-item text-[#8db8e8] hover:text-[#bedbff] font-bold text-[9.5px] flex items-center justify-center gap-1.5 cursor-pointer"
+            className="py-1.5 px-1.5 rounded-[5px] liquid-glass-item text-[#8db8e8] hover:text-[#bedbff] font-bold text-[9px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
             title="Add blank empty MIDI track ready for notes"
           >
-            <Music className="w-3 h-3 text-[#8db8e8]" />
-            <span>+ Blank MIDI</span>
+            <Music className="w-2.5 h-2.5 text-[#8db8e8] shrink-0" />
+            <span>+ MIDI</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="browser-add-vocal-btn"
+            onClick={onAddVocalTrack}
+            className="py-1.5 px-1.5 rounded-[5px] liquid-glass-item text-[#fda4af] hover:text-[#fecdd3] font-bold text-[9px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap border-rose-500/30"
+            title="Add armed Live Vocal recording track mapped to microphone input"
+          >
+            <Mic className="w-2.5 h-2.5 text-[#f43f5e] shrink-0" />
+            <span>+ Vocal</span>
           </button>
         </div>
 
@@ -2631,7 +2649,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
             })()}
 
             {/* 18 DIRECT SOUND SHAPING ROTARY KNOBS (REAL-TIME DSP + ABLETON LIVE AUTOMATION FOCUS) */}
-            <div className="space-y-1.5 pt-1" data-testid="sound-knobs-section">
+            <div
+              className="space-y-1.5 pt-1"
+              data-testid="sound-knobs-section"
+              onMouseEnter={() => onKnobAreaHoverChange?.(true)}
+              onMouseLeave={() => onKnobAreaHoverChange?.(false)}
+            >
               <div className="flex items-center justify-between gap-1">
                 <span className="text-[10px] uppercase font-bold text-[#9ec9b5] tracking-wider block">
                   Sound Knobs (18)

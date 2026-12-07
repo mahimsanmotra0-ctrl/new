@@ -817,6 +817,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 type="button"
                 data-testid="top-bar-automation-btn"
                 aria-label="Toggle Automation Lanes (A)"
+                aria-pressed={Boolean(automationVisible)}
                 onClick={onToggleAutomation}
                 className={`flex items-center justify-center w-7 h-7 shrink-0 transition-colors cursor-pointer ${
                   automationVisible

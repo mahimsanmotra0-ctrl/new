@@ -11,6 +11,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AudioEngine } from './audio/AudioEngine';
+import { LiveAudioRecorder, type LiveRecordingPreviewSnapshot } from './audio/LiveAudioRecorder';
 import { ModulationEngine } from './audio/ModulationEngine';
 import {
   AudioClipData,
@@ -75,7 +76,20 @@ import {
 import { AudioExporter } from './components/AudioExporter';
 import { MidiSettingsModal } from './components/MidiSettingsModal';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
-import { AudioSettingsState, DEFAULT_WARPING_SETTINGS } from './utils/audioDriverSettings';
+import {
+  type AudioDeviceOption,
+  type AudioSettingsState,
+  DEFAULT_AUDIO_SETTINGS,
+  DEFAULT_WARPING_SETTINGS,
+  mergeAudioSettingsState,
+} from './utils/audioDriverSettings';
+import {
+  type AutomationOpenSource,
+  DEFAULT_KNOB_AUTOMATION_AUTO_CLOSE_MS,
+  clampKnobAutomationAutoCloseMs,
+  resolveNextAutomationOpenSource,
+  shouldAutoCloseKnobAutomation,
+} from './utils/knobAutomationAutoClose';
 import {
   PIANO_KEYS_SET_1,
   buildTrackPresetForPianoSkin,
@@ -498,35 +512,15 @@ export default function App() {
   const [isMidiModalOpen, setIsMidiModalOpen] = useState<boolean>(false);
   const [isAudioSettingsModalOpen, setIsAudioSettingsModalOpen] = useState<boolean>(false);
   const [audioSettings, setAudioSettings] = useState<AudioSettingsState>(() => {
-    const defaults: AudioSettingsState = {
-      driver: 'asio4all',
-      sampleRate: 48000,
-      bufferSize: 128,
-      inputDeviceId: 'default',
-      outputDeviceId: 'default',
-      asio4allConfig: {
-        alwaysResample44k: true,
-        hardwareBufferOffset: 0,
-        forceWdmKernelMode: true,
-        exclusiveLock: true,
-      },
-      warping: { ...DEFAULT_WARPING_SETTINGS },
-    };
     try {
       const saved = localStorage.getItem('ablemini_audio_settings');
       if (saved) {
-        const parsed = JSON.parse(saved);
-        return {
-          ...defaults,
-          ...parsed,
-          asio4allConfig: { ...defaults.asio4allConfig, ...(parsed.asio4allConfig || {}) },
-          warping: { ...DEFAULT_WARPING_SETTINGS, ...(parsed.warping || {}) },
-        };
+        return mergeAudioSettingsState(DEFAULT_AUDIO_SETTINGS, JSON.parse(saved));
       }
     } catch {
       // ignore
     }
-    return defaults;
+    return mergeAudioSettingsState(DEFAULT_AUDIO_SETTINGS, {});
   });
 
   useEffect(() => {
@@ -536,6 +530,44 @@ export default function App() {
       // ignore
     }
   }, [audioSettings]);
+
+  const liveRecorder = LiveAudioRecorder.getInstance();
+  const [liveRecordingPreview, setLiveRecordingPreview] = useState<LiveRecordingPreviewSnapshot | null>(null);
+  const [trackInputDevices, setTrackInputDevices] = useState<AudioDeviceOption[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const refreshInputs = async () => {
+      const list = await liveRecorder.enumerateInputDevices(false);
+      if (!cancelled) setTrackInputDevices(list);
+    };
+    void refreshInputs();
+    const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    const onChange = () => void refreshInputs();
+    md?.addEventListener?.('devicechange', onChange);
+    return () => {
+      cancelled = true;
+      md?.removeEventListener?.('devicechange', onChange);
+    };
+  }, [liveRecorder]);
+
+  useEffect(() => {
+    if (!isRecording) {
+      setLiveRecordingPreview(null);
+      return;
+    }
+    let rafId = 0;
+    const poll = () => {
+      const snap = liveRecorder.getLiveRecordingSnapshot(audioEngine.getPlayheadBeat());
+      setLiveRecordingPreview(snap);
+      if (liveRecorder.isRecording()) {
+        rafId = requestAnimationFrame(poll);
+      }
+    };
+    rafId = requestAnimationFrame(poll);
+    return () => cancelAnimationFrame(rafId);
+  }, [isRecording, liveRecorder]);
+
   const [isMidiLearning, setIsMidiLearning] = useState<boolean>(false);
   const [learningTarget, setLearningTarget] = useState<MidiTargetAction | null>(null);
   const [lastMidiActivity, setLastMidiActivity] = useState<MidiActivityEvent | null>(null);
@@ -884,10 +916,10 @@ export default function App() {
         void handleTogglePlayRef.current();
       } else if ((e.key === 'a' || e.key === 'A') && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        setProject((p) => ({ ...p, automationVisible: !p.automationVisible }));
+        toggleManualAutomationRef.current();
       } else if (e.key === 'r' || e.key === 'R') {
         if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
-          setIsRecording((rec) => !rec);
+          void handleToggleRecordRef.current();
         } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
           handleReverseSelectedClipOrTargetRef.current();
@@ -903,11 +935,157 @@ export default function App() {
     };
   }, []);
 
+  const stopLiveRecordingAndCommit = () => {
+    const result = liveRecorder.stopRecording();
+    setLiveRecordingPreview(null);
+    if (!result) return;
+
+    const bufferId = `rec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const audioBuf = audioEngine.storePcmBuffer(bufferId, result.take.channels, result.take.sampleRate);
+    let peaks: number[];
+    if (audioBuf) {
+      const bins = Math.min(2400, Math.max(240, Math.round(result.take.durationSec * 90)));
+      peaks = audioEngine.extractPeaks(audioBuf, bins);
+    } else {
+      const ch0 = result.take.channels[0];
+      const bins = 240;
+      const step = Math.max(1, Math.floor(ch0.length / bins));
+      peaks = new Array(bins).fill(0).map((_, i) => {
+        let pk = 0;
+        const start = i * step;
+        const end = Math.min(ch0.length, start + step);
+        for (let j = start; j < end; j++) {
+          const a = Math.abs(ch0[j]);
+          if (a > pk) pk = a;
+        }
+        return pk;
+      });
+    }
+
+    const targetTrack = projectRef.current.tracks.find((t) => t.id === result.trackId);
+    const existingClips = targetTrack ? getTrackAudioClips(targetTrack) : [];
+    const takeNum = existingClips.length + 1;
+    const baseName = targetTrack?.name ? targetTrack.name.replace(/^\d+\s+/, '') : 'Vocal';
+
+    const newClip: AudioClipData = {
+      id: `aclip_rec_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      name: `${baseName} Take ${takeNum}`,
+      bufferId,
+      startBeat: result.startBeat,
+      durationBeats: result.take.durationBeats,
+      sourceDurationBeats: result.take.durationBeats,
+      peaks,
+      trimStart: 0,
+      trimEnd: 1,
+      volume: 1,
+      fadeInBeats: 0.02,
+      fadeOutBeats: 0.02,
+    };
+
+    pushUndoSnapshot('Record Live Audio');
+    setProject((p) => {
+      const nextProject: ProjectState = {
+        ...p,
+        tracks: p.tracks.map((t) => {
+          if (t.id !== result.trackId) return t;
+          const merged = resolveNonOverlappingAudioClips(getTrackAudioClips(t), newClip);
+          const nextTrack: Track = {
+            ...t,
+            sampleBufferId: t.sampleBufferId || bufferId,
+            samplePeaks: t.samplePeaks || peaks,
+            sampleDurationSeconds: t.sampleDurationSeconds || result.take.durationSec,
+            ...buildAudioClipUpdates(merged),
+          };
+          audioEngine.registerTrack(nextTrack);
+          return nextTrack;
+        }),
+      };
+      projectRef.current = nextProject;
+      return nextProject;
+    });
+  };
+
+  const handleToggleRecord = async () => {
+    if (isRecordingRef.current) {
+      setIsRecording(false);
+      if (liveRecorder.isRecording()) {
+        stopLiveRecordingAndCommit();
+        if (audioEngine.isRunning()) {
+          audioEngine.pausePlayback();
+          setIsPlaying(false);
+        }
+      }
+      return;
+    }
+
+    const tracks = projectRef.current.tracks;
+    let armedAudioTrack = tracks.find(
+      (t) => t.recordArmed && t.type === 'audio' && !isReturnTrack(t) && !isGroupTrack(t)
+    );
+    if (!armedAudioTrack) {
+      const active = activeTrackRef.current;
+      if (active && active.type === 'audio' && !isReturnTrack(active) && !isGroupTrack(active)) {
+        armedAudioTrack = active;
+        handleUpdateTrack(active.id, { recordArmed: true });
+      }
+    }
+
+    if (!armedAudioTrack) {
+      setIsRecording(true);
+      return;
+    }
+
+    try {
+      const ctx = await audioEngine.initContext();
+      const recPrefs = audioSettings.recording;
+      const startBeat = Math.max(0, audioEngine.getPlayheadBeat());
+      const monitorMode =
+        armedAudioTrack.inputMonitoring || recPrefs?.defaultMonitoring || 'auto';
+
+      await liveRecorder.startRecording({
+        ctx,
+        trackId: armedAudioTrack.id,
+        deviceId: armedAudioTrack.inputDeviceId || audioSettings.inputDeviceId || 'default',
+        channelMode:
+          armedAudioTrack.inputChannelMode || recPrefs?.defaultChannelMode || 'mono-left',
+        inputGainLinear: armedAudioTrack.inputGain ?? 1.0,
+        echoCancellation:
+          armedAudioTrack.inputEchoCancellation ?? recPrefs?.echoCancellation ?? false,
+        bpm: projectRef.current.bpm || 120,
+        startBeat,
+        latencyCompensationMs: recPrefs?.latencyCompensationMs ?? 0,
+        declickFadeMs: recPrefs?.declickFadeMs ?? 4,
+        monitorEnabled: monitorMode !== 'off',
+        monitorDest: audioEngine.getTrackInput(armedAudioTrack.id),
+      });
+
+      setIsRecording(true);
+      if (!audioEngine.isRunning()) {
+        await audioEngine.startPlayback(() => projectRef.current.tracks);
+        setIsPlaying(true);
+      }
+    } catch (err) {
+      setIsRecording(false);
+      setLiveRecordingPreview(null);
+      setAppErrorNotice(
+        err instanceof Error
+          ? `Mic recording error: ${err.message}`
+          : 'Could not access microphone input for live recording.'
+      );
+    }
+  };
+  const handleToggleRecordRef = useRef(handleToggleRecord);
+  handleToggleRecordRef.current = handleToggleRecord;
+
   const handleTogglePlay = async () => {
     await audioEngine.initContext();
     if (audioEngine.isRunning()) {
       audioEngine.pausePlayback();
       setIsPlaying(false);
+      if (isRecordingRef.current && liveRecorder.isRecording()) {
+        setIsRecording(false);
+        stopLiveRecordingAndCommit();
+      }
     } else {
       await audioEngine.startPlayback(() => projectRef.current.tracks);
       setIsPlaying(true);
@@ -920,12 +1098,22 @@ export default function App() {
     audioEngine.initContext();
     audioEngine.pausePlayback();
     setIsPlaying(false);
+    if (isRecordingRef.current && liveRecorder.isRecording()) {
+      setIsRecording(false);
+      stopLiveRecordingAndCommit();
+    }
   };
 
   const handleStop = () => {
     audioEngine.initContext();
     audioEngine.stopPlayback();
     setIsPlaying(false);
+    if (isRecordingRef.current) {
+      setIsRecording(false);
+      if (liveRecorder.isRecording()) {
+        stopLiveRecordingAndCommit();
+      }
+    }
     const start = project.isLooping ? project.loopStartBeat : 0;
     audioEngine.setPlayheadBeat(start);
   };
@@ -940,11 +1128,122 @@ export default function App() {
     setProject((p) => ({ ...p, bpm: newBpm }));
   };
 
+  // Automation source & knob-tinker 2.5s auto-close tracking
+  const automationOpenSourceRef = useRef<AutomationOpenSource>(null);
+  const activeKnobTouchKeysRef = useRef<Set<string>>(new Set());
+  const isHoveringKnobAreaRef = useRef<boolean>(false);
+  const lastKnobActivityAtRef = useRef<number>(0);
+  const knobAutoCloseTimerRef = useRef<number | null>(null);
+  const isEditingTimelineAutoRef = useRef<boolean>(false);
+  const audioSettingsRef = useRef(audioSettings);
+  audioSettingsRef.current = audioSettings;
+
+  const clearKnobAutoCloseTimer = () => {
+    if (knobAutoCloseTimerRef.current !== null) {
+      window.clearTimeout(knobAutoCloseTimerRef.current);
+      knobAutoCloseTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearKnobAutoCloseTimer(), []);
+
+  const scheduleKnobAutomationAutoClose = () => {
+    clearKnobAutoCloseTimer();
+    const wf = audioSettingsRef.current.workflow;
+    const enabled = wf?.knobAutomationAutoCloseEnabled ?? true;
+    const delayMs = clampKnobAutomationAutoCloseMs(
+      wf?.knobAutomationAutoCloseDelayMs ?? DEFAULT_KNOB_AUTOMATION_AUTO_CLOSE_MS
+    );
+    if (!enabled || automationOpenSourceRef.current !== 'knob') return;
+
+    const elapsed = Math.max(0, Date.now() - lastKnobActivityAtRef.current);
+    const waitMs = Math.max(60, delayMs - elapsed + 40);
+
+    knobAutoCloseTimerRef.current = window.setTimeout(() => {
+      knobAutoCloseTimerRef.current = null;
+      const liveWf = audioSettingsRef.current.workflow;
+      const liveDelay = clampKnobAutomationAutoCloseMs(
+        liveWf?.knobAutomationAutoCloseDelayMs ?? DEFAULT_KNOB_AUTOMATION_AUTO_CLOSE_MS
+      );
+      const idleElapsedMs = Date.now() - lastKnobActivityAtRef.current;
+      if (
+        shouldAutoCloseKnobAutomation({
+          autoCloseEnabled: liveWf?.knobAutomationAutoCloseEnabled ?? true,
+          automationVisible: Boolean(projectRef.current.automationVisible),
+          openSource: automationOpenSourceRef.current,
+          activeKnobTouchCount: activeKnobTouchKeysRef.current.size,
+          isEditingTimelineAutomation: isEditingTimelineAutoRef.current,
+          isHoveringKnobArea: isHoveringKnobAreaRef.current,
+          idleElapsedMs,
+          delayMs: liveDelay,
+        })
+      ) {
+        automationOpenSourceRef.current = resolveNextAutomationOpenSource({
+          currentSource: automationOpenSourceRef.current,
+          currentVisible: Boolean(projectRef.current.automationVisible),
+          trigger: 'auto-close',
+        });
+        setFocusedAutomationParam(null);
+        setProject((p) => {
+          if (!p.automationVisible) return p;
+          const nextProject = { ...p, automationVisible: false };
+          projectRef.current = nextProject;
+          return nextProject;
+        });
+      } else if (
+        (liveWf?.knobAutomationAutoCloseEnabled ?? true) &&
+        Boolean(projectRef.current.automationVisible) &&
+        automationOpenSourceRef.current === 'knob' &&
+        activeKnobTouchKeysRef.current.size === 0 &&
+        !isEditingTimelineAutoRef.current &&
+        idleElapsedMs < liveDelay
+      ) {
+        scheduleKnobAutomationAutoClose();
+      }
+    }, waitMs);
+  };
+
+  const handleToggleManualAutomation = () => {
+    clearKnobAutoCloseTimer();
+    setProject((p) => {
+      const nextVisible = !p.automationVisible;
+      automationOpenSourceRef.current = resolveNextAutomationOpenSource({
+        currentSource: automationOpenSourceRef.current,
+        currentVisible: Boolean(p.automationVisible),
+        trigger: nextVisible ? 'manual-toggle-on' : 'manual-toggle-off',
+      });
+      const nextProject = { ...p, automationVisible: nextVisible };
+      projectRef.current = nextProject;
+      return nextProject;
+    });
+  };
+  const toggleManualAutomationRef = useRef(handleToggleManualAutomation);
+  toggleManualAutomationRef.current = handleToggleManualAutomation;
+
+  const markKnobActivityAndOpenAutomation = () => {
+    clearKnobAutoCloseTimer();
+    lastKnobActivityAtRef.current = Date.now();
+    automationOpenSourceRef.current = resolveNextAutomationOpenSource({
+      currentSource: automationOpenSourceRef.current,
+      currentVisible: Boolean(projectRef.current.automationVisible),
+      trigger: 'knob-tinker',
+    });
+  };
+
+  const handleKnobAreaHoverChange = (hovering: boolean) => {
+    isHoveringKnobAreaRef.current = hovering;
+    if (!hovering && activeKnobTouchKeysRef.current.size === 0 && automationOpenSourceRef.current === 'knob') {
+      scheduleKnobAutomationAutoClose();
+    }
+  };
+
   const handleFocusTrackKnobAutomation = (
     trackId: string,
     paramId: string,
     currentDomainVal?: number
   ) => {
+    activeKnobTouchKeysRef.current.add(`${trackId}:${paramId}`);
+    markKnobActivityAndOpenAutomation();
     touchingAutomationRef.current = { trackId, paramId, latched: true };
     setFocusedAutomationParam({ trackId, paramId });
     setProject((p) => {
@@ -969,15 +1268,61 @@ export default function App() {
   };
 
   const handleEndTrackKnobAutomation = (trackId: string, paramId: string) => {
+    activeKnobTouchKeysRef.current.delete(`${trackId}:${paramId}`);
+    lastKnobActivityAtRef.current = Date.now();
     if (
       touchingAutomationRef.current?.trackId === trackId &&
       touchingAutomationRef.current?.paramId === paramId
     ) {
       touchingAutomationRef.current = null;
     }
+    if (activeKnobTouchKeysRef.current.size === 0) {
+      scheduleKnobAutomationAutoClose();
+    }
+  };
+
+  const handleFocusUniversalKnobAutomation = (knobId: string, currentVal?: number) => {
+    activeKnobTouchKeysRef.current.add(`uknob:${knobId}`);
+    markKnobActivityAndOpenAutomation();
+    const paramId = `uknob:${knobId}`;
+    touchingAutomationRef.current = { trackId: 'master', paramId, latched: true };
+    setFocusedAutomationParam({ trackId: 'master', paramId });
+    const knobObj = (projectRef.current.universalKnobs || []).find((k) => k.id === knobId);
+    setProject((p) => {
+      const { lanes } = focusAutomationLaneForParam(
+        p.automationLanes,
+        'master',
+        paramId,
+        currentVal ?? knobObj?.value ?? 0.5,
+        knobObj?.color || '#57d99f'
+      );
+      const nextProject: ProjectState = {
+        ...p,
+        automationVisible: true,
+        automationLanes: lanes,
+      };
+      projectRef.current = nextProject;
+      return nextProject;
+    });
+  };
+
+  const handleEndUniversalKnobAutomation = (knobId: string) => {
+    activeKnobTouchKeysRef.current.delete(`uknob:${knobId}`);
+    lastKnobActivityAtRef.current = Date.now();
+    if (
+      touchingAutomationRef.current?.trackId === 'master' &&
+      touchingAutomationRef.current?.paramId === `uknob:${knobId}`
+    ) {
+      touchingAutomationRef.current = null;
+    }
+    if (activeKnobTouchKeysRef.current.size === 0) {
+      scheduleKnobAutomationAutoClose();
+    }
   };
 
   const handleFocusMasterVolumeAutomation = () => {
+    activeKnobTouchKeysRef.current.add('master:volume');
+    markKnobActivityAndOpenAutomation();
     touchingAutomationRef.current = {
       trackId: 'master',
       paramId: 'master:volume',
@@ -1003,8 +1348,13 @@ export default function App() {
   };
 
   const handleEndMasterVolumeAutomation = () => {
+    activeKnobTouchKeysRef.current.delete('master:volume');
+    lastKnobActivityAtRef.current = Date.now();
     if (touchingAutomationRef.current?.trackId === 'master') {
       touchingAutomationRef.current = null;
+    }
+    if (activeKnobTouchKeysRef.current.size === 0) {
+      scheduleKnobAutomationAutoClose();
     }
   };
 
@@ -1045,12 +1395,27 @@ export default function App() {
     const touch = touchingAutomationRef.current;
     const currentBeat = audioEngine.getExactContinuousBeat();
     const livePlaying = audioEngine.isRunning();
+    const exclusiveArm = Boolean(audioSettingsRef.current.recording?.exclusiveArm);
+
+    if (updates.automationLanes !== undefined) {
+      automationOpenSourceRef.current = resolveNextAutomationOpenSource({
+        currentSource: automationOpenSourceRef.current,
+        currentVisible: Boolean(projectRef.current.automationVisible),
+        trigger: 'manual-lane-edit',
+      });
+      clearKnobAutoCloseTimer();
+    }
 
     setProject((p) => {
       const nextProject: ProjectState = {
         ...p,
         tracks: p.tracks.map((t) => {
-          if (t.id !== trackId) return t;
+          if (t.id !== trackId) {
+            if (exclusiveArm && updates.recordArmed === true && t.recordArmed) {
+              return { ...t, recordArmed: false };
+            }
+            return t;
+          }
 
           let resolvedAutomationLanes = updates.automationLanes ?? t.automationLanes;
 
@@ -1087,6 +1452,9 @@ export default function App() {
             if (changedParamId) {
               const isTouchingThis =
                 touch?.trackId === trackId && touch?.paramId === changedParamId;
+              if (isTouchingThis) {
+                lastKnobActivityAtRef.current = Date.now();
+              }
               const hasExistingLane = Boolean(
                 t.automationLanes?.some((l) => l.paramId === changedParamId)
               );
@@ -1635,6 +2003,55 @@ export default function App() {
       tracks: [...p.tracks, newTrack],
       selectedTrackId: newTrack.id,
     }));
+  };
+
+  // Add new pre-armed Live Vocal Track ready for live microphone capture
+  const handleAddVocalTrack = () => {
+    pushUndoSnapshot('Add Live Vocal Track');
+    audioEngine.initContext();
+    const recPrefs = audioSettingsRef.current.recording;
+    const exclusiveArm = Boolean(recPrefs?.exclusiveArm);
+    const nextNum = projectRef.current.tracks.filter((t) => !isReturnTrack(t)).length + 1;
+    const newTrack: Track = {
+      id: `trk_vocal_${Date.now()}`,
+      name: `${nextNum} Live Vocal`,
+      type: 'audio',
+      color: '#f43f5e',
+      instrumentSymbol: 'vocal',
+      volume: 0.92,
+      pan: 0,
+      mute: false,
+      solo: false,
+      recordArmed: true,
+      inputDeviceId: audioSettingsRef.current.inputDeviceId || 'default',
+      inputChannelMode: recPrefs?.defaultChannelMode || 'mono-left',
+      inputMonitoring: recPrefs?.defaultMonitoring || 'auto',
+      inputGain: 1.0,
+      inputEchoCancellation: Boolean(recPrefs?.echoCancellation),
+      instrumentType: 'vocal',
+      waveform: 'sine',
+      attack: 0.01,
+      release: 0.22,
+      fx: {
+        reverbMix: 0.08,
+        filterCutoff: 18000,
+        highpassHz: 80,
+        pitchSemitones: 0,
+      },
+      notes: [],
+      audioClips: [],
+    };
+    audioEngine.registerTrack(newTrack);
+    setProject((p) => ({
+      ...p,
+      tracks: [
+        ...p.tracks.map((t) => (exclusiveArm && t.recordArmed ? { ...t, recordArmed: false } : t)),
+        newTrack,
+      ],
+      selectedTrackId: newTrack.id,
+    }));
+    setSelectedTrackIds([newTrack.id]);
+    void liveRecorder.enumerateInputDevices(false).then((devs) => setTrackInputDevices(devs));
   };
 
   // Add Ultimate Step Sequencer primary instrument track
@@ -5218,7 +5635,7 @@ export default function App() {
       category: 'Arrangement',
       shortcut: 'A',
       keywords: ['automation', 'lanes', 'envelope'],
-      onExecute: () => setProject((p) => ({ ...p, automationVisible: !p.automationVisible })),
+      onExecute: handleToggleManualAutomation,
     },
     {
       id: 'toggle_macros',
@@ -5247,6 +5664,13 @@ export default function App() {
       category: 'Create',
       keywords: ['add', 'new', 'audio', 'track'],
       onExecute: handleAddAudioTrack,
+    },
+    {
+      id: 'add_vocal_track',
+      label: 'Add Live Vocal Recording Track',
+      category: 'Create',
+      keywords: ['vocal', 'mic', 'microphone', 'record', 'live'],
+      onExecute: handleAddVocalTrack,
     },
     {
       id: 'add_sequencer_track',
@@ -5635,7 +6059,7 @@ export default function App() {
           break;
         }
         case 'recordToggle': {
-          if (val > 0) setIsRecording((r) => !r);
+          if (val > 0) void handleToggleRecordRef.current();
           break;
         }
         case 'loopToggle': {
@@ -5696,7 +6120,7 @@ export default function App() {
         onPause={handlePause}
         onStop={handleStop}
         isRecording={isRecording}
-        onToggleRecord={() => setIsRecording(!isRecording)}
+        onToggleRecord={() => void handleToggleRecord()}
         isLooping={project.isLooping}
         onToggleLoop={() => setProject((p) => ({ ...p, isLooping: !p.isLooping }))}
         isMetronomeOn={isMetronomeOn}
@@ -5761,9 +6185,7 @@ export default function App() {
         isSpectrumOpen={isSpectrumDeckOpen}
         onOpenSpectrumAnalyzer={handleOpenSpectrumAnalyzer}
         automationVisible={Boolean(project.automationVisible)}
-        onToggleAutomation={() =>
-          setProject((p) => ({ ...p, automationVisible: !p.automationVisible }))
-        }
+        onToggleAutomation={handleToggleManualAutomation}
         automationRecordMode={project.automationRecordMode || 'off'}
         onChangeAutomationRecordMode={(mode: AutomationRecordMode) =>
           setProject((p) => ({ ...p, automationRecordMode: mode }))
@@ -5798,7 +6220,14 @@ export default function App() {
         <UniversalKnobsPanel
           knobs={project.universalKnobs || createDefaultUniversalKnobs()}
           tracks={project.tracks}
+          focusedAutomationParam={focusedAutomationParam}
+          onKnobTouchStart={handleFocusUniversalKnobAutomation}
+          onKnobTouchEnd={handleEndUniversalKnobAutomation}
+          onKnobAreaHoverChange={handleKnobAreaHoverChange}
           onChangeKnobs={(nextKnobs: UniversalMacroKnob[]) => {
+            if (touchingAutomationRef.current?.paramId?.startsWith('uknob:')) {
+              lastKnobActivityAtRef.current = Date.now();
+            }
             setProject((p) => {
               let nextLanes = p.automationLanes || [];
               if (
@@ -5895,6 +6324,7 @@ export default function App() {
         <SideDashboard
           selectedTrack={activeTrack}
           onAddMidiTrack={handleAddMidiTrack}
+          onAddVocalTrack={handleAddVocalTrack}
           onAddAudioSampleFile={handleAddAudioSampleFile}
           onAddSampleItemTrack={handleAddSampleItemTrack}
           onAddUserSampleTrack={handleAddUserSampleTrack}
@@ -5918,6 +6348,7 @@ export default function App() {
           focusedAutomationParam={focusedAutomationParam}
           onFocusTrackKnobAutomation={handleFocusTrackKnobAutomation}
           onEndTrackKnobAutomation={handleEndTrackKnobAutomation}
+          onKnobAreaHoverChange={handleKnobAreaHoverChange}
           bottomClearancePx={
             trackControlsPlacement === 'bottom' || activeTrack || (isSpectrumDeckOpen && spectrumPlacement === 'dock')
               ? dockOverlayPx
@@ -6048,6 +6479,12 @@ export default function App() {
           automationVisible={Boolean(project.automationVisible)}
           masterAutomationLanes={project.automationLanes || []}
           onUpdateMasterAutomationLane={(lane: AutomationLane) => {
+            automationOpenSourceRef.current = resolveNextAutomationOpenSource({
+              currentSource: automationOpenSourceRef.current,
+              currentVisible: Boolean(projectRef.current.automationVisible),
+              trigger: 'manual-lane-edit',
+            });
+            clearKnobAutoCloseTimer();
             setProject((p) => {
               const existing = p.automationLanes || [];
               const found = existing.some((l) => l.id === lane.id);
@@ -6106,6 +6543,8 @@ export default function App() {
           }
           onSplitTrackByChannel={handleSplitTrackByChannel}
           onAutoRouteTrackMixer={handleAutoRouteTrackMixer}
+          liveRecordingPreview={liveRecordingPreview}
+          trackInputDevices={trackInputDevices}
         />
 
         {/* Floating Frosted Bottom Dock: Piano Roll, Sequencer, Instruments, Drum Rack, FX Strip, Docked Spectrum */}
@@ -6326,12 +6765,14 @@ export default function App() {
         }}
       />
 
-      {/* Hardware Audio Driver & ASIO Engine Settings Modal */}
+      {/* Hardware Audio Driver & Studio Preferences Console */}
       <AudioSettingsModal
         isOpen={isAudioSettingsModalOpen}
         onClose={() => setIsAudioSettingsModalOpen(false)}
         settings={audioSettings}
-        onUpdateSettings={(newPartial) => setAudioSettings((prev) => ({ ...prev, ...newPartial }))}
+        onUpdateSettings={(newPartial) =>
+          setAudioSettings((prev) => mergeAudioSettingsState(prev, newPartial))
+        }
         onApplyConfig={() => {
           if (audioSettings.driver === 'asio4all') {
             if (typeof window !== 'undefined' && (window as unknown as { require?: (mod: string) => { ipcRenderer?: any } }).require) {
@@ -6348,6 +6789,31 @@ export default function App() {
           }
           audioEngine.recreateContextWithConfig(audioSettings.sampleRate);
         }}
+        dawThemeId={dawThemeId}
+        onChangeDawTheme={setDawThemeId}
+        colorMode={colorMode}
+        onChangeColorMode={setColorMode}
+        glassBlend={glassBlend}
+        onChangeGlassBlend={setGlassBlend}
+        globalGlowEnabled={globalGlowEnabled}
+        onSetGlobalGlow={setGlobalGlowEnabled}
+        globalGlowLevel={globalGlowLevel}
+        onChangeGlobalGlowLevel={setGlobalGlowLevel}
+        displaySettings={displaySettings}
+        onChangeDisplaySettings={setDisplaySettings}
+        autoSaveIntervalSec={autoSaveIntervalSec}
+        onChangeAutoSaveInterval={setAutoSaveIntervalSec}
+        onSaveProjectNow={handleSaveProjectNow}
+        onExportProjectFile={handleExportProjectFile}
+        autoHidePanels={autoHidePanels}
+        onToggleAutoHidePanels={handleToggleAutoHidePanels}
+        trackControlsPlacement={trackControlsPlacement}
+        onToggleTrackControlsPlacement={() =>
+          setTrackControlsPlacement((prev) => (prev === 'timeline' ? 'bottom' : 'timeline'))
+        }
+        onOpenMidiSettings={() => setIsMidiModalOpen(true)}
+        midiDevicesCount={midiDevices.length}
+        onPlayTestTone={() => void audioEngine.playTestTone()}
       />
 
       {/* Floating CLAP / VST3 Plugin Wrapper Window */}

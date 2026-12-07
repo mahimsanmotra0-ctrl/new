@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, Mic } from 'lucide-react';
 import { Track } from '../types/daw';
 import {
   DEFAULT_BOTTOM_INSPECTOR_WIDTH_PX,
   clampBottomInspectorWidth,
 } from '../utils/workspaceLayoutMath';
 import { formatGainDbLabel } from '../utils/waveformFades';
+import { formatTrackInputLabel } from '../utils/liveRecordingMath';
+import { TrackInputPopover } from './TrackInputPopover';
 
 interface BottomTrackControlsBarProps {
   allTracks: Track[];
@@ -48,6 +51,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
   });
 
   const [isResizingSide, setIsResizingSide] = useState<boolean>(false);
+  const [inputPopoverRect, setInputPopoverRect] = useState<DOMRect | null>(null);
   const resizeStartRef = useRef<{ x: number; width: number }>({
     x: 0,
     width: inspectorWidth,
@@ -237,6 +241,39 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
               >
                 M
               </button>
+              {selectedTrack.type === 'audio' && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="bottom-track-arm-btn"
+                    onClick={() =>
+                      onUpdateTrack?.(selectedTrack.id, { recordArmed: !selectedTrack.recordArmed })
+                    }
+                    className={`w-6 h-6 rounded-[5px] border text-[9.5px] font-bold cursor-pointer transition-colors ${
+                      selectedTrack.recordArmed
+                        ? 'bg-[#e11d48] border-[#fb7185] text-white'
+                        : 'bg-[var(--daw-control-bg)] border-[var(--daw-border)] text-[var(--daw-text-muted)] hover:text-rose-300'
+                    }`}
+                    title={selectedTrack.recordArmed ? 'Disarm Track Recording' : 'Arm Track for Live Recording'}
+                  >
+                    ●
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="bottom-track-input-btn"
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      setInputPopoverRect((prev) => (prev ? null : rect));
+                    }}
+                    className="h-6 px-1.5 rounded-[5px] border bg-[var(--daw-control-bg)] border-[var(--daw-border)] hover:border-[var(--daw-accent)] text-[9px] font-mono font-semibold text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] flex items-center gap-0.5 cursor-pointer"
+                    title="Select Audio Input Device, Channel & Monitoring"
+                  >
+                    <Mic className="w-2.5 h-2.5 text-[#f43f5e]" />
+                    <span>{formatTrackInputLabel(selectedTrack.inputChannelMode || 'mono-left')}</span>
+                    <ChevronDown className="w-2.5 h-2.5 opacity-75" />
+                  </button>
+                </>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 flex-1 min-w-[110px] max-w-[190px]">
@@ -326,6 +363,14 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
           </span>
         )}
       </div>
+      {inputPopoverRect && selectedTrack && selectedTrack.type === 'audio' && onUpdateTrack && (
+        <TrackInputPopover
+          track={selectedTrack}
+          anchorRect={inputPopoverRect}
+          onUpdateTrack={onUpdateTrack}
+          onClose={() => setInputPopoverRect(null)}
+        />
+      )}
     </div>
   );
 };

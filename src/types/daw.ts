@@ -987,12 +987,22 @@ export interface MasterLimiterClipperState {
 
 export type ReturnSlotLetter = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L';
 
+export type AudioInputChannelMode = 'mono-left' | 'mono-right' | 'stereo';
+export type AudioInputMonitoringMode = 'off' | 'auto' | 'in';
+
 export interface Track {
   id: string;
   name: string;
   type: TrackType;
   color: string;
   instrumentSymbol?: InstrumentSymbolId;
+  // Live Audio / Vocal Recording Input Routing
+  recordArmed?: boolean;
+  inputDeviceId?: string;
+  inputChannelMode?: AudioInputChannelMode;
+  inputMonitoring?: AudioInputMonitoringMode;
+  inputGain?: number; // 0.25 .. 4.0 linear preamp trim (default 1.0)
+  inputEchoCancellation?: boolean;
   // Grouping hierarchy (supports nested groups)
   isGroup?: boolean;
   groupId?: string | null;

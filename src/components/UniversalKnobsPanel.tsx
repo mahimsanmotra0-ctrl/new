@@ -12,8 +12,10 @@ interface UniversalKnobsPanelProps {
   knobs: UniversalMacroKnob[];
   tracks: Track[];
   onChangeKnobs: (nextKnobs: UniversalMacroKnob[]) => void;
-  onKnobTouchStart?: (knobId: string) => void;
+  onKnobTouchStart?: (knobId: string, value?: number) => void;
   onKnobTouchEnd?: (knobId: string) => void;
+  onKnobAreaHoverChange?: (hovering: boolean) => void;
+  focusedAutomationParam?: { trackId: string; paramId: string } | null;
   onClose: () => void;
 }
 
@@ -38,6 +40,8 @@ export const UniversalKnobsPanel: React.FC<UniversalKnobsPanelProps> = ({
   onChangeKnobs,
   onKnobTouchStart,
   onKnobTouchEnd,
+  onKnobAreaHoverChange,
+  focusedAutomationParam,
   onClose,
 }) => {
   const [mappingKnobId, setMappingKnobId] = useState<string | null>(knobs[0]?.id || null);
@@ -72,6 +76,8 @@ export const UniversalKnobsPanel: React.FC<UniversalKnobsPanelProps> = ({
     <section
       data-testid="universal-knobs-panel"
       aria-label="Universal Macro & Character Knobs"
+      onMouseEnter={() => onKnobAreaHoverChange?.(true)}
+      onMouseLeave={() => onKnobAreaHoverChange?.(false)}
       className="bg-[var(--daw-surface)] border-b border-[var(--daw-border)] px-3 py-2 shrink-0 shadow-md z-20"
     >
       <div className="flex items-center justify-between gap-2 mb-2">
@@ -103,8 +109,6 @@ export const UniversalKnobsPanel: React.FC<UniversalKnobsPanelProps> = ({
             return (
               <div
                 key={knob.id}
-                onPointerDown={() => onKnobTouchStart?.(knob.id)}
-                onPointerUp={() => onKnobTouchEnd?.(knob.id)}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   setMappingKnobId(knob.id);
@@ -123,8 +127,11 @@ export const UniversalKnobsPanel: React.FC<UniversalKnobsPanelProps> = ({
                   size={34}
                   color={knob.color}
                   labelEditable
+                  isAutomationActive={focusedAutomationParam?.paramId === `uknob:${knob.id}`}
                   testId={`uknob-${knob.id}`}
                   formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onInteractStart={() => onKnobTouchStart?.(knob.id, knob.value)}
+                  onInteractEnd={() => onKnobTouchEnd?.(knob.id)}
                   onRenameLabel={(nextLabel) => updateKnob(knob.id, { label: nextLabel })}
                   onChange={(val) => updateKnob(knob.id, { value: val })}
                 />
@@ -154,8 +161,6 @@ export const UniversalKnobsPanel: React.FC<UniversalKnobsPanelProps> = ({
           {characterKnobs.map((knob) => (
             <div
               key={knob.id}
-              onPointerDown={() => onKnobTouchStart?.(knob.id)}
-              onPointerUp={() => onKnobTouchEnd?.(knob.id)}
               className="flex flex-col items-center gap-1 px-1 py-1"
             >
               <RotaryKnob
@@ -168,8 +173,11 @@ export const UniversalKnobsPanel: React.FC<UniversalKnobsPanelProps> = ({
                 size={32}
                 color={knob.color}
                 labelEditable
+                isAutomationActive={focusedAutomationParam?.paramId === `uknob:${knob.id}`}
                 testId={`uknob-${knob.id}`}
                 formatValue={(v) => `${Math.round(v * 100)}%`}
+                onInteractStart={() => onKnobTouchStart?.(knob.id, knob.value)}
+                onInteractEnd={() => onKnobTouchEnd?.(knob.id)}
                 onRenameLabel={(nextLabel) => updateKnob(knob.id, { label: nextLabel })}
                 onChange={(val) => updateKnob(knob.id, { value: val })}
               />

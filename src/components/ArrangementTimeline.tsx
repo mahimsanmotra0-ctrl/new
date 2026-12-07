@@ -35,12 +35,17 @@ import {
   Shield,
   Sliders,
   SlidersHorizontal,
+  Mic,
 } from 'lucide-react';
 import { RotaryKnob } from './RotaryKnob';
 import { AudioEngine } from '../audio/AudioEngine';
+import type { LiveRecordingPreviewSnapshot } from '../audio/LiveAudioRecorder';
+import type { AudioDeviceOption } from '../utils/audioDriverSettings';
+import { formatTrackInputLabel } from '../utils/liveRecordingMath';
 import { CanvasWaveform } from './CanvasWaveform';
 import { InstrumentSymbolIcon } from './InstrumentSymbolIcon';
 import { TrackAppearancePopover } from './TrackAppearancePopover';
+import { TrackInputPopover } from './TrackInputPopover';
 import { AnimatedSelectionTrace } from './AnimatedSelectionTrace';
 import { AutomationLanesOverlay, TrackAutomationSurfaceOverlay } from './AutomationLanesOverlay';
 import { LiveMasterStereoMeter, LiveMasterTruePeakBadge, LiveTrackStereoMeter } from './LiveEngineMeters';
@@ -324,6 +329,8 @@ interface ArrangementTimelineProps {
   onToggleTrackControlsPlacement?: () => void;
   onSplitTrackByChannel?: (trackId: string) => void;
   onAutoRouteTrackMixer?: (trackId: string) => void;
+  liveRecordingPreview?: LiveRecordingPreviewSnapshot | null;
+  trackInputDevices?: AudioDeviceOption[];
 }
 
 const GRID_DIVISIONS: Array<{ id: GridDivision; label: string }> = [
@@ -425,6 +432,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   onToggleTrackControlsPlacement,
   onSplitTrackByChannel,
   onAutoRouteTrackMixer,
+  liveRecordingPreview = null,
+  trackInputDevices = [],
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const timelineCanvasRef = useRef<HTMLDivElement | null>(null);
@@ -627,6 +636,18 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   const openAppearancePopover = useCallback((trackId: string, anchorEl: HTMLElement) => {
     const rect = anchorEl.getBoundingClientRect();
     setAppearancePopover((prev) =>
+      prev && prev.trackId === trackId ? null : { trackId, rect }
+    );
+  }, []);
+
+  const [inputPopover, setInputPopover] = useState<{
+    trackId: string;
+    rect: DOMRect;
+  } | null>(null);
+
+  const openInputPopover = useCallback((trackId: string, anchorEl: HTMLElement) => {
+    const rect = anchorEl.getBoundingClientRect();
+    setInputPopover((prev) =>
       prev && prev.trackId === trackId ? null : { trackId, rect }
     );
   }, []);
@@ -5802,7 +5823,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               startX: e.clientX,
                             });
                           }}
-                          className="absolute left-0 top-0 bottom-0 w-[7px] cursor-ew-resize flex items-center justify-center z-30 group/trim"
+                          className="absolute left-0 top-0 bottom-0 w-[7px] cursor-ew-resize flex items-center justify-center z-[35] group/trim"
                           title="Trim Start (extends & merges if brought into contact with nearby clip)"
                         >
                           <span className="w-[2px] h-5 rounded-full bg-current opacity-0 group-hover:opacity-65 group-hover/trim:opacity-100 transition-opacity" style={{ color: audioTokens.railColor }} />
@@ -5832,7 +5853,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               startX: e.clientX,
                             });
                           }}
-                          className="absolute right-0 top-0 bottom-0 w-[7px] cursor-ew-resize flex items-center justify-center z-30 group/trim"
+                          className="absolute right-0 top-0 bottom-0 w-[7px] cursor-ew-resize flex items-center justify-center z-[35] group/trim"
                           title="Resize End (extends & merges if brought into contact with nearby clip)"
                         >
                           <span className="w-[2px] h-5 rounded-full bg-current opacity-0 group-hover:opacity-65 group-hover/trim:opacity-100 transition-opacity" style={{ color: audioTokens.railColor }} />
@@ -5840,6 +5861,42 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       </div>
                     );
                   })}
+
+                  {/* LIVE GROWING RECORDING WAVEFORM CLIP PREVIEW */}
+                  {liveRecordingPreview && liveRecordingPreview.trackId === track.id && (() => {
+                    const recLeftPx = liveRecordingPreview.startBeat * pixelsPerBeat;
+                    const recWidthPx = Math.max(12, liveRecordingPreview.durationBeats * pixelsPerBeat);
+                    const livePeaks = liveRecordingPreview.peaks.length > 0 ? liveRecordingPreview.peaks : [0.06];
+                    return (
+                      <div
+                        data-testid="live-recording-preview-clip"
+                        style={{
+                          left: `${recLeftPx}px`,
+                          width: `${recWidthPx}px`,
+                        }}
+                        className="absolute top-[1.5px] bottom-[1.5px] z-[24] rounded-[5px] border border-rose-400/80 bg-rose-950/55 backdrop-blur-sm overflow-hidden flex flex-col pointer-events-none shadow-[0_0_16px_rgba(244,63,94,0.28)]"
+                      >
+                        <div className="h-[16px] shrink-0 px-1.5 flex items-center justify-between bg-rose-600/85 text-white text-[8.5px] font-mono font-bold">
+                          <span className="flex items-center gap-1 truncate">
+                            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse shrink-0" />
+                            <span>Recording Live...</span>
+                          </span>
+                          <span className="tabular-nums shrink-0">
+                            {liveRecordingPreview.durationBeats.toFixed(1)}b
+                          </span>
+                        </div>
+                        <div className="flex-1 flex items-center gap-[1px] px-1 overflow-hidden">
+                          {livePeaks.slice(-96).map((pk, pIdx) => (
+                            <div
+                              key={pIdx}
+                              className="flex-1 min-w-[2px] max-w-[5px] bg-rose-300/90 rounded-full"
+                              style={{ height: `${Math.max(8, Math.round(pk * 88))}%` }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* MIDI / INSTRUMENT / DRUM CLIPS (Horizontally culled) */}
                   {midiClips.map((clip) => {
@@ -6635,6 +6692,42 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           >
                             M
                           </button>
+                          {track.type === 'audio' && !isTrackGroup && !isReturnTrack(track) && (
+                            <>
+                              <button
+                                type="button"
+                                data-testid={`track-arm-btn-min-${track.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onUpdateTrack(track.id, { recordArmed: !track.recordArmed });
+                                }}
+                                className={`w-5 h-3.5 text-[8px] font-bold rounded-[4px] flex items-center justify-center cursor-pointer ${
+                                  track.recordArmed
+                                    ? 'bg-[#e11d48] text-white'
+                                    : 'bg-white/[0.06] text-[#8e9e95] hover:text-rose-300'
+                                }`}
+                                title={track.recordArmed ? 'Disarm Track Recording' : 'Arm Track for Live Mic Recording'}
+                              >
+                                ●
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`track-input-btn-min-${track.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openInputPopover(track.id, e.currentTarget);
+                                }}
+                                className="w-5 h-3.5 rounded-[4px] flex items-center justify-center bg-white/[0.06] text-[#f43f5e] hover:text-white hover:bg-white/[0.14] cursor-pointer"
+                                title={`Audio Input Routing (${formatTrackInputLabel(
+                                  track.inputChannelMode || 'mono-left',
+                                  trackInputDevices.find((d) => d.deviceId === (track.inputDeviceId || 'default'))?.label
+                                )})`}
+                                aria-label={`Audio Input Routing for ${track.name}`}
+                              >
+                                <Mic className="w-2.5 h-2.5" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
                     );
@@ -6720,13 +6813,13 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 openAppearancePopover(track.id, e.currentTarget);
                               }
                             }}
-                            className="w-5 h-5 shrink-0 flex items-center justify-center cursor-pointer transition-transform hover:scale-110"
+                            className="w-6 h-6 shrink-0 flex items-center justify-center cursor-pointer transition-transform hover:scale-110"
                             style={{
                               color: ctrlTokens.railColor,
                             }}
                             title="Tap to customize infinite track color & major instrument symbol"
                           >
-                            <InstrumentSymbolIcon symbolId={symbolId} className="w-4 h-4" />
+                            <InstrumentSymbolIcon symbolId={symbolId} className="w-5 h-5" />
                           </span>
                           {editingTrackId === track.id ? (
                             <input
@@ -6927,6 +7020,53 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           >
                             M
                           </button>
+                          {track.type === 'audio' && !isTrackGroup && !isReturnTrack(track) && (() => {
+                            const matchedDev = trackInputDevices.find(
+                              (d) => d.deviceId === (track.inputDeviceId || 'default')
+                            );
+                            const inputLabel = formatTrackInputLabel(
+                              track.inputChannelMode || 'mono-left',
+                              matchedDev?.label
+                            );
+                            return (
+                              <>
+                                <button
+                                  type="button"
+                                  data-testid={`track-arm-btn-${track.id}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onUpdateTrack(track.id, { recordArmed: !track.recordArmed });
+                                  }}
+                                  className={`w-5 h-5 text-[9.5px] font-bold rounded-[4px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
+                                    track.recordArmed
+                                      ? 'bg-[#e11d48] border-[#fb7185] text-white shadow-[0_0_8px_rgba(225,29,72,0.45)]'
+                                      : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-rose-300 hover:border-rose-400/50'
+                                  }`}
+                                  title={track.recordArmed ? 'Track Armed for Live Recording (click to disarm)' : 'Arm Track for Live Recording'}
+                                >
+                                  ●
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`track-input-btn-${track.id}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openInputPopover(track.id, e.currentTarget);
+                                  }}
+                                  className={`h-5 px-1.5 rounded-[4px] border flex items-center gap-0.5 text-[8.5px] font-mono font-semibold cursor-pointer transition-colors max-w-[78px] ${
+                                    inputPopover?.trackId === track.id
+                                      ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
+                                      : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
+                                  }`}
+                                  title="Select Microphone / Line Input, Channel & Monitoring"
+                                >
+                                  <Mic className="w-2.5 h-2.5 shrink-0 text-[#f43f5e]" />
+                                  <span className="truncate">{inputLabel}</span>
+                                  <ChevronDown className="w-2.5 h-2.5 shrink-0 opacity-75" />
+                                </button>
+                              </>
+                            );
+                          })()}
                         </div>
 
                         {/* Direct-DOM-updated Stereo L/R Level Meter + Volume Fader Bar */}
@@ -7000,40 +7140,6 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           </button>
                         )}
                       </div>
-
-                      {/* Quiet Metadata Strip when expanded (keeps Row 1 spacious & balanced) */}
-                      {!isCompact && (
-                        <div className="flex items-center justify-between gap-2 text-[8.5px] font-mono text-[var(--daw-text-subtle)] px-0.5">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            {!isTrackGroup && !isReturnTrack(track) && (
-                              <span className="uppercase tracking-wide opacity-85 truncate">
-                                {track.instrumentType || track.type}
-                              </span>
-                            )}
-                            {Boolean(track.masterFxChain && track.masterFxChain.length > 0) && (
-                              <span
-                                data-testid={`track-fx-badge-${track.id}`}
-                                className="text-[8px] font-mono font-bold px-1 py-0.2 rounded-[4px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)]"
-                                title={`${track.masterFxChain!.length} FX node(s) applied`}
-                              >
-                                FX {track.masterFxChain!.length}
-                              </span>
-                            )}
-                          </div>
-                          <span
-                            data-testid={`track-pan-routing-${track.id}`}
-                            className={`text-[8px] font-mono px-1.5 py-0.2 rounded-[4px] border whitespace-nowrap transition-colors ${
-                              isEffectivelyMuted
-                                ? 'bg-red-950/50 border-red-500/40 text-red-300'
-                                : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-subtle)]'
-                            }`}
-                            title="Stereo audio routing according to applied panning"
-                          >
-                            {panRoutingText}
-                          </span>
-                        </div>
-                      )}
-
                     {!isCompact && (
                       <div
                         className="flex items-center justify-around pt-0.5 border-t border-white/[0.06]"
@@ -7845,6 +7951,22 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
               }
             }}
             onClose={() => setAppearancePopover(null)}
+          />
+        );
+      })()}
+
+      {/* Audio / Vocal Track Input Routing & Monitoring Popover */}
+      {(() => {
+        const activeInputTrack = inputPopover
+          ? tracks.find((t) => t.id === inputPopover.trackId)
+          : undefined;
+        if (!inputPopover || !activeInputTrack) return null;
+        return (
+          <TrackInputPopover
+            track={activeInputTrack}
+            anchorRect={inputPopover.rect}
+            onUpdateTrack={onUpdateTrack}
+            onClose={() => setInputPopover(null)}
           />
         );
       })()}

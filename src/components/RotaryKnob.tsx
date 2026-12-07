@@ -86,6 +86,9 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
 
   const lastClientYRef = useRef<number>(0);
   const activePointerIdRef = useRef<number | null>(null);
+  const wheelIdleTimerRef = useRef<number | null>(null);
+  const isWheelInteractingRef = useRef<boolean>(false);
+  const isDragInteractingRef = useRef<boolean>(false);
   const liveValueRef = useRef<number>(value);
   const latestOnChangeRef = useRef(onChange);
   const latestOnInteractStartRef = useRef(onInteractStart);
@@ -209,6 +212,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
       return;
     }
 
+    isDragInteractingRef.current = true;
     latestOnInteractStartRef.current?.();
     activePointerIdRef.current = e.pointerId;
     lastClientYRef.current = e.clientY;
@@ -265,14 +269,37 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
       const rawNext = liveValueRef.current + direction * deltaVal;
       const nextVal = quantizeAndClamp(rawNext);
       liveValueRef.current = nextVal;
-      latestOnInteractStartRef.current?.();
+      if (!isWheelInteractingRef.current) {
+        isWheelInteractingRef.current = true;
+        latestOnInteractStartRef.current?.();
+      }
       latestOnChangeRef.current(nextVal);
       emitKnobHud(nextVal, e.clientX, e.clientY);
+
+      if (wheelIdleTimerRef.current !== null) {
+        window.clearTimeout(wheelIdleTimerRef.current);
+      }
+      wheelIdleTimerRef.current = window.setTimeout(() => {
+        wheelIdleTimerRef.current = null;
+        clearCompactHud();
+        if (isWheelInteractingRef.current) {
+          isWheelInteractingRef.current = false;
+          latestOnInteractEndRef.current?.();
+        }
+      }, 220);
     };
 
     el.addEventListener('wheel', handleNativeWheel, { passive: false });
     return () => {
       el.removeEventListener('wheel', handleNativeWheel);
+      if (wheelIdleTimerRef.current !== null) {
+        window.clearTimeout(wheelIdleTimerRef.current);
+        wheelIdleTimerRef.current = null;
+      }
+      if (isWheelInteractingRef.current) {
+        isWheelInteractingRef.current = false;
+        latestOnInteractEndRef.current?.();
+      }
     };
   }, [min, max, step, isEditingLabel, isEditingValue, quantizeAndClamp, emitKnobHud]);
 
@@ -305,7 +332,10 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
     const endDrag = () => {
       setIsDragging(false);
       clearCompactHud();
-      latestOnInteractEndRef.current?.();
+      if (isDragInteractingRef.current) {
+        isDragInteractingRef.current = false;
+        latestOnInteractEndRef.current?.();
+      }
       if (
         typeof document !== 'undefined' &&
         knobRef.current !== null &&
@@ -337,6 +367,10 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', endDrag);
       window.removeEventListener('pointercancel', endDrag);
+      if (isDragInteractingRef.current) {
+        isDragInteractingRef.current = false;
+        latestOnInteractEndRef.current?.();
+      }
       if (
         typeof document !== 'undefined' &&
         knobRef.current !== null &&

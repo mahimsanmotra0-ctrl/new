@@ -2444,6 +2444,26 @@ export class AudioEngine {
     return nodes ? nodes.input : this.masterGain;
   }
 
+  public async playTestTone(): Promise<void> {
+    const ctx = await this.initContext();
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    const dest = this.masterGain || ctx.destination;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(440, now);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.48);
+  }
+
   /**
    * Polyphonic Note Synthesis & Real Instruments (Piano, Rhodes, Pluck, Lead, Bass, Pad)
    */
