@@ -20,6 +20,10 @@ import { getTrackAudioClips, getTrackMidiClips } from '../utils/timelineClips';
 import { getActiveAbleEqProFromChain, getActiveParametricEqBands } from '../utils/masterFxRack';
 import { AbleEqAudioProcessor } from './AbleEqAudioProcessor';
 import {
+  findOverlappingSlideTargets,
+  resolveNoteEffectiveTrigger,
+} from '../utils/pianoRollChordsAndTools';
+import {
   computeGraillonConfigSignature,
   fxParamsToGraillonConfig,
   processGraillonPcmChannels,
@@ -183,6 +187,7 @@ export class AudioEngine {
   private startPlaybackBeat: number = 0;
   private pendingTracks: Map<string, Track> = new Map();
   private trackNativeVstMap: Map<string, string> = new Map();
+  private lastActiveMidiPitchByTrack: Map<string, number> = new Map();
   public onContextInitialized?: (ctx: AudioContext) => void;
 
   // Track nodes: trackId -> { input, output, panner, splitter, analyserL, analyserR, ... }
@@ -2020,11 +2025,39 @@ export class AudioEngine {
     return rms > 1e-6 ? 20 * Math.log10(rms) : -96;
   }
 
+  public getActiveMidiPitchForDynamicEq(
+    sourceId: 'master' | string,
+    selfTargetId: 'master' | string
+  ): number | null {
+    const resolvedId = sourceId === 'self' ? selfTargetId : sourceId;
+    if (resolvedId === 'master') {
+      const vals = Array.from(this.lastActiveMidiPitchByTrack.values());
+      return vals.length > 0 ? vals[vals.length - 1] : null;
+    }
+    return this.lastActiveMidiPitchByTrack.get(resolvedId) ?? null;
+  }
+
+  public getAbleEqLiveMetrics(targetId: 'master' | string): {
+    dynamicOffsets: Record<string, number>;
+    midiFreqs: Record<string, number>;
+  } {
+    const eqProc =
+      targetId === 'master' ? this.masterAbleEq : this.trackNodes.get(targetId)?.ableEq ?? null;
+    if (!eqProc) return { dynamicOffsets: {}, midiFreqs: {} };
+    return {
+      dynamicOffsets: eqProc.activeDynamicOffsets,
+      midiFreqs: eqProc.activeMidiFreqOverrides,
+    };
+  }
+
   public tickAbleEqDynamicsForTarget(targetId: 'master' | string): Record<string, number> {
     const eqProc =
       targetId === 'master' ? this.masterAbleEq : this.trackNodes.get(targetId)?.ableEq ?? null;
     if (!eqProc) return {};
-    eqProc.tickDynamics((scId) => this.getTrackRmsDbForDynamicEq(scId, targetId));
+    eqProc.tickDynamics(
+      (scId) => this.getTrackRmsDbForDynamicEq(scId, targetId),
+      (scId) => this.getActiveMidiPitchForDynamicEq(scId, targetId)
+    );
     return eqProc.activeDynamicOffsets;
   }
 
@@ -2986,6 +3019,7 @@ export class AudioEngine {
     if (time === 0) {
       globalScoreLog.recordNoteOn(pitch, velocity, track.id);
     }
+    this.lastActiveMidiPitchByTrack.set(track.id, pitch);
 
     const isMicrotonal = Math.abs(pitch - Math.round(pitch)) > 1e-4;
     const key = isMicrotonal ? `${track.id}_${pitch.toFixed(4)}` : `${track.id}_${Math.round(pitch)}`;
@@ -3575,6 +3609,49 @@ export class AudioEngine {
       basePitch: pitch,
       osc2Multiplier: instType === 'piano' ? 2 : instType === 'rhodes' ? 3 : 1,
     });
+  }
+
+  public scheduleVoicePitchSlide(
+    trackId: string,
+    basePitch: number,
+    targetPitch: number,
+    slideStartTime: number,
+    slideDurationSec: number
+  ) {
+    if (!this.ctx) return;
+    const isMicrotonal = Math.abs(basePitch - Math.round(basePitch)) > 1e-4;
+    const key = isMicrotonal ? `${trackId}_${basePitch.toFixed(4)}` : `${trackId}_${Math.round(basePitch)}`;
+    const voice = this.activeVoices.get(key);
+    const startT = Math.max(this.ctx.currentTime, slideStartTime);
+    const endT = startT + Math.max(0.02, slideDurationSec);
+    if (voice) {
+      const startFreq = 440 * Math.pow(2, (basePitch - 69) / 12);
+      const targetFreq = Math.max(16, 440 * Math.pow(2, (targetPitch - 69) / 12));
+      try {
+        voice.osc.frequency.setValueAtTime(startFreq, startT);
+        voice.osc.frequency.exponentialRampToValueAtTime(targetFreq, endT);
+        if (voice.osc2) {
+          const mul = voice.osc2Multiplier || 1;
+          voice.osc2.frequency.setValueAtTime(startFreq * mul, startT);
+          voice.osc2.frequency.exponentialRampToValueAtTime(targetFreq * mul, endT);
+        }
+      } catch {
+        // ignore audio param scheduling overlap
+      }
+    }
+    const sampleVoice = this.activeSampleVoices.get(key);
+    if (sampleVoice) {
+      try {
+        const semiDelta = targetPitch - basePitch;
+        const baseRate = sampleVoice.source.playbackRate.value || 1;
+        const targetRate = Math.max(0.1, baseRate * Math.pow(2, semiDelta / 12));
+        sampleVoice.source.playbackRate.setValueAtTime(baseRate, startT);
+        sampleVoice.source.playbackRate.exponentialRampToValueAtTime(targetRate, endT);
+      } catch {
+        // ignore
+      }
+    }
+    this.lastActiveMidiPitchByTrack.set(trackId, targetPitch);
   }
 
   public isSustainPedalHeld(trackId: string): boolean {
@@ -4893,6 +4970,7 @@ export class AudioEngine {
       }
     });
     this.activeVoices.clear();
+    this.lastActiveMidiPitchByTrack.clear();
 
     this.activeSampleVoices.forEach((v) => {
       try {
@@ -5096,13 +5174,38 @@ export class AudioEngine {
           if (evaluateGroupAndTrackMute(track, tracks)) return;
           const trackPitch = (track.fx?.pitchSemitones ?? 0) + ((track.fx?.fineTuneCents ?? 0) / 100);
 
-          // 1. Sequenced Notes across ALL track types
+          // 1. Sequenced Notes across ALL track types (with Chance, Velocity Deviation & FL Slide Notes)
           if (track.notes && track.notes.length > 0) {
             track.notes.forEach((note) => {
               if (note.startBeat >= beatPosition - 1e-5 && note.startBeat < stepBeatEnd - 1e-5) {
+                if (note.isSlide) {
+                  // Slide notes glide overlapping sustained base notes rather than triggering a new voice
+                  const hasBase = track.notes.some(
+                    (bn) =>
+                      bn.id !== note.id &&
+                      !bn.isSlide &&
+                      !bn.muted &&
+                      bn.startBeat <= note.startBeat + 1e-4 &&
+                      bn.startBeat + bn.durationBeats > note.startBeat + 1e-4
+                  );
+                  if (hasBase) return;
+                }
+                const trig = resolveNoteEffectiveTrigger(note);
+                if (!trig.shouldPlay) return;
                 const offsetSec = Math.max(0, (note.startBeat - beatPosition) * secPerBeat);
                 const noteOnTime = nextStepTime + offsetSec;
-                this.noteOn(note.pitch, note.velocity, track, noteOnTime);
+                this.noteOn(note.pitch, trig.velocity, track, noteOnTime);
+                const slideTargets = findOverlappingSlideTargets(note, track.notes);
+                for (const st of slideTargets) {
+                  const slideStart = nextStepTime + Math.max(0, (st.startBeat - beatPosition) * secPerBeat);
+                  this.scheduleVoicePitchSlide(
+                    track.id,
+                    note.pitch,
+                    st.targetPitch,
+                    slideStart,
+                    st.durationBeats * secPerBeat
+                  );
+                }
                 const noteDurSec = Math.max(0.035, secPerBeat * note.durationBeats);
                 this.noteOff(note.pitch, track.id, noteOnTime + noteDurSec, track.release);
               }
@@ -5581,6 +5684,9 @@ export class AudioEngine {
             gmProgram: track.gmProgram,
           });
           track.notes.forEach((note) => {
+            if (note.isSlide) return;
+            const trig = resolveNoteEffectiveTrigger(note);
+            if (!trig.shouldPlay) return;
             const noteStartSec = note.startBeat * (60 / project.bpm);
             const noteDurSec = Math.max(0.05, note.durationBeats * (60 / project.bpm));
             if (noteStartSec >= totalDurationSeconds) return;
@@ -5592,7 +5698,7 @@ export class AudioEngine {
                 filter,
                 set1OfflineProfile,
                 effPitch,
-                note.velocity ?? 100,
+                trig.velocity,
                 noteDurSec,
                 noteStartSec,
                 { cutoffOverrideHz: track.fx?.filterCutoff }
@@ -5604,9 +5710,17 @@ export class AudioEngine {
             const osc = offlineCtx.createOscillator();
             osc.type = track.waveform || 'triangle';
             osc.frequency.setValueAtTime(freq, noteStartSec);
+            const slides = findOverlappingSlideTargets(note, track.notes);
+            for (const st of slides) {
+              const sStart = st.startBeat * (60 / project.bpm);
+              const sEnd = sStart + Math.max(0.02, st.durationBeats * (60 / project.bpm));
+              const tFreq = Math.max(16, 440 * Math.pow(2, (st.targetPitch - 69) / 12));
+              osc.frequency.setValueAtTime(freq, sStart);
+              osc.frequency.exponentialRampToValueAtTime(tFreq, sEnd);
+            }
 
             const noteGain = offlineCtx.createGain();
-            const peak = (note.velocity / 127) * 0.4;
+            const peak = (trig.velocity / 127) * 0.4;
             noteGain.gain.setValueAtTime(0.0001, noteStartSec);
             noteGain.gain.linearRampToValueAtTime(peak, noteStartSec + 0.02);
             noteGain.gain.exponentialRampToValueAtTime(0.0001, noteStartSec + noteDurSec);

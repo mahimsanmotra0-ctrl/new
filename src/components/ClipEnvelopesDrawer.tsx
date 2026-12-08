@@ -185,20 +185,9 @@ function drawFourPointStarCue(
   ctx.strokeStyle = color;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(cx - radius, cy);
-  ctx.lineTo(cx + radius, cy);
-  ctx.moveTo(cx, cy - radius);
-  ctx.lineTo(cx, cy + radius);
+  ctx.moveTo(cx, cy - radius * 0.7);
+  ctx.lineTo(cx, cy + radius * 0.7);
   ctx.stroke();
-
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - radius * 0.55);
-  ctx.lineTo(cx + radius * 0.35, cy);
-  ctx.lineTo(cx, cy + radius * 0.55);
-  ctx.lineTo(cx - radius * 0.35, cy);
-  ctx.closePath();
-  ctx.fill();
   ctx.restore();
 }
 
@@ -254,7 +243,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
   const [snapSemitones, setSnapSemitones] = useState<boolean>(
     editorState?.snapSemitones ?? true
   );
-  const [velChanceMode, setVelChanceMode] = useState<'velocity' | 'chance'>('velocity');
+  const [velChanceMode, setVelChanceMode] = useState<'velocity' | 'chance' | 'deviation'>('velocity');
 
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>(
     editorState?.selectedDeviceId || ''
@@ -650,18 +639,18 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
         }
       }
 
-      // MODE 1: VELOCITY & CHANCE (Canvas backdrop + dashed center + chance stems overlay)
+      // MODE 1: VELOCITY & CHANCE (Solid subtle center + clean stems overlay)
       if (activeTab === 'velocity_chance') {
         ctx.save();
-        ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = palette.isLight ? 'rgba(15, 26, 21, 0.14)' : 'rgba(255,255,255,0.12)';
+        ctx.strokeStyle = palette.isLight ? 'rgba(15, 26, 21, 0.11)' : 'rgba(255,255,255,0.08)';
+        ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(0, centerY);
         ctx.lineTo(w, centerY);
         ctx.stroke();
         ctx.restore();
 
-        // Render probability / chance lollipops directly for visible notes
+        // Render probability lollipops & velocity deviation whiskers for visible notes
         const sourceNotes = visibleNotes || notes;
         for (const n of sourceNotes) {
           if (n.startBeat + 0.5 < visStartBeat || n.startBeat > visEndBeat) continue;
@@ -673,7 +662,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
           if (velChanceMode === 'chance' || chance < 100) {
             ctx.save();
             ctx.strokeStyle = velChanceMode === 'chance' ? palette.accent2 : `${palette.accent2}88`;
-            ctx.lineWidth = velChanceMode === 'chance' ? 2 : 1.25;
+            ctx.lineWidth = velChanceMode === 'chance' ? 1.8 : 1.2;
             ctx.beginPath();
             ctx.moveTo(x + 4, h - 2);
             ctx.lineTo(x + 4, chanceY);
@@ -681,7 +670,33 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
 
             ctx.fillStyle = isSel ? '#ffffff' : palette.accent2;
             ctx.beginPath();
-            ctx.arc(x + 4, chanceY, isSel ? 4.2 : 3.2, 0, Math.PI * 2);
+            ctx.arc(x + 4, chanceY, isSel ? 3.5 : 2.7, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          const vel = clampVelocity(n.velocity);
+          const dev = Math.max(-64, Math.min(64, n.velocityDeviation ?? 0));
+          if (velChanceMode === 'deviation' || dev !== 0) {
+            const minVel = Math.max(1, vel - Math.abs(dev));
+            const maxVel = Math.min(127, vel + Math.abs(dev));
+            const yTop = normToY(maxVel / 127, h);
+            const yBot = normToY(minVel / 127, h);
+            const yMid = normToY(vel / 127, h);
+            ctx.save();
+            ctx.strokeStyle = velChanceMode === 'deviation' ? 'rgba(251, 191, 36, 0.85)' : 'rgba(251, 191, 36, 0.5)';
+            ctx.lineWidth = velChanceMode === 'deviation' ? 1.4 : 1.0;
+            ctx.beginPath();
+            ctx.moveTo(x + 8, yBot);
+            ctx.lineTo(x + 8, yTop);
+            ctx.moveTo(x + 5, yTop);
+            ctx.lineTo(x + 11, yTop);
+            ctx.moveTo(x + 5, yBot);
+            ctx.lineTo(x + 11, yBot);
+            ctx.stroke();
+            ctx.fillStyle = isSel ? '#ffffff' : '#fbbf24';
+            ctx.beginPath();
+            ctx.arc(x + 8, yMid, 2.2, 0, Math.PI * 2);
             ctx.fill();
             ctx.restore();
           }
@@ -700,8 +715,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
             const norm = (g + 12) / 24;
             const gy = Math.round(normToY(norm, h)) + 0.5;
             ctx.save();
-            ctx.strokeStyle = g === 0 ? `${palette.accent}66` : 'rgba(255,255,255,0.06)';
-            if (g === 0) ctx.setLineDash([5, 4]);
+            ctx.strokeStyle = g === 0 ? `${palette.accent}44` : 'rgba(255,255,255,0.05)';
+            ctx.lineWidth = g === 0 ? 1 : 0.75;
             ctx.beginPath();
             ctx.moveTo(0, gy);
             ctx.lineTo(w, gy);
@@ -709,11 +724,10 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
             ctx.restore();
           }
         } else if (activeLane.bipolar) {
-          // Zero-center dashed baseline (0% offset)
+          // Zero-center solid baseline (0% offset)
           const zeroY = Math.round(normToY(0.5, h)) + 0.5;
           ctx.save();
-          ctx.setLineDash([5, 4]);
-          ctx.strokeStyle = `${palette.accent}66`;
+          ctx.strokeStyle = `${palette.accent}44`;
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(0, zeroY);
@@ -732,7 +746,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
           ctx.lineWidth = 1;
           ctx.strokeRect(lx0 + 0.5, 0.5, Math.max(1, lx1 - lx0 - 1), h - 1);
 
-          // Ghost polyrhythmic repeats across the rest of the clip
+          // Ghost polyrhythmic repeats across the rest of the clip (solid translucent)
           const cycles = computePolyrhythmicRepeatCycles({
             loopStartBeat: activeLane.loopStartBeat,
             loopEndBeat: activeLane.loopEndBeat,
@@ -746,9 +760,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
             if (cx1 < 0 || cx0 > w) continue;
 
             ctx.save();
-            ctx.strokeStyle = `${palette.accent2}55`;
-            ctx.setLineDash([3, 3]);
-            ctx.lineWidth = 1.25;
+            ctx.strokeStyle = `${palette.accent2}38`;
+            ctx.lineWidth = 1.15;
             ctx.beginPath();
             const samples = Math.max(12, Math.min(96, Math.round((cx1 - cx0) / 4)));
             for (let i = 0; i <= samples; i++) {
@@ -799,12 +812,14 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
             ctx.fill();
             ctx.restore();
 
-            // Main theme-reactive glowing curve
+            // Main theme-reactive curve with subtle soft glow
             ctx.save();
             ctx.shadowColor = palette.accent;
-            ctx.shadowBlur = 10;
+            ctx.shadowBlur = 3.2;
             ctx.strokeStyle = palette.accent;
-            ctx.lineWidth = 2;
+            ctx.lineWidth = 1.7;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
             ctx.beginPath();
             for (let i = 0; i <= steps; i++) {
               const b = curveStartB + ((curveEndB - curveStartB) * i) / steps;
@@ -821,36 +836,44 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
             ctx.restore();
           }
 
-          // Segment midpoint Tension diamond handles (culled to viewport)
+          // Clean minimalist segment midpoint pill handles (culled to viewport)
           for (let i = 0; i < pts.length - 1; i++) {
             const mid = computeEnvelopeSegmentMidpoint(pts[i], pts[i + 1]);
             if (mid.beat < visStartBeat - 0.5 || mid.beat > visEndBeat + 0.5) continue;
-            if ((pts[i + 1].beat - pts[i].beat) * viewWindow.pxPerBeat < 22) continue;
+            if ((pts[i + 1].beat - pts[i].beat) * viewWindow.pxPerBeat < 26) continue;
             const mx = beatToX(mid.beat);
             const my = normToY(mid.value, h);
             ctx.save();
-            ctx.translate(mx, my);
-            ctx.rotate(Math.PI / 4);
+            ctx.globalAlpha = 0.72;
             ctx.fillStyle = palette.surface;
             ctx.strokeStyle = palette.accent2;
-            ctx.lineWidth = 1.25;
-            ctx.fillRect(-3, -3, 6, 6);
-            ctx.strokeRect(-3, -3, 6, 6);
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.roundRect(mx - 4.5, my - 1.75, 9, 3.5, 1.75);
+            ctx.fill();
+            ctx.stroke();
             ctx.restore();
           }
 
-          // Breakpoint circular nodes (culled to viewport)
+          // Crisp compact breakpoint nodes (culled to viewport)
           for (const pt of pts) {
             if (pt.beat < visStartBeat - 0.5 || pt.beat > visEndBeat + 0.5) continue;
             const px = beatToX(pt.beat);
             const py = normToY(pt.value, h);
             const isSel = pt.id === selectedPointId;
             ctx.save();
+            if (isSel) {
+              ctx.strokeStyle = `${palette.accent}66`;
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.arc(px, py, 6, 0, Math.PI * 2);
+              ctx.stroke();
+            }
             ctx.fillStyle = isSel ? palette.text : palette.accent;
             ctx.strokeStyle = palette.surface;
-            ctx.lineWidth = 1.5;
+            ctx.lineWidth = 1.2;
             ctx.beginPath();
-            ctx.arc(px, py, isSel ? 5 : 4, 0, Math.PI * 2);
+            ctx.arc(px, py, isSel ? 3.5 : 2.7, 0, Math.PI * 2);
             ctx.fill();
             ctx.stroke();
             ctx.restore();
@@ -865,19 +888,20 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
           ctx.fillText(
             drawMode === 'pencil'
               ? 'Drag to sketch envelope curve (or click a Shape Stamp above)'
-              : 'Click to add breakpoints • Drag diamonds for segment tension • Press B for Pencil',
+              : 'Click to add breakpoints • Drag midpoint pill or Alt+Drag curve for tension • Press B for Pencil',
             w * 0.5,
             centerY - 8
           );
           ctx.restore();
         }
 
-        // Active Pencil stroke live trail
+        // Active Pencil stroke live trail (solid)
         if (pencilPreview && pencilPreview.length > 1) {
           ctx.save();
           ctx.strokeStyle = palette.accent2;
-          ctx.lineWidth = 2;
-          ctx.setLineDash([4, 2]);
+          ctx.lineWidth = 1.8;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
           ctx.beginPath();
           pencilPreview.forEach((p, idx) => {
             const px = beatToX(p.beat);
@@ -889,7 +913,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
           ctx.restore();
         }
 
-        // Ghost Shape Stamp Hover Preview (non-destructive dashed waveform preview)
+        // Ghost Shape Stamp Hover Preview (solid translucent preview)
         if (hoveredStampShape) {
           const previewStart = activeLane.loopEnabled ? activeLane.loopStartBeat : 0;
           const previewEnd = activeLane.loopEnabled
@@ -907,9 +931,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
           if (ghostPoints.length > 1) {
             ctx.save();
             ctx.strokeStyle = palette.accent2;
-            ctx.globalAlpha = 0.65;
-            ctx.lineWidth = 1.75;
-            ctx.setLineDash([5, 3]);
+            ctx.globalAlpha = 0.5;
+            ctx.lineWidth = 1.5;
             ctx.beginPath();
             ghostPoints.forEach((gp, idx) => {
               const px = beatToX(gp.beat);
@@ -931,9 +954,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
             const sy = Math.round(semitoneToY(st, h)) + 0.5;
             ctx.save();
             if (st === 0) {
-              ctx.setLineDash([5, 4]);
-              ctx.strokeStyle = `${palette.accent}88`;
-              ctx.lineWidth = 1.1;
+              ctx.strokeStyle = `${palette.accent}55`;
+              ctx.lineWidth = 1.0;
             } else if (st % 12 === 0) {
               ctx.strokeStyle = palette.isLight ? 'rgba(15, 26, 21, 0.14)' : 'rgba(255,255,255,0.10)';
               ctx.lineWidth = 0.8;
@@ -950,8 +972,8 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
         } else {
           const zeroY = Math.round(normToY(0.5, h)) + 0.5;
           ctx.save();
-          ctx.setLineDash([4, 4]);
-          ctx.strokeStyle = palette.isLight ? 'rgba(15, 26, 21, 0.16)' : 'rgba(255,255,255,0.12)';
+          ctx.strokeStyle = palette.isLight ? 'rgba(15, 26, 21, 0.13)' : 'rgba(255,255,255,0.10)';
+          ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(0, zeroY);
           ctx.lineTo(w, zeroY);
@@ -991,9 +1013,9 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
           ctx.strokeStyle = isTarget ? palette.accent : palette.accent2;
           if (isTarget) {
             ctx.shadowColor = palette.accent;
-            ctx.shadowBlur = 9;
+            ctx.shadowBlur = 3;
           }
-          ctx.lineWidth = isTarget ? 2.2 : 1.5;
+          ctx.lineWidth = isTarget ? 1.8 : 1.35;
           ctx.beginPath();
           for (let i = 0; i <= steps; i++) {
             const relB = (n.durationBeats * i) / steps;
@@ -1014,9 +1036,9 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
             ctx.save();
             ctx.fillStyle = isTarget ? palette.text : palette.accent2;
             ctx.strokeStyle = palette.surface;
-            ctx.lineWidth = 1.3;
+            ctx.lineWidth = 1.2;
             ctx.beginPath();
-            ctx.arc(px, py, isTarget ? 4 : 3.2, 0, Math.PI * 2);
+            ctx.arc(px, py, isTarget ? 3.4 : 2.6, 0, Math.PI * 2);
             ctx.fill();
             ctx.stroke();
             ctx.restore();
@@ -1083,7 +1105,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
     const beat = xToBeat(x);
     const norm = yToNorm(y, rect.height);
 
-    // 1. Velocity & Chance sub-mode interaction
+    // 1. Velocity, Chance & Deviation sub-mode interaction
     if (activeTab === 'velocity_chance') {
       const hit = notes.find((n) => Math.abs(n.startBeat - beat) <= 0.2);
       if (hit) {
@@ -1092,6 +1114,10 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
           const ch = Math.max(1, Math.min(100, Math.round(norm * 100)));
           onUpdateNotes(notes.map((n) => (n.id === hit.id ? { ...n, chance: ch } : n)));
           setHoverReadout(`${ch}% Chance`);
+        } else if (velChanceMode === 'deviation' && onUpdateNotes) {
+          const dev = Math.max(-64, Math.min(64, Math.round((norm - 0.5) * 128)));
+          onUpdateNotes(notes.map((n) => (n.id === hit.id ? { ...n, velocityDeviation: dev } : n)));
+          setHoverReadout(`${dev >= 0 ? '+' : ''}${dev} VelRange`);
         } else {
           const vel = clampVelocity(Math.round(norm * 127));
           onUpdateNoteVelocity?.(hit.id, vel);
@@ -1205,7 +1231,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
         return Math.hypot(px - x, py - y) <= 9;
       });
       if (hitPt) {
-        if (e.button === 2 || e.detail === 2) {
+        if (e.button === 2 || e.detail === 2 || e.altKey) {
           commitActiveLane({
             ...activeLane,
             points: activeLane.points.filter((p) => p.id !== hitPt.id),
@@ -1219,12 +1245,13 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
         return;
       }
 
-      // Check segment midpoint Tension handle hit
+      // Check segment midpoint Tension handle hit (or Alt+Click anywhere on a segment)
       for (let i = 0; i < sortedPts.length - 1; i++) {
         const mid = computeEnvelopeSegmentMidpoint(sortedPts[i], sortedPts[i + 1]);
         const mx = beatToX(mid.beat);
         const my = normToY(mid.value, rect.height);
-        if (Math.hypot(mx - x, my - y) <= 10) {
+        const inSegX = beat >= sortedPts[i].beat && beat <= sortedPts[i + 1].beat;
+        if (Math.hypot(mx - x, my - y) <= 10 || (e.altKey && inSegX)) {
           dragActionRef.current = { kind: 'tension', segmentIdx: i };
           return;
         }
@@ -1290,6 +1317,10 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
             const ch = Math.max(1, Math.min(100, Math.round(norm * 100)));
             onUpdateNotes(notes.map((n) => (n.id === hit.id ? { ...n, chance: ch } : n)));
             setHoverReadout(`${ch}% Chance`);
+          } else if (velChanceMode === 'deviation' && onUpdateNotes) {
+            const dev = Math.max(-64, Math.min(64, Math.round((norm - 0.5) * 128)));
+            onUpdateNotes(notes.map((n) => (n.id === hit.id ? { ...n, velocityDeviation: dev } : n)));
+            setHoverReadout(`${dev >= 0 ? '+' : ''}${dev} VelRange`);
           } else {
             const vel = clampVelocity(Math.round(norm * 127));
             onUpdateNoteVelocity?.(hit.id, vel);
@@ -1407,10 +1438,11 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
     gridDivision,
   ]);
 
-  // Selected note readout for Velocity & Chance mode
+  // Selected note readout for Velocity, Chance & Deviation mode
   const selNote = notes.find((n) => n.id === selectedNoteId) || null;
   const activeVel = selNote ? clampVelocity(selNote.velocity) : defaultDrawVelocity;
   const activeChance = selNote ? Math.max(1, Math.min(100, selNote.chance ?? 100)) : 100;
+  const activeVelDev = selNote ? Math.max(-64, Math.min(64, selNote.velocityDeviation ?? 0)) : 0;
 
   const isLoopPolyrhythmic =
     activeLane.loopEnabled &&
@@ -1869,6 +1901,19 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                   >
                     Chance %
                   </button>
+                  <button
+                    type="button"
+                    data-testid="velchance-submode-deviation"
+                    onClick={() => setVelChanceMode('deviation')}
+                    className={`px-2 py-0.5 rounded cursor-pointer ${
+                      velChanceMode === 'deviation'
+                        ? 'bg-amber-400 text-stone-950 font-bold'
+                        : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                    }`}
+                    title="Ableton-style Velocity Deviation range (±64 randomized spread per note trigger)"
+                  >
+                    Vel ±
+                  </button>
                 </div>
                 {activeEnvelopeCount > 0 && (
                   <span className="text-[9px] text-[var(--daw-accent)] tabular-nums">
@@ -2125,27 +2170,41 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                 <>
                   <div className="flex items-center justify-between text-[8.5px] font-mono leading-none">
                     <span className="text-[var(--daw-text-muted)] font-bold">
-                      {velChanceMode === 'chance' ? 'CHNC' : 'VEL'}
+                      {velChanceMode === 'chance' ? 'CHNC' : velChanceMode === 'deviation' ? 'VDEV' : 'VEL'}
                     </span>
                     <span
                       data-testid="selected-velocity-value"
                       className="text-[var(--daw-accent)] font-bold tabular-nums"
                     >
-                      {velChanceMode === 'chance' ? `${activeChance}%` : activeVel}
+                      {velChanceMode === 'chance'
+                        ? `${activeChance}%`
+                        : velChanceMode === 'deviation'
+                        ? `${activeVelDev >= 0 ? '+' : ''}${activeVelDev}`
+                        : activeVel}
                     </span>
                   </div>
                   <div className="px-0.5 flex items-center">
                     <input
                       data-testid="selected-velocity-slider"
                       type="range"
-                      min={1}
-                      max={velChanceMode === 'chance' ? 100 : 127}
-                      value={velChanceMode === 'chance' ? activeChance : activeVel}
+                      min={velChanceMode === 'deviation' ? -64 : 1}
+                      max={velChanceMode === 'chance' ? 100 : velChanceMode === 'deviation' ? 64 : 127}
+                      value={
+                        velChanceMode === 'chance'
+                          ? activeChance
+                          : velChanceMode === 'deviation'
+                          ? activeVelDev
+                          : activeVel
+                      }
                       onChange={(e) => {
                         const val = Number(e.target.value);
                         if (velChanceMode === 'chance' && selNote && onUpdateNotes) {
                           onUpdateNotes(
                             notes.map((n) => (n.id === selNote.id ? { ...n, chance: val } : n))
+                          );
+                        } else if (velChanceMode === 'deviation' && selNote && onUpdateNotes) {
+                          onUpdateNotes(
+                            notes.map((n) => (n.id === selNote.id ? { ...n, velocityDeviation: val } : n))
                           );
                         } else {
                           const clamped = clampVelocity(val);
@@ -2157,7 +2216,9 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                     />
                   </div>
                   <span className="text-[7.5px] font-mono text-[var(--daw-text-subtle)] truncate leading-tight tabular-nums">
-                    {selNote ? `${activeVel}v · ${activeChance}%` : 'Draw Vel'}
+                    {selNote
+                      ? `${activeVel}v · ${activeChance}%${activeVelDev !== 0 ? ` · ±${Math.abs(activeVelDev)}` : ''}`
+                      : 'Draw Vel'}
                   </span>
                 </>
               ) : activeTab === 'mpe_expression' ? (
@@ -2240,6 +2301,11 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                             onUpdateNotes(
                               notes.map((n) => (n.id === note.id ? { ...n, chance: ch } : n))
                             );
+                          } else if (velChanceMode === 'deviation' && onUpdateNotes) {
+                            const dev = Math.max(-64, Math.min(64, Math.round((norm - 0.5) * 128)));
+                            onUpdateNotes(
+                              notes.map((n) => (n.id === note.id ? { ...n, velocityDeviation: dev } : n))
+                            );
                           } else {
                             onUpdateNoteVelocity?.(note.id, Math.round(norm * 127));
                           }
@@ -2247,10 +2313,10 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                         dragActionRef.current = { kind: 'vel_chance', activeNoteId: note.id };
                       }}
                       className={`absolute bottom-0 w-3 flex flex-col items-center justify-end cursor-ns-resize z-10 group ${
-                        velChanceMode === 'chance' ? 'opacity-35' : 'opacity-100'
+                        velChanceMode !== 'velocity' ? 'opacity-35' : 'opacity-100'
                       }`}
                       style={{ left: `${xPx}px`, height: '100%' }}
-                      title={`Velocity: ${vel} · Chance: ${note.chance ?? 100}%`}
+                      title={`Velocity: ${vel} · Chance: ${note.chance ?? 100}%${note.velocityDeviation ? ` · Dev: ${note.velocityDeviation >= 0 ? '+' : ''}${note.velocityDeviation}` : ''}`}
                     >
                       {isSelected && (
                         <span

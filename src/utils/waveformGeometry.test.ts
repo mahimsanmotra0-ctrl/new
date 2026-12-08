@@ -347,6 +347,30 @@ test('Piano Roll snap toggle supports snapped default and completely free custom
   });
   assert.ok(Math.abs(freeLeft.startBeat - 1.37) < 1e-4);
   assert.ok(Math.abs(freeLeft.durationBeats - 0.63) < 1e-4);
+
+  // Bidirectional flip: dragging left edge rightward past original right end (beat 2) anchors beat 2 as new startBeat
+  const flipLeftPastRight = computePianoRollResizedNote({
+    initialStartBeat: 1,
+    initialDurationBeats: 1,
+    deltaBeats: 1.75,
+    edge: 'left',
+    snapEnabled: true,
+    snapStepBeats: 0.25,
+  });
+  assert.equal(flipLeftPastRight.startBeat, 2);
+  assert.equal(flipLeftPastRight.durationBeats, 0.75);
+
+  // Bidirectional flip: dragging right edge leftward past original startBeat (beat 2) anchors beat 2 as new right end
+  const flipRightPastLeft = computePianoRollResizedNote({
+    initialStartBeat: 2,
+    initialDurationBeats: 1,
+    deltaBeats: -1.5,
+    edge: 'right',
+    snapEnabled: true,
+    snapStepBeats: 0.25,
+  });
+  assert.equal(flipRightPastLeft.startBeat, 1.5);
+  assert.equal(flipRightPastLeft.durationBeats, 0.5);
 });
 
 test('getPianoRollVisibleSnapStep and computePianoRollBeatFromOffset lock to exact visible gridlines across all zoom levels', () => {

@@ -575,8 +575,16 @@ export function computePianoRollResizedNote(params: {
 
   if (edge === 'right') {
     const rawEnd = initialEnd + deltaBeats;
-    const targetEnd = snapEnabled ? Math.round(rawEnd / step) * step : rawEnd;
-    const clampedEnd = Math.max(safeInitStart + minDur, targetEnd);
+    const targetPos = snapEnabled ? Math.round(rawEnd / step) * step : rawEnd;
+    if (targetPos < safeInitStart) {
+      // Flipped past original left edge: original startBeat becomes the anchored right end
+      const clampedLeft = Math.max(0, Math.min(safeInitStart - minDur, targetPos));
+      return {
+        startBeat: Number(clampedLeft.toFixed(4)),
+        durationBeats: Number(Math.max(minDur, safeInitStart - clampedLeft).toFixed(4)),
+      };
+    }
+    const clampedEnd = Math.max(safeInitStart + minDur, targetPos);
     return {
       startBeat: Number(safeInitStart.toFixed(4)),
       durationBeats: Number((clampedEnd - safeInitStart).toFixed(4)),
@@ -584,8 +592,15 @@ export function computePianoRollResizedNote(params: {
   }
 
   const rawStart = Math.max(0, safeInitStart + deltaBeats);
-  const targetStart = snapEnabled ? Math.round(rawStart / step) * step : rawStart;
-  const clampedStart = Math.max(0, Math.min(initialEnd - minDur, targetStart));
+  const targetPos = snapEnabled ? Math.round(rawStart / step) * step : rawStart;
+  if (targetPos > initialEnd) {
+    // Flipped past original right edge: original right end stays pinned as new left startBeat and extends rightward
+    return {
+      startBeat: Number(initialEnd.toFixed(4)),
+      durationBeats: Number(Math.max(minDur, targetPos - initialEnd).toFixed(4)),
+    };
+  }
+  const clampedStart = Math.max(0, Math.min(initialEnd - minDur, targetPos));
   return {
     startBeat: Number(clampedStart.toFixed(4)),
     durationBeats: Number(Math.max(minDur, initialEnd - clampedStart).toFixed(4)),

@@ -18,26 +18,26 @@
   --daw-text: #e2ebe6;
   --daw-text-muted: #a5b5ad;
   --daw-text-subtle: #7c8e84;
-  --daw-grid-beat: rgba(30, 50, 40, 0.45);
-  --daw-grid-bar: rgba(45, 89, 68, 0.72);
-  --daw-grid-major-bar: rgba(80, 141, 113, 0.364);
-  --daw-grid-bar-line: rgba(75, 88, 81, 0.299);
-  --daw-grid-beat-line: rgba(75, 88, 81, 0.163);
-  --daw-grid-sub-line: rgba(75, 88, 81, 0.081);
-  --daw-clip-grid-major: rgba(80, 141, 113, 0.299);
-  --daw-clip-grid-bar: rgba(75, 88, 81, 0.234);
-  --daw-clip-grid-beat: rgba(75, 88, 81, 0.13);
-  --daw-clip-grid-sub: rgba(75, 88, 81, 0.065);
-  --daw-piano-grid-bar: rgba(80, 141, 113, 0.351);
-  --daw-piano-grid-beat: rgba(75, 88, 81, 0.221);
-  --daw-piano-grid-sub: rgba(75, 88, 81, 0.117);
-  --daw-piano-row-black: rgba(0, 0, 0, 0.22);
+  --daw-grid-beat: rgba(145, 168, 156, 0.22);
+  --daw-grid-bar: rgba(128, 198, 164, 0.42);
+  --daw-grid-major-bar: rgba(132, 206, 170, 0.42);
+  --daw-grid-bar-line: rgba(164, 186, 175, 0.30);
+  --daw-grid-beat-line: rgba(164, 186, 175, 0.16);
+  --daw-grid-sub-line: rgba(164, 186, 175, 0.08);
+  --daw-clip-grid-major: rgba(132, 206, 170, 0.24);
+  --daw-clip-grid-bar: rgba(164, 186, 175, 0.18);
+  --daw-clip-grid-beat: rgba(164, 186, 175, 0.10);
+  --daw-clip-grid-sub: rgba(164, 186, 175, 0.05);
+  --daw-piano-grid-bar: rgba(132, 206, 170, 0.38);
+  --daw-piano-grid-beat: rgba(164, 186, 175, 0.22);
+  --daw-piano-grid-sub: rgba(164, 186, 175, 0.11);
+  --daw-piano-row-black: rgba(0, 0, 0, 0.20);
   --daw-piano-row-c: rgba(255, 255, 255, 0.062);
-  --daw-piano-row-white: rgba(255, 255, 255, 0.02);
-  --daw-drum-grid-bar: rgba(80, 141, 113, 0.364);
-  --daw-drum-grid-beat: rgba(75, 88, 81, 0.234);
-  --daw-drum-grid-sub: rgba(75, 88, 81, 0.124);
-  --daw-drum-grid-alt: rgba(75, 88, 81, 0.042);
+  --daw-piano-row-white: rgba(255, 255, 255, 0.018);
+  --daw-drum-grid-bar: rgba(132, 206, 170, 0.36);
+  --daw-drum-grid-beat: rgba(164, 186, 175, 0.22);
+  --daw-drum-grid-sub: rgba(164, 186, 175, 0.11);
+  --daw-drum-grid-alt: rgba(255, 255, 255, 0.032);
   --daw-mesh-a: rgba(35, 89, 67, 0.22);
   --daw-mesh-b: rgba(40, 63, 82, 0.18);
   --daw-apple-amount: 0.65;
@@ -1135,9 +1135,12 @@
     0 0 calc(8px * var(--daw-global-glow-amount)) var(--daw-global-glow-color);
 }
 
-[data-global-glow="true"] button:not([aria-hidden="true"]),
+[data-global-glow="true"] button:not([aria-hidden="true"]) {
+  filter: drop-shadow(0 0 calc(4px * var(--daw-global-glow-amount)) var(--daw-global-glow-color));
+}
+
 [data-global-glow="true"] [data-testid="timeline-playhead"] {
-  filter: drop-shadow(0 0 calc(5px * var(--daw-global-glow-amount)) var(--daw-global-glow-color));
+  filter: drop-shadow(0 0 calc(2px * var(--daw-global-glow-amount)) var(--daw-global-glow-color));
 }
 
 [data-global-glow="true"] .daw-waveform-glow {
@@ -1227,6 +1230,40 @@
 @keyframes pulse-border {
   0%, 100% { border-color: #f59e0b; }
   50% { border-color: #d97706; }
+}
+
+@keyframes dock-drop-pulse {
+  0%, 100% {
+    box-shadow: inset 0 2px 24px rgba(87, 217, 159, 0.28), 0 -4px 26px rgba(87, 217, 159, 0.36);
+  }
+  50% {
+    box-shadow: inset 0 2px 34px rgba(87, 217, 159, 0.45), 0 -6px 36px rgba(87, 217, 159, 0.56);
+  }
+}
+
+[data-dock-drop-active="true"] [data-dock-zone="true"] {
+  border-top: 2px solid var(--daw-accent) !important;
+  animation: dock-drop-pulse 1.15s ease-in-out infinite;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+@keyframes clip-live-merge-glow {
+  0% {
+    box-shadow: 0 0 0 1px rgba(87, 217, 159, 0.65), 0 0 14px rgba(87, 217, 159, 0.32);
+    transform: scaleY(0.99);
+  }
+  50% {
+    box-shadow: 0 0 0 1.5px rgba(155, 226, 143, 0.9), 0 0 24px rgba(87, 217, 159, 0.5);
+    transform: scaleY(1.015);
+  }
+  100% {
+    box-shadow: 0 0 0 1px rgba(87, 217, 159, 0.65), 0 0 14px rgba(87, 217, 159, 0.32);
+    transform: scaleY(0.99);
+  }
+}
+
+.clip-live-merge-bridge {
+  animation: clip-live-merge-glow 0.9s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

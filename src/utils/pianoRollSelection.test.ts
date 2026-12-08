@@ -4,6 +4,7 @@ import { MidiNote } from '../types/daw';
 import {
   computeMarqueeSelectedNoteIds,
   filterOutNoteIds,
+  mergeOverlappingSamePitchNotes,
   moveSelectedNotesBatch,
   resolveNotesToDeleteOnRightClick,
 } from './pianoRollSelection';
@@ -108,4 +109,25 @@ test('moveSelectedNotesBatch shifts multiple notes cleanly without negative beat
   assert.equal(moved[1].pitch, 66);
   assert.equal(moved[2].startBeat, 2.0);
   assert.equal(moved[2].pitch, 67);
+});
+
+test('mergeOverlappingSamePitchNotes merges overlaps on same pitch while keeping touching consecutive and slide notes separate', () => {
+  const notes: MidiNote[] = [
+    { id: 'a', pitch: 60, startBeat: 0, durationBeats: 1, velocity: 90 },
+    { id: 'b', pitch: 60, startBeat: 0.5, durationBeats: 1.5, velocity: 115 },
+    { id: 'touch', pitch: 60, startBeat: 2, durationBeats: 0.5, velocity: 100 },
+    { id: 'slide', pitch: 60, startBeat: 0.5, durationBeats: 0.5, velocity: 80, isSlide: true },
+    { id: 'other', pitch: 64, startBeat: 0.5, durationBeats: 1, velocity: 100 },
+  ];
+
+  const merged = mergeOverlappingSamePitchNotes(notes, 'b');
+  const nonSlideC4 = merged.filter((n) => n.pitch === 60 && !n.isSlide);
+  assert.equal(nonSlideC4.length, 2);
+  assert.equal(nonSlideC4[0].id, 'b');
+  assert.equal(nonSlideC4[0].startBeat, 0);
+  assert.equal(nonSlideC4[0].durationBeats, 2);
+  assert.equal(nonSlideC4[0].velocity, 115);
+  assert.equal(nonSlideC4[1].id, 'touch');
+  assert.equal(merged.filter((n) => n.isSlide).length, 1);
+  assert.equal(merged.filter((n) => n.pitch === 64).length, 1);
 });

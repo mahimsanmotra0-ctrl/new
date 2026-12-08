@@ -50,6 +50,10 @@ export interface AbleEqBand {
   sidechainTrackId: string; // 'self' | <trackId>
   spectralEnabled: boolean;
   spectralDensity: number; // 0..100
+  midiTrackEnabled?: boolean;
+  midiSourceTrackId?: 'self' | string;
+  midiHarmonicRatio?: 0.5 | 1 | 2 | 3 | 4;
+  midiGlideMs?: number;
   color: string;
 }
 

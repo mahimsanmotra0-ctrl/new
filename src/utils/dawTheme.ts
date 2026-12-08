@@ -562,15 +562,15 @@ export function computeAppleLiquidGlassVars(
   const meshOpacity = Number((lerp(isLight ? 0.66 : 0.58, isLight ? 0.38 : 0.20, blend) * (1 - 0.18 * hcAmount)).toFixed(3));
 
   const scaleAlpha = (base: number) => Number(Math.max(0.01, Math.min(0.95, base * gridVis)).toFixed(3));
-  const gridBeatColor = mixHexColors(palette.bg, palette.accent, isLight ? 0.16 : 0.16);
-  const gridBarColor = mixHexColors(palette.bg, palette.accent, isLight ? 0.34 : 0.34);
+  const gridBeatColor = mixHexColors(palette.bg, palette.accent, isLight ? 0.14 : 0.14);
+  const gridBarColor = mixHexColors(palette.bg, palette.accent, isLight ? 0.28 : 0.28);
   const gridLineBaseHex = isLight
-    ? mixHexColors(palette.borderStrong, palette.textSubtle, 0.38)
-    : mixHexColors(palette.borderStrong, palette.textSubtle, 0.38);
-  const majorBarLineHex = mixHexColors(gridLineBaseHex, palette.accent, isLight ? 0.48 : 0.42);
+    ? mixHexColors(palette.text, palette.textSubtle, 0.35)
+    : mixHexColors(palette.textMuted, palette.text, 0.42);
+  const majorBarLineHex = mixHexColors(gridLineBaseHex, palette.accent, isLight ? 0.32 : 0.28);
   const laneDividerHex = isLight
     ? mixHexColors(resolvedBorderStrong, palette.textSubtle, 0.22)
-    : mixHexColors(palette.border, palette.textSubtle, 0.26);
+    : mixHexColors(palette.border, palette.textSubtle, 0.28);
 
   return {
     '--daw-bg': resolvedBg,
@@ -580,7 +580,7 @@ export function computeAppleLiquidGlassVars(
     '--daw-surface-elevated': resolvedSurfaceElevated,
     '--daw-border': resolvedBorder,
     '--daw-border-strong': resolvedBorderStrong,
-    '--daw-lane-divider': hexToRgba(laneDividerHex, isLight ? 0.48 : 0.64),
+    '--daw-lane-divider': hexToRgba(laneDividerHex, isLight ? 0.48 : 0.56),
     '--daw-accent': palette.accent,
     '--daw-accent-2': palette.accent2,
     '--daw-accent-ink': palette.accentInk,
@@ -589,26 +589,26 @@ export function computeAppleLiquidGlassVars(
     '--daw-text': resolvedText,
     '--daw-text-muted': resolvedTextMuted,
     '--daw-text-subtle': resolvedTextSubtle,
-    '--daw-grid-beat': hexToRgba(gridBeatColor, isLight ? 0.42 : 0.45),
-    '--daw-grid-bar': hexToRgba(gridBarColor, isLight ? 0.65 : 0.72),
-    '--daw-grid-major-bar': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.44 : 0.56)),
-    '--daw-grid-bar-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.32 : 0.46)),
-    '--daw-grid-beat-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.17 : 0.25)),
-    '--daw-grid-sub-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.085 : 0.125)),
-    '--daw-clip-grid-major': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.36 : 0.46)),
-    '--daw-clip-grid-bar': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.24 : 0.36)),
-    '--daw-clip-grid-beat': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.13 : 0.20)),
-    '--daw-clip-grid-sub': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.065 : 0.10)),
-    '--daw-piano-grid-bar': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.44 : 0.54)),
-    '--daw-piano-grid-beat': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.24 : 0.34)),
-    '--daw-piano-grid-sub': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.12 : 0.18)),
-    '--daw-piano-row-black': isLight ? 'rgba(18, 34, 26, 0.065)' : 'rgba(0, 0, 0, 0.22)',
+    '--daw-grid-beat': hexToRgba(gridBeatColor, isLight ? 0.26 : 0.24),
+    '--daw-grid-bar': hexToRgba(gridBarColor, isLight ? 0.48 : 0.46),
+    '--daw-grid-major-bar': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.42 : 0.44)),
+    '--daw-grid-bar-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.28 : 0.34)),
+    '--daw-grid-beat-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.15 : 0.18)),
+    '--daw-grid-sub-line': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.075 : 0.09)),
+    '--daw-clip-grid-major': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.30 : 0.28)),
+    '--daw-clip-grid-bar': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.20 : 0.22)),
+    '--daw-clip-grid-beat': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.11 : 0.12)),
+    '--daw-clip-grid-sub': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.055 : 0.06)),
+    '--daw-piano-grid-bar': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.38 : 0.44)),
+    '--daw-piano-grid-beat': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.22 : 0.26)),
+    '--daw-piano-grid-sub': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.11 : 0.14)),
+    '--daw-piano-row-black': isLight ? 'rgba(18, 34, 26, 0.065)' : 'rgba(0, 0, 0, 0.20)',
     '--daw-piano-row-c': isLight ? 'rgba(255, 255, 255, 0.46)' : 'rgba(255, 255, 255, 0.062)',
-    '--daw-piano-row-white': isLight ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.02)',
-    '--daw-drum-grid-bar': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.44 : 0.56)),
-    '--daw-drum-grid-beat': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.24 : 0.36)),
-    '--daw-drum-grid-sub': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.12 : 0.19)),
-    '--daw-drum-grid-alt': hexToRgba(gridLineBaseHex, isLight ? 0.038 : 0.042),
+    '--daw-piano-row-white': isLight ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.018)',
+    '--daw-drum-grid-bar': hexToRgba(majorBarLineHex, scaleAlpha(isLight ? 0.38 : 0.44)),
+    '--daw-drum-grid-beat': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.22 : 0.26)),
+    '--daw-drum-grid-sub': hexToRgba(gridLineBaseHex, scaleAlpha(isLight ? 0.11 : 0.14)),
+    '--daw-drum-grid-alt': hexToRgba(gridLineBaseHex, isLight ? 0.032 : 0.034),
     '--daw-mesh-a': hexToRgba(palette.meshGlowA, meshOpacity),
     '--daw-mesh-b': hexToRgba(palette.meshGlowB, meshOpacity * 0.90),
     '--daw-apple-amount': String(Number(appleAmount.toFixed(3))),

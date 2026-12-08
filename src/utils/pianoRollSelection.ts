@@ -51,8 +51,8 @@ export function computeMarqueeSelectedNoteIds(params: {
     if (rowIdx === undefined) continue;
 
     const microShiftRows = roundedPitch - note.pitch;
-    const noteTop = (rowIdx + microShiftRows) * safeRowH + 1;
-    const noteBottom = noteTop + Math.max(2, safeRowH - 2);
+    const noteTop = (rowIdx + microShiftRows) * safeRowH;
+    const noteBottom = noteTop + safeRowH;
 
     if (noteBottom > minY && noteTop < maxY) {
       hitIds.add(note.id);
@@ -164,3 +164,71 @@ export function moveSelectedNotesBatch(params: {
     };
   });
 }
+
+/**
+ * Merges overlapping non-slide MIDI notes on the same pitch into a single unified span.
+ * Preserves touching consecutive notes (startBeat === prevEnd) without merging unless they overlap.
+ */
+export function mergeOverlappingSamePitchNotes(
+  notes: MidiNote[],
+  preferredNoteId?: string
+): MidiNote[] {
+  if (notes.length <= 1) return notes;
+
+  const OVERLAP_EPS = 1e-4;
+  const slideNotes: MidiNote[] = [];
+  const byPitch = new Map<string, MidiNote[]>();
+
+  for (const n of notes) {
+    if (n.isSlide) {
+      slideNotes.push(n);
+      continue;
+    }
+    const key =
+      Math.abs(n.pitch - Math.round(n.pitch)) < 1e-4
+        ? String(Math.round(n.pitch))
+        : n.pitch.toFixed(3);
+    const list = byPitch.get(key);
+    if (list) list.push(n);
+    else byPitch.set(key, [n]);
+  }
+
+  const mergedAll: MidiNote[] = [...slideNotes];
+
+  for (const group of byPitch.values()) {
+    if (group.length === 1) {
+      mergedAll.push(group[0]);
+      continue;
+    }
+    const sorted = [...group].sort((a, b) => a.startBeat - b.startBeat);
+    let acc = sorted[0];
+
+    for (let i = 1; i < sorted.length; i++) {
+      const cur = sorted[i];
+      const accEnd = acc.startBeat + Math.max(0.01, acc.durationBeats);
+      const curEnd = cur.startBeat + Math.max(0.01, cur.durationBeats);
+
+      if (cur.startBeat < accEnd - OVERLAP_EPS) {
+        const keepCurMeta =
+          preferredNoteId === cur.id ||
+          (preferredNoteId !== acc.id && cur.durationBeats > acc.durationBeats);
+        const base = keepCurMeta ? cur : acc;
+        const startBeat = Number(Math.min(acc.startBeat, cur.startBeat).toFixed(4));
+        const endBeat = Math.max(accEnd, curEnd);
+        acc = {
+          ...base,
+          startBeat,
+          durationBeats: Number(Math.max(0.01, endBeat - startBeat).toFixed(4)),
+          velocity: Math.max(acc.velocity, cur.velocity),
+        };
+      } else {
+        mergedAll.push(acc);
+        acc = cur;
+      }
+    }
+    mergedAll.push(acc);
+  }
+
+  return mergedAll.sort((a, b) => a.startBeat - b.startBeat || a.pitch - b.pitch);
+}
+

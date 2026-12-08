@@ -4410,7 +4410,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           {/* HEADER ROW: Marker Lane + Ruler stacked vertically alongside Sticky Right Controls Header */}
           <div
             data-testid="timeline-ruler-header"
-            className="flex h-[60px] bg-transparent border-b border-[var(--daw-border)] sticky top-0 z-30 shrink-0"
+            className="flex h-[60px] bg-[var(--daw-surface)] border-b border-[var(--daw-border)] sticky top-0 z-40 shrink-0"
           >
             <div
               className="flex flex-col shrink-0 h-full"
@@ -4513,13 +4513,31 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
 
               <div
                 ref={rulerPlayheadRef}
-                className="absolute top-2 w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent z-30 pointer-events-none -translate-x-1/2 will-change-transform"
+                className="absolute top-3 bottom-0 w-0 z-30 pointer-events-none will-change-transform"
                 style={{
                   left: 0,
                   transform: `translate3d(${playheadX}px, 0, 0)`,
-                  borderTop: '6px solid var(--daw-accent)',
                 }}
-              />
+              >
+                <svg
+                  viewBox="0 0 11 8"
+                  width="11"
+                  height="8"
+                  className="block overflow-visible"
+                  style={{
+                    position: 'absolute',
+                    top: '-1px',
+                    left: '0.75px',
+                    transform: 'translateX(-50%)',
+                  }}
+                >
+                  <path d="M1 0 H10 L5.5 7 Z" fill="var(--daw-accent)" />
+                </svg>
+                <div
+                  className="absolute top-[5px] bottom-0 w-[1.5px] bg-[var(--daw-accent)]/65"
+                  style={{ left: 0 }}
+                />
+              </div>
 
               <div
                 className="relative h-full pt-3 overflow-hidden"
@@ -4685,11 +4703,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             ref={timelinePlayheadRef}
             data-testid="timeline-playhead"
             data-beat={initialBeatSnapshot}
-            className="absolute top-[60px] bottom-0 w-[1.5px] bg-[var(--daw-accent)] z-30 pointer-events-none will-change-transform"
+            className="absolute top-[60px] bottom-0 w-[1.5px] bg-[var(--daw-accent)]/90 z-[25] pointer-events-none will-change-transform"
             style={{
               left: 0,
               transform: `translate3d(${playheadX}px, 0, 0)`,
-              boxShadow: '0 0 4px rgba(87, 217, 159, 0.35)',
             }}
           />
 
@@ -4703,7 +4720,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           <div
             ref={timelineCrosshairVRef}
             data-testid="timeline-crosshair-guide"
-            className="absolute top-[60px] bottom-0 left-0 w-px bg-[var(--daw-accent)]/45 pointer-events-none z-25 will-change-transform"
+            className="absolute top-[60px] bottom-0 left-0 w-px bg-[var(--daw-accent)]/45 pointer-events-none z-[24] will-change-transform"
             style={{ opacity: 0, transition: 'opacity 90ms ease' }}
           />
 
@@ -4713,7 +4730,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             data-testid="timeline-grid-overlay"
             data-subdivs-per-bar={subdivsPerBar}
             data-grid-step-beats={gridStepBeats}
-            className="absolute top-[60px] bottom-0 pointer-events-none z-10 overflow-hidden"
+            className="absolute top-[60px] bottom-0 pointer-events-none z-[14] overflow-hidden"
             style={{
               width: `${timelinePixelWidth}px`,
               ...timelineGridStyle,
@@ -5161,6 +5178,48 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     </div>
                   )}
 
+                  {/* LIVE CLIP MERGE FUSION BRIDGE (Animates immediately while holding mouse & resizing into neighboring clips) */}
+                  {resizingClip?.trackId === track.id && resizingClip.contactedClipIds.length > 0 && (() => {
+                    const laneClips =
+                      resizingClip.clipKind === 'audio' ? audioClips : midiClips;
+                    const contacted = laneClips.filter((c) =>
+                      resizingClip.contactedClipIds.includes(c.id)
+                    );
+                    if (contacted.length === 0) return null;
+                    const pendingStart = resizingClip.pendingStartBeat;
+                    const pendingEnd = pendingStart + Math.max(0.25, resizingClip.pendingDurationBeats);
+                    const mergeStartBeat = Math.min(
+                      pendingStart,
+                      ...contacted.map((c) => c.startBeat || 0)
+                    );
+                    const mergeEndBeat = Math.max(
+                      pendingEnd,
+                      ...contacted.map((c) => (c.startBeat || 0) + Math.max(0.05, c.durationBeats || 4))
+                    );
+                    const bridgeLeft = mergeStartBeat * pixelsPerBeat - windowOriginPx;
+                    const bridgeWidth = Math.max(8, (mergeEndBeat - mergeStartBeat) * pixelsPerBeat);
+                    return (
+                      <div
+                        data-testid="clip-live-merge-bridge"
+                        className={`absolute rounded-[7px] border-2 border-[var(--daw-accent)] bg-[var(--daw-accent)]/14 pointer-events-none z-[28] clip-live-merge-bridge flex items-center justify-center ${
+                          hasBothKinds
+                            ? resizingClip.clipKind === 'audio'
+                              ? 'top-[2px] h-[calc(50%-4px)]'
+                              : 'bottom-[2px] h-[calc(50%-4px)]'
+                            : 'top-[2px] bottom-[2px]'
+                        }`}
+                        style={{
+                          left: `${bridgeLeft}px`,
+                          width: `${bridgeWidth}px`,
+                        }}
+                      >
+                        <span className="px-2 py-0.5 rounded bg-[#0c1813]/90 border border-[var(--daw-accent)]/70 text-[8.5px] font-mono font-bold uppercase tracking-wider text-[var(--daw-accent)] shadow-sm">
+                          Merging {contacted.length + 1} Clips
+                        </span>
+                      </div>
+                    );
+                  })()}
+
                   {/* AUDIO CLIPS (Horizontally culled + bucketed 60fps canvas overscan & 4.19M px/bar flat sample zoom) */}
                   {audioClips.map((clip) => {
                     const clipDur = Math.max(0.05, clip.durationBeats || 4);
@@ -5270,26 +5329,14 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           width: `${clipDomWidth}px`,
                           backgroundColor: 'transparent',
                           backgroundImage: audioTokens.clipBodyBg,
-                          borderColor:
-                            isMergeTarget || isWholeClipSelected || isExternalDropHover
-                              ? 'var(--daw-selection)'
-                              : audioTokens.clipBorderColor,
-                          boxShadow: audioTokens.clipShadow,
+                          borderColor: isMergeTarget
+                            ? 'transparent'
+                            : isWholeClipSelected || isExternalDropHover
+                            ? 'var(--daw-selection)'
+                            : audioTokens.clipBorderColor,
+                          boxShadow: isMergeTarget ? 'none' : audioTokens.clipShadow,
                         }}
                       >
-                        {isMergeTarget && (
-                          <AnimatedSelectionTrace
-                            variant="clip"
-                            radiusPx={7}
-                            color="var(--daw-selection)"
-                            zIndexClass="z-30"
-                          />
-                        )}
-                        {/* Left Instrument/Track Accent Rail */}
-                        <div
-                          className="absolute left-0 top-0 bottom-0 w-[3px] pointer-events-none z-[16]"
-                          style={{ backgroundColor: audioTokens.railColor }}
-                        />
                         {/* Integrated timeline-aligned grid lines continuous across full Audio clip (header + body) */}
                         <div
                           data-testid={`clip-grid-${clip.id}`}
@@ -5893,11 +5940,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               startX: e.clientX,
                             });
                           }}
-                          className="absolute left-0 top-0 bottom-0 w-[7px] cursor-ew-resize flex items-center justify-center z-[35] group/trim"
+                          className="absolute left-0 top-0 bottom-0 w-[7px] cursor-ew-resize z-[35]"
                           title="Trim Start (extends & merges if brought into contact with nearby clip)"
-                        >
-                          <span className="w-[2px] h-5 rounded-full bg-current opacity-0 group-hover:opacity-65 group-hover/trim:opacity-100 transition-opacity" style={{ color: audioTokens.railColor }} />
-                        </div>
+                        />
 
                         {/* Right Trim Handle */}
                         <div
@@ -5923,11 +5968,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               startX: e.clientX,
                             });
                           }}
-                          className="absolute right-0 top-0 bottom-0 w-[7px] cursor-ew-resize flex items-center justify-center z-[35] group/trim"
+                          className="absolute right-0 top-0 bottom-0 w-[7px] cursor-ew-resize z-[35]"
                           title="Resize End (extends & merges if brought into contact with nearby clip)"
-                        >
-                          <span className="w-[2px] h-5 rounded-full bg-current opacity-0 group-hover:opacity-65 group-hover/trim:opacity-100 transition-opacity" style={{ color: audioTokens.railColor }} />
-                        </div>
+                        />
                       </div>
                     );
                   })}
@@ -6059,26 +6102,14 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           width: `${Math.max(4, midiRenderEnd - midiRenderStart)}px`,
                           backgroundColor: 'transparent',
                           backgroundImage: midiTokens.clipBodyBg,
-                          borderColor:
-                            isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover
-                              ? 'var(--daw-selection)'
-                              : midiTokens.clipBorderColor,
-                          boxShadow: midiTokens.clipShadow,
+                          borderColor: isMidiMergeTarget
+                            ? 'transparent'
+                            : isWholeMidiClipSelected || isExternalDropHover
+                            ? 'var(--daw-selection)'
+                            : midiTokens.clipBorderColor,
+                          boxShadow: isMidiMergeTarget ? 'none' : midiTokens.clipShadow,
                         }}
                       >
-                        {isMidiMergeTarget && (
-                          <AnimatedSelectionTrace
-                            variant="clip"
-                            radiusPx={7}
-                            color="var(--daw-selection)"
-                            zIndexClass="z-30"
-                          />
-                        )}
-                        {/* Left Instrument/Track Accent Rail */}
-                        <div
-                          className="absolute left-0 top-0 bottom-0 w-[3px] pointer-events-none z-[16]"
-                          style={{ backgroundColor: midiTokens.railColor }}
-                        />
                         {/* Integrated timeline-aligned grid lines continuous across full MIDI clip (header + body) */}
                         <div
                           data-testid={`clip-grid-${clip.id}`}
@@ -6527,11 +6558,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               startX: e.clientX,
                             });
                           }}
-                          className="absolute left-0 top-0 bottom-0 w-[7px] cursor-ew-resize flex items-center justify-center z-30 group/trim"
+                          className="absolute left-0 top-0 bottom-0 w-[7px] cursor-ew-resize z-30"
                           title="Trim Start (extends & merges if brought into contact with nearby clip)"
-                        >
-                          <span className="w-[2px] h-5 rounded-full bg-current opacity-0 group-hover:opacity-65 group-hover/trim:opacity-100 transition-opacity" style={{ color: midiTokens.railColor }} />
-                        </div>
+                        />
 
                         {/* Right Stretch Handle */}
                         <div
@@ -6555,11 +6584,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               startX: e.clientX,
                             });
                           }}
-                          className="absolute right-0 top-0 bottom-0 w-[7px] cursor-ew-resize flex items-center justify-center z-30 group/trim"
+                          className="absolute right-0 top-0 bottom-0 w-[7px] cursor-ew-resize z-30"
                           title="Stretch End (extends & merges if brought into contact with nearby clip)"
-                        >
-                          <span className="w-[2px] h-5 rounded-full bg-current opacity-0 group-hover:opacity-65 group-hover/trim:opacity-100 transition-opacity" style={{ color: midiTokens.railColor }} />
-                        </div>
+                        />
                       </div>
                     );
                   })}

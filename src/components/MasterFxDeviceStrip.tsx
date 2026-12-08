@@ -32,6 +32,7 @@ import {
   computeWaveshaperCurve,
   createMasterFxCard,
   freqToLogNorm,
+  getCardActiveAbleEqPro,
   getCardActiveEqBands,
   getCardActiveParams,
   getMasterFxCatalogItem,
@@ -43,6 +44,14 @@ import {
   updateMasterFxParam,
   updateParametricEqBand,
 } from '../utils/masterFxRack';
+import {
+  ABLE_EQ_MAX_HZ,
+  ABLE_EQ_MIN_HZ,
+  ABLE_EQ_SHAPE_META,
+  ableEqFreqToNormX,
+  ableEqNormXToFreq,
+  evaluateAbleEqCurvePoint,
+} from '../utils/ableEqProDsp';
 import {
   bitmaskToNoteMatrix,
   GRAILLON_ENGINE_CHARACTERS,
@@ -163,8 +172,26 @@ const ParametricEqVisualizer: React.FC<{
   const bands = getCardActiveEqBands(card);
   const params = getCardActiveParams(card);
   const tilt = Number(params.tilt ?? 0);
+  const explicitProState = card.activeSlot === 'B' ? card.ableEqProB : card.ableEqProA;
+  const resolvedProState = useMemo(
+    () => (explicitProState ? getCardActiveAbleEqPro(card) : null),
+    [explicitProState, card]
+  );
 
-  const responsePoints = useMemo(() => computeParametricEqResponse(bands, tilt, 84), [bands, tilt]);
+  const responsePoints = useMemo(() => {
+    if (resolvedProState) {
+      const pts: number[] = [];
+      for (let i = 0; i < 84; i++) {
+        const norm = i / 83;
+        const hz = ableEqNormXToFreq(norm, ABLE_EQ_MIN_HZ, ABLE_EQ_MAX_HZ);
+        const mag = evaluateAbleEqCurvePoint(resolvedProState, hz, 'all', 48000).magDb;
+        const tilted = mag + (norm - 0.5) * tilt;
+        pts.push(Math.max(-18, Math.min(18, tilted)));
+      }
+      return pts;
+    }
+    return computeParametricEqResponse(bands, tilt, 84);
+  }, [resolvedProState, bands, tilt]);
 
   const W = 290;
   const H = 84;
@@ -318,54 +345,107 @@ const ParametricEqVisualizer: React.FC<{
           stroke={card.enabled ? '#57d99f' : '#5c6b63'}
           strokeWidth="2"
         />
-        {/* 4 Color-Coded Draggable Band Handles */}
-        {bands.map((b: EqBandState) => {
-          const cx = freqToLogNorm(b.freqHz) * W;
-          const cy = (1 - GAIN_TO_NORM(b.gainDb)) * H;
-          const col = BAND_COLORS[b.id];
-          return (
-            <g
-              key={b.id}
-              data-testid={`fx-eq-band-${b.id}`}
-              className="cursor-grab active:cursor-grabbing"
-              onMouseDown={(e) => {
-                e.stopPropagation();
-                setDragBandId(b.id);
-              }}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                onUpdateCard(updateParametricEqBand(card, b.id, { enabled: !b.enabled }));
-              }}
-              onWheel={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                const nextQ = Math.max(0.3, Math.min(12, Number((b.q + (e.deltaY < 0 ? 0.35 : -0.35)).toFixed(2))));
-                onUpdateCard(updateParametricEqBand(card, b.id, { q: nextQ }));
-              }}
-            >
-              <circle
-                cx={cx}
-                cy={cy}
-                r={7}
-                fill={b.enabled ? col : '#26302a'}
-                fillOpacity={b.enabled ? 0.28 : 0.45}
-                stroke={b.enabled ? col : '#6c7d74'}
-                strokeWidth="1.8"
-              />
-              <text
-                x={cx}
-                y={cy + 3}
-                textAnchor="middle"
-                fontSize="8"
-                fontWeight="bold"
-                fill="#ffffff"
-                className="pointer-events-none font-mono"
+        {/* Multi-Band Preview Dots for 24-Band AbleEQ Pro OR 4 Legacy Handles */}
+        {resolvedProState ? (
+          resolvedProState.bands.map((pb) => {
+            const cx = ableEqFreqToNormX(pb.freqHz, ABLE_EQ_MIN_HZ, ABLE_EQ_MAX_HZ) * W;
+            const nodeGain = ABLE_EQ_SHAPE_META[pb.shape].usesGain
+              ? pb.gainDb * (pb.invertGain ? -1 : 1)
+              : 0;
+            const cy = (1 - GAIN_TO_NORM(nodeGain)) * H;
+            return (
+              <g
+                key={pb.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenAbleEqPro?.(card);
+                }}
+                className="cursor-pointer"
               >
-                {b.id}
-              </text>
-            </g>
-          );
-        })}
+                {(pb.dynamicEnabled || pb.spectralEnabled) && (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={6.5}
+                    fill="none"
+                    stroke={pb.spectralEnabled ? '#c084fc' : '#57d99f'}
+                    strokeOpacity={0.65}
+                    strokeWidth="1"
+                    strokeDasharray="2 1.5"
+                  />
+                )}
+                {pb.midiTrackEnabled && (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={8}
+                    fill="none"
+                    stroke="#38bdf8"
+                    strokeOpacity={0.75}
+                    strokeWidth="0.9"
+                  />
+                )}
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={4}
+                  fill={pb.enabled ? pb.color : '#26302a'}
+                  fillOpacity={pb.enabled ? 0.36 : 0.45}
+                  stroke={pb.enabled ? pb.color : '#6c7d74'}
+                  strokeWidth="1.4"
+                />
+              </g>
+            );
+          })
+        ) : (
+          bands.map((b: EqBandState) => {
+            const cx = freqToLogNorm(b.freqHz) * W;
+            const cy = (1 - GAIN_TO_NORM(b.gainDb)) * H;
+            const col = BAND_COLORS[b.id];
+            return (
+              <g
+                key={b.id}
+                data-testid={`fx-eq-band-${b.id}`}
+                className="cursor-grab active:cursor-grabbing"
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  setDragBandId(b.id);
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  onUpdateCard(updateParametricEqBand(card, b.id, { enabled: !b.enabled }));
+                }}
+                onWheel={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const nextQ = Math.max(0.3, Math.min(12, Number((b.q + (e.deltaY < 0 ? 0.35 : -0.35)).toFixed(2))));
+                  onUpdateCard(updateParametricEqBand(card, b.id, { q: nextQ }));
+                }}
+              >
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={7}
+                  fill={b.enabled ? col : '#26302a'}
+                  fillOpacity={b.enabled ? 0.28 : 0.45}
+                  stroke={b.enabled ? col : '#6c7d74'}
+                  strokeWidth="1.8"
+                />
+                <text
+                  x={cx}
+                  y={cy + 3}
+                  textAnchor="middle"
+                  fontSize="8"
+                  fontWeight="bold"
+                  fill="#ffffff"
+                  className="pointer-events-none font-mono"
+                >
+                  {b.id}
+                </text>
+              </g>
+            );
+          })
+        )}
       </svg>
 
       {/* Band Readout Strip */}

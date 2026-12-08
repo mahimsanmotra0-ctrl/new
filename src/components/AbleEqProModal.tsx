@@ -2,8 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   Copy,
+  Eye,
   Headphones,
   Layers,
+  ListTree,
+  Music2,
   Pause,
   Plus,
   Power,
@@ -15,7 +18,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { Track } from '../types/daw';
+import { MasterFxCardNode, MasterFxChainNode, Track } from '../types/daw';
 import {
   AbleEqAnalyzerResolution,
   AbleEqBand,
@@ -75,11 +78,34 @@ interface AbleEqProModalProps {
   tracks: Track[];
   state: AbleEqProState;
   activeSlot: 'A' | 'B';
+  masterFxChain?: MasterFxChainNode[];
+  onSelectTargetId?: (targetId: 'master' | string) => void;
+  onToggleTargetEqBypass?: (targetId: 'master' | string) => void;
+  onAddEqToTarget?: (targetId: 'master' | string) => void;
   onChangeState: (next: AbleEqProState) => void;
   onToggleAbSlot: () => void;
   onCopyAToB: () => void;
   onClose: () => void;
   embedded?: boolean;
+}
+
+function findEqCardInFxChain(chain?: MasterFxChainNode[]): MasterFxCardNode | null {
+  if (!chain) return null;
+  for (const node of chain) {
+    if (node.kind === 'effect' && node.effectId === 'parametric_eq') return node;
+    if (node.kind === 'rack') {
+      const child = node.children.find((c) => c.effectId === 'parametric_eq');
+      if (child) return child;
+    }
+  }
+  return null;
+}
+
+function extractEqStateFromCard(card: MasterFxCardNode): AbleEqProState {
+  const pro = card.activeSlot === 'B' ? card.ableEqProB : card.ableEqProA;
+  if (pro) return pro;
+  const legacy = card.activeSlot === 'B' ? card.eqBandsB : card.eqBandsA;
+  return createDefaultAbleEqProState(legacy);
 }
 
 const SPEC_COLS = 180;
@@ -119,6 +145,10 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
   tracks,
   state,
   activeSlot,
+  masterFxChain,
+  onSelectTargetId,
+  onToggleTargetEqBypass,
+  onAddEqToTarget,
   onChangeState,
   onToggleAbSlot,
   onCopyAToB,
@@ -130,6 +160,9 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
   const stateRef = useRef(state);
   stateRef.current = state;
 
+  const [showInstancesRail, setShowInstancesRail] = useState(false);
+  const [holdSoloRestoreRef] = useState<{ bandId: string; prevSolo: boolean } | null>(null);
+  const momentarySoloRef = useRef<{ bandId: string; prevSolo: boolean } | null>(holdSoloRestoreRef);
   const [showEqMatchPanel, setShowEqMatchPanel] = useState(false);
   const [showPhaseCurve, setShowPhaseCurve] = useState(false);
   const [activeHarmonics, setActiveHarmonics] = useState<HarmonicGuideLine[] | null>(null);
@@ -181,6 +214,7 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
     eqMidPts: new Float32Array(new ArrayBuffer(SPEC_COLS * 4)),
     eqSidePts: new Float32Array(new ArrayBuffer(SPEC_COLS * 4)),
     dynOffsets: {} as Record<string, number>,
+    midiFreqs: {} as Record<string, number>,
   });
 
   // Precompute column log frequencies once
@@ -318,8 +352,10 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
             bufs.postTimeR
           );
 
-          // Tick dynamic EQ envelope followers cleanly
-          bufs.dynOffsets = audioEngine.tickAbleEqDynamicsForTarget(targetId);
+          // Tick dynamic EQ envelope followers + MIDI pitch tracking cleanly
+          const liveMetrics = audioEngine.getAbleEqLiveMetrics(targetId);
+          bufs.dynOffsets = liveMetrics.dynamicOffsets;
+          bufs.midiFreqs = liveMetrics.midiFreqs;
 
           if (!curState.analyzer.frozen) {
             const smoothing = Math.max(0.2, Math.min(0.95, curState.analyzer.speed));
@@ -696,42 +732,109 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
           ctx.stroke();
           ctx.restore();
 
-          // 8. Interactive Band Nodes + Dynamic Range Rings + Spectral Shimmer
+          // 8. Interactive Band Nodes + Dynamic Range Rings + MIDI Tracking + Spectral Shimmer
           for (const band of curState.bands) {
             const shapeMeta = ABLE_EQ_SHAPE_META[band.shape];
             const nodeGain = shapeMeta.usesGain ? band.gainDb * (band.invertGain ? -1 : 1) : 0;
+            const trackedFreqHz =
+              band.midiTrackEnabled && bufs.midiFreqs[band.id]
+                ? bufs.midiFreqs[band.id]
+                : band.freqHz;
             const { x: nx, y: ny } = getCanvasCoords(band.freqHz, nodeGain, w, h);
+            const { x: liveNx } = getCanvasCoords(trackedFreqHz, nodeGain, w, h);
             const isSel = selectedIdSet.has(band.id);
             const dynOffset = bufs.dynOffsets[band.id] ?? 0;
 
-            // Dynamic Range Ring (±24 dB arc)
+            // MIDI Pitch-Tracking dashed frequency bridge + live tracked reticle
+            if (band.midiTrackEnabled && Math.abs(liveNx - nx) > 1.5) {
+              ctx.save();
+              ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+              ctx.setLineDash([3, 3]);
+              ctx.lineWidth = 1.25;
+              ctx.beginPath();
+              ctx.moveTo(nx, ny);
+              ctx.lineTo(liveNx, ny);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.beginPath();
+              ctx.arc(liveNx, ny, 5, 0, Math.PI * 2);
+              ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+              ctx.fill();
+              ctx.strokeStyle = '#38bdf8';
+              ctx.lineWidth = 1.4;
+              ctx.stroke();
+              ctx.fillStyle = '#bae6fd';
+              ctx.font = '8px monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText(`MIDI ${formatHz(trackedFreqHz)}`, liveNx, Math.max(12, ny - 13));
+              ctx.restore();
+            }
+
+            // Dynamic Range Ring (±24 dB arc) + Pro-Q 4 Gain-Reduction Sweep Arc
             if (band.dynamicEnabled || band.spectralEnabled) {
-              const dynY = getCanvasCoords(band.freqHz, nodeGain + band.dynamicRangeDb, w, h).y;
-              const liveDynY = getCanvasCoords(band.freqHz, nodeGain + dynOffset, w, h).y;
+              const effX = band.midiTrackEnabled ? liveNx : nx;
+              const dynY = getCanvasCoords(trackedFreqHz, nodeGain + band.dynamicRangeDb, w, h).y;
+              const liveDynY = getCanvasCoords(trackedFreqHz, nodeGain + dynOffset, w, h).y;
 
               ctx.save();
               ctx.strokeStyle = band.spectralEnabled ? '#c084fc' : band.color;
               ctx.lineWidth = 1.6;
               ctx.setLineDash([2, 2]);
               ctx.beginPath();
-              ctx.moveTo(nx, ny);
-              ctx.lineTo(nx, dynY);
+              ctx.moveTo(effX, ny);
+              ctx.lineTo(effX, dynY);
               ctx.stroke();
               ctx.setLineDash([]);
 
-              // Outer dynamic halo ring
+              // Base outer dynamic halo ring
+              const ringRadius = isSel ? 15 : 12;
               ctx.beginPath();
-              ctx.arc(nx, ny, isSel ? 14 : 11, 0, Math.PI * 2);
+              ctx.arc(effX, ny, ringRadius, 0, Math.PI * 2);
               ctx.strokeStyle = band.spectralEnabled
-                ? 'rgba(192, 132, 252, 0.55)'
-                : `${band.color}88`;
-              ctx.lineWidth = 1.5;
+                ? 'rgba(192, 132, 252, 0.35)'
+                : `${band.color}55`;
+              ctx.lineWidth = 1.3;
               ctx.stroke();
+
+              // Animated Pro-Q 4 Gain-Reduction / Boost Ring Arc
+              if (Math.abs(dynOffset) > 0.12) {
+                const denom = Math.max(1, Math.abs(band.dynamicRangeDb));
+                const frac = Math.min(1, Math.abs(dynOffset) / denom);
+                const sweep = frac * Math.PI * 2;
+                const arcColor = band.spectralEnabled
+                  ? '#d8b4fe'
+                  : dynOffset < 0
+                  ? '#57d99f'
+                  : '#fbbf24';
+                ctx.beginPath();
+                ctx.arc(
+                  effX,
+                  ny,
+                  ringRadius + 0.5,
+                  -Math.PI / 2,
+                  dynOffset < 0 ? -Math.PI / 2 - sweep : -Math.PI / 2 + sweep,
+                  dynOffset < 0
+                );
+                ctx.strokeStyle = arcColor;
+                ctx.lineWidth = 2.6;
+                ctx.lineCap = 'round';
+                ctx.stroke();
+
+                // Crisp live dynamic dB readout tag
+                ctx.fillStyle = arcColor;
+                ctx.font = 'bold 8px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(
+                  `${dynOffset >= 0 ? '+' : ''}${dynOffset.toFixed(1)}dB`,
+                  effX,
+                  ny > h * 0.25 ? ny - ringRadius - 6 : ny + ringRadius + 11
+                );
+              }
 
               // Spectral Dynamics harmonic shimmer ticks
               if (band.spectralEnabled) {
                 for (let s = -2; s <= 2; s++) {
-                  const sx = nx + s * 6;
+                  const sx = effX + s * 6;
                   const shimmer = 4 + Math.abs(Math.sin(frameTick * 0.14 + s * 1.7)) * 8;
                   ctx.strokeStyle = 'rgba(192, 132, 252, 0.65)';
                   ctx.lineWidth = 1.2;
@@ -746,14 +849,14 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
               if (Math.abs(dynOffset) > 0.1) {
                 ctx.fillStyle = band.spectralEnabled ? '#c084fc' : accent2;
                 ctx.beginPath();
-                ctx.arc(nx, liveDynY, 3.5, 0, Math.PI * 2);
+                ctx.arc(effX, liveDynY, 3.5, 0, Math.PI * 2);
                 ctx.fill();
               }
 
               // Draggable range handle cap
               ctx.fillStyle = band.color;
               ctx.beginPath();
-              ctx.arc(nx, dynY, 3.2, 0, Math.PI * 2);
+              ctx.arc(effX, dynY, 3.2, 0, Math.PI * 2);
               ctx.fill();
               ctx.restore();
             }
@@ -764,6 +867,9 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
             if (band.solo) {
               ctx.shadowColor = '#fbbf24';
               ctx.shadowBlur = 12;
+            } else if (band.midiTrackEnabled) {
+              ctx.shadowColor = '#38bdf8';
+              ctx.shadowBlur = 10;
             } else if (isSel) {
               ctx.shadowColor = band.color;
               ctx.shadowBlur = 10;
@@ -775,6 +881,8 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
             ctx.lineWidth = isSel ? 2.2 : 1.5;
             ctx.strokeStyle = band.solo
               ? '#fbbf24'
+              : band.midiTrackEnabled
+              ? '#38bdf8'
               : band.enabled
               ? band.color
               : 'rgba(140, 155, 146, 0.5)';
@@ -788,12 +896,14 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
             ctx.textBaseline = 'middle';
             ctx.fillText(String(band.number), nx, ny + 0.5);
 
-            // Stereo badge pill under selected node (M / S / L / R)
-            if (band.stereoMode !== 'stereo') {
-              const modeShort = band.stereoMode[0].toUpperCase();
+            // Stereo / MIDI micro-badge under node
+            if (band.stereoMode !== 'stereo' || band.midiTrackEnabled) {
+              const modeShort = band.midiTrackEnabled
+                ? '♪'
+                : band.stereoMode[0].toUpperCase();
               ctx.fillStyle = 'rgba(15, 20, 18, 0.85)';
               ctx.fillRect(nx - 6, ny + r + 2, 12, 10);
-              ctx.fillStyle = '#c084fc';
+              ctx.fillStyle = band.midiTrackEnabled ? '#38bdf8' : '#c084fc';
               ctx.font = 'bold 7.5px monospace';
               ctx.fillText(modeShort, nx, ny + r + 7);
             }
@@ -1223,6 +1333,21 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
               </span>
             </div>
 
+            <button
+              type="button"
+              data-testid="able-eq-instances-toggle"
+              onClick={() => setShowInstancesRail((v) => !v)}
+              className={`flex items-center gap-1 px-2 py-1 rounded text-[9.5px] font-mono border transition-colors cursor-pointer whitespace-nowrap ${
+                showInstancesRail
+                  ? 'bg-[var(--daw-accent)]/20 border-[var(--daw-accent)]/50 text-[var(--daw-accent)] font-bold'
+                  : 'bg-black/40 border-white/[0.08] text-[#9fb0a7] hover:text-white'
+              }`}
+              title="Toggle Multi-Track EQ Instance List to inspect, bypass, or switch between all track & master EQs"
+            >
+              <ListTree className="w-3 h-3" />
+              <span>Instances</span>
+            </button>
+
             {/* Preset Selector */}
             <select
               value=""
@@ -1542,84 +1667,219 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
           </div>
         )}
 
-        {/* MAIN EQ GRAPH + FLOATING GAIN SCALE OVERLAY */}
-        <div
-          className={`relative w-full border-b border-white/[0.08] ${
-            embedded ? 'flex-1 min-h-[145px]' : 'h-[310px] sm:h-[340px]'
-          }`}
-        >
-          <canvas
-            ref={canvasRef}
-            data-testid="able-eq-pro-canvas"
-            onPointerDown={handleCanvasPointerDown}
-            onDoubleClick={handleCanvasDoubleClick}
-            onContextMenu={handleCanvasContextMenu}
-            className="w-full h-full block cursor-crosshair"
-          />
+        {/* MAIN BODY: OPTIONAL MULTI-TRACK INSTANCE LIST + EQ GRAPH */}
+        <div className={`flex min-h-0 overflow-hidden border-b border-white/[0.08] ${embedded ? 'flex-1 min-h-[145px]' : 'h-[310px] sm:h-[340px]'}`}>
+          {showInstancesRail && (
+            <aside
+              data-testid="able-eq-instances-rail"
+              className="w-[196px] shrink-0 border-r border-white/[0.08] bg-[#0a0e0c]/90 flex flex-col overflow-hidden"
+            >
+              <div className="px-2.5 py-1.5 border-b border-white/[0.07] flex items-center justify-between text-[9px] font-mono text-[#84958c] uppercase tracking-wider">
+                <span>EQ Instances</span>
+                <span className="tabular-nums text-[var(--daw-accent)]">{tracks.length + 1}</span>
+              </div>
+              <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
+                {(
+                  [
+                    {
+                      id: 'master',
+                      name: 'Master Bus',
+                      color: '#57d99f',
+                      chain: masterFxChain,
+                    },
+                    ...tracks.map((t) => ({
+                      id: t.id,
+                      name: t.name,
+                      color: t.color || '#88bba3',
+                      chain: t.masterFxChain,
+                    })),
+                  ] as Array<{ id: 'master' | string; name: string; color: string; chain?: MasterFxChainNode[] }>
+                ).map((inst) => {
+                  const isCurrent = targetId === inst.id;
+                  const card = findEqCardInFxChain(inst.chain);
+                  const eqPro = isCurrent
+                    ? state
+                    : card
+                    ? extractEqStateFromCard(card)
+                    : null;
+                  const hasCard = Boolean(card) || isCurrent;
+                  const isEnabled = card ? card.enabled : isCurrent;
+                  const ptsCount = 32;
+                  const svgPath = eqPro
+                    ? Array.from({ length: ptsCount }, (_, i) => {
+                        const f = ableEqNormXToFreq(i / (ptsCount - 1), ABLE_EQ_MIN_HZ, ABLE_EQ_MAX_HZ);
+                        const db = evaluateAbleEqCurvePoint(eqPro, f, 'all', 48000).magDb;
+                        const x = (i / (ptsCount - 1)) * 164;
+                        const y = Math.max(2, Math.min(22, 12 - (db / 18) * 10));
+                        return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
+                      }).join(' ')
+                    : 'M 0 12 L 164 12';
+                  const isClash = state.analyzer.collisionTrackId === inst.id;
+                  return (
+                    <div
+                      key={inst.id}
+                      onClick={() => onSelectTargetId?.(inst.id)}
+                      className={`rounded border px-2 py-1.5 transition-colors cursor-pointer ${
+                        isCurrent
+                          ? 'bg-white/[0.08] border-[var(--daw-accent)]/60'
+                          : 'bg-black/35 border-white/[0.06] hover:bg-white/[0.05]'
+                      } ${!isEnabled && hasCard ? 'opacity-55' : ''}`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[9.5px] font-mono mb-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="w-1.5 h-3 rounded-sm shrink-0"
+                            style={{ backgroundColor: inst.color }}
+                          />
+                          <span className="truncate font-semibold text-[#e6ece9]">{inst.name}</span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {inst.id !== targetId && inst.id !== 'master' && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onChangeState({
+                                  ...state,
+                                  analyzer: {
+                                    ...state.analyzer,
+                                    collisionTrackId: isClash ? null : inst.id,
+                                  },
+                                });
+                              }}
+                              className={`p-0.5 rounded cursor-pointer ${
+                                isClash
+                                  ? 'text-rose-300 bg-rose-500/20'
+                                  : 'text-[#6d7e75] hover:text-white'
+                              }`}
+                              title="Overlay spectrum collision against this track"
+                            >
+                              <Eye className="w-2.5 h-2.5" />
+                            </button>
+                          )}
+                          {hasCard ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleTargetEqBypass?.(inst.id);
+                              }}
+                              className={`p-0.5 rounded cursor-pointer ${
+                                isEnabled
+                                  ? 'text-[var(--daw-accent)]'
+                                  : 'text-[#6d7e75] hover:text-white'
+                              }`}
+                              title={isEnabled ? 'Bypass Equalizer' : 'Enable Equalizer'}
+                            >
+                              <Power className="w-2.5 h-2.5" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onAddEqToTarget?.(inst.id);
+                                onSelectTargetId?.(inst.id);
+                              }}
+                              className="px-1 py-0 rounded bg-white/[0.05] hover:bg-[var(--daw-accent)]/25 text-[8px] text-[var(--daw-accent)] cursor-pointer"
+                              title="Insert AbleEQ Pro onto this channel"
+                            >
+                              +EQ
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <svg viewBox="0 0 164 24" className="w-full h-6 rounded bg-black/50 border border-white/[0.05]">
+                        <line x1="0" y1="12" x2="164" y2="12" stroke="rgba(255,255,255,0.08)" strokeWidth="0.7" />
+                        <path
+                          d={svgPath}
+                          fill="none"
+                          stroke={hasCard ? (isEnabled ? inst.color : '#6d7e75') : 'rgba(255,255,255,0.16)'}
+                          strokeWidth="1.4"
+                        />
+                      </svg>
+                    </div>
+                  );
+                })}
+              </div>
+            </aside>
+          )}
 
-          {/* Top-Left Canvas Hint / Piano Snap Readout */}
-          <div className="pointer-events-none absolute top-2 left-2.5 flex items-center gap-2 text-[9.5px] font-mono">
-            <span className="px-2 py-0.5 rounded bg-black/45 border border-white/[0.08] text-[#9eb0a6]">
-              Double-Click: Add Band • Alt+Click: Solo • Right-Click: Shape/M-S • Drag Box: Multi-Select
-            </span>
-            {activePianoLabel && (
-              <span className="px-2 py-0.5 rounded bg-purple-500/20 border border-purple-400/40 text-purple-200">
-                {activePianoLabel}
+          {/* MAIN EQ GRAPH + FLOATING GAIN SCALE OVERLAY */}
+          <div className="relative flex-1 min-w-0 h-full">
+            <canvas
+              ref={canvasRef}
+              data-testid="able-eq-pro-canvas"
+              onPointerDown={handleCanvasPointerDown}
+              onDoubleClick={handleCanvasDoubleClick}
+              onContextMenu={handleCanvasContextMenu}
+              className="w-full h-full block cursor-crosshair"
+            />
+
+            {/* Top-Left Canvas Hint / Piano Snap Readout */}
+            <div className="pointer-events-none absolute top-2 left-2.5 flex items-center gap-2 text-[9.5px] font-mono">
+              <span className="px-2 py-0.5 rounded bg-black/45 border border-white/[0.08] text-[#9eb0a6]">
+                Double-Click: Add Band • Alt+Click: Solo • Right-Click: Shape/M-S • Drag Box: Multi-Select
               </span>
+              {activePianoLabel && (
+                <span className="px-2 py-0.5 rounded bg-purple-500/20 border border-purple-400/40 text-purple-200">
+                  {activePianoLabel}
+                </span>
+              )}
+            </div>
+
+            {/* Multi-Node Box-Select Floating Gain Scale HUD */}
+            {state.selectedBandIds.length >= 2 && (
+              <div
+                data-testid="able-eq-gain-scale-hud"
+                className="absolute top-2.5 right-3 liquid-glass-popover rounded-lg px-3 py-2 border border-white/[0.1] flex items-center gap-2.5 shadow-xl"
+              >
+                <Layers className="w-3.5 h-3.5 text-[var(--daw-accent)]" />
+                <div className="text-[10px] font-mono">
+                  <div className="text-white font-bold">
+                    {state.selectedBandIds.length} Bands Selected
+                  </div>
+                  <div className="text-[#8e9e95] text-[8.5px]">Proportional Gain Scale</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeState({
+                      ...state,
+                      bands: scaleSelectedBandsGain(state.bands, state.selectedBandIds, 0.8),
+                    })
+                  }
+                  className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.1] text-[10px] font-mono hover:bg-white/[0.12] cursor-pointer"
+                >
+                  ×0.8
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeState({
+                      ...state,
+                      bands: scaleSelectedBandsGain(state.bands, state.selectedBandIds, 1.25),
+                    })
+                  }
+                  className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.1] text-[10px] font-mono hover:bg-white/[0.12] cursor-pointer"
+                >
+                  ×1.25
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeState({
+                      ...state,
+                      bands: scaleSelectedBandsGain(state.bands, state.selectedBandIds, -1),
+                    })
+                  }
+                  className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.1] text-[10px] font-mono hover:bg-white/[0.12] cursor-pointer"
+                >
+                  Invert
+                </button>
+              </div>
             )}
           </div>
-
-          {/* Multi-Node Box-Select Floating Gain Scale HUD */}
-          {state.selectedBandIds.length >= 2 && (
-            <div
-              data-testid="able-eq-gain-scale-hud"
-              className="absolute top-2.5 right-3 liquid-glass-popover rounded-lg px-3 py-2 border border-white/[0.1] flex items-center gap-2.5 shadow-xl"
-            >
-              <Layers className="w-3.5 h-3.5 text-[var(--daw-accent)]" />
-              <div className="text-[10px] font-mono">
-                <div className="text-white font-bold">
-                  {state.selectedBandIds.length} Bands Selected
-                </div>
-                <div className="text-[#8e9e95] text-[8.5px]">Proportional Gain Scale</div>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onChangeState({
-                    ...state,
-                    bands: scaleSelectedBandsGain(state.bands, state.selectedBandIds, 0.8),
-                  })
-                }
-                className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.1] text-[10px] font-mono hover:bg-white/[0.12] cursor-pointer"
-              >
-                ×0.8
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onChangeState({
-                    ...state,
-                    bands: scaleSelectedBandsGain(state.bands, state.selectedBandIds, 1.25),
-                  })
-                }
-                className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.1] text-[10px] font-mono hover:bg-white/[0.12] cursor-pointer"
-              >
-                ×1.25
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onChangeState({
-                    ...state,
-                    bands: scaleSelectedBandsGain(state.bands, state.selectedBandIds, -1),
-                  })
-                }
-                className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.1] text-[10px] font-mono hover:bg-white/[0.12] cursor-pointer"
-              >
-                Invert
-              </button>
-            </div>
-          )}
         </div>
 
         {/* INTERACTIVE PIANO KEYBOARD & HARMONIC RULER (C0 - C8) */}
@@ -1868,7 +2128,7 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
                 </div>
               </div>
 
-              {/* Right-Middle: Dynamic EQ + Spectral Dynamics + External Sidechain */}
+              {/* Right-Middle: Dynamic EQ + Spectral Dynamics + MIDI Pitch-Track + External SC */}
               <div className="flex flex-wrap items-center gap-2.5 border-l border-white/[0.08] pl-3">
                 <div className="flex flex-col gap-1 text-[9px] font-mono">
                   <button
@@ -1901,6 +2161,80 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
                   >
                     Spectral {selectedBand.spectralEnabled ? 'ON' : 'OFF'}
                   </button>
+                </div>
+
+                {/* MIDI Pitch-Tracking EQ Controls */}
+                <div className="flex flex-col gap-1 text-[8.5px] font-mono border-l border-white/[0.08] pl-2.5">
+                  <button
+                    type="button"
+                    data-testid="able-eq-midi-track-toggle"
+                    onClick={() =>
+                      updateBand(selectedBand.id, {
+                        midiTrackEnabled: !selectedBand.midiTrackEnabled,
+                        midiSourceTrackId: selectedBand.midiSourceTrackId ?? 'self',
+                        midiHarmonicRatio: selectedBand.midiHarmonicRatio ?? 1,
+                        midiGlideMs: selectedBand.midiGlideMs ?? 25,
+                      })
+                    }
+                    className={`flex items-center gap-1 px-2 py-0.5 rounded border cursor-pointer whitespace-nowrap ${
+                      selectedBand.midiTrackEnabled
+                        ? 'bg-sky-500/25 border-sky-400/50 text-sky-200 font-bold'
+                        : 'bg-black/40 border-white/[0.08] text-[#8b9c93] hover:text-white'
+                    }`}
+                    title="Track live/sequenced MIDI pitch on the band frequency (Pro-Q 4 Pitch Follow)"
+                  >
+                    <Music2 className="w-2.5 h-2.5" />
+                    <span>MIDI Track</span>
+                  </button>
+                  {selectedBand.midiTrackEnabled && (
+                    <div className="flex items-center gap-1">
+                      <select
+                        value={selectedBand.midiSourceTrackId ?? 'self'}
+                        onChange={(e) =>
+                          updateBand(selectedBand.id, { midiSourceTrackId: e.target.value })
+                        }
+                        className="bg-black/50 border border-white/[0.1] rounded px-1 py-0.5 text-[8.5px] text-[#dce5df] max-w-[78px]"
+                        title="MIDI Source Track"
+                      >
+                        <option value="self" className="bg-[#121614]">Self</option>
+                        {competingTracks.map((t) => (
+                          <option key={t.id} value={t.id} className="bg-[#121614]">
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={selectedBand.midiHarmonicRatio ?? 1}
+                        onChange={(e) =>
+                          updateBand(selectedBand.id, {
+                            midiHarmonicRatio: Number(e.target.value) as 0.5 | 1 | 2 | 3 | 4,
+                          })
+                        }
+                        className="bg-black/50 border border-white/[0.1] rounded px-1 py-0.5 text-[8.5px] text-sky-200"
+                        title="Harmonic Multiplier"
+                      >
+                        <option value={0.5} className="bg-[#121614]">0.5×</option>
+                        <option value={1} className="bg-[#121614]">1×</option>
+                        <option value={2} className="bg-[#121614]">2×</option>
+                        <option value={3} className="bg-[#121614]">3×</option>
+                        <option value={4} className="bg-[#121614]">4×</option>
+                      </select>
+                      <select
+                        value={selectedBand.midiGlideMs ?? 25}
+                        onChange={(e) =>
+                          updateBand(selectedBand.id, { midiGlideMs: Number(e.target.value) })
+                        }
+                        className="bg-black/50 border border-white/[0.1] rounded px-1 py-0.5 text-[8.5px] text-[#b5c4bc]"
+                        title="MIDI Pitch Glide Time"
+                      >
+                        <option value={0} className="bg-[#121614]">0ms</option>
+                        <option value={15} className="bg-[#121614]">15ms</option>
+                        <option value={35} className="bg-[#121614]">35ms</option>
+                        <option value={80} className="bg-[#121614]">80ms</option>
+                        <option value={150} className="bg-[#121614]">150ms</option>
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 {(selectedBand.dynamicEnabled || selectedBand.spectralEnabled) && (
@@ -1991,7 +2325,7 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
                 )}
               </div>
 
-              {/* Far Right: Per-band Bypass, Solo, Invert Gain, Delete */}
+              {/* Far Right: Per-band Bypass, Solo Toggle, Momentary Audition Hold, Invert Gain, Delete */}
               <div className="flex items-center gap-1 border-l border-white/[0.08] pl-2.5">
                 <button
                   type="button"
@@ -2013,9 +2347,42 @@ export const AbleEqProModal: React.FC<AbleEqProModalProps> = ({
                       ? 'bg-amber-400/25 border-amber-400/60 text-amber-200'
                       : 'bg-black/40 border-white/[0.08] text-[#8e9e95] hover:text-white'
                   }`}
-                  title="Solo Band (Alt+Click node)"
+                  title="Toggle Band Solo (Alt+Click node)"
                 >
                   <Headphones className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="able-eq-hold-audition-btn"
+                  onPointerDown={() => {
+                    momentarySoloRef.current = {
+                      bandId: selectedBand.id,
+                      prevSolo: selectedBand.solo,
+                    };
+                    if (!selectedBand.solo) {
+                      updateBand(selectedBand.id, { solo: true });
+                    }
+                  }}
+                  onPointerUp={() => {
+                    if (momentarySoloRef.current) {
+                      updateBand(momentarySoloRef.current.bandId, {
+                        solo: momentarySoloRef.current.prevSolo,
+                      });
+                      momentarySoloRef.current = null;
+                    }
+                  }}
+                  onPointerLeave={() => {
+                    if (momentarySoloRef.current) {
+                      updateBand(momentarySoloRef.current.bandId, {
+                        solo: momentarySoloRef.current.prevSolo,
+                      });
+                      momentarySoloRef.current = null;
+                    }
+                  }}
+                  className="px-1.5 py-1 rounded border text-[9px] font-mono bg-black/40 border-white/[0.08] text-[#a5b5ad] hover:border-amber-400/50 hover:text-amber-200 cursor-pointer whitespace-nowrap"
+                  title="Press & hold to momentarily solo/audition this frequency band"
+                >
+                  Hold
                 </button>
                 <button
                   type="button"

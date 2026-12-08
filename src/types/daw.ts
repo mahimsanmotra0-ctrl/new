@@ -96,7 +96,10 @@ export interface MidiNote {
   startBeat: number; // 0 to N
   durationBeats: number;
   velocity: number;
+  velocityDeviation?: number; // -64 to +64 Ableton-style randomization range
   chance?: number; // 0 to 100 probability percentage (default 100)
+  isSlide?: boolean; // FL Studio-style portamento/slide note
+  muted?: boolean; // Note mute toggle
   mpe?: MidiNoteMpeCurveSet;
 }
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { GripHorizontal, Minimize2, X } from 'lucide-react';
 import type { BottomDeckTabId } from '../utils/workspaceManager';
@@ -105,6 +105,11 @@ export const FloatingDeckWindow: React.FC<FloatingDeckWindowProps> = ({
   onClose,
   children,
 }) => {
+  const [isOverDock, setIsOverDock] = useState(false);
+  const isOverDockRef = useRef(false);
+  const onDockRef = useRef(onDock);
+  onDockRef.current = onDock;
+
   const dragSessionRef = useRef<{
     kind: 'move' | `resize-${ResizeDirection}`;
     startX: number;
@@ -114,6 +119,18 @@ export const FloatingDeckWindow: React.FC<FloatingDeckWindowProps> = ({
     startWidth: number;
     startHeight: number;
   } | null>(null);
+
+  const setDockDropIndicator = useCallback((active: boolean) => {
+    isOverDockRef.current = active;
+    setIsOverDock(active);
+    if (typeof document !== 'undefined') {
+      if (active) {
+        document.documentElement.dataset.dockDropActive = 'true';
+      } else {
+        delete document.documentElement.dataset.dockDropActive;
+      }
+    }
+  }, []);
 
   const handleMouseMove = useCallback(
     (e: MouseEvent) => {
@@ -136,6 +153,25 @@ export const FloatingDeckWindow: React.FC<FloatingDeckWindowProps> = ({
           width: s.startWidth,
           height: s.startHeight,
         });
+
+        let over = false;
+        const dockEl =
+          (typeof document !== 'undefined' &&
+            (document.querySelector('[data-dock-zone="true"]') ||
+              document.querySelector('[data-testid="piano-roll-deck"]'))) as HTMLElement | null;
+        if (dockEl) {
+          const dr = dockEl.getBoundingClientRect();
+          const effectiveTop = dr.height >= 80 ? dr.top : Math.min(dr.top, vh - 110);
+          over =
+            e.clientX >= dr.left &&
+            e.clientX <= dr.right &&
+            e.clientY >= effectiveTop - 10;
+        } else {
+          over = e.clientY >= vh - 110;
+        }
+        if (over !== isOverDockRef.current) {
+          setDockDropIndicator(over);
+        }
         return;
       }
 
@@ -173,13 +209,21 @@ export const FloatingDeckWindow: React.FC<FloatingDeckWindowProps> = ({
         });
       }
     },
-    [minHeight, minWidth, onChangeRect]
+    [minHeight, minWidth, onChangeRect, setDockDropIndicator]
   );
 
   const handleMouseUp = useCallback(() => {
+    const wasMoving = dragSessionRef.current?.kind === 'move';
+    const shouldDock = wasMoving && isOverDockRef.current;
     dragSessionRef.current = null;
     document.body.style.cursor = '';
-  }, []);
+    if (isOverDockRef.current) {
+      setDockDropIndicator(false);
+    }
+    if (shouldDock) {
+      onDockRef.current();
+    }
+  }, [setDockDropIndicator]);
 
   useEffect(() => {
     window.addEventListener('mousemove', handleMouseMove);
@@ -188,6 +232,7 @@ export const FloatingDeckWindow: React.FC<FloatingDeckWindowProps> = ({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
       document.body.style.cursor = '';
+      delete document.documentElement.dataset.dockDropActive;
     };
   }, [handleMouseMove, handleMouseUp]);
 
@@ -218,7 +263,11 @@ export const FloatingDeckWindow: React.FC<FloatingDeckWindowProps> = ({
         height: `${rect.height}px`,
         zIndex,
       }}
-      className="fixed flex flex-col rounded-xl liquid-glass-popover text-[var(--daw-text)] overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.6)]"
+      className={`fixed flex flex-col rounded-xl liquid-glass-popover text-[var(--daw-text)] overflow-hidden transition-[box-shadow,transform,opacity] duration-150 ${
+        isOverDock
+          ? 'ring-2 ring-[var(--daw-accent)] shadow-[0_0_30px_var(--daw-accent-ring),0_20px_50px_rgba(0,0,0,0.55)] opacity-95 scale-[0.985]'
+          : 'shadow-[0_24px_70px_rgba(0,0,0,0.6)]'
+      }`}
     >
       {/* 8-Way Resize Handles */}
       <div
@@ -291,6 +340,11 @@ export const FloatingDeckWindow: React.FC<FloatingDeckWindowProps> = ({
           <span className="text-[11.5px] font-bold tracking-tight text-[var(--daw-text)] truncate whitespace-nowrap">
             {title}
           </span>
+          {isOverDock && (
+            <span className="px-1.5 py-0.5 rounded bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] text-[9px] font-mono font-bold uppercase tracking-wider animate-pulse shrink-0">
+              Drop to Dock
+            </span>
+          )}
           {subtitle && (
             <>
               <span className="text-[var(--daw-text-subtle)]" aria-hidden="true">

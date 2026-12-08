@@ -5,7 +5,9 @@ import {
 } from '../types/ableEqPro';
 import {
   computeAutoGainCompensationDb,
+  computeSpectralResonanceFactor,
   getAbleEqPdcLatency,
+  midiPitchToTrackedFreqHz,
 } from '../utils/ableEqProDsp';
 
 function dbToLin(db: number): number {
@@ -107,6 +109,8 @@ export class AbleEqAudioProcessor {
   private dynamicEnvelopes: Map<string, number> = new Map();
   private autoThreshEma: Map<string, number> = new Map();
   public readonly activeDynamicOffsets: Record<string, number> = {};
+  public readonly activeMidiFreqOverrides: Record<string, number> = {};
+  private spectralFreqBinsDb: Float32Array<ArrayBuffer> | null = null;
 
   // Lazy Pre/Post FFT Taps (8192)
   private preSplitter: ChannelSplitterNode | null = null;
@@ -566,23 +570,82 @@ export class AbleEqAudioProcessor {
   }
 
   /**
-   * 60Hz real-time Dynamic EQ & External Sidechain envelope modulator.
-   * Reads actual RMS dBFS from self or any competing track and updates active gain offsets.
+   * 60Hz real-time Dynamic EQ, Spectral Resonance Suppression, and MIDI Pitch-Tracking modulator.
    */
-  public tickDynamics(getTrackRmsDb: (trackId: string) => number): boolean {
+  public tickDynamics(
+    getTrackRmsDb: (trackId: string) => number,
+    getTrackActiveMidiPitch?: (trackId: string) => number | null
+  ): boolean {
     const state = this.currentState;
     if (!state) return false;
-    let hasDynamic = false;
+    let hasActiveMod = false;
     const now = this.ctx.currentTime;
+    const sr = this.ctx.sampleRate || 48000;
+
+    // Lazily read pre-EQ FFT bins only if at least one band has Spectral Dynamics enabled
+    let spectralFftBins: Float32Array<ArrayBuffer> | null = null;
+    const needsSpectralFft = state.bands.some((b) => b.enabled && b.spectralEnabled);
+    if (needsSpectralFft) {
+      if (!this.preAnalyserL || !this.preAnalyserR) {
+        const split = this.ctx.createChannelSplitter(2);
+        const aL = this.ctx.createAnalyser();
+        const aR = this.ctx.createAnalyser();
+        aL.fftSize = 8192;
+        aR.fftSize = 8192;
+        aL.smoothingTimeConstant = 0;
+        aR.smoothingTimeConstant = 0;
+        this.input.connect(split);
+        split.connect(aL, 0);
+        split.connect(aR, 1);
+        this.preSplitter = split;
+        this.preAnalyserL = aL;
+        this.preAnalyserR = aR;
+      }
+      if (this.preAnalyserL) {
+        const binCount = this.preAnalyserL.frequencyBinCount;
+        if (!this.spectralFreqBinsDb || this.spectralFreqBinsDb.length !== binCount) {
+          this.spectralFreqBinsDb = new Float32Array(new ArrayBuffer(binCount * 4));
+        }
+        this.preAnalyserL.getFloatFrequencyData(this.spectralFreqBinsDb);
+        spectralFftBins = this.spectralFreqBinsDb;
+      }
+    }
 
     for (const band of state.bands) {
+      const bn = this.bandNodes.find((n) => n.bandId === band.id);
+
+      // 1. Live MIDI Pitch-Tracking EQ Band Frequency
+      let effectiveFreqHz = Math.max(15, Math.min(sr * 0.48, band.freqHz));
+      if (band.enabled && band.midiTrackEnabled && getTrackActiveMidiPitch) {
+        hasActiveMod = true;
+        const activePitch = getTrackActiveMidiPitch(band.midiSourceTrackId || 'self');
+        if (activePitch !== null && Number.isFinite(activePitch)) {
+          effectiveFreqHz = Math.max(
+            15,
+            Math.min(sr * 0.48, midiPitchToTrackedFreqHz(activePitch, band.midiHarmonicRatio ?? 1))
+          );
+          this.activeMidiFreqOverrides[band.id] = effectiveFreqHz;
+        } else {
+          delete this.activeMidiFreqOverrides[band.id];
+        }
+        if (bn) {
+          const glideSec = Math.max(0.004, Math.min(0.25, (band.midiGlideMs ?? 18) / 1000));
+          for (const node of [...bn.stagesL, ...bn.stagesR]) {
+            node.frequency.setTargetAtTime(effectiveFreqHz, now, glideSec);
+          }
+        }
+      } else if (this.activeMidiFreqOverrides[band.id] !== undefined) {
+        delete this.activeMidiFreqOverrides[band.id];
+      }
+
+      // 2. Dynamic EQ + Pro-Q 4 Spectral Resonance Suppression
       if (!band.enabled || (!band.dynamicEnabled && !band.spectralEnabled)) {
         if (this.activeDynamicOffsets[band.id]) {
           this.activeDynamicOffsets[band.id] = 0;
         }
         continue;
       }
-      hasDynamic = true;
+      hasActiveMod = true;
       const srcDb = getTrackRmsDb(band.sidechainTrackId || 'self');
       const prevEnv = this.dynamicEnvelopes.get(band.id) ?? -72;
       const attAlpha = Math.max(0.08, Math.min(0.95, 16 / Math.max(1, band.attackMs)));
@@ -601,13 +664,25 @@ export class AbleEqAudioProcessor {
 
       const overDb = Math.max(0, envDb - thresh);
       const ratioNorm = Math.min(1, overDb / 18);
+
+      let spectralResFactor = 0;
+      if (band.spectralEnabled && spectralFftBins) {
+        spectralResFactor = computeSpectralResonanceFactor({
+          fftMagDb: spectralFftBins,
+          sampleRate: sr,
+          targetHz: effectiveFreqHz,
+          q: band.q,
+          densityPct: band.spectralDensity,
+        });
+      }
+
       const dynOffset = band.spectralEnabled
-        ? -Math.abs(Math.min(0, band.dynamicRangeDb) || -6) * ratioNorm
+        ? -Math.abs(Math.min(0, band.dynamicRangeDb) || -6) *
+          Math.min(1, Math.max(ratioNorm * 0.55, spectralResFactor))
         : band.dynamicRangeDb * ratioNorm;
 
       this.activeDynamicOffsets[band.id] = dynOffset;
 
-      const bn = this.bandNodes.find((n) => n.bandId === band.id);
       if (bn && (band.shape === 'bell' || band.shape === 'lowshelf' || band.shape === 'highshelf')) {
         const sign = band.invertGain ? -1 : 1;
         const targetGain = Math.max(-30, Math.min(30, (band.gainDb + dynOffset) * sign));
@@ -616,7 +691,7 @@ export class AbleEqAudioProcessor {
         }
       }
     }
-    return hasDynamic;
+    return hasActiveMod;
   }
 
   public dispose() {

@@ -93,6 +93,7 @@ import {
   buildTrackPresetForPianoSkin,
   isPianoKeysSet1Track,
 } from './utils/pianoKeysStage';
+import { mergeOverlappingSamePitchNotes } from './utils/pianoRollSelection';
 import { VstPluginWindow } from './components/VstPluginWindow';
 import { SpecularCursorGlow } from './components/SpecularCursorGlow';
 import { BUILTIN_VST_PLUGINS, createVstInstance, getVstDefinition } from './utils/vstPlugins';
@@ -3597,7 +3598,7 @@ export default function App() {
       ...p,
       tracks: p.tracks.map((t) => {
         if (t.id !== p.selectedTrackId) return t;
-        const nextNotes = [...t.notes, note];
+        const nextNotes = mergeOverlappingSamePitchNotes([...t.notes, note], note.id);
         const nextClips = ensureTrackMidiClipsCoverNotes(t, nextNotes);
         return {
           ...t,

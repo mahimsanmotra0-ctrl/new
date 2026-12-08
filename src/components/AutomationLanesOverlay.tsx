@@ -256,8 +256,9 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
     const startBeat = pt.beat;
     const startVal = pt.value;
     const onMove = (ev: MouseEvent) => {
-      const dxBeats = (ev.clientX - startMouseX) / Math.max(8, pixelsPerBeat);
-      const dyNorm = -(ev.clientY - startMouseY) / Math.max(24, svgHeight);
+      const fine = ev.shiftKey ? 0.25 : 1;
+      const dxBeats = ((ev.clientX - startMouseX) * fine) / Math.max(8, pixelsPerBeat);
+      const dyNorm = (-(ev.clientY - startMouseY) * fine) / Math.max(24, svgHeight);
       const nextPt: AutomationPoint = {
         ...pt,
         beat: Math.max(0, Math.min(totalBeats, Number((startBeat + dxBeats).toFixed(3)))),
@@ -279,12 +280,32 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
     window.addEventListener('mouseup', onUp);
   };
 
+  const handleDragSegmentTension = (p0: AutomationPoint, startMouseY: number) => {
+    const baseTension = p0.tension || 0;
+    const onMove = (ev: MouseEvent) => {
+      const fine = ev.shiftKey ? 0.35 : 1;
+      const delta = (-(ev.clientY - startMouseY) * fine) / 48;
+      const nextTension = Math.max(-1, Math.min(1, Number((baseTension + delta).toFixed(2))));
+      commitUpdatedPoints(
+        sortedPoints.map((p) => (p.id === p0.id ? { ...p, tension: nextTension } : p))
+      );
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const glowFilterId = `trk_auto_glow_${trackId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+
   return (
     <div
       data-testid={`track-auto-overlay-${trackId}`}
       className="absolute inset-0 z-[26] pointer-events-none flex items-end"
     >
-      {/* On-Track SVG Automation Curve & Breakpoints (full lane height; pointer-events-none on empty backdrop so clips stay selectable/draggable) */}
+      {/* On-Track SVG Automation Curve & Breakpoints */}
       <svg
         width={svgWidth}
         height={svgHeight}
@@ -295,6 +316,13 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
             <stop offset="0%" stopColor={strokeHex} stopOpacity={0.14} />
             <stop offset="100%" stopColor={strokeHex} stopOpacity={0.01} />
           </linearGradient>
+          <filter id={glowFilterId} x="-10%" y="-20%" width="120%" height="140%">
+            <feGaussianBlur stdDeviation="1.3" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
         </defs>
 
         {areaD && <path d={areaD} fill={`url(#${gradId})`} pointerEvents="none" />}
@@ -306,9 +334,27 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
             strokeWidth={12}
             className="pointer-events-auto cursor-crosshair"
             onMouseDown={(e) => {
-              if (e.button === 0 && !e.altKey) e.stopPropagation();
+              if (e.button !== 0) return;
+              if (e.altKey && sortedPoints.length >= 2) {
+                e.stopPropagation();
+                const svgEl = e.currentTarget.ownerSVGElement;
+                const rect = svgEl?.getBoundingClientRect();
+                if (!rect) return;
+                const clickBeat = (e.clientX - rect.left + windowOriginPx) / Math.max(1, pixelsPerBeat);
+                const segIdx = sortedPoints.findIndex(
+                  (p, i) => i < sortedPoints.length - 1 && clickBeat >= p.beat && clickBeat <= sortedPoints[i + 1].beat
+                );
+                if (segIdx >= 0) {
+                  handleDragSegmentTension(sortedPoints[segIdx], e.clientY);
+                }
+                return;
+              }
+              if (!e.altKey) e.stopPropagation();
             }}
-            onClick={handleLineClick}
+            onClick={(e) => {
+              if (e.altKey) return;
+              handleLineClick(e);
+            }}
             onDoubleClick={(e) => e.stopPropagation()}
           />
         )}
@@ -317,14 +363,48 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
             d={pathD}
             fill="none"
             stroke={strokeHex}
-            strokeWidth={1.85}
-            strokeDasharray={isVirtual ? '5 3' : undefined}
+            strokeWidth={1.65}
             strokeLinecap="round"
             strokeLinejoin="round"
-            strokeOpacity={0.9}
+            strokeOpacity={0.92}
+            filter={`url(#${glowFilterId})`}
             pointerEvents="none"
           />
         )}
+
+        {/* Subtle Segment Curve Tension Handles (solid pill, Alt+drag or drag midpoint) */}
+        {sortedPoints.slice(0, -1).map((p0, idx) => {
+          const p1 = sortedPoints[idx + 1];
+          if ((p1.beat - p0.beat) * pixelsPerBeat < 28) return null;
+          const midBeat = (p0.beat + p1.beat) / 2;
+          const midVal = interpolateAutomationSegment(p0.value, p1.value, 0.5, p0.curve, p0.tension);
+          const cx = midBeat * pixelsPerBeat - windowOriginPx;
+          if (cx < -12 || cx > svgWidth + 12) return null;
+          const cy = Math.max(4, Math.min(svgHeight - 4, (1 - midVal) * svgHeight));
+          return (
+            <rect
+              key={`st_${p0.id}`}
+              x={cx - 4.5}
+              y={cy - 1.75}
+              width={9}
+              height={3.5}
+              rx={1.75}
+              fill="#0b1510"
+              stroke={strokeHex}
+              strokeOpacity={0.68}
+              strokeWidth={1}
+              className="pointer-events-auto cursor-ns-resize opacity-55 hover:opacity-100 transition-opacity"
+              onClick={(e) => e.stopPropagation()}
+              onMouseDown={(e) => {
+                if (e.button !== 0) return;
+                e.stopPropagation();
+                handleDragSegmentTension(p0, e.clientY);
+              }}
+            >
+              <title>Drag vertically (or Alt+Drag segment) to bend curve tension</title>
+            </rect>
+          );
+        })}
 
         {sortedPoints.map((pt) => {
           const cx = pt.beat * pixelsPerBeat - windowOriginPx;
@@ -336,36 +416,53 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
             denormalizeAutomationValue(displayLane, pt.value)
           );
           return (
-            <circle
-              key={pt.id}
-              cx={cx}
-              cy={cy}
-              r={isSel ? 4.8 : 3.8}
-              fill={isSel ? '#ffffff' : strokeHex}
-              stroke="#07100c"
-              strokeWidth={1.5}
-              className="pointer-events-auto cursor-grab active:cursor-grabbing"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSelectedPointId(pt.id);
-                if (e.altKey) {
+            <g key={pt.id}>
+              {isSel && (
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={6}
+                  fill="none"
+                  stroke={strokeHex}
+                  strokeOpacity={0.38}
+                  strokeWidth={1}
+                  pointerEvents="none"
+                />
+              )}
+              <circle
+                cx={cx}
+                cy={cy}
+                r={isSel ? 3.5 : 2.7}
+                fill={isSel ? '#ffffff' : strokeHex}
+                stroke="#07100c"
+                strokeWidth={1.25}
+                className="pointer-events-auto cursor-grab active:cursor-grabbing"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedPointId(pt.id);
+                  if (e.altKey) {
+                    commitUpdatedPoints(sortedPoints.filter((p) => p.id !== pt.id));
+                  }
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
                   commitUpdatedPoints(sortedPoints.filter((p) => p.id !== pt.id));
-                }
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                commitUpdatedPoints(sortedPoints.filter((p) => p.id !== pt.id));
-              }}
-              onMouseDown={(e) => {
-                if (e.button !== 0 || e.altKey) return;
-                e.stopPropagation();
-                setSelectedPointId(pt.id);
-                handleDragPoint(pt, e.clientX, e.clientY);
-              }}
-            >
-              <title>{`${displayLane.paramLabel}: ${domVal} @ Beat ${pt.beat.toFixed(2)} (Drag • Right-click/Alt-click delete)`}</title>
-            </circle>
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  commitUpdatedPoints(sortedPoints.filter((p) => p.id !== pt.id));
+                }}
+                onMouseDown={(e) => {
+                  if (e.button !== 0 || e.altKey) return;
+                  e.stopPropagation();
+                  setSelectedPointId(pt.id);
+                  handleDragPoint(pt, e.clientX, e.clientY);
+                }}
+              >
+                <title>{`${displayLane.paramLabel}: ${domVal} @ Beat ${pt.beat.toFixed(2)} (Drag • Shift+Drag fine • Double-click/Right-click delete)`}</title>
+              </circle>
+            </g>
           );
         })}
       </svg>
@@ -590,8 +687,9 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
     const startBeat = pt.beat;
     const startVal = pt.value;
     const onMove = (ev: MouseEvent) => {
-      const dxBeats = (ev.clientX - startMouseX) / Math.max(8, pixelsPerBeat);
-      const dyNorm = -(ev.clientY - startMouseY) / Math.max(24, heightPx);
+      const fine = ev.shiftKey ? 0.25 : 1;
+      const dxBeats = ((ev.clientX - startMouseX) * fine) / Math.max(8, pixelsPerBeat);
+      const dyNorm = (-(ev.clientY - startMouseY) * fine) / Math.max(24, heightPx);
       const nextPt: AutomationPoint = {
         ...pt,
         beat: Math.max(0, Math.min(totalBeats, Number((startBeat + dxBeats).toFixed(3)))),
@@ -617,7 +715,8 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
   const handleDragTension = (p0: AutomationPoint, startMouseY: number) => {
     const baseTension = p0.tension || 0;
     const onMove = (ev: MouseEvent) => {
-      const delta = -(ev.clientY - startMouseY) / 48;
+      const fine = ev.shiftKey ? 0.35 : 1;
+      const delta = (-(ev.clientY - startMouseY) * fine) / 48;
       const nextTension = Math.max(-1, Math.min(1, Number((baseTension + delta).toFixed(2))));
       onUpdateLane({
         ...lane,
@@ -808,17 +907,40 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
       <svg
         width={svgWidth}
         height={heightPx}
-        onClick={handleCanvasClick}
+        onMouseDown={(e) => {
+          if (e.button === 0 && e.altKey && sortedPoints.length >= 2) {
+            e.stopPropagation();
+            const rect = e.currentTarget.getBoundingClientRect();
+            const clickBeat = (e.clientX - rect.left) / Math.max(1, pixelsPerBeat);
+            const segIdx = sortedPoints.findIndex(
+              (p, i) => i < sortedPoints.length - 1 && clickBeat >= p.beat && clickBeat <= sortedPoints[i + 1].beat
+            );
+            if (segIdx >= 0) {
+              handleDragTension(sortedPoints[segIdx], e.clientY);
+            }
+          }
+        }}
+        onClick={(e) => {
+          if (e.altKey) return;
+          handleCanvasClick(e);
+        }}
         className="block cursor-crosshair select-none"
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={accentColor} stopOpacity={0.28} />
-            <stop offset="100%" stopColor={accentColor} stopOpacity={0.02} />
+            <stop offset="0%" stopColor={accentColor} stopOpacity={0.22} />
+            <stop offset="100%" stopColor={accentColor} stopOpacity={0.015} />
           </linearGradient>
+          <filter id={`${gradId}_glow`} x="-10%" y="-20%" width="120%" height="140%">
+            <feGaussianBlur stdDeviation="1.4" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
         </defs>
 
-        {/* Subtle Ableton-style Value Percentage Guides */}
+        {/* Clean solid reference guides */}
         {[0.25, 0.5, 0.75].map((ratio) => (
           <line
             key={ratio}
@@ -826,8 +948,7 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
             x2={svgWidth}
             y1={heightPx * ratio}
             y2={heightPx * ratio}
-            stroke="rgba(255,255,255,0.06)"
-            strokeDasharray={ratio === 0.5 ? '4 4' : '2 6'}
+            stroke={ratio === 0.5 ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.045)'}
             strokeWidth={1}
           />
         ))}
@@ -839,40 +960,47 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
             d={pathD}
             fill="none"
             stroke={accentColor}
-            strokeWidth={2}
+            strokeWidth={1.7}
             strokeLinecap="round"
             strokeLinejoin="round"
-            strokeOpacity={0.95}
+            strokeOpacity={0.94}
+            filter={`url(#${gradId}_glow)`}
           />
         )}
 
-        {/* Segment Tension Diamond Handles */}
+        {/* Minimalist Segment Tension Pill Handles */}
         {sortedPoints.slice(0, -1).map((p0, idx) => {
           const p1 = sortedPoints[idx + 1];
+          if ((p1.beat - p0.beat) * pixelsPerBeat < 24) return null;
           const midBeat = (p0.beat + p1.beat) / 2;
           const midVal = interpolateAutomationSegment(p0.value, p1.value, 0.5, p0.curve, p0.tension);
           const cx = midBeat * pixelsPerBeat;
           const cy = Math.max(4, Math.min(heightPx - 4, (1 - midVal) * heightPx));
           return (
-            <polygon
+            <rect
               key={`t_${p0.id}`}
-              points={`${cx},${cy - 4} ${cx + 4},${cy} ${cx},${cy + 4} ${cx - 4},${cy}`}
+              x={cx - 4.5}
+              y={cy - 1.75}
+              width={9}
+              height={3.5}
+              rx={1.75}
               fill="#0a130f"
               stroke={accentColor}
-              strokeWidth={1.3}
-              className="cursor-ns-resize hover:brightness-125"
+              strokeOpacity={0.75}
+              strokeWidth={1}
+              className="cursor-ns-resize opacity-60 hover:opacity-100 transition-opacity"
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => {
                 e.stopPropagation();
                 handleDragTension(p0, e.clientY);
               }}
             >
-              <title>Drag vertically to bend curve tension ({p0.curve})</title>
-            </polygon>
+              <title>Drag vertically (or Alt+Drag segment) to bend curve tension ({p0.curve})</title>
+            </rect>
           );
         })}
 
-        {/* Breakpoint Handles */}
+        {/* Crisp Breakpoint Nodes */}
         {sortedPoints.map((pt) => {
           const cx = pt.beat * pixelsPerBeat;
           const cy = Math.max(4, Math.min(heightPx - 4, (1 - pt.value) * heightPx));
@@ -884,20 +1012,20 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
                 <circle
                   cx={cx}
                   cy={cy}
-                  r={7.5}
+                  r={6.2}
                   fill="none"
                   stroke={accentColor}
-                  strokeOpacity={0.45}
-                  strokeWidth={1.2}
+                  strokeOpacity={0.4}
+                  strokeWidth={1.1}
                 />
               )}
               <circle
                 cx={cx}
                 cy={cy}
-                r={isSel ? 4.8 : 3.8}
+                r={isSel ? 3.8 : 2.9}
                 fill={isSel ? '#ffffff' : accentColor}
                 stroke="#0a130f"
-                strokeWidth={1.5}
+                strokeWidth={1.3}
                 className="cursor-grab active:cursor-grabbing"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -908,6 +1036,13 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
                       points: sortedPoints.filter((p) => p.id !== pt.id),
                     });
                   }
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  onUpdateLane({
+                    ...lane,
+                    points: sortedPoints.filter((p) => p.id !== pt.id),
+                  });
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -924,7 +1059,7 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
                   handleDragPoint(pt, e.clientX, e.clientY);
                 }}
               >
-                <title>{`Beat ${pt.beat.toFixed(2)} • ${domVal} (Drag • Right-click/Alt-click delete)`}</title>
+                <title>{`Beat ${pt.beat.toFixed(2)} • ${domVal} (Drag • Shift+Drag fine • Double-click/Right-click delete)`}</title>
               </circle>
             </g>
           );

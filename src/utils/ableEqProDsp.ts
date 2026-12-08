@@ -266,6 +266,10 @@ export function createAbleEqBand(
     sidechainTrackId: overrides.sidechainTrackId ?? 'self',
     spectralEnabled: overrides.spectralEnabled ?? false,
     spectralDensity: overrides.spectralDensity ?? 65,
+    midiTrackEnabled: overrides.midiTrackEnabled ?? false,
+    midiSourceTrackId: overrides.midiSourceTrackId ?? 'self',
+    midiHarmonicRatio: overrides.midiHarmonicRatio ?? 1,
+    midiGlideMs: overrides.midiGlideMs ?? 18,
     color:
       overrides.color ??
       ABLE_EQ_BAND_PALETTE[(Math.max(1, num) - 1) % ABLE_EQ_BAND_PALETTE.length],
@@ -837,3 +841,61 @@ export function sample64BandProfileFromColumns(smoothedDb: Float32Array): number
   }
   return out;
 }
+
+/**
+ * Converts a MIDI pitch + harmonic ratio into a clamped AbleEQ band frequency (Hz).
+ */
+export function midiPitchToTrackedFreqHz(
+  midiPitch: number,
+  harmonicRatio: number = 1
+): number {
+  const fundamental = 440 * Math.pow(2, (midiPitch - 69) / 12);
+  const scaled = fundamental * Math.max(0.25, Math.min(8, harmonicRatio || 1));
+  return Math.max(ABLE_EQ_MIN_HZ, Math.min(ABLE_EQ_MAX_HZ, scaled));
+}
+
+/**
+ * Computes normalized [0..1] spectral resonance prominence around a target frequency
+ * from a linear/log magnitude spectrum (Pro-Q 4 style Spectral Dynamics trigger).
+ */
+export function computeSpectralResonanceFactor(params: {
+  fftMagDb: Float32Array;
+  sampleRate: number;
+  targetHz: number;
+  q: number;
+  densityPct: number;
+}): number {
+  const { fftMagDb, sampleRate, targetHz, q, densityPct } = params;
+  const binCount = fftMagDb.length;
+  if (binCount < 8 || sampleRate <= 0) return 0;
+
+  const nyquist = sampleRate * 0.5;
+  const clampedHz = Math.max(20, Math.min(nyquist * 0.95, targetHz));
+  const centerBin = Math.max(1, Math.min(binCount - 2, Math.round((clampedHz / nyquist) * (binCount - 1))));
+  const bwOct = 1 / Math.max(0.5, q);
+  const spanBins = Math.max(2, Math.min(32, Math.round(centerBin * bwOct * 0.45)));
+
+  let peakDb = -120;
+  for (let b = Math.max(1, centerBin - 2); b <= Math.min(binCount - 1, centerBin + 2); b++) {
+    const val = fftMagDb[b];
+    if (Number.isFinite(val) && val > peakDb) peakDb = val;
+  }
+
+  let neighborSum = 0;
+  let neighborCount = 0;
+  const outerLo = Math.max(1, centerBin - spanBins * 2);
+  const outerHi = Math.min(binCount - 1, centerBin + spanBins * 2);
+  for (let b = outerLo; b <= outerHi; b++) {
+    if (Math.abs(b - centerBin) <= 2) continue;
+    const val = fftMagDb[b];
+    if (Number.isFinite(val)) {
+      neighborSum += val;
+      neighborCount++;
+    }
+  }
+  const avgNeighborDb = neighborCount > 0 ? neighborSum / neighborCount : peakDb;
+  const prominenceDb = Math.max(0, peakDb - avgNeighborDb);
+  const densityNorm = Math.max(0.15, Math.min(1.5, (densityPct ?? 65) / 65));
+  return Math.max(0, Math.min(1, ((prominenceDb - 2.5) / 14) * densityNorm));
+}
+
