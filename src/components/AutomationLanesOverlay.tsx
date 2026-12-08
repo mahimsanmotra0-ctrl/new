@@ -89,6 +89,7 @@ export interface TrackAutomationSurfaceOverlayProps {
   fx?: Track['fx'];
   focusedParamId?: string | null;
   isMaster?: boolean;
+  readOnly?: boolean;
   onCommitLane: (updatedLanes: AutomationLane[], editedLane: AutomationLane) => void;
   onAddSubLane?: (lane: AutomationLane) => void;
 }
@@ -112,6 +113,7 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
   fx,
   focusedParamId,
   isMaster = false,
+  readOnly = false,
   onCommitLane,
   onAddSubLane,
 }) => {
@@ -169,21 +171,30 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
     [displayLane.points]
   );
 
+  const authoredPassiveLanes = useMemo(
+    () =>
+      lanes.filter(
+        (l) => !l.bypassed && Array.isArray(l.points) && l.points.length >= 2
+      ),
+    [lanes]
+  );
+
   const svgHeight = Math.max(30, laneHeightPx - 18);
   const svgWidth = Math.max(320, surfaceWidthPx);
   const accentColor = 'var(--daw-accent, #57d99f)';
   const strokeHex = '#57d99f';
   const gradId = `trk_auto_surface_${trackId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 
-  const { pathD, areaD } = useMemo(() => {
-    if (sortedPoints.length === 0) return { pathD: '', areaD: '' };
+  const buildLanePaths = (pts: AutomationPoint[]) => {
+    const ordered = [...pts].sort((a, b) => a.beat - b.beat);
+    if (ordered.length === 0) return { pathD: '', areaD: '' };
     const coords: Array<{ x: number; y: number }> = [];
-    const firstY = Math.max(4, Math.min(svgHeight - 4, (1 - sortedPoints[0].value) * svgHeight));
+    const firstY = Math.max(4, Math.min(svgHeight - 4, (1 - ordered[0].value) * svgHeight));
     coords.push({ x: 0, y: firstY });
 
-    for (let i = 0; i < sortedPoints.length - 1; i++) {
-      const p0 = sortedPoints[i];
-      const p1 = sortedPoints[i + 1];
+    for (let i = 0; i < ordered.length - 1; i++) {
+      const p0 = ordered[i];
+      const p1 = ordered[i + 1];
       const samples = p0.curve === 'linear' && Math.abs(p0.tension) < 0.01 ? 2 : 14;
       for (let s = 0; s <= samples; s++) {
         const t = s / samples;
@@ -195,7 +206,7 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
         });
       }
     }
-    const lastPt = sortedPoints[sortedPoints.length - 1];
+    const lastPt = ordered[ordered.length - 1];
     coords.push({
       x: svgWidth,
       y: Math.max(4, Math.min(svgHeight - 4, (1 - lastPt.value) * svgHeight)),
@@ -206,7 +217,17 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
       .join(' ');
     const fill = `${line} L${svgWidth.toFixed(1)},${svgHeight} L0,${svgHeight} Z`;
     return { pathD: line, areaD: fill };
-  }, [sortedPoints, pixelsPerBeat, windowOriginPx, svgHeight, svgWidth]);
+  };
+
+  const { pathD, areaD } = useMemo(
+    () => buildLanePaths(sortedPoints),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sortedPoints, pixelsPerBeat, windowOriginPx, svgHeight, svgWidth]
+  );
+
+  if (readOnly && authoredPassiveLanes.length === 0) {
+    return null;
+  }
 
   const activePoint =
     sortedPoints.find((p) => p.id === selectedPointId) ||
@@ -313,11 +334,12 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={strokeHex} stopOpacity={0.14} />
-            <stop offset="100%" stopColor={strokeHex} stopOpacity={0.01} />
+            <stop offset="0%" stopColor={strokeHex} stopOpacity={0.045} />
+            <stop offset="55%" stopColor={strokeHex} stopOpacity={0.01} />
+            <stop offset="100%" stopColor={strokeHex} stopOpacity={0} />
           </linearGradient>
           <filter id={glowFilterId} x="-10%" y="-20%" width="120%" height="140%">
-            <feGaussianBlur stdDeviation="1.3" result="blur" />
+            <feGaussianBlur stdDeviation="0.4" result="blur" />
             <feMerge>
               <feMergeNode in="blur" />
               <feMergeNode in="SourceGraphic" />
@@ -325,55 +347,95 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
           </filter>
         </defs>
 
-        {areaD && <path d={areaD} fill={`url(#${gradId})`} pointerEvents="none" />}
-        {pathD && (
-          <path
-            d={pathD}
-            fill="none"
-            stroke="transparent"
-            strokeWidth={12}
-            className="pointer-events-auto cursor-crosshair"
-            onMouseDown={(e) => {
-              if (e.button !== 0) return;
-              if (e.altKey && sortedPoints.length >= 2) {
-                e.stopPropagation();
-                const svgEl = e.currentTarget.ownerSVGElement;
-                const rect = svgEl?.getBoundingClientRect();
-                if (!rect) return;
-                const clickBeat = (e.clientX - rect.left + windowOriginPx) / Math.max(1, pixelsPerBeat);
-                const segIdx = sortedPoints.findIndex(
-                  (p, i) => i < sortedPoints.length - 1 && clickBeat >= p.beat && clickBeat <= sortedPoints[i + 1].beat
-                );
-                if (segIdx >= 0) {
-                  handleDragSegmentTension(sortedPoints[segIdx], e.clientY);
-                }
-                return;
-              }
-              if (!e.altKey) e.stopPropagation();
-            }}
-            onClick={(e) => {
-              if (e.altKey) return;
-              handleLineClick(e);
-            }}
-            onDoubleClick={(e) => e.stopPropagation()}
-          />
-        )}
-        {pathD && (
-          <path
-            d={pathD}
-            fill="none"
-            stroke={strokeHex}
-            strokeWidth={1.65}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeOpacity={0.92}
-            filter={`url(#${glowFilterId})`}
-            pointerEvents="none"
-          />
+        {readOnly ? (
+          authoredPassiveLanes.map((aLane, laneIdx) => {
+            const paths = buildLanePaths(aLane.points || []);
+            const laneColor = laneIdx === 0 ? strokeHex : (aLane.color || strokeHex);
+            return (
+              <g key={aLane.id}>
+                {laneIdx === 0 && paths.areaD && (
+                  <path
+                    d={paths.areaD}
+                    fill={`url(#${gradId})`}
+                    opacity={0.22}
+                    pointerEvents="none"
+                  />
+                )}
+                {paths.pathD && (
+                  <path
+                    d={paths.pathD}
+                    fill="none"
+                    stroke={laneColor}
+                    strokeWidth={laneIdx === 0 ? 1.65 : 1.25}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeOpacity={laneIdx === 0 ? 0.94 : 0.62}
+                    pointerEvents="none"
+                  />
+                )}
+              </g>
+            );
+          })
+        ) : (
+          <>
+            {areaD && (
+              <path
+                d={areaD}
+                fill={`url(#${gradId})`}
+                pointerEvents="none"
+              />
+            )}
+            {pathD && (
+              <path
+                d={pathD}
+                fill="none"
+                stroke="transparent"
+                strokeWidth={12}
+                className="pointer-events-auto cursor-crosshair"
+                onMouseDown={(e) => {
+                  if (e.button !== 0) return;
+                  if (e.altKey && sortedPoints.length >= 2) {
+                    e.stopPropagation();
+                    const svgEl = e.currentTarget.ownerSVGElement;
+                    const rect = svgEl?.getBoundingClientRect();
+                    if (!rect) return;
+                    const clickBeat = (e.clientX - rect.left + windowOriginPx) / Math.max(1, pixelsPerBeat);
+                    const segIdx = sortedPoints.findIndex(
+                      (p, i) => i < sortedPoints.length - 1 && clickBeat >= p.beat && clickBeat <= sortedPoints[i + 1].beat
+                    );
+                    if (segIdx >= 0) {
+                      handleDragSegmentTension(sortedPoints[segIdx], e.clientY);
+                    }
+                    return;
+                  }
+                  if (!e.altKey) e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  if (e.altKey) return;
+                  handleLineClick(e);
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
+              />
+            )}
+            {pathD && (
+              <path
+                d={pathD}
+                fill="none"
+                stroke={strokeHex}
+                strokeWidth={1.65}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeOpacity={0.92}
+                filter={`url(#${glowFilterId})`}
+                pointerEvents="none"
+              />
+            )}
+          </>
         )}
 
         {/* Subtle Segment Curve Tension Handles (solid pill, Alt+drag or drag midpoint) */}
-        {sortedPoints.slice(0, -1).map((p0, idx) => {
+        {!readOnly &&
+          sortedPoints.slice(0, -1).map((p0, idx) => {
           const p1 = sortedPoints[idx + 1];
           if ((p1.beat - p0.beat) * pixelsPerBeat < 28) return null;
           const midBeat = (p0.beat + p1.beat) / 2;
@@ -406,7 +468,8 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
           );
         })}
 
-        {sortedPoints.map((pt) => {
+        {!readOnly &&
+          sortedPoints.map((pt) => {
           const cx = pt.beat * pixelsPerBeat - windowOriginPx;
           if (cx < -12 || cx > svgWidth + 12) return null;
           const cy = Math.max(4, Math.min(svgHeight - 4, (1 - pt.value) * svgHeight));
@@ -467,7 +530,8 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
         })}
       </svg>
 
-      {/* Compact Sticky Overlay Controls Pill in Bottom-Left Corner (keeps clip headers & fade handles clear) */}
+      {/* Compact Sticky Overlay Controls Pill in Bottom-Left Corner (only when Automation Mode is active) */}
+      {!readOnly && (
       <div
         data-testid={`track-auto-overlay-badge-${trackId}`}
         onMouseDown={(e) => e.stopPropagation()}
@@ -530,6 +594,7 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
           </button>
         )}
       </div>
+      )}
     </div>
   );
 };
@@ -928,11 +993,12 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={accentColor} stopOpacity={0.22} />
-            <stop offset="100%" stopColor={accentColor} stopOpacity={0.015} />
+            <stop offset="0%" stopColor={accentColor} stopOpacity={0.055} />
+            <stop offset="60%" stopColor={accentColor} stopOpacity={0.012} />
+            <stop offset="100%" stopColor={accentColor} stopOpacity={0} />
           </linearGradient>
           <filter id={`${gradId}_glow`} x="-10%" y="-20%" width="120%" height="140%">
-            <feGaussianBlur stdDeviation="1.4" result="blur" />
+            <feGaussianBlur stdDeviation="0.45" result="blur" />
             <feMerge>
               <feMergeNode in="blur" />
               <feMergeNode in="SourceGraphic" />

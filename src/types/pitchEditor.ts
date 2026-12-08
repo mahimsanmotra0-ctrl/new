@@ -131,6 +131,8 @@ export interface NoteBlob {
   gainDb: number;
   /** True for breath/consonant/sibilant bursts ("s", "t", "ch", breath) */
   isSibilant: boolean;
+  /** Confidence of pitch/sibilance classification (0..1) */
+  classificationConfidence?: number;
   /** Voice layer index for Polyphonic DNA stacked chords (0 = root/top, 1..n = harmony voices) */
   voiceIndex?: number;
   /** Internal slip/phase offset in seconds */
@@ -164,6 +166,12 @@ export interface PitchEditorMacros {
   vibratoScale: number;
   /** 0..100% speed/crispness of inter-note glide/portamento */
   transitionSpeed: number;
+  /** 0..100% high-frequency de-esser attenuation on sibilant/breath blobs */
+  deEssAmount?: number;
+  /** -36..+6 dB global level trim for breath/sibilant segments */
+  breathGainDb?: number;
+  /** Preserve natural throat formants automatically when shifting pitch */
+  formantPreserve?: boolean;
 }
 
 export interface PitchChordSlot {

@@ -131,3 +131,74 @@ test('mergeOverlappingSamePitchNotes merges overlaps on same pitch while keeping
   assert.equal(merged.filter((n) => n.isSlide).length, 1);
   assert.equal(merged.filter((n) => n.pitch === 64).length, 1);
 });
+
+test('duplicateSelectedNotes duplicates selected chord immediately after its bounding span', async () => {
+  const { duplicateSelectedNotes } = await import('./pianoRollSelection');
+  const notes: MidiNote[] = [
+    makeNote('c1', 60, 0, 1),
+    makeNote('e1', 64, 0, 1),
+    makeNote('g1', 67, 0.5, 1), // ends at 1.5 -> total span = 1.5
+    makeNote('keep', 72, 4, 0.5),
+  ];
+
+  const res = duplicateSelectedNotes(notes, new Set(['c1', 'e1', 'g1']));
+  assert.equal(res.duplicatedIds.length, 3);
+  assert.equal(res.nextNotes.length, 7);
+
+  const clones = res.nextNotes.filter((n) => res.duplicatedIds.includes(n.id));
+  assert.deepEqual(
+    clones.map((c) => ({ pitch: c.pitch, startBeat: c.startBeat })),
+    [
+      { pitch: 60, startBeat: 1.5 },
+      { pitch: 64, startBeat: 1.5 },
+      { pitch: 67, startBeat: 2 },
+    ]
+  );
+});
+
+test('copyNotesToPianoRollClipboard and pastePianoRollClipboard paste cleanly across tracks and step forward on same track', async () => {
+  const { copyNotesToPianoRollClipboard, pastePianoRollClipboard } = await import('./pianoRollSelection');
+  const notes: MidiNote[] = [
+    makeNote('n1', 60, 1, 0.5),
+    makeNote('n2', 64, 1.5, 0.5),
+  ];
+
+  const clip = copyNotesToPianoRollClipboard(notes, new Set(['n1', 'n2']), 'trk_1');
+  assert.ok(clip);
+  assert.equal(clip!.minStartBeat, 1);
+  assert.equal(clip!.maxEndBeat, 2);
+
+  // Paste onto same track at beat 1 (where originals live) -> auto-advances to beat 2
+  const sameTrackPaste = pastePianoRollClipboard({
+    existingNotes: notes,
+    clipboard: clip!,
+    targetTrackId: 'trk_1',
+    playheadBeat: 1,
+  });
+  assert.equal(sameTrackPaste.pastedStartBeat, 2);
+  const pastedSame = sameTrackPaste.nextNotes.filter((n) => sameTrackPaste.pastedIds.includes(n.id));
+  assert.deepEqual(
+    pastedSame.map((n) => ({ pitch: n.pitch, startBeat: n.startBeat })),
+    [
+      { pitch: 60, startBeat: 2 },
+      { pitch: 64, startBeat: 2.5 },
+    ]
+  );
+
+  // Paste onto a different track at playhead beat 4 -> pastes starting at beat 4
+  const otherTrackPaste = pastePianoRollClipboard({
+    existingNotes: [],
+    clipboard: clip!,
+    targetTrackId: 'trk_2',
+    playheadBeat: 4,
+  });
+  assert.equal(otherTrackPaste.pastedStartBeat, 4);
+  assert.deepEqual(
+    otherTrackPaste.nextNotes.map((n) => ({ pitch: n.pitch, startBeat: n.startBeat })),
+    [
+      { pitch: 60, startBeat: 4 },
+      { pitch: 64, startBeat: 4.5 },
+    ]
+  );
+});
+

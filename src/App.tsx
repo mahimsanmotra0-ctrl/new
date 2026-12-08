@@ -987,8 +987,24 @@ export default function App() {
       }
     };
 
+    const handlePointerDownFocus = (ev: PointerEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      if (
+        target.closest('[data-testid="piano-roll-deck"]') ||
+        target.closest('[data-floating-deck-tab="piano"]') ||
+        target.closest('[data-floating-deck-tab="drumlanes"]')
+      ) {
+        document.body.dataset.dawActiveArea = 'piano-roll';
+      } else if (target.closest('[data-testid="arrangement-timeline"]')) {
+        document.body.dataset.dawActiveArea = 'timeline';
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerDownFocus, true);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
+      window.removeEventListener('pointerdown', handlePointerDownFocus, true);
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
@@ -1440,7 +1456,6 @@ export default function App() {
       const nextProject: ProjectState = {
         ...p,
         masterVolume: vol,
-        automationVisible: true,
         automationLanes: lanes,
       };
       projectRef.current = nextProject;
@@ -6615,6 +6630,7 @@ export default function App() {
             setProject((p) => ({ ...p, selectedTrackId: trkId }));
             if (isMasterSelected && spectrumPlacement === 'dock') setIsSpectrumDeckOpen(false);
             if (forcePianoRoll) {
+              document.body.dataset.dawActiveArea = 'piano-roll';
               const targetTrack = projectRef.current.tracks.find((t) => t.id === trkId);
               const resolvedTab = openTab || getDefaultTabForTrack(targetTrack);
               deckAutoHideGraceUntilRef.current = Date.now() + 4500;

@@ -17,10 +17,13 @@ import {
   midiToHzWithRef,
   moveBlobsPitch,
   parseChordSymbol,
+  removeTimeAnchorPin,
+  resetBlobsToNeutral,
   shouldClipAutoOpenPitchEditor,
   snapMidiToPitchScale,
   splitBlobAtTime,
   stretchBlobTimingWithElasticity,
+  toggleBlobSibilanceClassification,
   upsertTimeAnchorPin,
 } from './pitchEditorMath';
 import { NoteBlob } from '../types/pitchEditor';
@@ -230,3 +233,48 @@ test('shouldClipAutoOpenPitchEditor routes audio/vocal/bass/guitar/piano/committ
     true
   );
 });
+
+test('removeTimeAnchorPin, toggleBlobSibilanceClassification, resetBlobsToNeutral, and Gaussian pencil smoothing work cleanly', () => {
+  const b1 = makeSampleBlob('b1', 0, 1.0, 62, 15);
+  const anchored = upsertTimeAnchorPin([b1], 'b1', 0.5, 0.72);
+  assert.equal(anchored.blobs[0].timeAnchors.length, 1);
+
+  const removed = removeTimeAnchorPin(anchored.blobs, 'b1', anchored.anchorId);
+  assert.equal(removed[0].timeAnchors.length, 0);
+
+  const toggled = toggleBlobSibilanceClassification(removed, new Set(['b1']));
+  assert.equal(toggled[0].isSibilant, true);
+  const toggledBack = toggleBlobSibilanceClassification(toggled, new Set(['b1']));
+  assert.equal(toggledBack[0].isSibilant, false);
+
+  const edited = [
+    {
+      ...anchored.blobs[0],
+      targetMidiNote: 67,
+      centsOffset: -30,
+      formantShiftSt: 4,
+      gainDb: -6,
+      driftScale: 0.9,
+      vibratoScale: 0.2,
+    },
+  ];
+  const major = createDefaultPitchScaleConfig(0, 'major');
+  const reset = resetBlobsToNeutral(edited, new Set(['b1']), major);
+  assert.equal(reset[0].targetMidiNote, 62);
+  assert.equal(reset[0].centsOffset, 15);
+  assert.equal(reset[0].formantShiftSt, 0);
+  assert.equal(reset[0].gainDb, 0);
+  assert.equal(reset[0].driftScale, 0);
+  assert.equal(reset[0].vibratoScale, 1);
+  assert.equal(reset[0].timeAnchors.length, 0);
+
+  // Gaussian smooth curve reduces jaggedness vs raw noisy stroke
+  const noisyStroke = Array.from({ length: 12 }, (_, i) => ({
+    timeSec: i / 11,
+    midiPitch: 64 + (i % 2 === 0 ? 1.5 : -1.5),
+  }));
+  const smoothed = applyFreehandPitchCurveToBlobs([b1], noisyStroke, 100, major);
+  const maxSwing = Math.max(...smoothed[0].pitchTracePoints.map((p) => Math.abs(p.midiPitch - 64)));
+  assert.ok(maxSwing < 1.1, `expected Gaussian smoothing to damp alternating spikes, got maxSwing=${maxSwing}`);
+});
+

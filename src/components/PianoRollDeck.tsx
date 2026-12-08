@@ -34,6 +34,9 @@ import {
   Scissors,
   TrendingUp,
   Music2,
+  Copy,
+  ClipboardPaste,
+  CopyPlus,
 } from 'lucide-react';
 import {
   ChannelStripPreset,
@@ -141,10 +144,14 @@ import {
 } from '../utils/viewportCulling';
 import {
   BatchNoteSnapshot,
+  PianoRollNoteClipboard,
   computeMarqueeSelectedNoteIds,
+  copyNotesToPianoRollClipboard,
+  duplicateSelectedNotes,
   filterOutNoteIds,
   mergeOverlappingSamePitchNotes,
   moveSelectedNotesBatch,
+  pastePianoRollClipboard,
   resolveNotesToDeleteOnRightClick,
 } from '../utils/pianoRollSelection';
 import {
@@ -618,6 +625,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   const [noteDuration, setNoteDuration] = useState<number>(0.25); // 1/16 default
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(() => new Set());
+  const [pianoRollClipboard, setPianoRollClipboard] = useState<PianoRollNoteClipboard | null>(null);
   const [extraBars, setExtraBars] = useState<number>(0);
 
   const selectSingleNote = useCallback((id: string | null) => {
@@ -634,6 +642,12 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       setSelectedNoteId(first.done ? null : first.value);
     }
   }, []);
+
+  // Clear note selection when switching tracks (keep pianoRollClipboard so notes paste across Piano Rolls)
+  useEffect(() => {
+    setSelectedNoteId(null);
+    setSelectedNoteIds(new Set());
+  }, [selectedTrack?.id]);
 
   const [marqueeBox, setMarqueeBox] = useState<{
     mode: 'chromatic' | 'drum';
@@ -1907,7 +1921,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     };
   }, [rulerDrag]);
 
-  // Keyboard shortcuts: L toggles Line-Draw, Esc cancels/exits Line-Draw, Alt+V ghost notes toggle, Q quantize, Delete/Backspace, Arrows
+  // Keyboard shortcuts: L toggles Line-Draw, Esc cancels/exits Line-Draw, Alt+V ghost notes toggle, Q quantize, Ctrl+D/C/V/X/A, Delete/Backspace, Arrows
   const keyboardShortcutHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyboardShortcutHandlerRef.current = (e: KeyboardEvent) => {
       if (
@@ -1917,6 +1931,32 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       ) {
         return;
       }
+
+      const activeSelectionSet =
+        selectedNoteIds.size > 0
+          ? selectedNoteIds
+          : selectedNoteId
+          ? new Set([selectedNoteId])
+          : new Set<string>();
+
+      const isPianoRollSurfaceOpen =
+        !showDeckMinimized &&
+        Boolean(selectedTrack) &&
+        (activeTab === 'piano' ||
+          activeTab === 'drumlanes' ||
+          effectiveFloatingTabs.includes('piano') ||
+          effectiveFloatingTabs.includes('drumlanes'));
+
+      const isPianoRollEditorFocused =
+        isPianoRollSurfaceOpen &&
+        (isFullScreen ||
+          document.body.dataset.dawActiveArea === 'piano-roll' ||
+          Boolean(
+            e.target instanceof HTMLElement &&
+              (e.target.closest('[data-testid="piano-roll-deck"]') ||
+                e.target.closest('[data-floating-deck-tab="piano"]') ||
+                e.target.closest('[data-floating-deck-tab="drumlanes"]'))
+          ));
 
       if (e.key === 'Escape') {
         if (activeSketchStrokeRef.current) {
@@ -1936,12 +1976,113 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
         }
       }
 
-      // Ctrl/Cmd + A selects all notes on the active MIDI/Drum track
+      // Ctrl/Cmd + A selects all notes on the active MIDI/Drum track when Piano Roll is active
       if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) {
-        if ((activeTab === 'piano' || activeTab === 'drumlanes') && selectedTrack && selectedTrack.notes.length > 0) {
+        if (isPianoRollEditorFocused && selectedTrack && selectedTrack.notes.length > 0) {
           e.preventDefault();
+          e.stopPropagation();
           const allIds = new Set(selectedTrack.notes.map((n) => n.id));
           selectNoteSet(allIds, selectedTrack.notes[0]?.id ?? null);
+          return;
+        }
+      }
+
+      // Ctrl/Cmd + C copies selected notes into isolated Piano Roll clipboard (pastes ONLY into Piano Rolls)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'c' || e.key === 'C')) {
+        if (isPianoRollEditorFocused && selectedTrack && onUpdateTrack) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (activeSelectionSet.size > 0) {
+            const copied = copyNotesToPianoRollClipboard(
+              selectedTrack.notes,
+              activeSelectionSet,
+              selectedTrack.id
+            );
+            if (copied) {
+              setPianoRollClipboard(copied);
+              setRiffFeedback(
+                `Copied ${copied.notes.length} note${copied.notes.length > 1 ? 's' : ''} (Ctrl+V in Piano Roll)`
+              );
+              window.setTimeout(
+                () => setRiffFeedback((prev) => (prev?.startsWith('Copied ') ? null : prev)),
+                1800
+              );
+            }
+          }
+          return;
+        }
+      }
+
+      // Ctrl/Cmd + X cuts selected notes into isolated Piano Roll clipboard
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'x' || e.key === 'X')) {
+        if (isPianoRollEditorFocused && selectedTrack && onUpdateTrack && activeSelectionSet.size > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          const copied = copyNotesToPianoRollClipboard(
+            selectedTrack.notes,
+            activeSelectionSet,
+            selectedTrack.id
+          );
+          if (copied) {
+            setPianoRollClipboard(copied);
+            onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+            onUpdateTrack(selectedTrack.id, {
+              notes: filterOutNoteIds(selectedTrack.notes, activeSelectionSet),
+            });
+            selectSingleNote(null);
+          }
+          return;
+        }
+      }
+
+      // Ctrl/Cmd + V pastes ONLY Piano Roll clipboard notes into the active Piano Roll
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'v' || e.key === 'V')) {
+        if (isPianoRollEditorFocused && selectedTrack && onUpdateTrack) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (pianoRollClipboard && pianoRollClipboard.notes.length > 0) {
+            const anchorBeat =
+              localPreviewState !== 'stopped' ? localPreviewBeat : audioEngine.getPlayheadBeat();
+            const pasted = pastePianoRollClipboard({
+              existingNotes: selectedTrack.notes,
+              clipboard: pianoRollClipboard,
+              targetTrackId: selectedTrack.id,
+              playheadBeat: anchorBeat,
+              fallbackStepBeats: noteDuration,
+            });
+            if (pasted.pastedIds.length > 0) {
+              onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+              if (pasted.pastedEndBeat >= totalBeats - 4) {
+                setExtraBars((prev) => prev + Math.max(8, Math.ceil((pasted.pastedEndBeat - totalBeats) / 4) + 4));
+              }
+              onUpdateTrack(selectedTrack.id, { notes: pasted.nextNotes });
+              selectNoteSet(new Set(pasted.pastedIds), pasted.pastedIds[0] ?? null);
+            }
+          }
+          return;
+        }
+      }
+
+      // Ctrl/Cmd + D duplicates selected notes immediately after their span
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'd' || e.key === 'D')) {
+        if (isPianoRollEditorFocused && selectedTrack && onUpdateTrack) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (activeSelectionSet.size > 0) {
+            const dup = duplicateSelectedNotes(
+              selectedTrack.notes,
+              activeSelectionSet,
+              noteDuration
+            );
+            if (dup.duplicatedIds.length > 0) {
+              onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+              if (dup.maxEndBeat >= totalBeats - 4) {
+                setExtraBars((prev) => prev + Math.max(8, Math.ceil((dup.maxEndBeat - totalBeats) / 4) + 4));
+              }
+              onUpdateTrack(selectedTrack.id, { notes: dup.nextNotes });
+              selectNoteSet(new Set(dup.duplicatedIds), dup.duplicatedIds[0] ?? null);
+            }
+          }
           return;
         }
       }
@@ -2043,16 +2184,10 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
         }
       }
 
-      const activeSelectionSet =
-        selectedNoteIds.size > 0
-          ? selectedNoteIds
-          : selectedNoteId
-          ? new Set([selectedNoteId])
-          : new Set<string>();
-
       // Delete selected note(s) via Backspace or Delete
-      if ((e.key === 'Backspace' || e.key === 'Delete') && activeSelectionSet.size > 0) {
+      if ((e.key === 'Backspace' || e.key === 'Delete') && activeSelectionSet.size > 0 && isPianoRollEditorFocused) {
         e.preventDefault();
+        e.stopPropagation();
         if (activeSelectionSet.size > 1 && selectedTrack && onUpdateTrack) {
           onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
           onUpdateTrack(selectedTrack.id, {
@@ -2183,8 +2318,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => keyboardShortcutHandlerRef.current(e);
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, []);
 
   // Clamp custom deck height if viewport shrinks
@@ -3768,6 +3903,112 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 )}
               </div>
             )}
+
+            {/* Piano Roll Note Edit Actions: Copy · Paste · Duplicate */}
+            <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded-[6px] border border-white/[0.09] shrink-0">
+              <button
+                type="button"
+                data-testid="piano-roll-copy-btn"
+                disabled={!selectedTrack || (selectedNoteIds.size === 0 && !selectedNoteId)}
+                onClick={() => {
+                  if (!selectedTrack) return;
+                  const activeSel =
+                    selectedNoteIds.size > 0
+                      ? selectedNoteIds
+                      : selectedNoteId
+                      ? new Set([selectedNoteId])
+                      : new Set<string>();
+                  const copied = copyNotesToPianoRollClipboard(
+                    selectedTrack.notes,
+                    activeSel,
+                    selectedTrack.id
+                  );
+                  if (copied) {
+                    setPianoRollClipboard(copied);
+                    setRiffFeedback(
+                      `Copied ${copied.notes.length} note${copied.notes.length > 1 ? 's' : ''} (Ctrl+V in Piano Roll)`
+                    );
+                    window.setTimeout(
+                      () => setRiffFeedback((prev) => (prev?.startsWith('Copied ') ? null : prev)),
+                      1800
+                    );
+                  }
+                }}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[#cfdad4] hover:text-white hover:bg-white/[0.08] disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer whitespace-nowrap"
+                title="Copy selected notes (Ctrl+C — pastes only into Piano Rolls)"
+              >
+                <Copy className="w-2.5 h-2.5 shrink-0" />
+                <span>Copy</span>
+              </button>
+              <button
+                type="button"
+                data-testid="piano-roll-paste-btn"
+                disabled={!selectedTrack || !onUpdateTrack || !pianoRollClipboard || pianoRollClipboard.notes.length === 0}
+                onClick={() => {
+                  if (!selectedTrack || !onUpdateTrack || !pianoRollClipboard) return;
+                  const anchorBeat =
+                    localPreviewState !== 'stopped' ? localPreviewBeat : audioEngine.getPlayheadBeat();
+                  const pasted = pastePianoRollClipboard({
+                    existingNotes: selectedTrack.notes,
+                    clipboard: pianoRollClipboard,
+                    targetTrackId: selectedTrack.id,
+                    playheadBeat: anchorBeat,
+                    fallbackStepBeats: noteDuration,
+                  });
+                  if (pasted.pastedIds.length > 0) {
+                    onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                    if (pasted.pastedEndBeat >= totalBeats - 4) {
+                      setExtraBars((prev) => prev + Math.max(8, Math.ceil((pasted.pastedEndBeat - totalBeats) / 4) + 4));
+                    }
+                    onUpdateTrack(selectedTrack.id, { notes: pasted.nextNotes });
+                    selectNoteSet(new Set(pasted.pastedIds), pasted.pastedIds[0] ?? null);
+                  }
+                }}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[#cfdad4] hover:text-white hover:bg-white/[0.08] disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer whitespace-nowrap"
+                title={
+                  pianoRollClipboard?.notes.length
+                    ? `Paste ${pianoRollClipboard.notes.length} copied note${pianoRollClipboard.notes.length > 1 ? 's' : ''} into Piano Roll (Ctrl+V)`
+                    : 'Paste copied notes into Piano Roll (Ctrl+V)'
+                }
+              >
+                <ClipboardPaste className="w-2.5 h-2.5 shrink-0" />
+                <span>Paste</span>
+              </button>
+              <button
+                type="button"
+                data-testid="piano-roll-duplicate-btn"
+                disabled={!selectedTrack || !onUpdateTrack || (selectedNoteIds.size === 0 && !selectedNoteId)}
+                onClick={() => {
+                  if (!selectedTrack || !onUpdateTrack) return;
+                  const activeSel =
+                    selectedNoteIds.size > 0
+                      ? selectedNoteIds
+                      : selectedNoteId
+                      ? new Set([selectedNoteId])
+                      : new Set<string>();
+                  if (activeSel.size === 0) return;
+                  const dup = duplicateSelectedNotes(
+                    selectedTrack.notes,
+                    activeSel,
+                    noteDuration
+                  );
+                  if (dup.duplicatedIds.length > 0) {
+                    onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                    if (dup.maxEndBeat >= totalBeats - 4) {
+                      setExtraBars((prev) => prev + Math.max(8, Math.ceil((dup.maxEndBeat - totalBeats) / 4) + 4));
+                    }
+                    onUpdateTrack(selectedTrack.id, { notes: dup.nextNotes });
+                    selectNoteSet(new Set(dup.duplicatedIds), dup.duplicatedIds[0] ?? null);
+                  }
+                }}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[#57d99f] hover:bg-[#57d99f] hover:text-stone-950 font-semibold disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer whitespace-nowrap"
+                title="Duplicate selected notes (Ctrl+D)"
+              >
+                <CopyPlus className="w-2.5 h-2.5 shrink-0" />
+                <span>Dup</span>
+              </button>
+            </div>
+
             <button
               type="button"
               data-testid="piano-roll-quantize-btn"
@@ -5475,7 +5716,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                               );
                               const isSelected = selectedNoteId === note.id || selectedNoteIds.has(note.id);
                               const vel = clampVelocity(note.velocity);
-                              const velOpacity = 0.42 + 0.58 * (vel / 127);
+                              const velOpacity = 0.62 + 0.38 * (vel / 127);
 
                               return (
                                 <div
@@ -5569,10 +5810,10 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                       selectNoteSet(next);
                                     }
                                   }}
-                                  className={`piano-note-chip absolute top-0 bottom-0 rounded-[2px] flex items-center justify-between z-20 border ${
+                                  className={`group/note piano-note-chip absolute top-[1px] bottom-[1px] rounded-[4px] flex items-center justify-between z-20 border ${
                                     isSelected
-                                      ? 'border-[var(--daw-selection)] daw-selection-glow z-30'
-                                      : 'border-white/25'
+                                      ? 'border-white/90 z-30'
+                                      : 'border-white/25 border-t-white/45 border-b-black/35'
                                   } cursor-grab active:cursor-grabbing`}
                                   style={{
                                     left: `${leftPx}px`,
@@ -5585,7 +5826,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                   {isSelected && (
                                     <AnimatedSelectionTrace
                                       variant="note"
-                                      radiusPx={2}
+                                      radiusPx={4}
                                       color="var(--daw-selection)"
                                     />
                                   )}
@@ -5603,13 +5844,13 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                         edge: 'left',
                                       });
                                     }}
-                                    className="w-2 h-full cursor-ew-resize hover:bg-white/60 active:bg-white rounded-l-xs flex items-center justify-center shrink-0 border-r border-black/10"
+                                    className="w-1.5 h-full cursor-ew-resize hover:bg-white/25 active:bg-white/40 rounded-l-[3px] flex items-center justify-center shrink-0"
                                     title="Drag left edge to resize note start"
                                   >
-                                    <div className="w-0.5 h-2 bg-stone-900/60 rounded-full" />
+                                    <div className="w-[1.5px] h-2 bg-stone-950/45 rounded-full opacity-0 group-hover/note:opacity-100 transition-opacity" />
                                   </div>
 
-                                  <span className="text-[7.5px] font-bold text-stone-950 truncate select-none px-0.5 pointer-events-none">
+                                  <span className="text-[7.5px] font-bold text-stone-950/90 truncate select-none px-0.5 pointer-events-none">
                                     {key}
                                   </span>
 
@@ -5627,10 +5868,10 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                         edge: 'right',
                                       });
                                     }}
-                                    className="w-2.5 h-full cursor-ew-resize hover:bg-white/60 active:bg-white rounded-r-xs flex items-center justify-center shrink-0 border-l border-black/10"
+                                    className="w-2 h-full cursor-ew-resize hover:bg-white/25 active:bg-white/40 rounded-r-[3px] flex items-center justify-center shrink-0"
                                     title="Drag right edge to resize note length"
                                   >
-                                    <div className="w-0.5 h-2 bg-stone-900/60 rounded-full" />
+                                    <div className="w-[1.5px] h-2 bg-stone-950/45 rounded-full opacity-0 group-hover/note:opacity-100 transition-opacity" />
                                   </div>
                                 </div>
                               );
@@ -6028,7 +6269,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                 );
                                 const isSelected = selectedNoteId === note.id || selectedNoteIds.has(note.id);
                                 const vel = clampVelocity(note.velocity);
-                                const velOpacity = 0.42 + 0.58 * (vel / 127);
+                                const velOpacity = 0.62 + 0.38 * (vel / 127);
                                 const isMicro = Math.abs(note.pitch - Math.round(note.pitch)) > 1e-4;
                                 const microOffsetPx = (Math.round(note.pitch) - note.pitch) * pianoRowHeight;
                                 const pitchLabel = formatMidiPitchName(note.pitch);
@@ -6138,18 +6379,18 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                          selectNoteSet(next);
                                        }
                                      }}
-                                     className={`piano-note-chip absolute top-0 bottom-0 rounded-[2px] flex items-center justify-between z-20 border ${
+                                     className={`group/note piano-note-chip absolute top-[1px] bottom-[1px] rounded-[4px] flex items-center justify-between z-20 border ${
                                        pianoToolMode === 'chop'
                                          ? 'cursor-col-resize'
                                          : 'cursor-grab active:cursor-grabbing'
                                      } ${
                                        isSelected
-                                         ? 'bg-[var(--daw-selection-2)] border-white daw-selection-glow z-30'
+                                         ? 'bg-[var(--daw-selection-2)] border-white/90 z-30'
                                          : note.isSlide
-                                         ? 'bg-[#60d3f7] border-[#bae6fd] hover:bg-[#7ae0ff] daw-accent-glow'
+                                         ? 'bg-[#60d3f7] border-white/30 border-t-white/50 border-b-black/35 hover:bg-[#75dcfa]'
                                          : isMicro
-                                         ? 'bg-[#4cd2c0] border-[#a5f3fc] hover:bg-[#5ce0ce] daw-accent-glow'
-                                         : 'bg-[#57d99f] border-[#85f3c5] hover:bg-[#68e4aa] daw-accent-glow'
+                                         ? 'bg-[#4cd2c0] border-white/30 border-t-white/50 border-b-black/35 hover:bg-[#5cdcc9]'
+                                         : 'bg-[#57d99f] border-white/25 border-t-white/45 border-b-black/35 hover:bg-[#64e0a8]'
                                      }`}
                                      style={{
                                        left: `${leftPx}px`,
@@ -6165,7 +6406,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                      {isSelected && (
                                        <AnimatedSelectionTrace
                                          variant="note"
-                                         radiusPx={2}
+                                         radiusPx={4}
                                          color="#ffffff"
                                        />
                                      )}
@@ -6183,13 +6424,13 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                            edge: 'left',
                                          });
                                        }}
-                                       className="w-2 h-full cursor-ew-resize hover:bg-stone-950/40 active:bg-stone-950/60 rounded-l-xs flex items-center justify-center shrink-0 border-r border-stone-900/10"
+                                       className="w-1.5 h-full cursor-ew-resize hover:bg-white/25 active:bg-white/40 rounded-l-[3px] flex items-center justify-center shrink-0"
                                        title="Drag left edge to resize note start"
                                      >
-                                       <div className="w-0.5 h-2 bg-stone-950/50 rounded-full" />
+                                       <div className="w-[1.5px] h-2 bg-stone-950/45 rounded-full opacity-0 group-hover/note:opacity-100 transition-opacity" />
                                      </div>
 
-                                     <span className="text-[8px] font-bold text-stone-950 truncate select-none px-0.5 pointer-events-none flex items-center gap-0.5">
+                                     <span className="text-[8px] font-bold text-stone-950/90 truncate select-none px-0.5 pointer-events-none flex items-center gap-0.5">
                                        <span>{pitchLabel}</span>
                                        {note.isSlide && (
                                          <span
@@ -6225,10 +6466,10 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                           edge: 'right',
                                         });
                                       }}
-                                      className="w-2.5 h-full cursor-ew-resize hover:bg-stone-950/40 active:bg-stone-950/60 rounded-r-xs flex items-center justify-center shrink-0 border-l border-stone-900/10"
+                                      className="w-2 h-full cursor-ew-resize hover:bg-white/25 active:bg-white/40 rounded-r-[3px] flex items-center justify-center shrink-0"
                                       title="Drag right edge to resize note duration"
                                     >
-                                      <div className="w-0.5 h-2 bg-stone-950/50 rounded-full" />
+                                      <div className="w-[1.5px] h-2 bg-stone-950/45 rounded-full opacity-0 group-hover/note:opacity-100 transition-opacity" />
                                     </div>
                                   </div>
                                 );

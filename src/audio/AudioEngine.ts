@@ -261,6 +261,8 @@ export class AudioEngine {
   // Cached rendered waveform previews per MIDI/Instrument clip: `${trackId}:${clipId}` -> { signature, bufferId }
   private clipPreviewBufferMap: Map<string, { signature: string; bufferId: string }> = new Map();
   private clipPreviewPendingMap: Map<string, Promise<{ signature: string; bufferId: string } | null>> = new Map();
+  // Temporary non-destructive live preview buffers from Vocal Pitch Editor: clipId -> tempBufferId
+  private pitchPreviewBufferMap: Map<string, string> = new Map();
 
   // Active audition source for Simpler click-anywhere playback
   private activeAuditionNode: AudioBufferSourceNode | null = null;
@@ -908,6 +910,49 @@ export class AudioEngine {
     return created;
   }
 
+  public setPitchPreviewBuffer(
+    clipId: string,
+    channels: Float32Array[],
+    sampleRate: number
+  ): string | null {
+    if (!clipId || !channels.length || channels[0].length === 0) return null;
+    const previewId = `__pitch_preview_${clipId}`;
+    const sr = sampleRate > 8000 ? sampleRate : 44100;
+    const duration = channels[0].length / sr;
+    const cloned = channels.map((ch) => new Float32Array(ch));
+    this.previewChannelsCache.set(previewId, {
+      sampleRate: sr,
+      duration,
+      channels: cloned,
+    });
+    if (this.ctx) {
+      const created = this.ctx.createBuffer(cloned.length, cloned[0].length, sr);
+      for (let c = 0; c < cloned.length; c++) {
+        created.getChannelData(c).set(cloned[c]);
+      }
+      this.audioBuffers.set(previewId, created);
+    } else {
+      this.audioBuffers.delete(previewId);
+    }
+    this.pitchPreviewBufferMap.set(clipId, previewId);
+    return previewId;
+  }
+
+  public clearPitchPreviewBuffer(clipId: string): void {
+    const previewId = this.pitchPreviewBufferMap.get(clipId) || `__pitch_preview_${clipId}`;
+    this.pitchPreviewBufferMap.delete(clipId);
+    this.audioBuffers.delete(previewId);
+    this.previewChannelsCache.delete(previewId);
+  }
+
+  public clearAllPitchPreviewBuffers(): void {
+    for (const previewId of this.pitchPreviewBufferMap.values()) {
+      this.audioBuffers.delete(previewId);
+      this.previewChannelsCache.delete(previewId);
+    }
+    this.pitchPreviewBufferMap.clear();
+  }
+
   public previewPitchEditorTone(params: {
     freqHz: number;
     durationSec?: number;
@@ -924,21 +969,28 @@ export class AudioEngine {
     }
     const now = this.ctx.currentTime;
     const dur = Math.max(0.06, Math.min(0.42, params.durationSec ?? 0.22));
-    const gainLin = Math.max(0.04, Math.min(0.9, 0.28 * Math.pow(10, (params.gainDb ?? 0) / 20)));
+    const gainLin = Math.max(0.04, Math.min(0.95, 0.34 * Math.pow(10, (params.gainDb ?? 0) / 20)));
     const formantRatio = Math.pow(2, (params.formantSt ?? 0) / 12);
 
     const outGain = this.ctx.createGain();
     outGain.gain.setValueAtTime(0.0001, now);
-    outGain.gain.linearRampToValueAtTime(gainLin, now + 0.012);
+    outGain.gain.linearRampToValueAtTime(gainLin, now + 0.01);
     outGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
 
     const formantFilter = this.ctx.createBiquadFilter();
-    formantFilter.type = 'bandpass';
-    formantFilter.frequency.setValueAtTime(
-      Math.max(220, Math.min(4800, 950 * formantRatio)),
-      now
-    );
-    formantFilter.Q.setValueAtTime(1.2, now);
+    if (params.isSibilant) {
+      formantFilter.type = 'highpass';
+      formantFilter.frequency.setValueAtTime(2400, now);
+      formantFilter.Q.setValueAtTime(0.7, now);
+    } else {
+      formantFilter.type = 'peaking';
+      formantFilter.frequency.setValueAtTime(
+        Math.max(240, Math.min(4800, 1050 * formantRatio)),
+        now
+      );
+      formantFilter.Q.setValueAtTime(1.1, now);
+      formantFilter.gain.setValueAtTime(Math.abs(params.formantSt ?? 0) > 0.2 ? 4.5 : 1.2, now);
+    }
 
     formantFilter.connect(outGain);
     outGain.connect(this.masterGain);
@@ -4826,6 +4878,14 @@ export class AudioEngine {
     }
   }
 
+  public getLoopState(): { startBeat: number; endBeat: number; isLooping: boolean } {
+    return {
+      startBeat: this.loopStartBeat,
+      endBeat: this.loopEndBeat,
+      isLooping: this.isLooping,
+    };
+  }
+
   public setLoop(startBeat: number, endBeat: number, isLooping: boolean) {
     this.loopStartBeat = Math.max(0, startBeat);
     this.loopEndBeat = Math.max(this.loopStartBeat + 0.5, endBeat);
@@ -5086,8 +5146,9 @@ export class AudioEngine {
       const clips = getTrackAudioClips(track);
       const trackPitch = (track.fx?.pitchSemitones ?? 0) + ((track.fx?.fineTuneCents ?? 0) / 100);
       clips.forEach((clip) => {
-        if (!clip.bufferId) return;
-        const buffer = this.audioBuffers.get(clip.bufferId) || this.ensureSamplerAudioBuffer(clip.bufferId);
+        const effectiveBufferId = this.pitchPreviewBufferMap.get(clip.id) || clip.bufferId;
+        if (!effectiveBufferId) return;
+        const buffer = this.audioBuffers.get(effectiveBufferId) || this.ensureSamplerAudioBuffer(effectiveBufferId);
         if (!buffer) return;
 
         const warpRate = computeClipWarpPlaybackRate(clip.sourceBpm ?? clip.detectedBpm, this.bpm, clip.warpToProjectBpm);
@@ -5110,7 +5171,7 @@ export class AudioEngine {
           const warpParams = computeClipPlaybackParams({ clip, projectBpm: this.bpm });
           const secPerBeat = 60 / Math.max(20, this.bpm || 128);
           this.playAudioBuffer(
-            clip.bufferId,
+            effectiveBufferId,
             track.id,
             baseCtxTime,
             win.offsetSec,
@@ -5269,8 +5330,9 @@ export class AudioEngine {
           const clips = getTrackAudioClips(track);
           if (clips.length > 0) {
             clips.forEach((clip) => {
-              if (!clip.bufferId) return;
-              const buffer = this.audioBuffers.get(clip.bufferId) || this.ensureSamplerAudioBuffer(clip.bufferId);
+              const effectiveBufferId = this.pitchPreviewBufferMap.get(clip.id) || clip.bufferId;
+              if (!effectiveBufferId) return;
+              const buffer = this.audioBuffers.get(effectiveBufferId) || this.ensureSamplerAudioBuffer(effectiveBufferId);
               if (!buffer) return;
               const warpRate = computeClipWarpPlaybackRate(clip.sourceBpm ?? clip.detectedBpm, this.bpm, clip.warpToProjectBpm);
               const segs = computeLoopedAudioScheduleSegments({
@@ -5294,7 +5356,7 @@ export class AudioEngine {
                 }
                 const warpParams = computeClipPlaybackParams({ clip, projectBpm: this.bpm });
                 this.playAudioBuffer(
-                  clip.bufferId,
+                  effectiveBufferId,
                   track.id,
                   nextStepTime,
                   seg.offsetSec,
@@ -5842,10 +5904,11 @@ export class AudioEngine {
     bpm: number,
     totalDurationSec: number
   ) {
-    if (!aClip.bufferId) return;
+    const effectiveBufferId = this.pitchPreviewBufferMap.get(aClip.id) || aClip.bufferId;
+    if (!effectiveBufferId) return;
     const rawBuf =
-      this.resolveOfflineAudioBuffer(offlineCtx, aClip.bufferId, undefined, Boolean(aClip.reverse)) ||
-      this.ensureSamplerAudioBuffer(aClip.bufferId);
+      this.resolveOfflineAudioBuffer(offlineCtx, effectiveBufferId, undefined, Boolean(aClip.reverse)) ||
+      this.ensureSamplerAudioBuffer(effectiveBufferId);
     if (!rawBuf) return;
 
     const clipFxSummary = summarizeClipFxForDsp(aClip.fxChain);
@@ -5853,7 +5916,7 @@ export class AudioEngine {
       clipFxSummary?.graillonConfig?.enabled
         ? this.getOrProcessGraillonBuffer(
             rawBuf,
-            `${aClip.bufferId}${aClip.reverse ? '_rev' : ''}`,
+            `${effectiveBufferId}${aClip.reverse ? '_rev' : ''}`,
             clipFxSummary.graillonConfig
           )
         : rawBuf;

@@ -232,3 +232,187 @@ export function mergeOverlappingSamePitchNotes(
   return mergedAll.sort((a, b) => a.startBeat - b.startBeat || a.pitch - b.pitch);
 }
 
+export interface PianoRollNoteClipboard {
+  notes: MidiNote[];
+  minStartBeat: number;
+  maxEndBeat: number;
+  sourceTrackId: string;
+}
+
+function createUniqueMidiNoteId(prefix: string, idx: number): string {
+  return `${prefix}_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/**
+ * Duplicates the selected MIDI notes immediately after their bounding span (`maxEndBeat - minStartBeat`).
+ * Returns the updated notes list and the IDs of the newly created duplicate notes.
+ */
+export function duplicateSelectedNotes(
+  notes: MidiNote[],
+  selectedIds: ReadonlySet<string>,
+  fallbackStepBeats = 0.25
+): {
+  nextNotes: MidiNote[];
+  duplicatedIds: string[];
+  minStartBeat: number;
+  maxEndBeat: number;
+} {
+  if (selectedIds.size === 0 || notes.length === 0) {
+    return { nextNotes: notes, duplicatedIds: [], minStartBeat: 0, maxEndBeat: 0 };
+  }
+
+  const selected = notes.filter((n) => selectedIds.has(n.id));
+  if (selected.length === 0) {
+    return { nextNotes: notes, duplicatedIds: [], minStartBeat: 0, maxEndBeat: 0 };
+  }
+
+  const minStartBeat = selected.reduce((min, n) => Math.min(min, n.startBeat), Infinity);
+  const maxEndBeat = selected.reduce(
+    (max, n) => Math.max(max, n.startBeat + Math.max(0.05, n.durationBeats)),
+    -Infinity
+  );
+  const spanBeats = Math.max(
+    fallbackStepBeats,
+    Number((maxEndBeat - minStartBeat).toFixed(4))
+  );
+
+  const duplicatedIds: string[] = [];
+  const clones: MidiNote[] = selected.map((note, idx) => {
+    const newId = createUniqueMidiNoteId('n_dup', idx);
+    duplicatedIds.push(newId);
+    return {
+      ...note,
+      id: newId,
+      startBeat: Number((note.startBeat + spanBeats).toFixed(4)),
+    };
+  });
+
+  const nextNotes = [...notes, ...clones].sort(
+    (a, b) => a.startBeat - b.startBeat || a.pitch - b.pitch
+  );
+
+  return {
+    nextNotes,
+    duplicatedIds,
+    minStartBeat: Number((minStartBeat + spanBeats).toFixed(4)),
+    maxEndBeat: Number((maxEndBeat + spanBeats).toFixed(4)),
+  };
+}
+
+/**
+ * Copies selected Piano Roll notes into an isolated Piano Roll clipboard payload
+ * (never shared with Timeline clip clipboard).
+ */
+export function copyNotesToPianoRollClipboard(
+  notes: MidiNote[],
+  selectedIds: ReadonlySet<string>,
+  sourceTrackId: string
+): PianoRollNoteClipboard | null {
+  if (selectedIds.size === 0 || notes.length === 0) return null;
+  const selected = notes
+    .filter((n) => selectedIds.has(n.id))
+    .sort((a, b) => a.startBeat - b.startBeat || a.pitch - b.pitch);
+  if (selected.length === 0) return null;
+
+  const minStartBeat = selected.reduce((min, n) => Math.min(min, n.startBeat), Infinity);
+  const maxEndBeat = selected.reduce(
+    (max, n) => Math.max(max, n.startBeat + Math.max(0.05, n.durationBeats)),
+    -Infinity
+  );
+
+  return {
+    notes: selected.map((n) => ({ ...n })),
+    minStartBeat,
+    maxEndBeat,
+    sourceTrackId,
+  };
+}
+
+/**
+ * Pastes copied Piano Roll notes ONLY into a Piano Roll track.
+ * If pasting back onto the same track with the playhead still parked at the original selection start,
+ * automatically steps past identical overlapping copies so repeated Ctrl+V works cleanly.
+ */
+export function pastePianoRollClipboard(params: {
+  existingNotes: MidiNote[];
+  clipboard: PianoRollNoteClipboard;
+  targetTrackId: string;
+  playheadBeat: number;
+  fallbackStepBeats?: number;
+}): {
+  nextNotes: MidiNote[];
+  pastedIds: string[];
+  pastedStartBeat: number;
+  pastedEndBeat: number;
+} {
+  const {
+    existingNotes,
+    clipboard,
+    targetTrackId,
+    playheadBeat,
+    fallbackStepBeats = 0.25,
+  } = params;
+
+  if (!clipboard || clipboard.notes.length === 0) {
+    return {
+      nextNotes: existingNotes,
+      pastedIds: [],
+      pastedStartBeat: Math.max(0, playheadBeat),
+      pastedEndBeat: Math.max(0, playheadBeat),
+    };
+  }
+
+  const spanBeats = Math.max(
+    fallbackStepBeats,
+    Number((clipboard.maxEndBeat - clipboard.minStartBeat).toFixed(4))
+  );
+
+  let anchorBeat = Math.max(0, Number(playheadBeat.toFixed(4)));
+
+  // Avoid silent invisible stacking when copying & immediately pasting on the same track at the same beat
+  const hasIdenticalNotesAtBeat = (candidateAnchor: number): boolean =>
+    clipboard.notes.every((src) => {
+      const targetStart = Number((candidateAnchor + (src.startBeat - clipboard.minStartBeat)).toFixed(4));
+      return existingNotes.some(
+        (ex) =>
+          Math.abs(ex.pitch - src.pitch) < 1e-4 &&
+          Math.abs(ex.startBeat - targetStart) < 0.015
+      );
+    });
+
+  if (
+    targetTrackId === clipboard.sourceTrackId &&
+    Math.abs(anchorBeat - clipboard.minStartBeat) < 0.02
+  ) {
+    let guard = 0;
+    while (hasIdenticalNotesAtBeat(anchorBeat) && guard < 128) {
+      anchorBeat = Number((anchorBeat + spanBeats).toFixed(4));
+      guard += 1;
+    }
+  }
+
+  const pastedIds: string[] = [];
+  const clones: MidiNote[] = clipboard.notes.map((src, idx) => {
+    const newId = createUniqueMidiNoteId('n_pst', idx);
+    pastedIds.push(newId);
+    const offset = src.startBeat - clipboard.minStartBeat;
+    return {
+      ...src,
+      id: newId,
+      startBeat: Number(Math.max(0, anchorBeat + offset).toFixed(4)),
+    };
+  });
+
+  const nextNotes = [...existingNotes, ...clones].sort(
+    (a, b) => a.startBeat - b.startBeat || a.pitch - b.pitch
+  );
+
+  return {
+    nextNotes,
+    pastedIds,
+    pastedStartBeat: anchorBeat,
+    pastedEndBeat: Number((anchorBeat + spanBeats).toFixed(4)),
+  };
+}
+
+

@@ -1491,6 +1491,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
+      if (document.body.dataset.dawActiveArea === 'piano-roll') return;
       if (e.key === 'Escape') {
         setSelection(null);
         setSelectedClip(null);
@@ -6590,7 +6591,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       </div>
                     );
                   })}
-                  {automationVisible && !isTrackGroup && (
+                  {!isTrackGroup && (
                     <TrackAutomationSurfaceOverlay
                       trackId={track.id}
                       trackColor={track.color}
@@ -6603,6 +6604,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       volume={track.volume}
                       pan={track.pan}
                       fx={track.fx}
+                      readOnly={!automationVisible}
                       focusedParamId={
                         focusedAutomationParam?.trackId === track.id
                           ? focusedAutomationParam.paramId
@@ -7319,31 +7321,30 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           </span>
                         )}
                       </div>
-                      {automationVisible && (
-                        <TrackAutomationSurfaceOverlay
-                          trackId="master"
-                          trackColor="#57d99f"
-                          lanes={_masterAutomationLanes || []}
-                          totalBeats={totalBars * 4}
-                          pixelsPerBeat={pixelsPerBeat}
-                          windowOriginPx={windowOriginPx}
-                          surfaceWidthPx={timelinePixelWidth}
-                          laneHeightPx={66}
-                          volume={masterVolume}
-                          focusedParamId={
-                            focusedAutomationParam?.trackId === 'master'
-                              ? focusedAutomationParam.paramId
-                              : null
-                          }
-                          isMaster
-                          onCommitLane={(_nextLanes, editedLane) => {
-                            _onUpdateMasterAutomationLane?.(editedLane);
-                          }}
-                          onAddSubLane={(materializedLane) => {
-                            _onUpdateMasterAutomationLane?.({ ...materializedLane, expanded: true });
-                          }}
-                        />
-                      )}
+                      <TrackAutomationSurfaceOverlay
+                        trackId="master"
+                        trackColor="#57d99f"
+                        lanes={_masterAutomationLanes || []}
+                        totalBeats={totalBars * 4}
+                        pixelsPerBeat={pixelsPerBeat}
+                        windowOriginPx={windowOriginPx}
+                        surfaceWidthPx={timelinePixelWidth}
+                        laneHeightPx={66}
+                        volume={masterVolume}
+                        readOnly={!automationVisible}
+                        focusedParamId={
+                          focusedAutomationParam?.trackId === 'master'
+                            ? focusedAutomationParam.paramId
+                            : null
+                        }
+                        isMaster
+                        onCommitLane={(_nextLanes, editedLane) => {
+                          _onUpdateMasterAutomationLane?.(editedLane);
+                        }}
+                        onAddSubLane={(materializedLane) => {
+                          _onUpdateMasterAutomationLane?.({ ...materializedLane, expanded: true });
+                        }}
+                      />
                     </div>
                     {automationVisible && visibleMasterAutoLanes.length > 0 && (
                       <AutomationLanesOverlay
@@ -7676,6 +7677,45 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                     : '· Built-in Aux Reverb + Drop Return FX'}
                                 </span>
                               </div>
+                              <TrackAutomationSurfaceOverlay
+                                trackId={ret.id}
+                                trackColor={ret.color || '#38bdf8'}
+                                lanes={ret.automationLanes || []}
+                                totalBeats={totalBars * 4}
+                                pixelsPerBeat={pixelsPerBeat}
+                                windowOriginPx={windowOriginPx}
+                                surfaceWidthPx={timelinePixelWidth}
+                                laneHeightPx={retBaseH}
+                                volume={ret.volume}
+                                pan={ret.pan}
+                                fx={ret.fx}
+                                readOnly={!automationVisible}
+                                focusedParamId={
+                                  focusedAutomationParam?.trackId === ret.id
+                                    ? focusedAutomationParam.paramId
+                                    : null
+                                }
+                                onCommitLane={(nextLanes) => {
+                                  onUpdateTrack(ret.id, { automationLanes: nextLanes });
+                                }}
+                                onAddSubLane={(materializedLane) => {
+                                  const existing = ret.automationLanes || [];
+                                  const already = existing.some(
+                                    (l) => l.id === materializedLane.id || l.paramId === materializedLane.paramId
+                                  );
+                                  if (already) {
+                                    onUpdateTrack(ret.id, {
+                                      automationLanes: existing.map((l) =>
+                                        l.paramId === materializedLane.paramId ? { ...l, expanded: true } : l
+                                      ),
+                                    });
+                                  } else {
+                                    onUpdateTrack(ret.id, {
+                                      automationLanes: [...existing, { ...materializedLane, expanded: true }],
+                                    });
+                                  }
+                                }}
+                              />
                             </div>
                             {automationVisible && retAutoLanes.length > 0 && (
                               <AutomationLanesOverlay

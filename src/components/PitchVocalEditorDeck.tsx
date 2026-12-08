@@ -7,17 +7,20 @@ import {
   GitBranch,
   Layers,
   Link2,
+  Lock,
   MousePointer,
   Music,
   PenTool,
   Redo2,
   RefreshCw,
+  RotateCcw,
   Scissors,
   Sliders,
   Sparkles,
   Undo2,
   Volume2,
   Wand2,
+  Wind,
 } from 'lucide-react';
 import { AudioEngine } from '../audio/AudioEngine';
 import { AudioClipData, MidiNote, Track } from '../types/daw';
@@ -55,10 +58,14 @@ import {
   formatMidiNoteLabel,
   generateHarmonyVoiceBlobs,
   HarmonyTrackSpec,
+  hzToMidiWithRef,
   mapProjectScaleToPitchScaleId,
   midiToHzWithRef,
+  moveBlobsPitch,
   PITCH_SCALE_DEFINITIONS,
+  resetBlobsToNeutral,
   snapMidiToPitchScale,
+  toggleBlobSibilanceClassification,
 } from '../utils/pitchEditorMath';
 import {
   analyzeMidiNotesToNoteBlobs,
@@ -257,13 +264,17 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
   const [hoveredBlobId, setHoveredBlobId] = useState<string | null>(null);
   const [pitchViewMode, setPitchViewMode] = useState<'blobs' | 'graillon'>('blobs');
   const [isHarmonyMenuOpen, setIsHarmonyMenuOpen] = useState<boolean>(false);
+  const [harmonyMenuAnchor, setHarmonyMenuAnchor] = useState<{ top: number; left: number } | null>(null);
   const [isGraillonDrawerOpen, setIsGraillonDrawerOpen] = useState<boolean>(() =>
     Boolean(clipTarget.savedSession?.graillonFx?.enabled)
   );
   const [matchPitchOnAlign, setMatchPitchOnAlign] = useState<boolean>(false);
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+  const [livePreviewReady, setLivePreviewReady] = useState<boolean>(false);
   const undoAnchorRef = useRef<NoteBlob[] | null>(null);
   const shouldPersistRef = useRef<boolean>(false);
+  const hasRenderedPreviewRef = useRef<boolean>(false);
+  const prevLoopStateRef = useRef<{ startBeat: number; endBeat: number; isLooping: boolean } | null>(null);
 
   // Sync session when switching tracks/clips
   useEffect(() => {
@@ -271,6 +282,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
     setSession(buildInitialSession());
     setSelectedBlobIds(new Set());
     setHoveredBlobId(null);
+    setLivePreviewReady(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTrack.id, clipTarget.clipId]);
 
@@ -383,11 +395,119 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
     [audioEngine, bpm, clipTarget.audioClip?.reverse, selectedTrack.notes, showToast]
   );
 
-  // Keyboard shortcuts: 1-6 tools, H Slaved Sync, Ctrl+Z / Ctrl+Shift+Z Undo/Redo
+  // Expose ref snapshot for callbacks & keyboard shortcuts
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const selectedBlobIdsRef = useRef(selectedBlobIds);
+  selectedBlobIdsRef.current = selectedBlobIds;
+
+  // Live Non-Destructive Audio Preview Rendering (~120ms debounce)
+  useEffect(() => {
+    if (clipTarget.clipKind !== 'audio') return;
+    const srcBufId = session.originalBufferId || session.bufferId;
+    if (!srcBufId) return;
+
+    const m = session.globalMacros;
+    const macrosModified =
+      m.pitchCenter > 0 ||
+      m.pitchDrift > 0 ||
+      m.vibratoScale !== 100 ||
+      (m.deEssAmount || 0) > 0 ||
+      Math.abs(m.breathGainDb || 0) > 0.1 ||
+      Boolean(session.graillonFx?.enabled);
+
+    const blobsModified = session.blobs.some((b) => {
+      const detMidi = hzToMidiWithRef(b.detectedPitchHz, session.scaleConfig.referenceTuneHz);
+      return (
+        Math.abs(b.targetMidiNote + b.centsOffset / 100 - detMidi) > 0.08 ||
+        Math.abs(b.formantShiftSt || 0) > 0.05 ||
+        Math.abs(b.gainDb || 0) > 0.1 ||
+        Math.abs(b.vibratoScale - 1) > 0.02 ||
+        Math.abs(b.driftScale || 0) > 0.02 ||
+        Math.abs(b.internalSlipSec || 0) > 0.001 ||
+        b.timeAnchors.length > 0
+      );
+    });
+
+    if (!macrosModified && !blobsModified) {
+      if (hasRenderedPreviewRef.current) {
+        audioEngine.clearPitchPreviewBuffer(session.clipId);
+        hasRenderedPreviewRef.current = false;
+        setLivePreviewReady(false);
+      }
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      const pcm = audioEngine.getWaveformChannels(srcBufId, undefined, clipTarget.audioClip?.reverse);
+      if (!pcm || pcm.channels.length === 0) return;
+      const rendered = renderEditedBlobsToPcmChannels({
+        sourceChannels: pcm.channels,
+        sampleRate: pcm.sampleRate,
+        durationSec: session.durationSec,
+        blobs: session.blobs,
+        macros: session.globalMacros,
+        scaleConfig: session.scaleConfig,
+        graillonFx: session.graillonFx,
+      });
+      audioEngine.setPitchPreviewBuffer(session.clipId, rendered.channels, rendered.sampleRate);
+      hasRenderedPreviewRef.current = true;
+      setLivePreviewReady(true);
+    }, 120);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    audioEngine,
+    clipTarget.audioClip?.reverse,
+    clipTarget.clipKind,
+    session.blobs,
+    session.bufferId,
+    session.clipId,
+    session.durationSec,
+    session.globalMacros,
+    session.graillonFx,
+    session.originalBufferId,
+    session.scaleConfig,
+  ]);
+
+  // Wire Loop Selection directly to AudioEngine transport loop bounds
+  useEffect(() => {
+    if (session.loopSelection && selectedBlobIds.size > 0) {
+      let minT = Infinity;
+      let maxT = -Infinity;
+      for (const b of session.blobs) {
+        if (selectedBlobIds.has(b.id)) {
+          minT = Math.min(minT, b.startTime);
+          maxT = Math.max(maxT, b.startTime + b.duration);
+        }
+      }
+      if (maxT > minT) {
+        if (!prevLoopStateRef.current) {
+          prevLoopStateRef.current = audioEngine.getLoopState();
+        }
+        const loopStart = session.startBeat + minT / secPerBeat;
+        const loopEnd = Math.max(loopStart + 0.5, session.startBeat + maxT / secPerBeat);
+        audioEngine.setLoop(loopStart, loopEnd, true);
+        return;
+      }
+    }
+    if (!session.loopSelection && prevLoopStateRef.current) {
+      const prev = prevLoopStateRef.current;
+      prevLoopStateRef.current = null;
+      audioEngine.setLoop(prev.startBeat, prev.endBeat, prev.isLooping);
+    }
+  }, [audioEngine, secPerBeat, selectedBlobIds, session.blobs, session.loopSelection, session.startBeat]);
+
+  // Keyboard shortcuts: 1-6 tools, H Sync, Ctrl+Z/Shift+Z Undo/Redo, Ctrl+A Select All, Arrows Pitch Nudge, B Voiced/Breath, Delete Reset
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setSelectedBlobIds(new Set(sessionRef.current.blobs.map((b) => b.id)));
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
@@ -418,22 +538,84 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
         }
         return;
       }
-      if (e.key >= '1' && e.key <= '6') {
+      if (e.key >= '1' && e.key <= '6' && !e.ctrlKey && !e.metaKey) {
         const found = TOOLS.find((t) => t.shortcut === e.key);
         if (found) {
           setSession((prev) => ({ ...prev, activeTool: found.id }));
         }
-      } else if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        return;
+      }
+      if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         setSession((prev) => ({ ...prev, slavedSync: !prev.slavedSync }));
+        return;
+      }
+      const curSel = selectedBlobIdsRef.current;
+      if (curSel.size > 0 && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        const dir = e.key === 'ArrowUp' ? 1 : -1;
+        const step = e.shiftKey ? 12 * dir : e.altKey ? 0.05 * dir : 1 * dir;
+        const fineBypass = e.altKey || e.shiftKey;
+        shouldPersistRef.current = true;
+        setSession((prev) => {
+          const prevSnap = cloneBlobsForUndo(prev.blobs);
+          const nextBlobs = moveBlobsPitch(
+            prev.blobs,
+            curSel,
+            step,
+            prev.scaleConfig,
+            fineBypass,
+            prev.noteAssignmentMode
+          );
+          const first = nextBlobs.find((b) => curSel.has(b.id));
+          if (first && prev.auditionEnabled) {
+            audioEngine.previewPitchEditorTone({
+              freqHz: midiToHzWithRef(
+                first.targetMidiNote + first.centsOffset / 100,
+                prev.scaleConfig.referenceTuneHz,
+                prev.scaleConfig
+              ),
+              durationSec: 0.16,
+              formantSt: first.formantShiftSt,
+              gainDb: first.gainDb,
+              isSibilant: first.isSibilant,
+            });
+          }
+          return {
+            ...prev,
+            undoStack: [...prev.undoStack.slice(-24), prevSnap],
+            redoStack: [],
+            blobs: nextBlobs,
+          };
+        });
+        return;
+      }
+      if (curSel.size > 0 && e.key.toLowerCase() === 'b' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        shouldPersistRef.current = true;
+        setSession((prev) => ({
+          ...prev,
+          undoStack: [...prev.undoStack.slice(-24), cloneBlobsForUndo(prev.blobs)],
+          redoStack: [],
+          blobs: toggleBlobSibilanceClassification(prev.blobs, curSel),
+        }));
+        return;
+      }
+      if (curSel.size > 0 && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        shouldPersistRef.current = true;
+        setSession((prev) => ({
+          ...prev,
+          undoStack: [...prev.undoStack.slice(-24), cloneBlobsForUndo(prev.blobs)],
+          redoStack: [],
+          blobs: resetBlobsToNeutral(prev.blobs, curSel, prev.scaleConfig),
+        }));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [audioEngine]);
 
   // Expose live Antigravity Rust bridge API
-  const sessionRef = useRef(session);
-  sessionRef.current = session;
   useEffect(() => {
     window.__ABLEMINI_PITCH_EDITOR__ = {
       getSessionState: () => sessionRef.current,
@@ -649,6 +831,9 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
     });
     const commitBufId = `buf_pitch_commit_${Date.now()}`;
     audioEngine.storePcmBuffer(commitBufId, rendered.channels, rendered.sampleRate);
+    audioEngine.clearPitchPreviewBuffer(clipTarget.clipId);
+    hasRenderedPreviewRef.current = false;
+    setLivePreviewReady(false);
 
     const committedSession: PitchEditorSessionState = {
       ...session,
@@ -673,6 +858,35 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
     showToast('Committed tuned audio non-destructively');
   };
 
+  const handleToggleSelectedBreath = () => {
+    if (selectedBlobIds.size === 0) return;
+    shouldPersistRef.current = true;
+    setSession((prev) => ({
+      ...prev,
+      undoStack: [...prev.undoStack.slice(-24), cloneBlobsForUndo(prev.blobs)],
+      redoStack: [],
+      blobs: toggleBlobSibilanceClassification(prev.blobs, selectedBlobIds),
+    }));
+  };
+
+  const handleResetSelectedBlobs = () => {
+    if (selectedBlobIds.size === 0) return;
+    shouldPersistRef.current = true;
+    setSession((prev) => ({
+      ...prev,
+      undoStack: [...prev.undoStack.slice(-24), cloneBlobsForUndo(prev.blobs)],
+      redoStack: [],
+      blobs: resetBlobsToNeutral(prev.blobs, selectedBlobIds, prev.scaleConfig),
+    }));
+  };
+
+  const selectedHasSibilant = useMemo(() => {
+    for (const b of session.blobs) {
+      if (selectedBlobIds.has(b.id) && b.isSibilant) return true;
+    }
+    return false;
+  }, [selectedBlobIds, session.blobs]);
+
   const canUndo = session.undoStack.length > 0;
   const canRedo = session.redoStack.length > 0;
 
@@ -681,10 +895,10 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
       data-testid="pitch-vocal-editor-deck"
       className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#090e0c] text-[#dce7e1]"
     >
-      {/* 1. Top Macro & Global Tuning Control Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 bg-[#0d1411] border-b border-white/[0.08] shrink-0">
-        {/* 4 Global Correction Macros */}
-        <div className="flex items-center gap-2.5 pr-2 border-r border-white/[0.08]">
+      {/* 1. Top Macro, Vocal Cleaning (De-Ess / Breath / Formant) & Global Scale Strip */}
+      <div className="flex items-center justify-between gap-2 px-3 py-1 bg-[#0c1310] border-b border-white/[0.08] shrink-0 overflow-x-auto no-scrollbar">
+        {/* Global Correction + Breath/Sibilance/Formant Macros */}
+        <div className="flex items-center gap-2 pr-2 border-r border-white/[0.08] shrink-0">
           <RotaryKnob
             compact
             size={26}
@@ -737,10 +951,52 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
             formatValue={(v) => `${Math.round(v)}%`}
             onChange={(v) => updateMacros({ transitionSpeed: v })}
           />
+          <RotaryKnob
+            compact
+            size={26}
+            label="De-Ess"
+            testId="pitch-macro-deess"
+            value={session.globalMacros.deEssAmount ?? 0}
+            min={0}
+            max={100}
+            step={1}
+            defaultValue={0}
+            color="#fbbf24"
+            formatValue={(v) => `${Math.round(v)}%`}
+            onChange={(v) => updateMacros({ deEssAmount: v })}
+          />
+          <RotaryKnob
+            compact
+            size={26}
+            label="Breath"
+            testId="pitch-macro-breath"
+            value={session.globalMacros.breathGainDb ?? 0}
+            min={-24}
+            max={12}
+            step={0.5}
+            defaultValue={0}
+            color="#38bdf8"
+            formatValue={(v) => `${v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1)}dB`}
+            onChange={(v) => updateMacros({ breathGainDb: v })}
+          />
+          <button
+            type="button"
+            data-testid="pitch-formant-preserve-btn"
+            onClick={() => updateMacros({ formantPreserve: session.globalMacros.formantPreserve === false })}
+            className={`h-[24px] px-2 rounded border text-[9px] font-mono flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              session.globalMacros.formantPreserve !== false
+                ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300 font-semibold'
+                : 'bg-white/[0.03] border-white/[0.08] text-[#7e9388] hover:text-white'
+            }`}
+            title="Lock & preserve natural throat formants during TD-PSOLA pitch shifts"
+          >
+            <Lock className="w-2.5 h-2.5" />
+            <span>Fmt Lock</span>
+          </button>
         </div>
 
         {/* Key, Scale, Raga, Just Intonation & Reference Tune A4 */}
-        <div className="flex items-center gap-1.5 pr-2 border-r border-white/[0.08] text-[9.5px] font-mono">
+        <div className="flex items-center gap-1.5 pr-2 border-r border-white/[0.08] text-[9.5px] font-mono shrink-0">
           <select
             data-testid="pitch-scale-root"
             value={session.scaleConfig.root}
@@ -758,7 +1014,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
             data-testid="pitch-scale-mode"
             value={session.scaleConfig.scaleId}
             onChange={(e) => updateScaleConfig({ scaleId: e.target.value as PitchScaleModeId })}
-            className="h-[24px] px-1.5 rounded bg-black/40 border border-white/[0.1] text-[#d8e6de] outline-none cursor-pointer max-w-[188px]"
+            className="h-[24px] px-1.5 rounded bg-black/40 border border-white/[0.1] text-[#d8e6de] outline-none cursor-pointer max-w-[165px]"
             title="Scale / Raga / Microtonal Tuning"
           >
             {PITCH_SCALE_DEFINITIONS.map((def) => (
@@ -771,7 +1027,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
             type="button"
             data-testid="pitch-scale-snap-toggle"
             onClick={() => updateScaleConfig({ scaleSnap: !session.scaleConfig.scaleSnap })}
-            className={`h-[24px] px-2 rounded border text-[9px] font-bold transition-colors cursor-pointer ${
+            className={`h-[24px] px-2 rounded border text-[9px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               session.scaleConfig.scaleSnap
                 ? 'bg-[var(--daw-accent)]/20 border-[var(--daw-accent)]/60 text-[var(--daw-accent)]'
                 : 'bg-white/[0.03] border-white/[0.08] text-[#7e9388] hover:text-white'
@@ -784,7 +1040,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
             type="button"
             data-testid="pitch-highlight-scale-toggle"
             onClick={() => updateScaleConfig({ highlightInScale: !session.scaleConfig.highlightInScale })}
-            className={`h-[24px] px-2 rounded border text-[9px] transition-colors cursor-pointer ${
+            className={`h-[24px] px-2 rounded border text-[9px] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               session.scaleConfig.highlightInScale
                 ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
                 : 'bg-white/[0.03] border-white/[0.08] text-[#7e9388] hover:text-white'
@@ -809,7 +1065,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
         </div>
 
         {/* 5 Detection Algorithm Modes */}
-        <div className="flex items-center gap-1 pr-2 border-r border-white/[0.08]">
+        <div className="flex items-center gap-1 pr-2 border-r border-white/[0.08] shrink-0">
           <select
             data-testid="pitch-algorithm-select"
             value={session.algorithmMode}
@@ -827,20 +1083,20 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
             type="button"
             data-testid="pitch-reanalyze-btn"
             onClick={() => reanalyzeClip(session.algorithmMode)}
-            className="h-[24px] px-1.5 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-[#9eb3a8] hover:text-white cursor-pointer"
+            className="h-[24px] px-1.5 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-[#9eb3a8] hover:text-white shrink-0 cursor-pointer"
             title="Re-analyze audio blobs with selected algorithm"
           >
             <RefreshCw className="w-3 h-3" />
           </button>
         </div>
 
-        {/* Transport & Audition Toggles + Producer Actions */}
-        <div className="flex items-center gap-1 text-[9px] font-mono">
+        {/* Transport & Audition Toggles + Undo/Redo */}
+        <div className="flex items-center gap-1 text-[9px] font-mono shrink-0">
           <button
             type="button"
             data-testid="pitch-slaved-sync-btn"
             onClick={() => setSession((p) => ({ ...p, slavedSync: !p.slavedSync }))}
-            className={`h-[24px] px-2 rounded border transition-colors cursor-pointer ${
+            className={`h-[24px] px-2 rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               session.slavedSync
                 ? 'bg-[var(--daw-accent)]/20 border-[var(--daw-accent)]/50 text-[var(--daw-accent)] font-bold'
                 : 'bg-white/[0.03] border-white/[0.08] text-[#83968c]'
@@ -853,12 +1109,12 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
             type="button"
             data-testid="pitch-loop-sel-btn"
             onClick={() => setSession((p) => ({ ...p, loopSelection: !p.loopSelection }))}
-            className={`h-[24px] px-2 rounded border transition-colors cursor-pointer ${
+            className={`h-[24px] px-2 rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               session.loopSelection
-                ? 'bg-sky-500/20 border-sky-400/50 text-sky-300'
+                ? 'bg-sky-500/20 border-sky-400/50 text-sky-300 font-semibold'
                 : 'bg-white/[0.03] border-white/[0.08] text-[#83968c]'
             }`}
-            title="Loop Selection"
+            title="Loop arrangement playback tightly around selected note blobs"
           >
             Loop Sel
           </button>
@@ -866,7 +1122,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
             type="button"
             data-testid="pitch-audition-btn"
             onClick={() => setSession((p) => ({ ...p, auditionEnabled: !p.auditionEnabled }))}
-            className={`h-[24px] px-1.5 rounded border flex items-center gap-1 cursor-pointer ${
+            className={`h-[24px] px-1.5 rounded border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
               session.auditionEnabled
                 ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
                 : 'bg-white/[0.03] border-white/[0.08] text-[#83968c]'
@@ -880,7 +1136,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
             type="button"
             data-testid="pitch-note-assign-btn"
             onClick={() => setSession((p) => ({ ...p, noteAssignmentMode: !p.noteAssignmentMode }))}
-            className={`h-[24px] px-2 rounded border transition-colors cursor-pointer ${
+            className={`h-[24px] px-2 rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               session.noteAssignmentMode
                 ? 'bg-amber-500/20 border-amber-400/50 text-amber-300 font-bold'
                 : 'bg-white/[0.03] border-white/[0.08] text-[#83968c]'
@@ -890,7 +1146,6 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
             Assign
           </button>
 
-          {/* Undo / Redo */}
           <button
             type="button"
             data-testid="pitch-undo-btn"
@@ -908,7 +1163,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
                 };
               });
             }}
-            className="h-[24px] px-1.5 rounded bg-white/[0.03] border border-white/[0.08] disabled:opacity-35 hover:text-white cursor-pointer"
+            className="h-[24px] px-1.5 rounded bg-white/[0.03] border border-white/[0.08] disabled:opacity-35 hover:text-white shrink-0 cursor-pointer"
             title="Undo Pitch Edit (Ctrl+Z)"
           >
             <Undo2 className="w-3 h-3" />
@@ -930,7 +1185,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
                 };
               });
             }}
-            className="h-[24px] px-1.5 rounded bg-white/[0.03] border border-white/[0.08] disabled:opacity-35 hover:text-white cursor-pointer"
+            className="h-[24px] px-1.5 rounded bg-white/[0.03] border border-white/[0.08] disabled:opacity-35 hover:text-white shrink-0 cursor-pointer"
             title="Redo Pitch Edit (Ctrl+Shift+Z)"
           >
             <Redo2 className="w-3 h-3" />
@@ -938,11 +1193,11 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
         </div>
       </div>
 
-      {/* 2. View Switcher (Blobs vs Graillon Wheel) + 6-Tool Precision Toolbar + Producer Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 bg-[#0b120f] border-b border-white/[0.07] shrink-0 text-[9.5px] font-mono">
-        {/* Left: 2-View Switcher + Tools 1-6 + Ghost Track */}
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <div className="flex items-center gap-0.5 bg-black/45 p-0.5 rounded border border-white/[0.1] mr-0.5">
+      {/* 2. View Switcher + 6-Tool Toolbar + Selected Blob Breath/Reset + Producer Actions */}
+      <div className="flex items-center justify-between gap-2 px-3 py-1 bg-[#0a100e] border-b border-white/[0.07] shrink-0 text-[9.5px] font-mono overflow-x-auto no-scrollbar">
+        {/* Left: View Switcher + Tools 1-6 + Tool Sub-options + Ghost Track */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-0.5 bg-black/45 p-0.5 rounded border border-white/[0.1] shrink-0">
             <button
               type="button"
               data-testid="pitch-view-blobs"
@@ -968,45 +1223,46 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
               title="Graillon 3 / Auto-Tune Circular Pitch Wheel & Piano Keyboard View"
             >
               <Disc3 className="w-3 h-3" />
-              <span>Graillon Wheel</span>
+              <span>Graillon</span>
             </button>
           </div>
 
           {pitchViewMode === 'blobs' && (
-          <div className="flex items-center gap-0.5 bg-white/[0.03] p-0.5 rounded border border-white/[0.08]">
-            {TOOLS.map((tool) => {
-              const Icon = tool.icon;
-              const active = session.activeTool === tool.id;
-              return (
-                <button
-                  key={tool.id}
-                  type="button"
-                  data-testid={`pitch-tool-${tool.id}`}
-                  onClick={() => setSession((p) => ({ ...p, activeTool: tool.id }))}
-                  className={`flex items-center gap-1 px-2 py-0.5 rounded transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[var(--daw-accent)] text-stone-950 font-bold'
-                      : 'text-[#90a599] hover:text-white'
-                  }`}
-                  title={tool.title}
-                >
-                  <Icon className="w-3 h-3" />
-                  <span>{tool.label}</span>
-                  <span className="opacity-60 text-[8px]">{tool.shortcut}</span>
-                </button>
-              );
-            })}
-          </div>
+            <div className="flex items-center gap-0.5 bg-white/[0.03] p-0.5 rounded border border-white/[0.08] shrink-0">
+              {TOOLS.map((tool) => {
+                const Icon = tool.icon;
+                const active = session.activeTool === tool.id;
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    data-testid={`pitch-tool-${tool.id}`}
+                    onClick={() => setSession((p) => ({ ...p, activeTool: tool.id }))}
+                    className={`flex items-center gap-1 px-2 py-0.5 rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-[var(--daw-accent)] text-stone-950 font-bold'
+                        : 'text-[#90a599] hover:text-white'
+                    }`}
+                    title={tool.title}
+                  >
+                    <Icon className="w-3 h-3" />
+                    <span>{tool.label}</span>
+                    <span className="opacity-60 text-[8px]">{tool.shortcut}</span>
+                  </button>
+                );
+              })}
+            </div>
           )}
 
           {session.activeTool === 'pitch_drift_formant' && (
-            <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded border border-white/[0.08]">
+            <div className="flex items-center gap-0.5 bg-white/[0.04] p-0.5 rounded border border-white/[0.08] shrink-0">
               {(['pitch', 'drift', 'formant'] as PitchSubMode[]).map((sub) => (
                 <button
                   key={sub}
                   type="button"
+                  data-testid={`pitch-sculpt-submode-${sub}`}
                   onClick={() => setSession((p) => ({ ...p, tool2SubMode: sub }))}
-                  className={`px-1.5 py-0.5 rounded capitalize cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded capitalize whitespace-nowrap cursor-pointer ${
                     session.tool2SubMode === sub
                       ? 'bg-sky-500/25 text-sky-200 font-bold'
                       : 'text-[#84998e] hover:text-white'
@@ -1019,7 +1275,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
           )}
 
           {session.activeTool === 'pencil' && (
-            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-white/[0.03] border border-white/[0.08]">
+            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-white/[0.03] border border-white/[0.08] shrink-0 whitespace-nowrap">
               <span className="text-[#8ba095]">Smooth</span>
               <input
                 type="range"
@@ -1027,15 +1283,45 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
                 max={100}
                 value={session.pencilSmoothing}
                 onChange={(e) => setSession((p) => ({ ...p, pencilSmoothing: Number(e.target.value) }))}
-                className="w-16 h-1 accent-[#57d99f]"
+                className="w-14 h-1 accent-[#57d99f]"
                 title="0% = Hard Auto-Tune Step, 100% = Silky Smooth Curve"
               />
-              <span className="text-[var(--daw-accent)] w-6 text-right">{session.pencilSmoothing}%</span>
+              <span className="text-[var(--daw-accent)] w-7 text-right tabular-nums">{session.pencilSmoothing}%</span>
             </div>
           )}
 
+          {/* Selected Blob Classification & Reset Actions */}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              data-testid="pitch-toggle-breath-btn"
+              disabled={selectedBlobIds.size === 0}
+              onClick={handleToggleSelectedBreath}
+              className={`h-[22px] px-1.5 rounded border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-35 transition-colors ${
+                selectedHasSibilant
+                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-300 font-bold'
+                  : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-[#9eb3a8]'
+              }`}
+              title="Toggle selected blob between Voiced Pitch & Breath/Sibilance (B)"
+            >
+              <Wind className="w-3 h-3" />
+              <span>{selectedHasSibilant ? 'Breath' : 'Voiced'}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="pitch-reset-blob-btn"
+              disabled={selectedBlobIds.size === 0}
+              onClick={handleResetSelectedBlobs}
+              className="h-[22px] px-1.5 rounded bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[#9eb3a8] hover:text-white flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-35"
+              title="Reset selected blobs to neutral detected pitch, gain & formants (Delete)"
+            >
+              <RotateCcw className="w-2.5 h-2.5" />
+              <span>Reset</span>
+            </button>
+          </div>
+
           {/* Ghost Reference Track Selector */}
-          <div className="flex items-center gap-1 pl-1">
+          <div className="flex items-center gap-1 shrink-0">
             <Layers className="w-3 h-3 text-purple-300" />
             <select
               data-testid="pitch-ghost-track-select"
@@ -1046,7 +1332,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
                   ghostReferenceTrackId: e.target.value ? e.target.value : null,
                 }))
               }
-              className="h-[22px] px-1.5 rounded bg-black/40 border border-white/[0.08] text-[9px] text-purple-200 outline-none cursor-pointer max-w-[125px]"
+              className="h-[22px] px-1.5 rounded bg-black/40 border border-white/[0.08] text-[9px] text-purple-200 outline-none cursor-pointer max-w-[115px]"
               title="Overlay Ghost Reference Blobs from another track"
             >
               <option value="">Ghost: Off</option>
@@ -1059,35 +1345,40 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
           </div>
         </div>
 
-        {/* Center/Right: Compact Live Blob Inspector HUD */}
+        {/* Center: Tabular Live Blob Inspector HUD */}
         <div
           data-testid="pitch-inspector-bar"
-          className="flex items-center gap-2 px-2.5 py-0.5 rounded bg-black/35 border border-white/[0.07] text-[9px] font-mono tabular-nums"
+          className="flex items-center gap-2 px-2.5 py-0.5 rounded bg-black/40 border border-white/[0.07] text-[9px] font-mono tabular-nums whitespace-nowrap shrink-0"
         >
-          <span className="text-[var(--daw-accent)] font-bold">{inspectorSnapshot.noteName}</span>
-          <span className="text-[#9fb3a8]">
+          <span className={`font-bold w-[54px] truncate ${inspectorSnapshot.isSibilant ? 'text-amber-300' : 'text-[var(--daw-accent)]'}`}>
+            {inspectorSnapshot.noteName}
+          </span>
+          <span className="text-[#9fb3a8] w-[36px] text-right">
             {inspectorSnapshot.centsOffset >= 0 ? '+' : ''}
             {Math.round(inspectorSnapshot.centsOffset)}¢
           </span>
-          <span className="text-[#7e9287]">{inspectorSnapshot.detectedHz.toFixed(1)}Hz</span>
-          <span className="text-white/20">|</span>
-          <span className="text-rose-300">Fmt {inspectorSnapshot.formantShiftSt >= 0 ? '+' : ''}{inspectorSnapshot.formantShiftSt.toFixed(1)}st</span>
-          <span className="text-amber-300">Gain {inspectorSnapshot.gainDb >= 0 ? '+' : ''}{inspectorSnapshot.gainDb.toFixed(1)}dB</span>
-          <span className="text-purple-300">Vib {inspectorSnapshot.vibratoPct}%</span>
+          <span className="text-[#7e9287] w-[46px] text-right">{inspectorSnapshot.detectedHz.toFixed(1)}Hz</span>
+          <span className="text-white/15">|</span>
+          <span className="text-rose-300 w-[56px]">Fmt {inspectorSnapshot.formantShiftSt >= 0 ? '+' : ''}{inspectorSnapshot.formantShiftSt.toFixed(1)}</span>
+          <span className="text-amber-300 w-[56px]">Gain {inspectorSnapshot.gainDb >= 0 ? '+' : ''}{inspectorSnapshot.gainDb.toFixed(1)}</span>
+          <span className="text-purple-300 w-[48px]">Vib {inspectorSnapshot.vibratoPct}%</span>
           <span className="text-[#7e9287]">
-            {inspectorSnapshot.startTimeSec.toFixed(2)}s ({inspectorSnapshot.durationSec.toFixed(2)}s)
+            {inspectorSnapshot.startTimeSec.toFixed(2)}s
           </span>
         </div>
 
-        {/* Far Right: Producer One-Click Actions */}
-        <div className="flex items-center gap-1.5 relative">
-          {/* Generate Harmonies Popover */}
+        {/* Right: Producer One-Click Actions & Commit */}
+        <div className="flex items-center gap-1.5 relative shrink-0">
           <div className="relative">
             <button
               type="button"
               data-testid="pitch-harmonies-btn"
-              onClick={() => setIsHarmonyMenuOpen((o) => !o)}
-              className="h-[23px] px-2 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] flex items-center gap-1 text-emerald-200 cursor-pointer"
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                setHarmonyMenuAnchor({ top: rect.bottom + 4, left: Math.max(8, rect.right - 208) });
+                setIsHarmonyMenuOpen((o) => !o);
+              }}
+              className="h-[23px] px-2 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] flex items-center gap-1 text-emerald-200 whitespace-nowrap cursor-pointer"
               title="Generate instant diatonic harmony or double-tracked L/R voices"
             >
               <GitBranch className="w-3 h-3" />
@@ -1096,7 +1387,11 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
             {isHarmonyMenuOpen && (
               <div
                 data-testid="pitch-harmonies-menu"
-                className="absolute right-0 top-7 z-50 w-52 p-1.5 rounded-lg bg-[#0d1512]/95 border border-[var(--daw-accent)]/35 shadow-xl backdrop-blur-lg flex flex-col gap-1"
+                className="fixed z-50 w-52 p-1.5 rounded-lg bg-[#0d1512]/95 border border-[var(--daw-accent)]/35 shadow-xl backdrop-blur-lg flex flex-col gap-1"
+                style={{
+                  top: `${harmonyMenuAnchor?.top ?? 80}px`,
+                  left: `${harmonyMenuAnchor?.left ?? 80}px`,
+                }}
               >
                 {[
                   { id: 'third_up' as HarmonyVoicePresetId, label: '+3rd Diatonic Above' },
@@ -1119,13 +1414,12 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
             )}
           </div>
 
-          {/* Align to Reference Track */}
-          <div className="flex items-center gap-0.5">
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               data-testid="pitch-align-btn"
               onClick={handleAlignToReference}
-              className="h-[23px] px-2 rounded-l bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] flex items-center gap-1 text-sky-200 cursor-pointer"
+              className="h-[23px] px-2 rounded-l bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] flex items-center gap-1 text-sky-200 whitespace-nowrap cursor-pointer"
               title="VocAlign-style syllable timing alignment to selected Ghost Reference Track"
             >
               <Link2 className="w-3 h-3" />
@@ -1135,7 +1429,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
               type="button"
               data-testid="pitch-align-contour-toggle"
               onClick={() => setMatchPitchOnAlign((v) => !v)}
-              className={`h-[23px] px-1.5 rounded-r border-y border-r border-white/[0.1] text-[8.5px] cursor-pointer ${
+              className={`h-[23px] px-1.5 rounded-r border-y border-r border-white/[0.1] text-[8.5px] whitespace-nowrap cursor-pointer ${
                 matchPitchOnAlign ? 'bg-sky-500/25 text-sky-200 font-bold' : 'bg-white/[0.03] text-[#7c9286]'
               }`}
               title="Toggle matching pitch contour during VocAlign"
@@ -1144,24 +1438,22 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
             </button>
           </div>
 
-          {/* Extract to MIDI */}
           <button
             type="button"
             data-testid="pitch-extract-midi-btn"
             onClick={handleExtractToMidi}
-            className="h-[23px] px-2 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] flex items-center gap-1 text-purple-200 cursor-pointer"
+            className="h-[23px] px-2 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] flex items-center gap-1 text-purple-200 whitespace-nowrap cursor-pointer"
             title="Extract melodic/polyphonic blobs + MPE pitch glides to an editable MIDI track"
           >
             <Music className="w-3 h-3" />
-            <span>Extract MIDI</span>
+            <span>MIDI</span>
           </button>
 
-          {/* Additive Graillon 3 Vocal Character & FX Toggle */}
           <button
             type="button"
             data-testid="pitch-graillon-toggle"
             onClick={() => setIsGraillonDrawerOpen((o) => !o)}
-            className={`h-[23px] px-2 rounded border flex items-center gap-1 cursor-pointer transition-colors ${
+            className={`h-[23px] px-2 rounded border flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
               graillonConfig.enabled
                 ? 'bg-[#34d399]/20 border-[#34d399]/60 text-[#6ee7b7] font-bold'
                 : isGraillonDrawerOpen
@@ -1174,16 +1466,19 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
             <span>Graillon FX</span>
           </button>
 
-          {/* Non-Destructive Commit / Bounce */}
           <button
             type="button"
             data-testid="pitch-commit-btn"
             onClick={() => void handleRenderCommit()}
-            className="h-[23px] px-2.5 rounded bg-[var(--daw-accent)] text-[#07120d] font-bold hover:brightness-110 flex items-center gap-1 cursor-pointer shadow-sm"
-            title="Non-destructive Render / Commit edits to clip (preserves Re-Open in Pitch Editor)"
+            className={`h-[23px] px-2.5 rounded font-bold hover:brightness-110 flex items-center gap-1 whitespace-nowrap cursor-pointer shadow-sm ${
+              livePreviewReady
+                ? 'bg-[var(--daw-accent)] text-[#07120d]'
+                : 'bg-[var(--daw-accent)]/85 text-[#07120d]'
+            }`}
+            title="Non-destructive Render / Commit edits to clip (live preview already plays back your edits immediately)"
           >
             {clipTarget.committed ? <CheckCircle2 className="w-3 h-3" /> : <Wand2 className="w-3 h-3" />}
-            <span>Commit to Clip</span>
+            <span>{livePreviewReady ? 'Commit Preview' : 'Commit to Clip'}</span>
           </button>
         </div>
       </div>
@@ -1385,7 +1680,7 @@ export const PitchVocalEditorDeck: React.FC<PitchVocalEditorDeckProps> = ({
           onSelectBlobs={setSelectedBlobIds}
           onHoverBlob={setHoveredBlobId}
           onBeginBlobMutation={() => {
-            undoAnchorRef.current = cloneBlobsForUndo(session.blobs);
+            undoAnchorRef.current = cloneBlobsForUndo(sessionRef.current.blobs);
           }}
           onChangeBlobs={(nextBlobs, commitUndo = false) => {
             if (commitUndo) shouldPersistRef.current = true;

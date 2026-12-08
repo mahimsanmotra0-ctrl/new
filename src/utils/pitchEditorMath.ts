@@ -61,6 +61,9 @@ export const DEFAULT_PITCH_MACROS: PitchEditorMacros = {
   pitchDrift: 0,
   vibratoScale: 100,
   transitionSpeed: 35,
+  deEssAmount: 0,
+  breathGainDb: 0,
+  formantPreserve: true,
 };
 
 export function createDefaultPitchScaleConfig(
@@ -731,6 +734,59 @@ export function upsertTimeAnchorPin(
   return { blobs: next, anchorId: resolvedId };
 }
 
+export function removeTimeAnchorPin(
+  blobs: NoteBlob[],
+  blobId: string,
+  anchorId: string
+): NoteBlob[] {
+  return blobs.map((b) =>
+    b.id === blobId
+      ? { ...b, timeAnchors: b.timeAnchors.filter((a) => a.id !== anchorId) }
+      : b
+  );
+}
+
+export function toggleBlobSibilanceClassification(
+  blobs: NoteBlob[],
+  targetIds: Set<string>,
+  forceIsSibilant?: boolean
+): NoteBlob[] {
+  return blobs.map((b) => {
+    if (!targetIds.has(b.id)) return b;
+    const nextSib = forceIsSibilant !== undefined ? forceIsSibilant : !b.isSibilant;
+    return {
+      ...b,
+      isSibilant: nextSib,
+    };
+  });
+}
+
+export function resetBlobsToNeutral(
+  blobs: NoteBlob[],
+  targetIds: Set<string>,
+  scaleConfig: PitchScaleConfig
+): NoteBlob[] {
+  return blobs.map((b) => {
+    if (!targetIds.has(b.id)) return b;
+    const origMidiFloat = hzToMidiWithRef(b.detectedPitchHz, scaleConfig.referenceTuneHz);
+    const rounded = Math.max(12, Math.min(108, Math.round(origMidiFloat)));
+    const cents = b.isSibilant ? 0 : Math.round((origMidiFloat - rounded) * 100);
+    return {
+      ...b,
+      targetMidiNote: rounded,
+      centsOffset: cents,
+      formantShiftSt: 0,
+      vibratoScale: 1,
+      driftScale: 0,
+      transitionInMs: 28,
+      transitionOutMs: 24,
+      gainDb: 0,
+      internalSlipSec: 0,
+      timeAnchors: [],
+    };
+  });
+}
+
 export function applyFreehandPitchCurveToBlobs(
   blobs: NoteBlob[],
   strokePoints: Array<{ timeSec: number; midiPitch: number }>,
@@ -743,22 +799,45 @@ export function applyFreehandPitchCurveToBlobs(
   const tMax = sortedStroke[sortedStroke.length - 1].timeSec;
   const smoothFactor = Math.max(0, Math.min(1, smoothingPct / 100));
 
-  const sampleStrokeMidi = (tSec: number): number => {
-    if (sortedStroke.length === 1) return sortedStroke[0].midiPitch;
-    if (tSec <= sortedStroke[0].timeSec) return sortedStroke[0].midiPitch;
-    if (tSec >= sortedStroke[sortedStroke.length - 1].timeSec) {
-      return sortedStroke[sortedStroke.length - 1].midiPitch;
+  // Gaussian smooth mouse jitter proportionally to smoothingPct (0% = crisp unsmoothed/hard-tune, 100% = silky curve)
+  const kernelRadius = Math.round(smoothFactor * 5);
+  const smoothedStroke = sortedStroke.map((pt, idx) => {
+    if (kernelRadius <= 0 || sortedStroke.length < 3) return pt;
+    const sigma = Math.max(0.8, kernelRadius * 0.65);
+    let wSum = 0;
+    let mSum = 0;
+    for (
+      let k = Math.max(0, idx - kernelRadius);
+      k <= Math.min(sortedStroke.length - 1, idx + kernelRadius);
+      k++
+    ) {
+      const d = k - idx;
+      const w = Math.exp(-(d * d) / (2 * sigma * sigma));
+      wSum += w;
+      mSum += sortedStroke[k].midiPitch * w;
     }
-    for (let i = 0; i < sortedStroke.length - 1; i++) {
-      const a = sortedStroke[i];
-      const b = sortedStroke[i + 1];
+    return {
+      timeSec: pt.timeSec,
+      midiPitch: wSum > 0 ? mSum / wSum : pt.midiPitch,
+    };
+  });
+
+  const sampleStrokeMidi = (tSec: number): number => {
+    if (smoothedStroke.length === 1) return smoothedStroke[0].midiPitch;
+    if (tSec <= smoothedStroke[0].timeSec) return smoothedStroke[0].midiPitch;
+    if (tSec >= smoothedStroke[smoothedStroke.length - 1].timeSec) {
+      return smoothedStroke[smoothedStroke.length - 1].midiPitch;
+    }
+    for (let i = 0; i < smoothedStroke.length - 1; i++) {
+      const a = smoothedStroke[i];
+      const b = smoothedStroke[i + 1];
       if (tSec >= a.timeSec && tSec <= b.timeSec) {
         const span = Math.max(1e-5, b.timeSec - a.timeSec);
         const u = (tSec - a.timeSec) / span;
         return a.midiPitch + (b.midiPitch - a.midiPitch) * u;
       }
     }
-    return sortedStroke[0].midiPitch;
+    return smoothedStroke[0].midiPitch;
   };
 
   return blobs.map((blob) => {
@@ -775,7 +854,8 @@ export function applyFreehandPitchCurveToBlobs(
       const rawDrawn = sampleStrokeMidi(absT);
       const snappedDrawn = scaleConfig.scaleSnap
         ? snapMidiToPitchScale(rawDrawn, scaleConfig)
-        : rawDrawn;
+        : Math.round(rawDrawn);
+      // 0% smoothing = hard stepped snap, higher smoothing = silky continuous curve
       const targetMidi = rawDrawn * smoothFactor + snappedDrawn * (1 - smoothFactor);
       hitCount++;
       sumDrawnMidi += targetMidi;
@@ -811,7 +891,6 @@ export function applyScaleBrushToBlobs(
 ): NoteBlob[] {
   return blobs.map((blob) => {
     if (blob.isSibilant) return blob;
-    const midT = blob.startTime + blob.duration * 0.5;
     const blobMidi = blob.targetMidiNote + blob.centsOffset / 100;
     const hitsTime =
       centerTimeSec + radiusTimeSec >= blob.startTime &&
@@ -824,8 +903,6 @@ export function applyScaleBrushToBlobs(
     if (quantizeGridSec && quantizeGridSec > 0.01) {
       const snappedGrid = Math.round(blob.startTime / quantizeGridSec) * quantizeGridSec;
       nextStart = Number((blob.startTime * 0.25 + snappedGrid * 0.75).toFixed(4));
-    } else if (Math.abs(midT - centerTimeSec) < 0) {
-      nextStart = blob.startTime;
     }
 
     return {
@@ -833,6 +910,7 @@ export function applyScaleBrushToBlobs(
       startTime: nextStart,
       targetMidiNote: snapped,
       centsOffset: 0,
+      driftScale: Math.max(blob.driftScale, 0.35),
       vibratoScale: Math.min(blob.vibratoScale, 0.85),
     };
   });

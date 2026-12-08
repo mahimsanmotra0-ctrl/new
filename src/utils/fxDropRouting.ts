@@ -312,7 +312,7 @@ export function normalizeLoadedProjectState(raw: Partial<ProjectState> | null | 
     isLooping: raw?.isLooping ?? true,
     loopStartBeat: typeof raw?.loopStartBeat === 'number' ? raw.loopStartBeat : 0,
     loopEndBeat: typeof raw?.loopEndBeat === 'number' ? raw.loopEndBeat : 32,
-    automationVisible: raw?.automationVisible ?? true,
+    automationVisible: raw?.automationVisible ?? false,
     automationRecordMode: raw?.automationRecordMode || 'off',
     automationLanes: Array.isArray(raw?.automationLanes) ? raw.automationLanes : [],
     universalKnobs:

@@ -444,15 +444,37 @@
 .piano-note-chip {
   transform-origin: left center;
   animation: piano-note-settle 155ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.25) 0%,
+    rgba(255, 255, 255, 0.04) 44%,
+    rgba(0, 0, 0, 0.16) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.44),
+    inset 0 -1.5px 0 rgba(0, 0, 0, 0.28),
+    0 1px 2px rgba(0, 0, 0, 0.32);
   transition:
     background-color 130ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 130ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 130ms cubic-bezier(0.22, 1, 0.36, 1),
     transform 130ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 130ms ease;
 }
 
 .piano-note-chip:hover {
   filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.54),
+    inset 0 -1.5px 0 rgba(0, 0, 0, 0.26),
+    0 2px 4px rgba(0, 0, 0, 0.38);
+}
+
+.piano-note-chip[data-selected="true"] {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    inset 0 -1.5px 0 rgba(0, 0, 0, 0.22),
+    0 2px 6px rgba(0, 0, 0, 0.42);
 }
 
 .piano-note-chip:active {

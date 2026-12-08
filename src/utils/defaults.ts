@@ -330,7 +330,7 @@ export function createDefaultProject(): ProjectState {
     isLooping: true,
     loopStartBeat: 0,
     loopEndBeat: 32, // 8 bars
-    automationVisible: true,
+    automationVisible: false,
     automationRecordMode: 'off',
     automationLanes: [],
     universalKnobs: createDefaultUniversalKnobs(),
