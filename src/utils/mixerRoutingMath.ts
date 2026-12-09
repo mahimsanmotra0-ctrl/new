@@ -2,10 +2,153 @@
  * Pure Hybrid Ableton + FL Studio Mixer math, routing, and track-opening tab resolution helpers.
  */
 
-import type { Track, TrackSendConfig } from '../types/daw';
+import type { MixerViewMatrixState, Track, TrackSendConfig } from '../types/daw';
 import type { BottomDeckTabId } from './workspaceManager';
 
 export type MixerLayoutMode = 'compact' | 'studio' | 'wide' | 'mini';
+export type MixerAdaptiveTier = 'micro' | 'compact' | 'standard' | 'expanded';
+
+export interface AdaptiveMixerDensity {
+  tier: MixerAdaptiveTier;
+  faderHeightPx: number;
+  showDbBoxes: boolean;
+  showDbReadoutBadge: boolean;
+  showMicroBadges: boolean;
+  showIo: boolean;
+  showConsoleStrip: boolean;
+  showFxSlots: boolean;
+  showSepKnob: boolean;
+  showPanKnob: boolean;
+  showPflArm: boolean;
+  showCrossfaderAssign: boolean;
+  showTrackDelay: boolean;
+  showRoutingJack: boolean;
+  showCurrentTrack: boolean;
+  showCurrentOscilloscope: boolean;
+  showCrossfaderBar: boolean;
+  showMinimap: boolean;
+  showMasterControlButtons: boolean;
+}
+
+/**
+ * Intelligently scales mixer strip modules based on dragged mixer height (`128..500px`)
+ * and the user's View Matrix preferences, preventing cramped overflow at compact heights
+ * while surfacing every pro module when maximized.
+ */
+export function computeAdaptiveMixerDensity(
+  heightPx: number,
+  viewMatrix: Pick<
+    MixerViewMatrixState,
+    'showIo' | 'showConsoleStrip' | 'showFxSlots' | 'showTrackDelay' | 'showCrossfader' | 'showCurrentTrack'
+  >,
+  isCompactWidth = false
+): AdaptiveMixerDensity {
+  const h = Math.max(120, Math.min(540, Number.isFinite(heightPx) ? heightPx : 276));
+
+  if (h < 178) {
+    // Ultra-compact: Essentials only (Name, M/S, Pan knob, crisp Meter + Fader)
+    return {
+      tier: 'micro',
+      faderHeightPx: Math.max(38, Math.min(54, h - 104)),
+      showDbBoxes: false,
+      showDbReadoutBadge: false,
+      showMicroBadges: false,
+      showIo: false,
+      showConsoleStrip: false,
+      showFxSlots: false,
+      showSepKnob: false,
+      showPanKnob: true,
+      showPflArm: false,
+      showCrossfaderAssign: false,
+      showTrackDelay: false,
+      showRoutingJack: false,
+      showCurrentTrack: false,
+      showCurrentOscilloscope: false,
+      showCrossfaderBar: false,
+      showMinimap: false,
+      showMasterControlButtons: false,
+    };
+  }
+
+  if (h < 245) {
+    // Compact: Adds dB readout, Sep, PFL + Arm, Routing Jack & Control Room toggles
+    return {
+      tier: 'compact',
+      faderHeightPx: Math.max(48, Math.min(78, h - 138)),
+      showDbBoxes: false,
+      showDbReadoutBadge: true,
+      showMicroBadges: false,
+      showIo: false,
+      showConsoleStrip: false,
+      showFxSlots: false,
+      showSepKnob: true,
+      showPanKnob: true,
+      showPflArm: true,
+      showCrossfaderAssign: false,
+      showTrackDelay: false,
+      showRoutingJack: h >= 196,
+      showCurrentTrack: false,
+      showCurrentOscilloscope: false,
+      showCrossfaderBar: false,
+      showMinimap: false,
+      showMasterControlButtons: true,
+    };
+  }
+
+  if (h < 340) {
+    // Standard studio height: respects View Matrix bays cleanly while sizing fader proportionally
+    const enabledBaysCount =
+      (viewMatrix.showIo ? 1 : 0) +
+      (viewMatrix.showConsoleStrip && !isCompactWidth ? 1 : 0) +
+      (viewMatrix.showFxSlots && !isCompactWidth ? 1 : 0);
+    const baseOverhead = 166 + enabledBaysCount * 42;
+    const faderHeightPx = Math.max(40, Math.min(104, h - baseOverhead));
+    return {
+      tier: 'standard',
+      faderHeightPx,
+      showDbBoxes: !isCompactWidth && faderHeightPx >= 56,
+      showDbReadoutBadge: !isCompactWidth && faderHeightPx >= 52,
+      showMicroBadges: h >= 268,
+      showIo: Boolean(viewMatrix.showIo),
+      showConsoleStrip: Boolean(viewMatrix.showConsoleStrip && !isCompactWidth && h >= 278),
+      showFxSlots: Boolean(viewMatrix.showFxSlots && !isCompactWidth),
+      showSepKnob: true,
+      showPanKnob: true,
+      showPflArm: true,
+      showCrossfaderAssign: Boolean(viewMatrix.showCrossfader && h >= 295),
+      showTrackDelay: Boolean(viewMatrix.showTrackDelay && h >= 295),
+      showRoutingJack: true,
+      showCurrentTrack: Boolean(viewMatrix.showCurrentTrack),
+      showCurrentOscilloscope: Boolean(viewMatrix.showCurrentTrack && h >= 285),
+      showCrossfaderBar: Boolean(viewMatrix.showCrossfader && h >= 295),
+      showMinimap: h >= 255,
+      showMasterControlButtons: true,
+    };
+  }
+
+  // Expanded / Maximized: Full pro console strips + tall faders + every enabled bay
+  return {
+    tier: 'expanded',
+    faderHeightPx: Math.max(102, Math.min(168, h - 245)),
+    showDbBoxes: !isCompactWidth,
+    showDbReadoutBadge: true,
+    showMicroBadges: true,
+    showIo: Boolean(viewMatrix.showIo),
+    showConsoleStrip: Boolean(viewMatrix.showConsoleStrip && !isCompactWidth),
+    showFxSlots: Boolean(viewMatrix.showFxSlots && !isCompactWidth),
+    showSepKnob: true,
+    showPanKnob: true,
+    showPflArm: true,
+    showCrossfaderAssign: Boolean(viewMatrix.showCrossfader),
+    showTrackDelay: Boolean(viewMatrix.showTrackDelay),
+    showRoutingJack: true,
+    showCurrentTrack: Boolean(viewMatrix.showCurrentTrack),
+    showCurrentOscilloscope: Boolean(viewMatrix.showCurrentTrack),
+    showCrossfaderBar: Boolean(viewMatrix.showCrossfader),
+    showMinimap: true,
+    showMasterControlButtons: true,
+  };
+}
 
 /**
  * Convert linear track/master gain (0..1.2) to musical dBFS (-Inf .. +1.6 dB).

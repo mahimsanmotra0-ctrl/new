@@ -456,6 +456,19 @@ export function resolveAutomationParamSpec(paramId: string): AutomationParamSpec
       color: '#57d99f',
     };
   }
+  if (paramId.startsWith('uknob:')) {
+    const rawName = paramId.slice(6).replace(/^uknob_/, '').replace(/_/g, ' ');
+    const prettyName = rawName.replace(/\b\w/g, (c) => c.toUpperCase());
+    return {
+      paramId,
+      label: prettyName || 'Universal Knob',
+      min: 0,
+      max: 1,
+      defaultValue: 0.5,
+      unit: '%',
+      color: '#57d99f',
+    };
+  }
   return {
     paramId,
     label: paramId.replace(/^(track:|fx:|master:)/, ''),

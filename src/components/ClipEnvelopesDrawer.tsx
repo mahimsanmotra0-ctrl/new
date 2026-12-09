@@ -529,7 +529,7 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
     | { kind: 'pencil'; samples: Array<{ beat: number; value: number }> }
     | { kind: 'loop_start' | 'loop_end' }
     | { kind: 'mpe_point'; noteId: string; pointId: string }
-    | { kind: 'vel_chance'; activeNoteId: string | null }
+    | { kind: 'vel_chance'; activeNoteId?: string | null; anchorBeat?: number; anchorValue?: number }
     | null
   >(null);
 
@@ -1105,25 +1105,57 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
     const beat = xToBeat(x);
     const norm = yToNorm(y, rect.height);
 
-    // 1. Velocity, Chance & Deviation sub-mode interaction
+    // 1. Velocity, Chance & Deviation sub-mode interaction (with horizontal sweep & Shift+Drag ramp)
     if (activeTab === 'velocity_chance') {
-      const hit = notes.find((n) => Math.abs(n.startBeat - beat) <= 0.2);
+      const hitTolerance = Math.max(0.18, 12 / Math.max(24, viewWindow.pxPerBeat));
+      const hit =
+        notes.find((n) => Math.abs(n.startBeat - beat) <= hitTolerance) ||
+        notes.find((n) => beat >= n.startBeat && beat <= n.startBeat + Math.max(0.12, n.durationBeats));
       if (hit) {
         onSelectNote?.(hit.id);
         if (velChanceMode === 'chance' && onUpdateNotes) {
           const ch = Math.max(1, Math.min(100, Math.round(norm * 100)));
           onUpdateNotes(notes.map((n) => (n.id === hit.id ? { ...n, chance: ch } : n)));
           setHoverReadout(`${ch}% Chance`);
+          dragActionRef.current = {
+            kind: 'vel_chance',
+            activeNoteId: hit.id,
+            anchorBeat: hit.startBeat,
+            anchorValue: ch,
+          };
         } else if (velChanceMode === 'deviation' && onUpdateNotes) {
           const dev = Math.max(-64, Math.min(64, Math.round((norm - 0.5) * 128)));
           onUpdateNotes(notes.map((n) => (n.id === hit.id ? { ...n, velocityDeviation: dev } : n)));
           setHoverReadout(`${dev >= 0 ? '+' : ''}${dev} VelRange`);
+          dragActionRef.current = {
+            kind: 'vel_chance',
+            activeNoteId: hit.id,
+            anchorBeat: hit.startBeat,
+            anchorValue: dev,
+          };
         } else {
           const vel = clampVelocity(Math.round(norm * 127));
           onUpdateNoteVelocity?.(hit.id, vel);
           setHoverReadout(`Vel ${vel}`);
+          dragActionRef.current = {
+            kind: 'vel_chance',
+            activeNoteId: hit.id,
+            anchorBeat: hit.startBeat,
+            anchorValue: vel,
+          };
         }
-        dragActionRef.current = { kind: 'vel_chance', activeNoteId: hit.id };
+      } else {
+        // Clicking open space still begins a sweep / Shift-ramp stroke
+        dragActionRef.current = {
+          kind: 'vel_chance',
+          anchorBeat: beat,
+          anchorValue:
+            velChanceMode === 'chance'
+              ? Math.max(1, Math.min(100, Math.round(norm * 100)))
+              : velChanceMode === 'deviation'
+              ? Math.max(-64, Math.min(64, Math.round((norm - 0.5) * 128)))
+              : clampVelocity(Math.round(norm * 127)),
+        };
       }
       return;
     }
@@ -1309,22 +1341,55 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
       const norm = yToNorm(y, rect.height);
 
       if (drag.kind === 'vel_chance') {
+        const hitTolerance = Math.max(0.18, 12 / Math.max(24, viewWindow.pxPerBeat));
+        const anchorB = drag.anchorBeat ?? beat;
+        const curVal =
+          velChanceMode === 'chance'
+            ? Math.max(1, Math.min(100, Math.round(norm * 100)))
+            : velChanceMode === 'deviation'
+            ? Math.max(-64, Math.min(64, Math.round((norm - 0.5) * 128)))
+            : clampVelocity(Math.round(norm * 127));
+
+        if (e.shiftKey && onUpdateNotes && Math.abs(beat - anchorB) > 0.05) {
+          const bMin = Math.min(anchorB, beat);
+          const bMax = Math.max(anchorB, beat);
+          const vStart = drag.anchorValue ?? curVal;
+          const vEnd = curVal;
+          const span = Math.max(0.05, beat - anchorB);
+          onUpdateNotes(
+            notes.map((n) => {
+              if (n.startBeat < bMin - 0.05 || n.startBeat > bMax + 0.05) return n;
+              const t = clamp01((n.startBeat - anchorB) / span);
+              const interp = Math.round(vStart + (vEnd - vStart) * t);
+              if (velChanceMode === 'chance') {
+                return { ...n, chance: Math.max(1, Math.min(100, interp)) };
+              }
+              if (velChanceMode === 'deviation') {
+                return { ...n, velocityDeviation: Math.max(-64, Math.min(64, interp)) };
+              }
+              return { ...n, velocity: clampVelocity(interp) };
+            })
+          );
+          setHoverReadout(`Ramp → ${curVal}`);
+          return;
+        }
+
         const hit =
-          (drag.activeNoteId ? notes.find((n) => n.id === drag.activeNoteId) : undefined) ||
-          notes.find((n) => Math.abs(n.startBeat - beat) <= 0.2);
+          notes.find((n) => Math.abs(n.startBeat - beat) <= hitTolerance) ||
+          (drag.activeNoteId ? notes.find((n) => n.id === drag.activeNoteId) : undefined);
         if (hit) {
+          drag.activeNoteId = hit.id;
           if (velChanceMode === 'chance' && onUpdateNotes) {
-            const ch = Math.max(1, Math.min(100, Math.round(norm * 100)));
-            onUpdateNotes(notes.map((n) => (n.id === hit.id ? { ...n, chance: ch } : n)));
-            setHoverReadout(`${ch}% Chance`);
+            onUpdateNotes(notes.map((n) => (n.id === hit.id ? { ...n, chance: curVal } : n)));
+            setHoverReadout(`${curVal}% Chance`);
           } else if (velChanceMode === 'deviation' && onUpdateNotes) {
-            const dev = Math.max(-64, Math.min(64, Math.round((norm - 0.5) * 128)));
-            onUpdateNotes(notes.map((n) => (n.id === hit.id ? { ...n, velocityDeviation: dev } : n)));
-            setHoverReadout(`${dev >= 0 ? '+' : ''}${dev} VelRange`);
+            onUpdateNotes(
+              notes.map((n) => (n.id === hit.id ? { ...n, velocityDeviation: curVal } : n))
+            );
+            setHoverReadout(`${curVal >= 0 ? '+' : ''}${curVal} VelRange`);
           } else {
-            const vel = clampVelocity(Math.round(norm * 127));
-            onUpdateNoteVelocity?.(hit.id, vel);
-            setHoverReadout(`Vel ${vel}`);
+            onUpdateNoteVelocity?.(hit.id, curVal);
+            setHoverReadout(`Vel ${curVal}`);
           }
         }
         return;
@@ -2274,16 +2339,23 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                 className="w-full h-full block pointer-events-none"
               />
 
-              {/* Backward-Compatible Interactive Note Velocity Stems in Velocity & Chance mode */}
+              {/* FL Studio / Ableton Live Lollipop Velocity Stems */}
               {activeTab === 'velocity_chance' &&
                 (visibleNotes || notes).map((note) => {
                   const vel = clampVelocity(note.velocity);
-                  const pct = Math.max(4, Math.round((vel / 127) * 100));
+                  const pct = Math.max(6, Math.round((vel / 127) * 92));
                   const stepPx = viewWindow.pxPerBeat / 4;
                   const xPx =
                     beatToX(note.startBeat) + Math.max(0, Math.min(6, stepPx * 0.25));
                   if (xPx < -16 || xPx > measuredCanvasW + 16) return null;
                   const isSelected = selectedNoteId === note.id;
+                  const stemColor = isSelected
+                    ? 'var(--daw-selection, #38bdf8)'
+                    : vel >= 108
+                    ? '#f59e0b'
+                    : vel >= 72
+                    ? 'var(--daw-accent, #57d99f)'
+                    : '#7ea893';
                   return (
                     <div
                       key={`vel_${note.id}`}
@@ -2301,38 +2373,76 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
                             onUpdateNotes(
                               notes.map((n) => (n.id === note.id ? { ...n, chance: ch } : n))
                             );
+                            dragActionRef.current = {
+                              kind: 'vel_chance',
+                              activeNoteId: note.id,
+                              anchorBeat: note.startBeat,
+                              anchorValue: ch,
+                            };
                           } else if (velChanceMode === 'deviation' && onUpdateNotes) {
                             const dev = Math.max(-64, Math.min(64, Math.round((norm - 0.5) * 128)));
                             onUpdateNotes(
                               notes.map((n) => (n.id === note.id ? { ...n, velocityDeviation: dev } : n))
                             );
+                            dragActionRef.current = {
+                              kind: 'vel_chance',
+                              activeNoteId: note.id,
+                              anchorBeat: note.startBeat,
+                              anchorValue: dev,
+                            };
                           } else {
-                            onUpdateNoteVelocity?.(note.id, Math.round(norm * 127));
+                            const nextVel = clampVelocity(Math.round(norm * 127));
+                            onUpdateNoteVelocity?.(note.id, nextVel);
+                            dragActionRef.current = {
+                              kind: 'vel_chance',
+                              activeNoteId: note.id,
+                              anchorBeat: note.startBeat,
+                              anchorValue: nextVel,
+                            };
                           }
+                        } else {
+                          dragActionRef.current = {
+                            kind: 'vel_chance',
+                            activeNoteId: note.id,
+                            anchorBeat: note.startBeat,
+                            anchorValue: vel,
+                          };
                         }
-                        dragActionRef.current = { kind: 'vel_chance', activeNoteId: note.id };
                       }}
-                      className={`absolute bottom-0 w-3 flex flex-col items-center justify-end cursor-ns-resize z-10 group ${
+                      className={`absolute bottom-0 w-3 -translate-x-1 flex flex-col items-center justify-end cursor-ns-resize z-10 group ${
                         velChanceMode !== 'velocity' ? 'opacity-35' : 'opacity-100'
                       }`}
                       style={{ left: `${xPx}px`, height: '100%' }}
-                      title={`Velocity: ${vel} · Chance: ${note.chance ?? 100}%${note.velocityDeviation ? ` · Dev: ${note.velocityDeviation >= 0 ? '+' : ''}${note.velocityDeviation}` : ''}`}
+                      title={`Velocity: ${vel} (Drag across stems or Shift+Drag for ramp) · Chance: ${note.chance ?? 100}%${note.velocityDeviation ? ` · Dev: ${note.velocityDeviation >= 0 ? '+' : ''}${note.velocityDeviation}` : ''}`}
                     >
                       {isSelected && (
                         <span
                           className="absolute px-1 rounded bg-[#141816]/95 border border-[var(--daw-selection)]/60 text-[7px] font-mono font-bold text-white leading-tight pointer-events-none z-20 tabular-nums"
-                          style={{ bottom: `${Math.min(78, Math.max(6, pct + 2))}%` }}
+                          style={{ bottom: `${Math.min(78, Math.max(10, pct + 6))}%` }}
                         >
                           {vel}
                         </span>
                       )}
+                      {/* Lollipop Cap Head */}
                       <div
-                        className={`piano-vel-stem w-2 rounded-t ${
-                          isSelected
-                            ? 'bg-[var(--daw-selection)] border-t-2 border-white'
-                            : 'bg-[var(--daw-accent)] group-hover:brightness-125'
-                        }`}
-                        style={{ height: `${pct}%` }}
+                        className="piano-vel-stem absolute rounded-full transition-transform group-hover:scale-125 pointer-events-none z-[2]"
+                        style={{
+                          width: isSelected ? '8px' : '7px',
+                          height: isSelected ? '8px' : '7px',
+                          bottom: `calc(${pct}% - 3.5px)`,
+                          backgroundColor: stemColor,
+                          border: isSelected ? '1.5px solid #ffffff' : '1px solid #0b100e',
+                          boxShadow: isSelected ? `0 0 6px ${stemColor}` : '0 1px 2px rgba(0,0,0,0.7)',
+                        }}
+                      />
+                      {/* Thin Lollipop Stem */}
+                      <div
+                        className="w-[2px] rounded-t pointer-events-none"
+                        style={{
+                          height: `${pct}%`,
+                          backgroundColor: stemColor,
+                          opacity: isSelected ? 1 : 0.85,
+                        }}
                       />
                     </div>
                   );

@@ -435,4 +435,105 @@ export function pastePianoRollClipboard(params: {
   };
 }
 
+/**
+ * Computes viewport-relative coordinates so the Piano Roll Selection Pill floats
+ * directly above (or below if near the top ruler) the active selected note(s) bounding box,
+ * staying clamped inside the visible note canvas area.
+ */
+export function computePianoRollSelectionPillPosition(params: {
+  selectedNotes: ReadonlyArray<Pick<MidiNote, 'pitch' | 'startBeat' | 'durationBeats'>>;
+  rowPitches: ReadonlyArray<number>;
+  stepPixelWidth: number;
+  rowHeight: number;
+  scrollLeftPx: number;
+  scrollTopPx: number;
+  viewportWidthPx: number;
+  viewportHeightPx: number;
+  keysGutterPx?: number;
+  rulerHeightPx?: number;
+  pillWidthPx?: number;
+  pillHeightPx?: number;
+}): { leftPx: number; topPx: number; placement: 'above' | 'below' } | null {
+  const {
+    selectedNotes,
+    rowPitches,
+    stepPixelWidth,
+    rowHeight,
+    scrollLeftPx,
+    scrollTopPx,
+    viewportWidthPx,
+    viewportHeightPx,
+    keysGutterPx = 64,
+    rulerHeightPx = 20,
+    pillWidthPx = 290,
+    pillHeightPx = 30,
+  } = params;
+
+  if (!selectedNotes || selectedNotes.length === 0 || rowPitches.length === 0) {
+    return null;
+  }
+
+  const pxPerBeat = Math.max(4, stepPixelWidth * 4);
+  const safeRowH = Math.max(8, rowHeight);
+
+  const rowIndexByPitch = new Map<number, number>();
+  rowPitches.forEach((p, idx) => rowIndexByPitch.set(p, idx));
+
+  let minStartBeat = Infinity;
+  let maxEndBeat = -Infinity;
+  let minRowIdx = Infinity;
+  let maxRowIdx = -Infinity;
+
+  for (const n of selectedNotes) {
+    minStartBeat = Math.min(minStartBeat, n.startBeat);
+    maxEndBeat = Math.max(maxEndBeat, n.startBeat + Math.max(0.05, n.durationBeats));
+    const rounded = Math.round(n.pitch);
+    const idx = rowIndexByPitch.get(rounded);
+    if (idx !== undefined) {
+      minRowIdx = Math.min(minRowIdx, idx);
+      maxRowIdx = Math.max(maxRowIdx, idx);
+    }
+  }
+
+  if (!Number.isFinite(minStartBeat)) return null;
+  if (!Number.isFinite(minRowIdx)) {
+    minRowIdx = Math.floor(rowPitches.length / 2);
+    maxRowIdx = minRowIdx;
+  }
+
+  // Note bounding box inside the scroll container viewport coordinates
+  const selLeftView = keysGutterPx + minStartBeat * pxPerBeat - scrollLeftPx;
+  const selRightView = keysGutterPx + maxEndBeat * pxPerBeat - scrollLeftPx;
+  const selCenterX = (selLeftView + selRightView) * 0.5;
+
+  const selTopView = rulerHeightPx + minRowIdx * safeRowH - scrollTopPx;
+  const selBottomView = rulerHeightPx + (maxRowIdx + 1) * safeRowH - scrollTopPx;
+
+  const halfPill = pillWidthPx * 0.5;
+  const minCenterX = keysGutterPx + 8 + halfPill;
+  const maxCenterX = Math.max(minCenterX, viewportWidthPx - 8 - halfPill);
+  const clampedCenterX = Math.max(minCenterX, Math.min(maxCenterX, selCenterX));
+
+  const margin = 8;
+  const preferredAboveTop = selTopView - pillHeightPx - margin;
+  const minTop = rulerHeightPx + 4;
+  const maxTop = Math.max(minTop, viewportHeightPx - pillHeightPx - 8);
+
+  if (preferredAboveTop >= minTop) {
+    return {
+      leftPx: Math.round(clampedCenterX - halfPill),
+      topPx: Math.round(Math.min(maxTop, preferredAboveTop)),
+      placement: 'above',
+    };
+  }
+
+  const belowTop = Math.max(minTop, Math.min(maxTop, selBottomView + margin));
+  return {
+    leftPx: Math.round(clampedCenterX - halfPill),
+    topPx: Math.round(belowTop),
+    placement: 'below',
+  };
+}
+
+
 

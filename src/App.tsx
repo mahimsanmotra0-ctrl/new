@@ -1371,10 +1371,17 @@ export default function App() {
         currentVal ?? knobObj?.value ?? 0.5,
         knobObj?.color || '#57d99f'
       );
+      const labeledLanes = knobObj?.label
+        ? lanes.map((l) =>
+            l.paramId === paramId
+              ? { ...l, paramLabel: knobObj.label, color: knobObj.color || l.color }
+              : l
+          )
+        : lanes;
       const nextProject: ProjectState = {
         ...p,
         automationVisible: true,
-        automationLanes: lanes,
+        automationLanes: labeledLanes,
       };
       projectRef.current = nextProject;
       return nextProject;
@@ -6552,72 +6559,63 @@ export default function App() {
           onKnobTouchEnd={handleEndUniversalKnobAutomation}
           onKnobAreaHoverChange={handleKnobAreaHoverChange}
           onChangeKnobs={(nextKnobs: UniversalMacroKnob[]) => {
-            if (touchingAutomationRef.current?.paramId?.startsWith('uknob:')) {
-              lastKnobActivityAtRef.current = Date.now();
+            const touch = touchingAutomationRef.current;
+            const beat = audioEngine.getExactContinuousBeat();
+            const livePlaying = audioEngine.isRunning();
+            let touchedKnob: UniversalMacroKnob | null = null;
+            const prevKnobs = projectRef.current.universalKnobs || [];
+            for (const nk of nextKnobs) {
+              const pk = prevKnobs.find((item) => item.id === nk.id);
+              if (!pk || Math.abs(pk.value - nk.value) > 1e-4) {
+                touchedKnob = nk;
+                break;
+              }
+            }
+            if (touchedKnob) {
+              activeKnobTouchKeysRef.current.add(`uknob:${touchedKnob.id}`);
+              markKnobActivityAndOpenAutomation();
+              setFocusedAutomationParam({ trackId: 'master', paramId: `uknob:${touchedKnob.id}` });
             }
             setProject((p) => {
               let nextLanes = p.automationLanes || [];
-              if (
-                isPlaying &&
-                p.automationRecordMode &&
-                p.automationRecordMode !== 'off'
-              ) {
-                const beat = audioEngine.getExactContinuousBeat();
-                const prevKnobs = p.universalKnobs || [];
-                nextKnobs.forEach((knob) => {
-                  const prevK = prevKnobs.find((pk) => pk.id === knob.id);
-                  if (prevK && Math.abs(prevK.value - knob.value) > 1e-4) {
-                    const existingLane = nextLanes.find(
-                      (l) => l.paramId === `uknob:${knob.id}`
-                    );
-                    if (existingLane) {
-                      nextLanes = nextLanes.map((l) =>
-                        l.id === existingLane.id
-                          ? {
-                              ...l,
-                              points: upsertAutomationPoint(l.points, {
-                                id: `ukpt_${Math.round(beat * 1000)}`,
-                                beat,
-                                value: knob.value,
-                                curve: 'linear',
-                                tension: 0,
-                              }),
-                            }
-                          : l
-                      );
-                    } else {
-                      nextLanes = [
-                        ...nextLanes,
-                        {
-                          id: `autolane_uk_${knob.id}`,
-                          trackId: 'master',
-                          paramId: `uknob:${knob.id}`,
-                          paramLabel: knob.label,
-                          min: 0,
-                          max: 1,
-                          expanded: true,
-                          bypassed: false,
-                          color: knob.color,
-                          points: [
-                            {
-                              id: `ukpt_${Math.round(beat * 1000)}`,
-                              beat,
-                              value: knob.value,
-                              curve: 'linear',
-                              tension: 0,
-                            },
-                          ],
-                        },
-                      ];
-                    }
-                  }
-                });
-              }
-              return {
+              const prevList = p.universalKnobs || [];
+              nextKnobs.forEach((knob) => {
+                const prevK = prevList.find((pk) => pk.id === knob.id);
+                const changed = prevK && Math.abs(prevK.value - knob.value) > 1e-4;
+                if (!changed) return;
+                const paramId = `uknob:${knob.id}`;
+                const isTouchingThis =
+                  touch?.trackId === 'master' && touch?.paramId === paramId;
+                const hasExistingLane = nextLanes.some((l) => l.paramId === paramId);
+                if (isTouchingThis || hasExistingLane || touchedKnob?.id === knob.id) {
+                  const edited = applyLiveKnobAutomationEdit({
+                    lanes: nextLanes,
+                    targetId: 'master',
+                    paramId,
+                    domainValue: knob.value,
+                    beat,
+                    isPlaying: livePlaying,
+                    recordMode: p.automationRecordMode || 'off',
+                    isTouching: isTouchingThis || touchedKnob?.id === knob.id,
+                    latchedActive: Boolean(touch?.latched ?? true),
+                    preferredColor: knob.color || '#57d99f',
+                  });
+                  nextLanes = edited.lanes.map((lane) =>
+                    lane.paramId === paramId
+                      ? { ...lane, paramLabel: knob.label, color: knob.color || lane.color }
+                      : lane
+                  );
+                }
+              });
+              const nextProject: ProjectState = {
                 ...p,
                 universalKnobs: nextKnobs,
+                automationVisible: touchedKnob ? true : p.automationVisible,
                 automationLanes: nextLanes,
               };
+              projectRef.current = nextProject;
+              audioEngine.applyLiveAutomationAndUniversalKnobs(nextProject, beat);
+              return nextProject;
             });
           }}
           onClose={() => setIsUniversalKnobsOpen(false)}

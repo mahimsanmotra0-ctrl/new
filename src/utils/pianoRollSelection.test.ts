@@ -202,3 +202,39 @@ test('copyNotesToPianoRollClipboard and pastePianoRollClipboard paste cleanly ac
   );
 });
 
+test('computePianoRollSelectionPillPosition anchors pill directly near selected notes and clamps safely', async () => {
+  const { computePianoRollSelectionPillPosition } = await import('./pianoRollSelection');
+
+  // Note at beat 2, C4 (rowIdx 36) with scrollTop = 600 -> row y inside viewport = 20 + 720 - 600 = 140px
+  const posAbove = computePianoRollSelectionPillPosition({
+    selectedNotes: [makeNote('n1', 60, 2, 1)],
+    rowPitches: SAMPLE_PITCHES,
+    stepPixelWidth: 24, // pxPerBeat = 96 -> beat 2..3 is x = 256..352
+    rowHeight: 20,
+    scrollLeftPx: 0,
+    scrollTopPx: 600,
+    viewportWidthPx: 1000,
+    viewportHeightPx: 300,
+  });
+  assert.ok(posAbove);
+  assert.equal(posAbove!.placement, 'above');
+  assert.ok(posAbove!.topPx < 140 && posAbove!.topPx >= 24);
+  assert.ok(posAbove!.leftPx > 64 && posAbove!.leftPx < 500);
+
+  // Note near very top of viewport (rowIdx 0, scrollTop = 0 -> topView = 20px) -> flips below note
+  const posBelow = computePianoRollSelectionPillPosition({
+    selectedNotes: [makeNote('n2', 96, 1, 1)],
+    rowPitches: SAMPLE_PITCHES,
+    stepPixelWidth: 24,
+    rowHeight: 20,
+    scrollLeftPx: 0,
+    scrollTopPx: 0,
+    viewportWidthPx: 1000,
+    viewportHeightPx: 300,
+  });
+  assert.ok(posBelow);
+  assert.equal(posBelow!.placement, 'below');
+  assert.ok(posBelow!.topPx >= 40);
+});
+
+

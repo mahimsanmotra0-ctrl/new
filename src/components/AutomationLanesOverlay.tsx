@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ChevronDown,
@@ -120,9 +120,15 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
   const [selectedParamId, setSelectedParamId] = useState<string | null>(null);
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (focusedParamId) {
+      setSelectedParamId(focusedParamId);
+    }
+  }, [focusedParamId]);
+
   const candidates = useMemo(() => {
     if (isMaster) {
-      return [
+      const base = [
         {
           paramId: 'master:volume',
           paramLabel: 'Master Vol',
@@ -132,12 +138,27 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
           unit: '%',
         },
       ];
+      const extras = lanes
+        .filter((l) => l.paramId !== 'master:volume')
+        .map((l) => ({
+          paramId: l.paramId,
+          paramLabel: l.paramLabel || l.paramId.replace(/^uknob:/, 'Macro '),
+          min: l.min ?? 0,
+          max: l.max ?? 1,
+          defaultValue: 0.5,
+          unit: l.unit || '%',
+        }));
+      return [...base, ...extras];
     }
     return getOverlayParamCandidates({ volume, pan, fx });
-  }, [isMaster, volume, pan, fx]);
+  }, [isMaster, volume, pan, fx, lanes]);
 
   const effectiveSelectedParam =
-    selectedParamId || focusedParamId || lanes[0]?.paramId || candidates[0]?.paramId || 'track:volume';
+    focusedParamId ||
+    selectedParamId ||
+    lanes[0]?.paramId ||
+    candidates[0]?.paramId ||
+    (isMaster ? 'master:volume' : 'track:volume');
 
   const { lane, isVirtual } = useMemo(
     () =>
@@ -150,13 +171,17 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
         volume,
         pan,
         fx,
+        isMaster,
       }),
-    [trackId, trackColor, lanes, effectiveSelectedParam, focusedParamId, volume, pan, fx]
+    [trackId, trackColor, lanes, effectiveSelectedParam, focusedParamId, volume, pan, fx, isMaster]
   );
 
-  // If Master row resolved a fallback track:volume virtual lane, label it nicely
+  // If Master row resolved a non-master fallback lane without Universal Knob focus, label Master Vol cleanly
   const displayLane = useMemo(() => {
     if (!isMaster) return lane;
+    if (lane.paramId === 'master:volume' || lane.paramId.startsWith('uknob:')) {
+      return lane;
+    }
     const masterMatch = lanes.find((l) => l.paramId === 'master:volume');
     if (masterMatch) return masterMatch;
     return {
@@ -171,18 +196,11 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
     [displayLane.points]
   );
 
-  const authoredPassiveLanes = useMemo(
-    () =>
-      lanes.filter(
-        (l) => !l.bypassed && Array.isArray(l.points) && l.points.length >= 2
-      ),
-    [lanes]
-  );
-
-  const svgHeight = Math.max(30, laneHeightPx - 18);
+  const svgHeight = Math.max(36, laneHeightPx - 4);
   const svgWidth = Math.max(320, surfaceWidthPx);
   const accentColor = 'var(--daw-accent, #57d99f)';
-  const strokeHex = '#57d99f';
+  const strokeHex =
+    displayLane.paramId.startsWith('uknob:') && displayLane.color ? displayLane.color : '#57d99f';
   const gradId = `trk_auto_surface_${trackId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 
   const buildLanePaths = (pts: AutomationPoint[]) => {
@@ -225,7 +243,7 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
     [sortedPoints, pixelsPerBeat, windowOriginPx, svgHeight, svgWidth]
   );
 
-  if (readOnly && authoredPassiveLanes.length === 0) {
+  if (readOnly) {
     return null;
   }
 
@@ -347,37 +365,7 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
           </filter>
         </defs>
 
-        {readOnly ? (
-          authoredPassiveLanes.map((aLane, laneIdx) => {
-            const paths = buildLanePaths(aLane.points || []);
-            const laneColor = laneIdx === 0 ? strokeHex : (aLane.color || strokeHex);
-            return (
-              <g key={aLane.id}>
-                {laneIdx === 0 && paths.areaD && (
-                  <path
-                    d={paths.areaD}
-                    fill={`url(#${gradId})`}
-                    opacity={0.22}
-                    pointerEvents="none"
-                  />
-                )}
-                {paths.pathD && (
-                  <path
-                    d={paths.pathD}
-                    fill="none"
-                    stroke={laneColor}
-                    strokeWidth={laneIdx === 0 ? 1.65 : 1.25}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeOpacity={laneIdx === 0 ? 0.94 : 0.62}
-                    pointerEvents="none"
-                  />
-                )}
-              </g>
-            );
-          })
-        ) : (
-          <>
+        <>
             {areaD && (
               <path
                 d={areaD}
@@ -431,7 +419,6 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
               />
             )}
           </>
-        )}
 
         {/* Circular Segment Curve Bending Nodes (drag vertically to bend, double-click to reset, right-click to cycle curve) */}
         {!readOnly &&

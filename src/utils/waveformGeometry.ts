@@ -540,7 +540,7 @@ export function computePianoRollMovedStartBeat(params: {
   if (!snapEnabled) {
     return Math.max(0, Number(raw.toFixed(4)));
   }
-  const step = Math.max(0.0625, snapStepBeats);
+  const step = Math.max(1 / 24, snapStepBeats);
   return Math.max(0, Number((Math.round(raw / step) * step).toFixed(6)));
 }
 
@@ -570,8 +570,8 @@ export function computePianoRollResizedNote(params: {
   const safeInitStart = Math.max(0, initialStartBeat);
   const safeInitDur = Math.max(0.04, initialDurationBeats);
   const initialEnd = safeInitStart + safeInitDur;
-  const minDur = minDurationBeats ?? (snapEnabled ? Math.min(0.125, Math.max(0.0625, snapStepBeats)) : 0.04);
-  const step = Math.max(0.0625, snapStepBeats);
+  const minDur = minDurationBeats ?? (snapEnabled ? Math.min(0.125, Math.max(1 / 24, snapStepBeats)) : 0.04);
+  const step = Math.max(1 / 24, snapStepBeats);
 
   if (edge === 'right') {
     const rawEnd = initialEnd + deltaBeats;
@@ -694,6 +694,97 @@ export function computeResizedMidiNoteMemory(params: {
   };
 }
 
+export const PIANO_ROLL_STRAIGHT_DIVISIONS = [
+  { label: '1/32', beats: 0.125 },
+  { label: '1/16', beats: 0.25 },
+  { label: '1/8', beats: 0.5 },
+  { label: '1/4', beats: 1.0 },
+  { label: '1/2', beats: 2.0 },
+  { label: '1B', beats: 4.0 },
+] as const;
+
+export const PIANO_ROLL_TRIPLET_DIVISIONS = [
+  { label: '1/32T', beats: 1 / 12 },
+  { label: '1/16T', beats: 1 / 6 },
+  { label: '1/8T', beats: 1 / 3 },
+  { label: '1/4T', beats: 2 / 3 },
+  { label: '1/2T', beats: 4 / 3 },
+  { label: '1BT', beats: 4 / 3 },
+] as const;
+
+/**
+ * Musical grid division stepping (÷2 finer / ×2 coarser) supporting both Straight and Triplet modes.
+ */
+export function stepPianoRollGridDivision(
+  currentDuration: number,
+  direction: 'narrow' | 'widen',
+  triplet = false
+): number {
+  const ladder = triplet
+    ? [1 / 12, 1 / 6, 1 / 3, 2 / 3, 4 / 3, 8 / 3]
+    : [0.125, 0.25, 0.5, 1.0, 2.0, 4.0];
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  ladder.forEach((v, idx) => {
+    const d = Math.abs(v - currentDuration);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = idx;
+    }
+  });
+  const nextIdx =
+    direction === 'narrow'
+      ? Math.max(0, bestIdx - 1)
+      : Math.min(ladder.length - 1, bestIdx + 1);
+  return ladder[nextIdx];
+}
+
+/**
+ * Resolves Piano Roll horizontal zoom minimum needed so fine grid lines like 1/32 (0.125b) or 1/32T
+ * are cleanly legible (>= 14px per subdivision cell) when explicitly picked by the user.
+ */
+export function computeMinStepPxForGridDivision(noteDuration: number): number {
+  const subBeats = Math.max(1 / 24, Math.min(4, noteDuration || 0.25));
+  if (subBeats <= 0.13) {
+    // 1/32 = 0.125 beat = half a 1/16 step -> stepPixelWidth >= 32 guarantees 1/32 cell >= 16px
+    return 32;
+  }
+  if (subBeats <= 0.17) {
+    // 1/16T = 1/6 beat -> stepPixelWidth >= 24 guarantees >= 16px per triplet step
+    return 24;
+  }
+  return 0;
+}
+
+/**
+ * Resolves active snap step in beats, optionally using Ableton-style Adaptive Zoom density
+ * (1B -> 1/4 -> 1/8 -> 1/16 -> 1/32) or Triplet spacing.
+ */
+export function resolvePianoRollEffectiveGrid(params: {
+  stepPixelWidth: number;
+  noteDuration: number;
+  adaptive?: boolean;
+  triplet?: boolean;
+}): { visualDuration: number; snapStepBeats: number } {
+  const { stepPixelWidth, noteDuration, adaptive = false, triplet = false } = params;
+  const pxPerBeat = Math.max(4, stepPixelWidth * 4);
+  if (adaptive) {
+    const candidates = triplet
+      ? [1 / 12, 1 / 6, 1 / 3, 2 / 3, 4 / 3, 4]
+      : [0.125, 0.25, 0.5, 1.0, 2.0, 4.0];
+    const picked = candidates.find((b) => b * pxPerBeat >= 14) ?? 4;
+    return { visualDuration: picked, snapStepBeats: picked };
+  }
+  const safeDur = Math.max(1 / 24, Math.min(4, noteDuration || 0.25));
+  if (safeDur * pxPerBeat >= 6.5) {
+    return { visualDuration: safeDur, snapStepBeats: safeDur };
+  }
+  // If zoomed out while fixed grid is fine, snap steps down gracefully to nearest visible tier (>= 7px)
+  const fallbackLadder = triplet ? [1 / 3, 1, 4] : [0.25, 0.5, 1, 4];
+  const visible = fallbackLadder.find((b) => b * pxPerBeat >= 7) ?? 4;
+  return { visualDuration: safeDur, snapStepBeats: visible };
+}
+
 /**
  * Build layered CSS linear-gradient grid lines synced 1:1 with stepPixelWidth and noteDuration
  * so Piano Roll & Drum Lanes render smoothly at 60 FPS with 1 DOM element per row.
@@ -706,6 +797,7 @@ export function buildPianoRollGridBackground(params: {
   isCKey?: boolean;
   barColor?: string;
   beatColor?: string;
+  eighthColor?: string;
   subColor?: string;
   altBeatColor?: string;
   baseColor?: string;
@@ -718,14 +810,16 @@ export function buildPianoRollGridBackground(params: {
     isCKey = false,
     barColor = 'rgba(255,255,255,0.14)',
     beatColor = 'rgba(255,255,255,0.075)',
+    eighthColor,
     subColor = 'rgba(255,255,255,0.032)',
     altBeatColor = 'rgba(255,255,255,0.015)',
     baseColor,
   } = params;
   const pxPerBeat = Math.max(4, stepPixelWidth * 4);
   const pxPerBar = pxPerBeat * 4;
-  const subBeats = Math.max(0.125, Math.min(4, noteDuration));
+  const subBeats = Math.max(1 / 24, Math.min(4, noteDuration));
   const pxPerSub = subBeats * pxPerBeat;
+  const pxPerEighth = pxPerBeat * 0.5;
 
   const layers: string[] = [];
   const sizes: string[] = [];
@@ -744,9 +838,17 @@ export function buildPianoRollGridBackground(params: {
     sizes.push(`${pxPerBeat}px 100%`);
   }
 
-  // 3. Active subdivision line (only when spaced >= 7px and distinct from beat/bar)
+  // 2b. Optional eighth-note intermediate hierarchy when zoomed into 1/16 or 1/32
+  if (eighthColor && pxPerSub < pxPerEighth - 0.5 && pxPerEighth >= 12) {
+    layers.push(
+      `repeating-linear-gradient(to right, ${eighthColor} 0, ${eighthColor} 1px, transparent 1px, transparent ${pxPerEighth}px)`
+    );
+    sizes.push(`${pxPerEighth}px 100%`);
+  }
+
+  // 3. Active subdivision line (only when spaced >= 6.5px and distinct from beat/bar)
   if (
-    pxPerSub >= 7 &&
+    pxPerSub >= 6.5 &&
     Math.abs(pxPerSub - pxPerBeat) > 0.5 &&
     Math.abs(pxPerSub - pxPerBar) > 0.5
   ) {

@@ -1,13 +1,18 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   ArrowLeftRight,
   ChevronDown,
   Clock,
   FileText,
+  GripHorizontal,
   Headphones,
   Layers,
+  Maximize2,
   Mic,
+  Minimize2,
+  PanelBottom,
   PanelRight,
   Pin,
   Plus,
@@ -32,6 +37,7 @@ import type {
 } from '../types/daw';
 import { clampBottomInspectorWidth } from '../utils/workspaceLayoutMath';
 import {
+  computeAdaptiveMixerDensity,
   faderNormalizedToGain,
   formatMixerDbReadout,
   gainToFaderNormalized,
@@ -100,6 +106,11 @@ interface BottomTrackControlsBarProps {
   onOpenMasterLimiter?: () => void;
   onOpenTrackEditor?: (trackId: string) => void;
   onMixerHeightChange?: (heightPx: number) => void;
+  isFloating?: boolean;
+  onToggleFloating?: () => void;
+  isMixerMinimized?: boolean;
+  onToggleMixerMinimized?: () => void;
+  onCloseMixer?: () => void;
   // AbleConsole Pro optional state & callbacks
   vcaGroups?: VcaGroup[];
   vcaGroupsSuspended?: boolean;
@@ -147,6 +158,7 @@ const VerticalChannelFader: React.FC<{
   isSelected?: boolean;
   isFlipOrTrim?: boolean;
   heightClass?: string;
+  heightPx?: number;
   ariaLabel: string;
   onChange: (nextVal: number) => void;
 }> = React.memo(
@@ -159,6 +171,7 @@ const VerticalChannelFader: React.FC<{
     isSelected = false,
     isFlipOrTrim = false,
     heightClass = 'h-[104px]',
+    heightPx,
     ariaLabel,
     onChange,
   }) => {
@@ -193,8 +206,14 @@ const VerticalChannelFader: React.FC<{
       [isBipolarTrim, max, min, onChange, value]
     );
 
+    const showScale = !heightPx || heightPx >= 60;
+
     return (
-      <div className={`relative flex items-center gap-1 select-none ${heightClass} shrink-0`}>
+      <div
+        className={`relative flex items-center gap-1 select-none ${heightPx ? '' : heightClass} shrink-0`}
+        style={heightPx ? { height: `${heightPx}px` } : undefined}
+      >
+        {showScale && (
         <div className="h-full flex flex-col justify-between items-end pr-0.5 text-[6px] leading-none font-mono text-[var(--daw-text-subtle)] tabular-nums pointer-events-none">
           {isBipolarTrim ? (
             <>
@@ -215,6 +234,7 @@ const VerticalChannelFader: React.FC<{
             </>
           )}
         </div>
+        )}
 
         <div
           ref={railRef}
@@ -309,9 +329,12 @@ const CurrentUtilityTrackStrip: React.FC<{
   track?: Track;
   widthPx: number;
   heightClass: string;
+  heightPx?: number;
+  showOscilloscope?: boolean;
+  showAnalyzeButton?: boolean;
   meterMode: 'led' | 'waveform';
   onOpenAbleEqPro?: (targetId: 'master' | string) => void;
-}> = React.memo(({ track, widthPx, heightClass, meterMode, onOpenAbleEqPro }) => {
+}> = React.memo(({ track, widthPx, heightClass, heightPx, showOscilloscope = true, showAnalyzeButton = true, meterMode, onOpenAbleEqPro }) => {
   const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const sampleBufRef = useRef<Float32Array<ArrayBuffer>>(new Float32Array(256));
 
@@ -381,9 +404,11 @@ const CurrentUtilityTrackStrip: React.FC<{
       </div>
 
       {/* Live Oscilloscope Window */}
-      <div className="mx-1 mt-1 h-[34px] rounded-[4px] bg-black/50 border border-white/[0.07] overflow-hidden shrink-0">
-        <canvas ref={scopeCanvasRef} className="w-full h-full block" />
-      </div>
+      {showOscilloscope && (
+        <div className="mx-1 mt-1 h-[34px] rounded-[4px] bg-black/50 border border-white/[0.07] overflow-hidden shrink-0">
+          <canvas ref={scopeCanvasRef} className="w-full h-full block" />
+        </div>
+      )}
 
       {/* Mirrored Live Meter */}
       <div className="flex-1 min-h-0 px-1 py-1 flex items-center justify-center">
@@ -391,7 +416,8 @@ const CurrentUtilityTrackStrip: React.FC<{
           <LiveMixerStereoMeter
             track={track}
             heightClass={heightClass}
-            showDbBoxes
+            heightPx={heightPx}
+            showDbBoxes={showAnalyzeButton}
             meterMode={meterMode}
             accentColor={accent}
           />
@@ -400,16 +426,18 @@ const CurrentUtilityTrackStrip: React.FC<{
         )}
       </div>
 
-      <div className="px-1 py-1 border-t border-white/[0.06] bg-black/25 flex items-center justify-center shrink-0">
-        <button
-          type="button"
-          disabled={!track}
-          onClick={() => track && onOpenAbleEqPro?.(track.id)}
-          className="w-full py-0.5 rounded-[3px] bg-white/[0.05] hover:bg-[var(--daw-accent)] hover:text-stone-950 text-[7.5px] font-bold cursor-pointer transition-colors disabled:opacity-35"
-        >
-          Analyze EQ
-        </button>
-      </div>
+      {showAnalyzeButton && (
+        <div className="px-1 py-1 border-t border-white/[0.06] bg-black/25 flex items-center justify-center shrink-0">
+          <button
+            type="button"
+            disabled={!track}
+            onClick={() => track && onOpenAbleEqPro?.(track.id)}
+            className="w-full py-0.5 rounded-[3px] bg-white/[0.05] hover:bg-[var(--daw-accent)] hover:text-stone-950 text-[7.5px] font-bold cursor-pointer transition-colors disabled:opacity-35"
+          >
+            Analyze EQ
+          </button>
+        </div>
+      )}
     </div>
   );
 });
@@ -438,6 +466,11 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
   onOpenMasterLimiter,
   onOpenTrackEditor,
   onMixerHeightChange,
+  isFloating = false,
+  onToggleFloating,
+  isMixerMinimized: controlledMinimized,
+  onToggleMixerMinimized,
+  onCloseMixer,
   vcaGroups: propVcaGroups,
   vcaGroupsSuspended = false,
   spilledBusId = null,
@@ -464,6 +497,37 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
     }
     return 'studio';
   });
+  const [lastExpandedMode, setLastExpandedMode] = useState<Exclude<MixerLayoutMode, 'mini'>>('studio');
+  const [localFloatMinimized, setLocalFloatMinimized] = useState<boolean>(false);
+  const effectiveFloatMinimized = isFloating
+    ? (controlledMinimized ?? localFloatMinimized)
+    : false;
+  const [floatingRect, setFloatingRect] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }>(() => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
+    const width = Math.min(Math.max(640, vw - 64), 1120);
+    const height = Math.min(Math.max(280, vh - 120), 344);
+    return {
+      x: Math.max(16, Math.round((vw - width) / 2)),
+      y: Math.max(64, vh - height - 24),
+      width,
+      height,
+    };
+  });
+  const floatDragRef = useRef<{
+    kind: 'move' | 'resize-n' | 'resize-s' | 'resize-e' | 'resize-w' | 'resize-ne' | 'resize-nw' | 'resize-se' | 'resize-sw';
+    startX: number;
+    startY: number;
+    startLeft: number;
+    startTop: number;
+    startWidth: number;
+    startHeight: number;
+  } | null>(null);
 
   const [customHeightPx, setCustomHeightPx] = useState<number | null>(null);
   const [showFxInspector, setShowFxInspector] = useState<boolean>(() => {
@@ -554,14 +618,102 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
   const stripAnchorRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const jackAnchorRefs = useRef<Map<string, HTMLElement>>(new Map());
 
-  const resolvedHeightPx =
-    layoutMode === 'mini'
-      ? DEFAULT_HEIGHT_BY_MODE.mini
-      : customHeightPx ?? DEFAULT_HEIGHT_BY_MODE[layoutMode];
+  const activeDisplayMode: MixerLayoutMode =
+    isFloating && layoutMode === 'mini' ? lastExpandedMode : layoutMode;
+
+  const resolvedHeightPx = isFloating
+    ? Math.max(240, floatingRect.height - 36)
+    : activeDisplayMode === 'mini'
+    ? DEFAULT_HEIGHT_BY_MODE.mini
+    : customHeightPx ?? DEFAULT_HEIGHT_BY_MODE[activeDisplayMode];
 
   useLayoutEffect(() => {
-    onMixerHeightChange?.(resolvedHeightPx);
-  }, [resolvedHeightPx, onMixerHeightChange]);
+    onMixerHeightChange?.(isFloating ? 0 : resolvedHeightPx);
+  }, [isFloating, resolvedHeightPx, onMixerHeightChange]);
+
+  const handleToggleMinimizeAction = useCallback(() => {
+    if (isFloating) {
+      if (onToggleMixerMinimized) {
+        onToggleMixerMinimized();
+      } else {
+        setLocalFloatMinimized((prev) => !prev);
+      }
+      return;
+    }
+    if (layoutMode === 'mini') {
+      setCustomHeightPx(null);
+      setLayoutMode(lastExpandedMode);
+    } else {
+      setLastExpandedMode(layoutMode);
+      setCustomHeightPx(null);
+      setLayoutMode('mini');
+    }
+  }, [isFloating, onToggleMixerMinimized, layoutMode, lastExpandedMode]);
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const s = floatDragRef.current;
+      if (!s) return;
+      const dx = e.clientX - s.startX;
+      const dy = e.clientY - s.startY;
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
+
+      if (s.kind === 'move') {
+        const nextX = Math.max(-Math.max(0, s.startWidth - 220), Math.min(vw - 220, s.startLeft + dx));
+        const nextY = Math.max(4, Math.min(Math.max(48, vh - 40), s.startTop + dy));
+        setFloatingRect((prev) => ({
+          ...prev,
+          x: Math.round(nextX),
+          y: Math.round(nextY),
+        }));
+        return;
+      }
+
+      const dir = s.kind.replace('resize-', '');
+      const minW = Math.min(540, Math.max(360, vw - 24));
+      const minH = 220;
+      let nextX = s.startLeft;
+      let nextY = s.startTop;
+      let nextW = s.startWidth;
+      let nextH = s.startHeight;
+
+      if (dir.includes('e')) {
+        nextW = Math.max(minW, Math.min(vw - s.startLeft - 6, s.startWidth + dx));
+      }
+      if (dir.includes('s')) {
+        nextH = Math.max(minH, Math.min(vh - s.startTop - 6, s.startHeight + dy));
+      }
+      if (dir.includes('w')) {
+        const maxLeft = s.startLeft + s.startWidth - minW;
+        const clampedX = Math.max(6, Math.min(maxLeft, s.startLeft + dx));
+        nextW = s.startWidth - (clampedX - s.startLeft);
+        nextX = clampedX;
+      }
+      if (dir.includes('n')) {
+        const maxTop = s.startTop + s.startHeight - minH;
+        const clampedY = Math.max(6, Math.min(maxTop, s.startTop + dy));
+        nextH = s.startHeight - (clampedY - s.startTop);
+        nextY = clampedY;
+      }
+      setFloatingRect({
+        x: Math.round(nextX),
+        y: Math.round(nextY),
+        width: Math.round(nextW),
+        height: Math.round(nextH),
+      });
+    };
+
+    const onUp = () => {
+      floatDragRef.current = null;
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -609,7 +761,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
     const onMove = (e: MouseEvent) => {
       const deltaY = heightStartRef.current.y - e.clientY;
       setCustomHeightPx(
-        Math.max(220, Math.min(460, Math.round(heightStartRef.current.height + deltaY)))
+        Math.max(128, Math.min(500, Math.round(heightStartRef.current.height + deltaY)))
       );
     };
     const onUp = () => setIsResizingHeight(false);
@@ -748,6 +900,11 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
     };
   }, [centerInserts, stripWidthPx, scrollWindow]);
 
+  const density = useMemo(
+    () => computeAdaptiveMixerDensity(resolvedHeightPx, viewMatrix, isCompactMode),
+    [resolvedHeightPx, viewMatrix, isCompactMode]
+  );
+
   const meterFaderHeightClass =
     resolvedHeightPx >= 335
       ? 'h-[112px]'
@@ -775,9 +932,9 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
     : undefined;
 
   // --------------------------------------------------------------------------
-  // MINI COLLAPSED BAR MODE
+  // MINI COLLAPSED BAR MODE (Docked only)
   // --------------------------------------------------------------------------
-  if (layoutMode === 'mini') {
+  if (!isFloating && layoutMode === 'mini') {
     return (
       <div
         data-testid="bottom-track-controls-bar"
@@ -799,12 +956,35 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
             data-testid="mixer-expand-studio-btn"
             onClick={() => {
               setCustomHeightPx(null);
-              setLayoutMode('studio');
+              setLayoutMode(lastExpandedMode);
             }}
             className="px-2 py-1 rounded-[6px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] font-bold cursor-pointer whitespace-nowrap"
           >
             ✦ AbleConsole Pro ▲
           </button>
+          {onToggleFloating && (
+            <button
+              type="button"
+              data-testid="mixer-float-toggle-btn"
+              onClick={onToggleFloating}
+              className="p-1 rounded-[6px] bg-white/[0.05] border border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] hover:border-[var(--daw-accent)] cursor-pointer"
+              title="Float Mixer Window"
+            >
+              <Maximize2 className="w-3 h-3" />
+            </button>
+          )}
+          {onCloseMixer && (
+            <button
+              type="button"
+              data-testid="mixer-close-btn"
+              onClick={onCloseMixer}
+              className="p-1 rounded-[6px] bg-white/[0.05] border border-white/[0.08] text-[var(--daw-text-muted)] hover:text-red-300 hover:border-red-400/50 cursor-pointer"
+              title="Close Bottom Mixer"
+              aria-label="Close Mixer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar py-1">
@@ -1016,6 +1196,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
           </div>
 
           {/* Micro Utility Badges: VCA tag, Bus Spill, Return Flip, Snapshot Isolate Pin, Notepad */}
+          {density.showMicroBadges && (
           <div
             className="px-1 py-[2px] flex items-center justify-between gap-0.5 bg-black/20 border-b border-white/[0.05] text-[7px]"
             onClick={(e) => e.stopPropagation()}
@@ -1110,6 +1291,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
               </button>
             </div>
           </div>
+          )}
         </div>
 
         {/* Channel Notepad Popover */}
@@ -1139,7 +1321,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         )}
 
         {/* Collapsible View Matrix Section 1: I/O & Monitoring */}
-        {viewMatrix.showIo && (
+        {density.showIo && (
           <div
             className="px-1 py-0.5 space-y-0.5 border-b border-white/[0.06] bg-black/15 text-[7px] shrink-0"
             onClick={(e) => e.stopPropagation()}
@@ -1212,7 +1394,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         )}
 
         {/* Collapsible View Matrix Section 2: Console Strip (Trim, EQ Curve, Comp/Drive, Phase/Swap) */}
-        {viewMatrix.showConsoleStrip && !isCompactMode && (
+        {density.showConsoleStrip && (
           <div
             className="px-1 py-0.5 space-y-0.5 border-b border-white/[0.06] bg-black/20 shrink-0"
             onClick={(e) => e.stopPropagation()}
@@ -1304,7 +1486,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         )}
 
         {/* Collapsible View Matrix Section 3: Inline Insert FX Slots */}
-        {viewMatrix.showFxSlots && !isCompactMode && (
+        {density.showFxSlots && (
           <AbleConsoleStripFxStack
             targetId={trk.id}
             track={trk}
@@ -1312,7 +1494,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
             postFaderStartIndex={trk.postFaderFxStartIndex}
             fxBypassed={trk.fxBypassed}
             compactStrip
-            maxVisibleSlots={layoutMode === 'wide' ? 4 : 3}
+            maxVisibleSlots={density.tier === 'standard' ? 2 : layoutMode === 'wide' ? 4 : 3}
             userPresets={channelStripPresets}
             onToggleTrackFxBypass={() => onUpdateTrack?.(trk.id, { fxBypassed: !trk.fxBypassed })}
             onChangePostFaderIndex={(idx2) => onUpdateTrack?.(trk.id, { postFaderFxStartIndex: idx2 })}
@@ -1352,16 +1534,17 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         )}
 
         {/* Center Meter + Fader Bay */}
-        <div className="flex-1 min-h-0 px-1 py-1 flex items-center justify-center gap-1">
+        <div className="flex-1 min-h-0 overflow-hidden px-1 py-0.5 flex items-center justify-center gap-1">
           <LiveMixerStereoMeter
             track={trk}
             heightClass={meterFaderHeightClass}
-            showDbBoxes={!isCompactMode}
+            heightPx={density.faderHeightPx}
+            showDbBoxes={density.showDbReadoutBadge}
             meterMode={viewMatrix.meterMode}
             accentColor={trackColor}
           />
           <div className="flex flex-col items-center justify-end gap-0.5">
-            {!isCompactMode && (
+            {density.showDbReadoutBadge && (
               <span
                 className={`w-[34px] text-center px-0.5 py-[1px] rounded-[3px] bg-black/45 border font-mono text-[7.5px] leading-tight tabular-nums ${
                   isFlipActive
@@ -1383,6 +1566,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
               isSelected={isSelected}
               isFlipOrTrim={isFlipActive || isTrimActive}
               heightClass={meterFaderHeightClass}
+              heightPx={density.faderHeightPx}
               ariaLabel={`${trk.name} Mixer Fader`}
               onChange={handleFaderChange}
             />
@@ -1391,11 +1575,14 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
 
         {/* Stereo Separation + Balance/Split Pan + M / S(SoloSafe) / PFL / Arm */}
         <div
-          className="px-1 py-1 border-t border-white/[0.06] flex flex-col gap-1 shrink-0 bg-black/25"
+          className={`px-1 border-t border-white/[0.06] flex flex-col shrink-0 bg-black/25 ${
+            density.tier === 'micro' ? 'py-[2px] gap-[2px]' : 'py-0.5 gap-0.5'
+          }`}
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex items-center justify-between gap-0.5">
-            {/* Stereo Separation Knob */}
+          <div className="flex items-center justify-around gap-0.5">
+            {/* Stereo Separation Knob (Adaptive at compact heights) */}
+            {density.showSepKnob && (
             <RotaryKnob
               label="Sep"
               value={trk.stereoSeparation ?? 0}
@@ -1418,6 +1605,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
               modTargetKey="track:stereoSeparation"
               onChange={(val) => onUpdateTrack?.(trk.id, { stereoSeparation: val })}
             />
+            )}
 
             {/* Right-click to toggle Balance vs Split Dual L/R Pan */}
             <div
@@ -1522,6 +1710,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
             >
               {trk.soloSafe ? 'Ŝ' : 'S'}
             </button>
+            {density.showPflArm && (
             <button
               type="button"
               onClick={() => onUpdateTrack?.(trk.id, { pflCue: !trk.pflCue })}
@@ -1534,7 +1723,8 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
             >
               P
             </button>
-            {!isReturn && (
+            )}
+            {density.showPflArm && !isReturn && (
               <button
                 type="button"
                 data-testid={isSelected && trk.type === 'audio' ? 'bottom-track-arm-btn' : undefined}
@@ -1552,7 +1742,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
           </div>
 
           {/* Crossfader Assign A / - / B */}
-          {viewMatrix.showCrossfader && !isReturn && (
+          {density.showCrossfaderAssign && !isReturn && (
             <div className="flex items-center gap-[1px] bg-black/40 rounded-[3px] p-[1px] border border-white/[0.06] text-[7px]">
               {(['A', 'none', 'B'] as CrossfaderAssign[]).map((side) => {
                 const cur = trk.crossfaderAssign || 'none';
@@ -1579,7 +1769,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
           )}
 
           {/* Per-Track Delay (-100..+100 ms) */}
-          {viewMatrix.showTrackDelay && !isReturn && (
+          {density.showTrackDelay && !isReturn && (
             <div className="flex items-center justify-between gap-0.5 px-1 py-[1px] rounded-[3px] bg-black/40 border border-white/[0.06] text-[7px] tabular-nums">
               <button
                 type="button"
@@ -1615,6 +1805,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
           )}
 
           {/* FL STUDIO BOTTOM ROUTING JACK (▲ / ▼ + Inline 0-125% Send Knob + Drag + Context Menu) */}
+          {density.showRoutingJack && (
           <div className="flex items-center justify-center gap-1 pt-0.5 border-t border-white/[0.06]">
             {isSelected ? (
               <div
@@ -1712,6 +1903,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
               </div>
             ) : null}
           </div>
+          )}
         </div>
       </div>
     );
@@ -1761,16 +1953,17 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 px-1 py-1 flex items-center justify-center gap-1">
+        <div className="flex-1 min-h-0 px-1 py-0.5 flex items-center justify-center gap-1">
           <LiveMixerStereoMeter
             isMaster
             heightClass={meterFaderHeightClass}
-            showDbBoxes={!isCompactMode}
+            heightPx={density.faderHeightPx}
+            showDbBoxes={density.showDbReadoutBadge}
             meterMode={viewMatrix.meterMode}
             accentColor="#57d99f"
           />
           <div className="flex flex-col items-center justify-end gap-0.5">
-            {!isCompactMode && (
+            {density.showDbReadoutBadge && (
               <span className="w-[34px] text-center px-0.5 py-[1px] rounded-[3px] bg-black/50 border border-white/[0.09] font-mono text-[7.5px] leading-tight text-[var(--daw-accent)] tabular-nums">
                 {formatMixerDbReadout(masterVolume)}
               </span>
@@ -1781,6 +1974,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
               color="#57d99f"
               isSelected={isMasterSelected}
               heightClass={meterFaderHeightClass}
+              heightPx={density.faderHeightPx}
               ariaLabel="Master Volume"
               onChange={(nextVol) => onMasterVolumeChange?.(nextVol)}
             />
@@ -1788,6 +1982,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         </div>
 
         {/* Master Quick Control Room + EQ/Lim + Master Jack */}
+        {density.showMasterControlButtons && (
         <div
           className="px-1 py-1 border-t border-white/[0.07] space-y-1 bg-black/25 shrink-0"
           onClick={(e) => e.stopPropagation()}
@@ -1875,14 +2070,18 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
             </button>
           </div>
         </div>
+        )}
       </div>
 
       {/* Optional Auto-Mirroring FL "Current" Utility Strip */}
-      {viewMatrix.showCurrentTrack && (
+      {density.showCurrentTrack && (
         <CurrentUtilityTrackStrip
           track={!isMasterSelected ? selectedTrack : allTracks[0]}
           widthPx={Math.max(76, stripWidthPx - 6)}
           heightClass={meterFaderHeightClass}
+          heightPx={density.faderHeightPx}
+          showOscilloscope={density.showCurrentOscilloscope}
+          showAnalyzeButton={density.showMasterControlButtons}
           meterMode={viewMatrix.meterMode}
           onOpenAbleEqPro={onOpenAbleEqPro}
         />
@@ -1890,32 +2089,36 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
     </div>
   );
 
-  return (
+  const mainConsoleSurface = (
     <div
       data-testid="bottom-track-controls-bar"
-      style={{ height: `${resolvedHeightPx}px` }}
-      className="w-full bg-[#0b100e]/95 backdrop-blur-md border-t border-white/[0.09] flex flex-col text-[10px] font-mono shrink-0 select-none relative"
+      style={isFloating ? undefined : { height: `${resolvedHeightPx}px` }}
+      className={`${
+        isFloating ? 'flex-1 min-h-0' : 'shrink-0 border-t border-white/[0.09]'
+      } w-full bg-[#0b100e]/95 backdrop-blur-md flex flex-col text-[10px] font-mono select-none relative`}
     >
-      {/* Top Vertical Resize Handle */}
-      <div
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label="Resize AbleConsole Pro height"
-        onMouseDown={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          heightStartRef.current = { y: e.clientY, height: resolvedHeightPx };
-          setIsResizingHeight(true);
-        }}
-        className="h-1.5 w-full bg-white/[0.02] hover:bg-[var(--daw-accent)] cursor-ns-resize flex items-center justify-center transition-colors group shrink-0"
-      >
-        <div className="w-14 h-[2px] rounded-full bg-white/15 group-hover:bg-stone-950" />
-      </div>
+      {/* Top Vertical Resize Handle (Docked Mode Only) */}
+      {!isFloating && (
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize AbleConsole Pro height"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            heightStartRef.current = { y: e.clientY, height: resolvedHeightPx };
+            setIsResizingHeight(true);
+          }}
+          className="h-1.5 w-full bg-white/[0.02] hover:bg-[var(--daw-accent)] cursor-ns-resize flex items-center justify-center transition-colors group shrink-0"
+        >
+          <div className="w-14 h-[2px] rounded-full bg-white/15 group-hover:bg-stone-950" />
+        </div>
+      )}
 
       {/* Top Console Toolbar: Brand, View Matrix, Width/Layout, VCA, Snapshots, Actions */}
       <div className="h-[28px] px-2 border-b border-white/[0.07] bg-black/30 flex items-center justify-between gap-1.5 shrink-0">
         <div className="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar">
-          {onToggleTrackControlsPlacement && (
+          {!isFloating && onToggleTrackControlsPlacement && (
             <button
               type="button"
               data-testid="bottom-controls-undock-btn"
@@ -1939,17 +2142,20 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
                 type="button"
                 data-testid={`mixer-layout-${mode}`}
                 onClick={() => {
+                  if (mode === 'mini') {
+                    handleToggleMinimizeAction();
+                    return;
+                  }
+                  setLastExpandedMode(mode);
                   setCustomHeightPx(null);
                   setLayoutMode(mode);
-                  if (mode !== 'mini') {
-                    updateViewMatrix({
-                      widthMode:
-                        mode === 'wide' ? 'wide' : mode === 'compact' ? 'compact' : 'standard',
-                    });
-                  }
+                  updateViewMatrix({
+                    widthMode:
+                      mode === 'wide' ? 'wide' : mode === 'compact' ? 'compact' : 'standard',
+                  });
                 }}
                 className={`px-1.5 py-[1px] rounded-[4px] capitalize cursor-pointer transition-colors ${
-                  layoutMode === mode
+                  activeDisplayMode === mode
                     ? 'bg-[var(--daw-accent)] text-stone-950 font-bold'
                     : 'text-[var(--daw-text-muted)] hover:text-white'
                 }`}
@@ -2278,6 +2484,45 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
             <span>FX</span>
           </button>
 
+          {!isFloating && (
+            <>
+              <button
+                type="button"
+                data-testid="mixer-minimize-toggle-btn"
+                onClick={handleToggleMinimizeAction}
+                className="px-1.5 py-0.5 rounded-[4px] border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.1] text-[var(--daw-text-muted)] hover:text-white flex items-center gap-0.5 text-[8px] font-semibold cursor-pointer"
+                title="Minimize Mixer into compact strip"
+              >
+                <Minimize2 className="w-2.5 h-2.5" />
+                <span>Min</span>
+              </button>
+              {onToggleFloating && (
+                <button
+                  type="button"
+                  data-testid="mixer-float-toggle-btn"
+                  onClick={onToggleFloating}
+                  className="px-1.5 py-0.5 rounded-[4px] border border-[var(--daw-accent-ring)] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] text-[var(--daw-accent)] hover:text-stone-950 flex items-center gap-0.5 text-[8px] font-bold cursor-pointer"
+                  title="Float Mixer in a movable & resizable window"
+                >
+                  <Maximize2 className="w-2.5 h-2.5" />
+                  <span>Float</span>
+                </button>
+              )}
+              {onCloseMixer && (
+                <button
+                  type="button"
+                  data-testid="mixer-close-btn"
+                  onClick={onCloseMixer}
+                  className="p-0.5 rounded-[4px] border border-white/[0.08] bg-white/[0.04] hover:border-red-400/50 hover:text-red-300 text-[var(--daw-text-muted)] cursor-pointer"
+                  title="Close Bottom Mixer"
+                  aria-label="Close Mixer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </>
+          )}
+
           {/* VCA Groups Floating Popover */}
           {vcaPopoverOpen && (
             <div
@@ -2409,7 +2654,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
       </div>
 
       {/* Track Minimap / Quick-Jump Bar */}
-      {centerInserts.length > 0 && (
+      {density.showMinimap && centerInserts.length > 0 && (
         <div
           data-testid="mixer-track-minimap"
           onClick={(e) => {
@@ -2443,7 +2688,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         {/* Non-scrolling Canvas + Scrollable Strips Wrapper */}
         <div ref={canvasWrapperRef} className="flex-1 min-w-0 relative flex items-stretch overflow-hidden">
           <AbleConsoleRoutingCanvas
-            visible={viewMatrix.showRoutingStrings}
+            visible={viewMatrix.showRoutingStrings && density.showRoutingJack}
             allTracks={allTracks}
             selectedTrack={selectedTrack}
             isMasterSelected={isMasterSelected}
@@ -2774,7 +3019,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
       </div>
 
       {/* Horizontal DJ A/B Crossfader Bar */}
-      {viewMatrix.showCrossfader && (
+      {density.showCrossfaderBar && (
         <AbleConsoleCrossfaderBar
           position={crossfaderPosition}
           onChange={(pos) => onUpdateProjectConsole?.({ crossfaderPosition: pos })}
@@ -2829,4 +3074,133 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
       )}
     </div>
   );
+
+  if (isFloating && typeof document !== 'undefined') {
+    const startDragMove = (e: React.MouseEvent) => {
+      if ((e.target as HTMLElement).closest('button, input, select')) return;
+      e.preventDefault();
+      floatDragRef.current = {
+        kind: 'move',
+        startX: e.clientX,
+        startY: e.clientY,
+        startLeft: floatingRect.x,
+        startTop: floatingRect.y,
+        startWidth: floatingRect.width,
+        startHeight: floatingRect.height,
+      };
+    };
+
+    const startResize = (dir: 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw') => (e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      floatDragRef.current = {
+        kind: `resize-${dir}`,
+        startX: e.clientX,
+        startY: e.clientY,
+        startLeft: floatingRect.x,
+        startTop: floatingRect.y,
+        startWidth: floatingRect.width,
+        startHeight: floatingRect.height,
+      };
+    };
+
+    const windowHeight = effectiveFloatMinimized ? 36 : floatingRect.height;
+
+    return createPortal(
+      <div
+        data-testid="floating-mixer-window"
+        role="dialog"
+        aria-label="Floating AbleConsole Pro Mixer"
+        className="fixed flex flex-col rounded-[11px] liquid-glass-popover border border-white/[0.14] shadow-[0_24px_64px_rgba(0,0,0,0.6)] overflow-hidden select-none z-[92]"
+        style={{
+          left: `${floatingRect.x}px`,
+          top: `${floatingRect.y}px`,
+          width: `${floatingRect.width}px`,
+          height: `${windowHeight}px`,
+        }}
+      >
+        {/* 8-Way Resize Edges when expanded */}
+        {!effectiveFloatMinimized && (
+          <>
+            <div onMouseDown={startResize('n')} className="absolute -top-1 left-2 right-2 h-2 cursor-ns-resize z-30" />
+            <div onMouseDown={startResize('s')} className="absolute -bottom-1 left-2 right-2 h-2 cursor-ns-resize z-30" />
+            <div onMouseDown={startResize('e')} className="absolute top-2 bottom-2 -right-1 w-2 cursor-ew-resize z-30" />
+            <div onMouseDown={startResize('w')} className="absolute top-2 bottom-2 -left-1 w-2 cursor-ew-resize z-30" />
+            <div onMouseDown={startResize('nw')} className="absolute -top-1 -left-1 w-3 h-3 cursor-nwse-resize z-40" />
+            <div onMouseDown={startResize('ne')} className="absolute -top-1 -right-1 w-3 h-3 cursor-nesw-resize z-40" />
+            <div onMouseDown={startResize('sw')} className="absolute -bottom-1 -left-1 w-3 h-3 cursor-nesw-resize z-40" />
+            <div onMouseDown={startResize('se')} className="absolute -bottom-1 -right-1 w-3 h-3 cursor-nwse-resize z-40" />
+          </>
+        )}
+
+        {/* Draggable Title Bar */}
+        <div
+          onMouseDown={startDragMove}
+          onDoubleClick={handleToggleMinimizeAction}
+          className="h-9 px-3 border-b border-white/[0.08] bg-black/45 flex items-center justify-between gap-2 cursor-move shrink-0 font-mono"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <GripHorizontal className="w-3.5 h-3.5 text-[var(--daw-text-subtle)] shrink-0" />
+            <span className="text-[11px] font-bold text-[var(--daw-accent)] truncate">
+              ✦ AbleConsole Pro Mixer
+            </span>
+            <span className="text-[9.5px] text-[var(--daw-text-muted)] truncate">
+              {allTracks.length} Ch · {selectedTrack ? selectedTrack.name : 'Master'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="mixer-minimize-toggle-btn"
+              onClick={handleToggleMinimizeAction}
+              className="flex items-center gap-1 px-2 py-0.5 rounded-[5px] bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.1] text-[9.5px] text-[var(--daw-text-muted)] hover:text-white cursor-pointer"
+              title={effectiveFloatMinimized ? 'Restore Mixer Window' : 'Minimize Mixer Window'}
+            >
+              {effectiveFloatMinimized ? (
+                <>
+                  <Maximize2 className="w-2.5 h-2.5" />
+                  <span>Expand</span>
+                </>
+              ) : (
+                <>
+                  <Minimize2 className="w-2.5 h-2.5" />
+                  <span>Min</span>
+                </>
+              )}
+            </button>
+            {onToggleFloating && (
+              <button
+                type="button"
+                data-testid="mixer-float-toggle-btn"
+                onClick={onToggleFloating}
+                className="flex items-center gap-1 px-2 py-0.5 rounded-[5px] bg-white/[0.06] hover:bg-[var(--daw-accent-soft)] border border-white/[0.1] hover:border-[var(--daw-accent)] text-[9.5px] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] cursor-pointer"
+                title="Dock Mixer at Bottom"
+              >
+                <PanelBottom className="w-2.5 h-2.5" />
+                <span>Dock</span>
+              </button>
+            )}
+            {onCloseMixer && (
+              <button
+                type="button"
+                data-testid="mixer-close-btn"
+                onClick={onCloseMixer}
+                className="p-1 rounded-[5px] text-[var(--daw-text-subtle)] hover:text-red-300 hover:bg-red-950/35 cursor-pointer"
+                title="Close Mixer"
+                aria-label="Close Floating Mixer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {!effectiveFloatMinimized && mainConsoleSurface}
+      </div>,
+      document.body
+    );
+  }
+
+  return mainConsoleSurface;
 };

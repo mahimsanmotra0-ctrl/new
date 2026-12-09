@@ -84,3 +84,43 @@ test('resolvePrimaryTabForTrackDoubleClick opens main view per track type', () =
     'pitcheditor'
   );
 });
+
+test('computeAdaptiveMixerDensity dynamically adapts console module density to mixer height', async () => {
+  const { computeAdaptiveMixerDensity } = await import('./mixerRoutingMath');
+  const fullMatrix = {
+    showIo: true,
+    showConsoleStrip: true,
+    showFxSlots: true,
+    showTrackDelay: true,
+    showCrossfader: true,
+    showCurrentTrack: true,
+  };
+
+  const micro = computeAdaptiveMixerDensity(142, fullMatrix);
+  assert.equal(micro.tier, 'micro');
+  assert.equal(micro.showIo, false);
+  assert.equal(micro.showFxSlots, false);
+  assert.equal(micro.showPanKnob, true);
+  assert.equal(micro.showRoutingJack, false);
+  assert.ok(micro.faderHeightPx >= 38 && micro.faderHeightPx <= 70);
+
+  const compact = computeAdaptiveMixerDensity(205, fullMatrix);
+  assert.equal(compact.tier, 'compact');
+  assert.equal(compact.showDbReadoutBadge, true);
+  assert.equal(compact.showRoutingJack, true);
+  assert.equal(compact.showFxSlots, false);
+
+  const standard = computeAdaptiveMixerDensity(284, fullMatrix);
+  assert.equal(standard.tier, 'standard');
+  assert.equal(standard.showIo, true);
+  assert.equal(standard.showFxSlots, true);
+  assert.equal(standard.showConsoleStrip, true);
+
+  const expanded = computeAdaptiveMixerDensity(420, fullMatrix);
+  assert.equal(expanded.tier, 'expanded');
+  assert.equal(expanded.showCrossfaderAssign, true);
+  assert.equal(expanded.showTrackDelay, true);
+  assert.equal(expanded.showCurrentTrack, true);
+  assert.ok(expanded.faderHeightPx >= 110);
+});
+

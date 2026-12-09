@@ -46,3 +46,21 @@ test('commitOverlayAutomationLane materializes virtual lane cleanly without dupl
   assert.equal(committed2.length, 1);
   assert.equal(committed2[0].points[0].value, 0.4);
 });
+
+test('resolveTrackOverlayAutomationLane prioritizes focused Universal Knob uknob:* on Master row', () => {
+  const masterVol = createDefaultAutomationLane('master', 'master:volume', 'Master Vol', '#57d99f', 0, 1.2, 0.85);
+  const macro1 = createDefaultAutomationLane('master', 'uknob:macro_1', 'Filter Sweep', '#38bdf8', 0, 1, 0.5);
+  const res = resolveTrackOverlayAutomationLane({
+    trackId: 'master',
+    isMaster: true,
+    lanes: [masterVol, macro1],
+    selectedParamId: 'master:volume',
+    focusedParamId: 'uknob:macro_1',
+    volume: 0.85,
+  });
+
+  assert.equal(res.isVirtual, false);
+  assert.equal(res.lane.paramId, 'uknob:macro_1');
+  assert.equal(res.lane.paramLabel, 'Filter Sweep');
+});
+

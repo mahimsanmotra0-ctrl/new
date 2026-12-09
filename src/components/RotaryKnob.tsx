@@ -464,38 +464,30 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
         }`}
         style={{ width: `${size}px`, height: `${size}px` }}
       >
-        {/* Background Dial Body */}
+        {/* Outer Recessed Collar Ring */}
         <div
-          className={`absolute rounded-full border transition-all duration-75 ${
-            isDragging || isAutomationActive
-              ? 'border-[var(--daw-accent)]'
-              : 'border-[var(--daw-border-strong)] bg-[var(--daw-surface)] group-hover:border-white/25'
-          }`}
+          className="absolute rounded-full pointer-events-none"
           style={{
-            width: `${size - 2}px`,
-            height: `${size - 2}px`,
-            background: 'radial-gradient(circle, var(--daw-surface-elevated) 0%, var(--daw-surface-alt) 100%)',
+            width: `${size - 1}px`,
+            height: `${size - 1}px`,
+            background: '#080b0a',
+            boxShadow:
+              'inset 0 1.5px 3px rgba(0,0,0,0.9), 0 1px 0 rgba(255,255,255,0.08)',
           }}
         />
-        {hasAutomationLane && (
-          <span
-            className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-[var(--daw-accent)] border border-[#0a110e] z-20 pointer-events-none"
-            title="Automation active on this parameter"
-          />
-        )}
 
-        {/* Circular Gauge Arc */}
+        {/* Circular Calibrated Gauge Arc */}
         <svg
           width={size}
           height={size}
-          className="absolute inset-0 -rotate-90 pointer-events-none"
+          className="absolute inset-0 -rotate-90 pointer-events-none z-[1]"
         >
           <circle
             cx={center}
             cy={center}
             r={radius}
             fill="transparent"
-            stroke="var(--daw-border-strong)"
+            stroke="rgba(255,255,255,0.12)"
             strokeWidth="2"
             strokeDasharray={`${arcLength} ${circumference}`}
             strokeDashoffset={-circumference * 0.125}
@@ -507,13 +499,41 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
             r={radius}
             fill="transparent"
             stroke={resolvedColor}
-            strokeWidth="2.5"
+            strokeWidth="2.4"
             strokeDasharray={`${arcLength} ${circumference}`}
             strokeDashoffset={strokeDashoffset - circumference * 0.125}
             strokeLinecap="round"
+            style={{
+              filter: isDragging || isAutomationActive
+                ? `drop-shadow(0 0 3px ${resolvedColor})`
+                : undefined,
+            }}
             className={isDragging ? '' : 'transition-[stroke-dashoffset] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]'}
           />
         </svg>
+
+        {/* Tactile Machined Aluminum Hardware Cap */}
+        <div
+          className={`absolute rounded-full border transition-all duration-75 z-[2] ${
+            isDragging || isAutomationActive
+              ? 'border-white/35'
+              : 'border-[#3e4943] group-hover:border-[#5b6961]'
+          }`}
+          style={{
+            width: `${Math.max(10, size - 7)}px`,
+            height: `${Math.max(10, size - 7)}px`,
+            background:
+              'radial-gradient(circle at 34% 26%, #4d5852 0%, #2b342f 44%, #171d1a 80%, #0e1311 100%)',
+            boxShadow:
+              'inset 0 1px 1.2px rgba(255,255,255,0.28), inset 0 -1.5px 2.5px rgba(0,0,0,0.85), 0 2px 4px rgba(0,0,0,0.72)',
+          }}
+        />
+        {hasAutomationLane && (
+          <span
+            className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-[var(--daw-accent)] border border-[#0a110e] z-20 pointer-events-none"
+            title="Automation active on this parameter"
+          />
+        )}
 
         {/* Live 30Hz Modulated Position Indicator Dot (updated directly via DOM ref) */}
         <div
@@ -527,26 +547,34 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
           />
         </div>
 
-        {/* Rotary Pointer Needle */}
+        {/* Engraved Pointer Slot & Luminous Marker */}
         <div
-          className={`absolute w-full h-full flex items-center justify-center pointer-events-none ${
+          className={`absolute w-full h-full flex items-center justify-center pointer-events-none z-[5] ${
             isDragging ? '' : 'transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]'
           }`}
           style={{ transform: `rotate(${angle}deg)` }}
         >
           <div
-            className="w-0.5 rounded-full"
+            className="rounded-full"
             style={{
-              height: `${size * 0.32}px`,
+              width: size >= 24 ? '2px' : '1.5px',
+              height: `${Math.max(4, size * 0.28)}px`,
               backgroundColor: isDragging ? '#ffffff' : resolvedColor,
-              marginTop: `-${size * 0.28}px`,
-              boxShadow: '0 0 2px rgba(0,0,0,0.8)',
+              marginTop: `-${size * 0.25}px`,
+              boxShadow: `0 0 3px ${resolvedColor}, 0 1px 1px rgba(0,0,0,0.9)`,
             }}
           />
         </div>
 
-        {/* Center Pivot Dot */}
-        <div className="w-1.5 h-1.5 rounded-full bg-[var(--daw-border-strong)] pointer-events-none z-10" />
+        {/* Machined Center Boss */}
+        <div
+          className="rounded-full pointer-events-none z-10 border border-black/70"
+          style={{
+            width: `${Math.max(3, Math.round(size * 0.18))}px`,
+            height: `${Math.max(3, Math.round(size * 0.18))}px`,
+            background: 'radial-gradient(circle at 35% 30%, #637069 0%, #1d2420 100%)',
+          }}
+        />
 
         {/* Rotating Live Tooltip */}
         {(isDragging || isHovered) && !isEditingLabel && !isEditingValue && (

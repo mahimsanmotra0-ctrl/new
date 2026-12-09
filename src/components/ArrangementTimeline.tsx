@@ -513,7 +513,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     },
     [controlledTrackControlsMinimized, onSetTrackControlsMinimized]
   );
-  const hideRightTrackControls = trackControlsPlacement === 'bottom';
+  const hideRightTrackControls = false;
   const [trackControlsWidth, setTrackControlsWidth] = useState<number>(() => {
     try {
       const saved = window.localStorage.getItem('ablemini_track_controls_width_px');
@@ -3512,7 +3512,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
         )}
 
         {/* Quick Restore Button when Track Controls are docked in the Bottom Hybrid Mixer */}
-        {onToggleTrackControlsPlacement && hideRightTrackControls && (
+        {onToggleTrackControlsPlacement && trackControlsPlacement === 'bottom' && (
           <button
             type="button"
             data-testid="toggle-track-controls-placement-btn"
@@ -4903,7 +4903,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-[#57d99f]/45 z-50 transition-colors"
                     title="Drag side border to resize Track Controls width"
                   />
-                  <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="flex items-center gap-1 min-w-0">
                     <button
                       onClick={() => setIsTrackControlsMinimized(true)}
                       className="p-1 rounded-[4px] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)] liquid-glass-interactive cursor-pointer shrink-0"
@@ -4912,7 +4912,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     >
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
-                    <span className="tracking-wider truncate">Track Controls</span>
+                    <span className="tracking-normal text-[10px] font-semibold truncate">Track Controls</span>
                     {onToggleTrackControlsPlacement && (
                       <button
                         type="button"
@@ -4922,12 +4922,12 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         title="Push Track Controls down into the Hybrid Ableton + FL Mixer"
                       >
                         <Sliders className="w-2.5 h-2.5 shrink-0" />
-                        <span>Hybrid Mix ↓</span>
+                        <span>Mix ↓</span>
                       </button>
                     )}
                   </div>
-                  <div className="flex items-center gap-1 font-mono text-[9px] lowercase">
-                    <span className="text-[#697a70] uppercase text-[8px] mr-0.5 hidden sm:inline">H:</span>
+                  <div className="flex items-center gap-1 font-mono text-[9px] lowercase shrink-0">
+                    <span className="text-[#697a70] uppercase text-[8px] mr-0.5 hidden xl:inline">H:</span>
                     {[
                       { label: 'S', h: 58 },
                       { label: 'M', h: 96 },
@@ -6848,7 +6848,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       </div>
                     );
                   })}
-                  {!isTrackGroup && (
+                  {!isTrackGroup && automationVisible && (
                     <TrackAutomationSurfaceOverlay
                       trackId={track.id}
                       trackColor={track.color}
@@ -7115,9 +7115,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-[#57d99f]/45 z-50 transition-colors"
                         title="Drag side border to resize Track Controls width"
                       />
-                      {/* Row 1: Clean Identity + Compact Track Actions */}
-                      <div className="flex items-center justify-between gap-2 min-w-0">
-                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                      {/* Row 1: Track Identity + Slim Volume Strip Beside Name + Delete */}
+                      <div className="flex items-center justify-between gap-1.5 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
                           {isTrackGroup && onToggleGroupCollapse && (
                             <button
                               type="button"
@@ -7157,13 +7157,13 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 openAppearancePopover(track.id, e.currentTarget);
                               }
                             }}
-                            className="w-6 h-6 shrink-0 flex items-center justify-center cursor-pointer transition-transform hover:scale-110"
+                            className="w-5 h-5 shrink-0 flex items-center justify-center cursor-pointer transition-transform hover:scale-110"
                             style={{
                               color: ctrlTokens.railColor,
                             }}
                             title="Tap to customize infinite track color & major instrument symbol"
                           >
-                            <InstrumentSymbolIcon symbolId={symbolId} className="w-5 h-5" />
+                            <InstrumentSymbolIcon symbolId={symbolId} className="w-4 h-4" />
                           </span>
                           {editingTrackId === track.id ? (
                             <input
@@ -7187,7 +7187,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 }
                               }}
                               onBlur={() => commitTrackRename(track.id, track.name)}
-                              className="min-w-[70px] flex-1 max-w-[160px] px-1.5 py-0 rounded bg-black/45 border border-[var(--daw-accent)] text-xs font-bold text-[var(--daw-text)] focus:outline-none"
+                              className="min-w-[54px] flex-1 max-w-[110px] px-1 py-0 rounded bg-black/45 border border-[var(--daw-accent)] text-[11px] font-bold text-[var(--daw-text)] focus:outline-none"
                             />
                           ) : (
                             <span
@@ -7198,7 +7198,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 setEditingTrackId(track.id);
                                 setEditingTrackDraft(track.name);
                               }}
-                              className="text-[11.5px] font-semibold text-[var(--daw-text)] truncate cursor-text hover:underline decoration-white/30 underline-offset-2"
+                              className="text-[11px] font-semibold text-[var(--daw-text)] truncate cursor-text hover:underline decoration-white/30 underline-offset-2"
                               title="Double-click track name to rename"
                             >
                               {track.name}
@@ -7207,7 +7207,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           {isTrackGroup && (
                             <span
                               data-testid={`group-bus-badge-${track.id}`}
-                              className="text-[7.5px] font-mono font-bold uppercase px-1 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] shrink-0"
+                              className="text-[7px] font-mono font-bold uppercase px-1 py-[1px] rounded-[3px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] shrink-0"
                               title="Group Bus Track — sums all child tracks before Master"
                             >
                               BUS
@@ -7216,14 +7216,32 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           {isReturnTrack(track) && (
                             <span
                               data-testid={`return-bus-badge-${track.id}`}
-                              className="text-[7.5px] font-mono font-bold uppercase px-1 py-0.5 rounded-[4px] bg-[#38bdf8]/15 border border-[#38bdf8]/40 text-[#7dd3fc] shrink-0"
+                              className="text-[7px] font-mono font-bold uppercase px-1 py-[1px] rounded-[3px] bg-[#38bdf8]/15 border border-[#38bdf8]/40 text-[#7dd3fc] shrink-0"
                               title={`Return / Aux Bus ${track.returnSlot || 'A'}`}
                             >
                               RET {track.returnSlot || 'A'}
                             </span>
                           )}
+                          {typeof track.mixerChannel === 'number' && (
+                            <span
+                              data-testid={`track-mixer-badge-${track.id}`}
+                              className="text-[7px] font-mono font-bold px-1 py-[1px] rounded-[3px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] tabular-nums shrink-0"
+                              title={`Routed to Mixer Insert ${track.mixerChannel}`}
+                            >
+                              M{track.mixerChannel}
+                            </span>
+                          )}
                         </div>
-                        <div className="flex items-center gap-0.5 shrink-0">
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <LiveTrackStereoMeter
+                            track={track}
+                            slim
+                            panRoutingText={panRoutingText}
+                            onUpdateTrack={onUpdateTrack}
+                            onVolumeInteractStart={() => onFocusTrackVolumeAutomation?.(track.id, track.volume)}
+                            onVolumeInteractEnd={() => onEndTrackVolumeAutomation?.(track.id)}
+                          />
                           <button
                             type="button"
                             data-testid={`delete-track-btn-${track.id}`}
@@ -7231,7 +7249,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               e.stopPropagation();
                               onDeleteTrack(track.id);
                             }}
-                            className="p-1 rounded-[4px] text-[var(--daw-text-subtle)] hover:text-red-400 hover:bg-red-950/30 liquid-glass-interactive cursor-pointer"
+                            className="p-0.5 rounded-[4px] text-[var(--daw-text-subtle)] hover:text-red-400 hover:bg-red-950/30 liquid-glass-interactive cursor-pointer shrink-0"
                             title="Delete Track"
                           >
                             <Trash2 className="w-3 h-3" />
@@ -7239,37 +7257,117 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         </div>
                       </div>
 
-                      {/* Row 2: Solo / Mute + Stereo Meter + Optional Quick Routing */}
-                      <div className="flex items-center gap-2 min-w-0">
+                      {/* Row 2: Hardware Knobs Below Paired With Solo / Mute / Audio Arm */}
+                      <div
+                        className="flex items-center justify-between gap-1.5 pt-1 border-t border-white/[0.06] min-w-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {!isCompact ? (
+                            <>
+                              <RotaryKnob
+                                label="PAN"
+                                compact
+                                value={track.pan}
+                                min={-1}
+                                max={1}
+                                step={0.02}
+                                defaultValue={0}
+                                size={trackH > 102 ? 24 : 20}
+                                color="#57d99f"
+                                modTrackId={track.id}
+                                modTargetKey="track:pan"
+                                formatValue={(v) => {
+                                  if (Math.abs(v) < 0.04) return 'C';
+                                  return v < 0 ? `${Math.round(-v * 50)}L` : `${Math.round(v * 50)}R`;
+                                }}
+                                onChange={(newPan) => onUpdateTrack(track.id, { pan: newPan })}
+                              />
+
+                              <RotaryKnob
+                                label="REV"
+                                compact
+                                value={track.fx.reverbMix}
+                                min={0}
+                                max={1}
+                                step={0.01}
+                                defaultValue={0}
+                                size={trackH > 102 ? 24 : 20}
+                                color="#9be28f"
+                                modTrackId={track.id}
+                                modTargetKey="fx:reverbMix"
+                                formatValue={(v) => `${Math.round(v * 100)}%`}
+                                onChange={(newRev) =>
+                                  onUpdateTrack(track.id, { fx: { ...track.fx, reverbMix: newRev } })
+                                }
+                              />
+
+                              {returnTracks.length > 0 && !isReturnTrack(track) && (
+                                <div className="flex items-center gap-1.5">
+                                  {returnTracks.slice(0, 2).map((ret, sIdx) => {
+                                    const slot = ret.returnSlot || 'A';
+                                    const sendCfg = track.sends?.[ret.id] || track.sends?.[slot];
+                                    const amt = typeof sendCfg === 'number' ? sendCfg : (sendCfg?.level ?? 0);
+                                    const sendColor = sIdx === 0 ? '#57d99f' : '#38bdf8';
+                                    return (
+                                      <RotaryKnob
+                                        key={ret.id}
+                                        testId={`track-send-${track.id}-${slot}`}
+                                        label={`S·${slot}`}
+                                        compact
+                                        hideUnderText={false}
+                                        value={amt}
+                                        min={0}
+                                        max={1}
+                                        step={0.01}
+                                        defaultValue={0}
+                                        size={trackH > 102 ? 22 : 18}
+                                        color={sendColor}
+                                        formatValue={(v) => `${Math.round(v * 100)}%`}
+                                        onChange={(newSendVal) => {
+                                          onUpdateTrack(track.id, {
+                                            sends: {
+                                              ...(track.sends || {}),
+                                              [ret.id]: {
+                                                level: newSendVal,
+                                                preFader: typeof sendCfg === 'object' ? sendCfg.preFader : false,
+                                              },
+                                            },
+                                          });
+                                        }}
+                                      />
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span
+                                data-testid={`track-pan-routing-${track.id}`}
+                                className={`text-[8px] font-mono px-1 py-0.5 rounded-[4px] border whitespace-nowrap transition-colors ${
+                                  isEffectivelyMuted
+                                    ? 'bg-red-950/50 border-red-500/40 text-red-300'
+                                    : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-subtle)]'
+                                }`}
+                                title="Stereo audio routing according to applied panning"
+                              >
+                                {panRoutingText}
+                              </span>
+                              {Boolean(track.masterFxChain && track.masterFxChain.length > 0) && (
+                                <span
+                                  data-testid={`track-fx-badge-${track.id}`}
+                                  className="text-[8px] font-mono font-bold px-1 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)]"
+                                  title={`${track.masterFxChain!.length} FX node(s) applied`}
+                                >
+                                  FX {track.masterFxChain!.length}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
                         <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onUpdateTrack(track.id, { solo: !track.solo });
-                            }}
-                            className={`w-6 h-5 text-[9.5px] font-bold rounded-[4px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
-                              track.solo
-                                ? 'bg-blue-400 border-blue-300 text-stone-950'
-                                : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
-                            }`}
-                          >
-                            S
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onUpdateTrack(track.id, { mute: !track.mute });
-                            }}
-                            className={`w-6 h-5 text-[9.5px] font-bold rounded-[4px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
-                              track.mute
-                                ? 'bg-red-500 border-red-400 text-white'
-                                : parentGroupTrack?.mute
-                                ? 'bg-red-500/40 border-red-400/50 text-red-100'
-                                : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
-                            }`}
-                          >
-                            M
-                          </button>
                           {track.type === 'audio' && !isTrackGroup && !isReturnTrack(track) && (() => {
                             const matchedDev = trackInputDevices.find(
                               (d) => d.deviceId === (track.inputDeviceId || 'default')
@@ -7287,7 +7385,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                     e.stopPropagation();
                                     onUpdateTrack(track.id, { recordArmed: !track.recordArmed });
                                   }}
-                                  className={`w-5 h-5 text-[9.5px] font-bold rounded-[4px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
+                                  className={`w-5 h-5 text-[9px] font-bold rounded-[4px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
                                     track.recordArmed
                                       ? 'bg-[#e11d48] border-[#fb7185] text-white shadow-[0_0_8px_rgba(225,29,72,0.45)]'
                                       : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-rose-300 hover:border-rose-400/50'
@@ -7303,7 +7401,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                     e.stopPropagation();
                                     openInputPopover(track.id, e.currentTarget);
                                   }}
-                                  className={`h-5 px-1.5 rounded-[4px] border flex items-center gap-0.5 text-[8.5px] font-mono font-semibold cursor-pointer transition-colors max-w-[78px] ${
+                                  className={`h-5 px-1 rounded-[4px] border flex items-center gap-0.5 text-[8px] font-mono font-semibold cursor-pointer transition-colors max-w-[60px] ${
                                     inputPopover?.trackId === track.id
                                       ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
                                       : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
@@ -7312,136 +7410,42 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 >
                                   <Mic className="w-2.5 h-2.5 shrink-0 text-[#f43f5e]" />
                                   <span className="truncate">{inputLabel}</span>
-                                  <ChevronDown className="w-2.5 h-2.5 shrink-0 opacity-75" />
                                 </button>
                               </>
                             );
                           })()}
-                        </div>
-
-                        {/* Direct-DOM-updated Stereo L/R Level Meter + Volume Fader Bar */}
-                        <LiveTrackStereoMeter
-                          track={track}
-                          panRoutingText={panRoutingText}
-                          onUpdateTrack={onUpdateTrack}
-                          onVolumeInteractStart={() => onFocusTrackVolumeAutomation?.(track.id, track.volume)}
-                          onVolumeInteractEnd={() => onEndTrackVolumeAutomation?.(track.id)}
-                        />
-
-                        {isCompact && (
-                          <div className="flex items-center gap-1 shrink-0">
-                            <span
-                              data-testid={`track-pan-routing-${track.id}`}
-                              className={`text-[8px] font-mono px-1 py-0.5 rounded-[4px] border whitespace-nowrap transition-colors ${
-                                isEffectivelyMuted
-                                  ? 'bg-red-950/50 border-red-500/40 text-red-300'
-                                  : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-subtle)]'
-                              }`}
-                              title="Stereo audio routing according to applied panning"
-                            >
-                              {panRoutingText}
-                            </span>
-                            {Boolean(track.masterFxChain && track.masterFxChain.length > 0) && (
-                              <span
-                                data-testid={`track-fx-badge-${track.id}`}
-                                className="text-[8px] font-mono font-bold px-1 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)]"
-                                title={`${track.masterFxChain!.length} FX node(s) applied`}
-                              >
-                                FX {track.masterFxChain!.length}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                        {typeof track.mixerChannel === 'number' && (
-                          <span
-                            data-testid={`track-mixer-badge-${track.id}`}
-                            className="text-[7.5px] font-mono font-bold px-1 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] tabular-nums shrink-0"
-                            title={`Routed to Mixer Insert ${track.mixerChannel}`}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onUpdateTrack(track.id, { solo: !track.solo });
+                            }}
+                            className={`w-6 h-5 text-[9.5px] font-bold rounded-[4px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
+                              track.solo
+                                ? 'bg-blue-400 border-blue-300 text-stone-950'
+                                : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
+                            }`}
+                            title="Solo Track"
                           >
-                            M{track.mixerChannel}
-                          </span>
-                        )}
+                            S
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onUpdateTrack(track.id, { mute: !track.mute });
+                            }}
+                            className={`w-6 h-5 text-[9.5px] font-bold rounded-[4px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
+                              track.mute
+                                ? 'bg-red-500 border-red-400 text-white'
+                                : parentGroupTrack?.mute
+                                ? 'bg-red-500/40 border-red-400/50 text-red-100'
+                                : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
+                            }`}
+                            title="Mute Track"
+                          >
+                            M
+                          </button>
+                        </div>
                       </div>
-                    {!isCompact && (
-                      <div
-                        className="flex items-center justify-around pt-0.5 border-t border-white/[0.06]"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <RotaryKnob
-                          label="PAN"
-                          value={track.pan}
-                          min={-1}
-                          max={1}
-                          step={0.02}
-                          defaultValue={0}
-                          size={trackH > 108 ? 26 : 18}
-                          color="#57d99f"
-                          modTrackId={track.id}
-                          modTargetKey="track:pan"
-                          formatValue={(v) => {
-                            if (Math.abs(v) < 0.04) return 'C';
-                            return v < 0 ? `${Math.round(-v * 50)}L` : `${Math.round(v * 50)}R`;
-                          }}
-                          onChange={(newPan) => onUpdateTrack(track.id, { pan: newPan })}
-                        />
-
-                        <RotaryKnob
-                          label="REV"
-                          value={track.fx.reverbMix}
-                          min={0}
-                          max={1}
-                          step={0.01}
-                          defaultValue={0}
-                          size={trackH > 108 ? 26 : 18}
-                          color="#9be28f"
-                          modTrackId={track.id}
-                          modTargetKey="fx:reverbMix"
-                          formatValue={(v) => `${Math.round(v * 100)}%`}
-                          onChange={(newRev) =>
-                            onUpdateTrack(track.id, { fx: { ...track.fx, reverbMix: newRev } })
-                          }
-                        />
-
-                        {returnTracks.length > 0 && !isReturnTrack(track) && (
-                          <div className="flex items-center gap-1.5 px-1">
-                            {returnTracks.slice(0, 3).map((ret, sIdx) => {
-                              const slot = ret.returnSlot || 'A';
-                              const sendCfg = track.sends?.[ret.id] || track.sends?.[slot];
-                              const amt = typeof sendCfg === 'number' ? sendCfg : (sendCfg?.level ?? 0);
-                              const sendColor = sIdx === 0 ? '#57d99f' : sIdx === 1 ? '#38bdf8' : '#a78bfa';
-                              return (
-                                <RotaryKnob
-                                  key={ret.id}
-                                  testId={`track-send-${track.id}-${slot}`}
-                                  label={`S·${slot}`}
-                                  compact
-                                  hideUnderText={false}
-                                  value={amt}
-                                  min={0}
-                                  max={1}
-                                  step={0.01}
-                                  defaultValue={0}
-                                  size={trackH > 108 ? 22 : 18}
-                                  color={sendColor}
-                                  formatValue={(v) => `${Math.round(v * 100)}%`}
-                                  onChange={(newSendVal) => {
-                                    onUpdateTrack(track.id, {
-                                      sends: {
-                                        ...(track.sends || {}),
-                                        [ret.id]: {
-                                          level: newSendVal,
-                                          preFader: typeof sendCfg === 'object' ? sendCfg.preFader : false,
-                                        },
-                                      },
-                                    });
-                                  }}
-                                />
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    )}
                   </div>
                   );
                 })()}
@@ -7472,7 +7476,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
               (acc, l) => acc + (l.expanded ? 112 : 70) + 2,
               0
             );
-            const masterRowH = 66 + masterAutoH;
+            const masterLaneBaseH = automationVisible ? 76 : 66;
+            const masterRowH = masterLaneBaseH + masterAutoH;
 
             return (
               <div className="flex flex-col shrink-0">
@@ -7566,7 +7571,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       data-timeline-surface="true"
                       data-timeline-cursor-quiet="true"
                       className="relative flex-1 shrink-0 overflow-hidden flex items-start pt-1.5 px-4"
-                      style={{ width: `${timelinePixelWidth}px`, minHeight: '66px' }}
+                      style={{ width: `${timelinePixelWidth}px`, minHeight: `${masterLaneBaseH}px` }}
                     >
                       <div className="sticky left-4 flex items-center gap-2 text-[9px] font-mono text-[#768a7f] pointer-events-none">
                         <span className="px-1.5 py-0.5 rounded bg-black/25 border border-white/[0.06] text-[#9eb2a7]">
@@ -7578,30 +7583,32 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           </span>
                         )}
                       </div>
-                      <TrackAutomationSurfaceOverlay
-                        trackId="master"
-                        trackColor="#57d99f"
-                        lanes={_masterAutomationLanes || []}
-                        totalBeats={totalBars * 4}
-                        pixelsPerBeat={pixelsPerBeat}
-                        windowOriginPx={windowOriginPx}
-                        surfaceWidthPx={timelinePixelWidth}
-                        laneHeightPx={66}
-                        volume={masterVolume}
-                        readOnly={!automationVisible}
-                        focusedParamId={
-                          focusedAutomationParam?.trackId === 'master'
-                            ? focusedAutomationParam.paramId
-                            : null
-                        }
-                        isMaster
-                        onCommitLane={(_nextLanes, editedLane) => {
-                          _onUpdateMasterAutomationLane?.(editedLane);
-                        }}
-                        onAddSubLane={(materializedLane) => {
-                          _onUpdateMasterAutomationLane?.({ ...materializedLane, expanded: true });
-                        }}
-                      />
+                      {automationVisible && (
+                        <TrackAutomationSurfaceOverlay
+                          trackId="master"
+                          trackColor="#57d99f"
+                          lanes={_masterAutomationLanes || []}
+                          totalBeats={totalBars * 4}
+                          pixelsPerBeat={pixelsPerBeat}
+                          windowOriginPx={windowOriginPx}
+                          surfaceWidthPx={timelinePixelWidth}
+                          laneHeightPx={masterLaneBaseH}
+                          volume={masterVolume}
+                          readOnly={!automationVisible}
+                          focusedParamId={
+                            focusedAutomationParam?.trackId === 'master'
+                              ? focusedAutomationParam.paramId
+                              : null
+                          }
+                          isMaster
+                          onCommitLane={(_nextLanes, editedLane) => {
+                            _onUpdateMasterAutomationLane?.(editedLane);
+                          }}
+                          onAddSubLane={(materializedLane) => {
+                            _onUpdateMasterAutomationLane?.({ ...materializedLane, expanded: true });
+                          }}
+                        />
+                      )}
                     </div>
                     {automationVisible && visibleMasterAutoLanes.length > 0 && (
                       <AutomationLanesOverlay
@@ -7682,7 +7689,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-[#57d99f]/45 z-50 transition-colors"
                         title="Drag side border to resize Track Controls width"
                       />
-                      <div className="flex items-center justify-between gap-1 min-w-0">
+                      {/* Master Row 1: Master Label + Ret Toggle + Slim Meter/Fader */}
+                      <div className="flex items-center justify-between gap-1.5 min-w-0">
                         <div className="flex items-center gap-1.5 shrink-0 min-w-0">
                           <span className="shrink-0 flex items-center justify-center text-[var(--daw-accent)]">
                             <Volume2 className="w-3.5 h-3.5" />
@@ -7712,6 +7720,17 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             <span>Ret {returnTracks.length}</span>
                           </button>
                         </div>
+                        <LiveMasterStereoMeter
+                          slim
+                          masterVolume={masterVolume}
+                          onMasterVolumeChange={onMasterVolumeChange}
+                          onInteractStart={onFocusMasterVolumeAutomation}
+                          onInteractEnd={onEndMasterVolumeAutomation}
+                        />
+                      </div>
+
+                      {/* Master Row 2: Action Pills + True Peak */}
+                      <div className="flex items-center justify-between gap-1 pt-1 border-t border-white/[0.06] min-w-0">
                         <div className="flex items-center gap-1 shrink-0">
                           {automationVisible && (
                             <button
@@ -7775,17 +7794,6 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             <Activity className="w-2.5 h-2.5" />
                             <span>Spec</span>
                           </button>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <div className="flex-1 min-w-0">
-                          <LiveMasterStereoMeter
-                            masterVolume={masterVolume}
-                            onMasterVolumeChange={onMasterVolumeChange}
-                            onInteractStart={onFocusMasterVolumeAutomation}
-                            onInteractEnd={onEndMasterVolumeAutomation}
-                          />
                         </div>
                         <LiveMasterTruePeakBadge />
                       </div>
@@ -7934,6 +7942,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                     : '· Built-in Aux Reverb + Drop Return FX'}
                                 </span>
                               </div>
+                            {automationVisible && (
                               <TrackAutomationSurfaceOverlay
                                 trackId={ret.id}
                                 trackColor={ret.color || '#38bdf8'}
@@ -7973,6 +7982,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                   }
                                 }}
                               />
+                            )}
                             </div>
                             {automationVisible && retAutoLanes.length > 0 && (
                               <AutomationLanesOverlay
@@ -8044,7 +8054,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-[#57d99f]/45 z-50 transition-colors"
                                 title="Drag side border to resize Track Controls width"
                               />
-                              <div className="flex items-center justify-between gap-1">
+                              <div className="flex items-center justify-between gap-1.5 min-w-0">
                                 <div className="flex items-center gap-1.5 min-w-0">
                                   <span
                                     data-testid={`return-bus-badge-${ret.id}`}
@@ -8057,6 +8067,48 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                   </span>
                                 </div>
                                 <div className="flex items-center gap-1 shrink-0">
+                                  <LiveTrackStereoMeter
+                                    slim
+                                    track={ret}
+                                    panRoutingText={retPanRouting}
+                                    onUpdateTrack={onUpdateTrack}
+                                    onVolumeInteractStart={() => onFocusTrackVolumeAutomation?.(ret.id, ret.volume)}
+                                    onVolumeInteractEnd={() => onEndTrackVolumeAutomation?.(ret.id)}
+                                  />
+                                  <button
+                                    type="button"
+                                    data-testid={`delete-track-btn-${ret.id}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onDeleteTrack(ret.id);
+                                    }}
+                                    className="p-0.5 rounded-[4px] text-[#74857c] hover:text-red-400 hover:bg-red-950/30 cursor-pointer shrink-0"
+                                    title="Remove Return Bus"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div
+                                className="flex items-center justify-between gap-1.5 pt-1 border-t border-white/[0.06]"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="flex items-center gap-2">
+                                  <RotaryKnob
+                                    label="REV"
+                                    compact
+                                    value={ret.fx.reverbMix}
+                                    min={0}
+                                    max={1}
+                                    step={0.01}
+                                    defaultValue={0.5}
+                                    size={18}
+                                    color={retTokens.outlineColor}
+                                    onChange={(v) =>
+                                      onUpdateTrack(ret.id, { fx: { ...ret.fx, reverbMix: v } })
+                                    }
+                                  />
                                   {Boolean(ret.masterFxChain && ret.masterFxChain.length > 0) && (
                                     <span className="text-[8px] font-mono font-bold px-1 py-0.5 rounded-[4px] bg-[#14231b] border border-[#2d4a3a] text-[#57d99f]">
                                       FX {ret.masterFxChain!.length}
@@ -8073,70 +8125,35 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                   >
                                     Spec
                                   </button>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
                                   <button
-                                    type="button"
-                                    data-testid={`delete-track-btn-${ret.id}`}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      onDeleteTrack(ret.id);
+                                      onUpdateTrack(ret.id, { solo: !ret.solo });
                                     }}
-                                    className="p-0.5 rounded-[4px] text-[#74857c] hover:text-red-400 hover:bg-red-950/30 cursor-pointer"
-                                    title="Remove Return Bus"
+                                    className={`w-6 h-5 text-[9px] font-bold rounded-[4px] border flex items-center justify-center cursor-pointer ${
+                                      ret.solo
+                                        ? 'bg-blue-400 border-blue-300 text-stone-950'
+                                        : 'bg-white/[0.05] border-white/[0.08] text-[#a5b5ad] hover:text-white'
+                                    }`}
                                   >
-                                    <Trash2 className="w-3 h-3" />
+                                    S
+                                  </button>
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onUpdateTrack(ret.id, { mute: !ret.mute });
+                                    }}
+                                    className={`w-6 h-5 text-[9px] font-bold rounded-[4px] border flex items-center justify-center cursor-pointer ${
+                                      ret.mute
+                                        ? 'bg-red-500 border-red-400 text-white'
+                                        : 'bg-white/[0.05] border-white/[0.08] text-[#a5b5ad] hover:text-white'
+                                    }`}
+                                  >
+                                    M
                                   </button>
                                 </div>
-                              </div>
-
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onUpdateTrack(ret.id, { solo: !ret.solo });
-                                  }}
-                                  className={`px-1.5 py-0.2 text-[9px] font-bold rounded-[4px] border cursor-pointer ${
-                                    ret.solo
-                                      ? 'bg-blue-400 border-blue-300 text-stone-950'
-                                      : 'bg-white/[0.05] border-white/[0.08] text-[#a5b5ad] hover:text-white'
-                                  }`}
-                                >
-                                  S
-                                </button>
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onUpdateTrack(ret.id, { mute: !ret.mute });
-                                  }}
-                                  className={`px-1.5 py-0.2 text-[9px] font-bold rounded-[4px] border cursor-pointer ${
-                                    ret.mute
-                                      ? 'bg-red-500 border-red-400 text-white'
-                                      : 'bg-white/[0.05] border-white/[0.08] text-[#a5b5ad] hover:text-white'
-                                  }`}
-                                >
-                                  M
-                                </button>
-                                <LiveTrackStereoMeter
-                                  track={ret}
-                                  panRoutingText={retPanRouting}
-                                  onUpdateTrack={onUpdateTrack}
-                                  onVolumeInteractStart={() => onFocusTrackVolumeAutomation?.(ret.id, ret.volume)}
-                                  onVolumeInteractEnd={() => onEndTrackVolumeAutomation?.(ret.id)}
-                                />
-                                <RotaryKnob
-                                  label="REV"
-                                  compact
-                                  hideUnderText
-                                  value={ret.fx.reverbMix}
-                                  min={0}
-                                  max={1}
-                                  step={0.01}
-                                  defaultValue={0.5}
-                                  size={16}
-                                  color={retTokens.outlineColor}
-                                  onChange={(v) =>
-                                    onUpdateTrack(ret.id, { fx: { ...ret.fx, reverbMix: v } })
-                                  }
-                                />
                               </div>
                             </div>
                           ))}

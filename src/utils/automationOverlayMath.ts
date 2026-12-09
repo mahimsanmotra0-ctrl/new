@@ -83,12 +83,6 @@ export function getOverlayParamCandidates(track?: { volume?: number; pan?: numbe
   ];
 }
 
-/**
- * Resolves the single active automation lane to render directly ON TOP OF a track lane
- * when Ableton Automation Mode is active (`automationVisible === true`).
- * If the track has no saved automation lanes yet, returns a virtual Track Volume lane
- * anchored at the track's current volume so the curve is immediately visible & editable.
- */
 export function resolveTrackOverlayAutomationLane(params: {
   trackId: string;
   trackColor?: string;
@@ -98,6 +92,7 @@ export function resolveTrackOverlayAutomationLane(params: {
   volume?: number;
   pan?: number;
   fx?: Track['fx'];
+  isMaster?: boolean;
 }): {
   lane: AutomationLane;
   isVirtual: boolean;
@@ -111,27 +106,56 @@ export function resolveTrackOverlayAutomationLane(params: {
     volume = 0.85,
     pan = 0,
     fx,
+    isMaster = trackId === 'master',
   } = params;
 
-  const targetParamId = selectedParamId || focusedParamId || lanes[0]?.paramId || 'track:volume';
+  const fallbackParam = isMaster ? 'master:volume' : 'track:volume';
+  const targetParamId = focusedParamId || selectedParamId || lanes[0]?.paramId || fallbackParam;
   const existing = lanes.find((l) => l.paramId === targetParamId);
   if (existing) {
     return { lane: existing, isVirtual: false };
   }
 
-  const candidate =
-    getOverlayParamCandidates({
-      volume,
-      pan,
-      fx: fx || { filterCutoff: 16000, reverbMix: 0 },
-    }).find((c) => c.paramId === targetParamId) || {
-      paramId: 'track:volume',
-      paramLabel: 'Volume',
-      min: 0,
-      max: 1.2,
-      defaultValue: volume,
-      unit: '%',
-    };
+  const candidate = isMaster && targetParamId === 'master:volume'
+    ? {
+        paramId: 'master:volume',
+        paramLabel: 'Master Vol',
+        min: 0,
+        max: 1.2,
+        defaultValue: volume,
+        unit: '%',
+      }
+    : isMaster && targetParamId.startsWith('uknob:')
+    ? {
+        paramId: targetParamId,
+        paramLabel: targetParamId.replace(/^uknob:/, 'Knob '),
+        min: 0,
+        max: 1,
+        defaultValue: 0.5,
+        unit: '%',
+      }
+    : getOverlayParamCandidates({
+        volume,
+        pan,
+        fx: fx || { filterCutoff: 16000, reverbMix: 0 },
+      }).find((c) => c.paramId === targetParamId) ||
+      (isMaster
+        ? {
+            paramId: 'master:volume',
+            paramLabel: 'Master Vol',
+            min: 0,
+            max: 1.2,
+            defaultValue: volume,
+            unit: '%',
+          }
+        : {
+            paramId: 'track:volume',
+            paramLabel: 'Volume',
+            min: 0,
+            max: 1.2,
+            defaultValue: volume,
+            unit: '%',
+          });
 
   const virtualLane = createDefaultAutomationLane(
     trackId,

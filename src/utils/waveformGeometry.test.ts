@@ -458,6 +458,48 @@ test('computeResizedMidiNoteMemory retains originalDurationBeats on shrink and s
   assert.equal(extendedPast.originalDurationBeats, undefined);
 });
 
+test('stepPianoRollGridDivision, 1/32 auto-zoom, and adaptive grid behave cleanly', async () => {
+  const {
+    stepPianoRollGridDivision,
+    computeMinStepPxForGridDivision,
+    resolvePianoRollEffectiveGrid,
+  } = await import('./waveformGeometry');
+
+  // Musical ÷2 / ×2 steps in Straight & Triplet modes
+  assert.equal(stepPianoRollGridDivision(0.25, 'narrow', false), 0.125);
+  assert.equal(stepPianoRollGridDivision(0.125, 'widen', false), 0.25);
+  assert.equal(stepPianoRollGridDivision(0.25, 'widen', false), 0.5);
+  assert.ok(Math.abs(stepPianoRollGridDivision(1 / 6, 'narrow', true) - 1 / 12) < 1e-6);
+
+  // 1/32 ensures readable zoom >= 32px per 1/16 step (= 16px per 1/32 line)
+  const minStepFor32 = computeMinStepPxForGridDivision(0.125);
+  assert.ok(minStepFor32 >= 32);
+  const bg32 = buildPianoRollGridBackground({
+    stepPixelWidth: minStepFor32,
+    noteDuration: 0.125,
+    variant: 'chromatic',
+    eighthColor: 'rgba(255,255,255,0.055)',
+  });
+  assert.ok(bg32.backgroundImage.includes('rgba(255,255,255,0.032)'));
+  assert.ok(bg32.backgroundImage.includes('rgba(255,255,255,0.055)'));
+
+  // Adaptive grid zooms down to 1/32 when zoomed far in, and stays 1/4 when moderate
+  const adaptiveIn = resolvePianoRollEffectiveGrid({
+    stepPixelWidth: 36, // pxPerBeat = 144 -> 0.125 * 144 = 18px >= 14px
+    noteDuration: 0.25,
+    adaptive: true,
+  });
+  assert.equal(adaptiveIn.snapStepBeats, 0.125);
+
+  const adaptiveMid = resolvePianoRollEffectiveGrid({
+    stepPixelWidth: 16, // pxPerBeat = 64 -> 0.25 * 64 = 16px >= 14px, 0.125 * 64 = 8px
+    noteDuration: 0.5,
+    adaptive: true,
+  });
+  assert.equal(adaptiveMid.snapStepBeats, 0.25);
+});
+
+
 
 
 

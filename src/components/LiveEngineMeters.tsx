@@ -228,9 +228,10 @@ export const LiveTrackStereoMeter: React.FC<{
   panRoutingText: string;
   onUpdateTrack: (trackId: string, updates: Partial<Track>) => void;
   compact?: boolean;
+  slim?: boolean;
   onVolumeInteractStart?: () => void;
   onVolumeInteractEnd?: () => void;
-}> = React.memo(({ track, panRoutingText, onUpdateTrack, compact = false, onVolumeInteractStart, onVolumeInteractEnd }) => {
+}> = React.memo(({ track, panRoutingText, onUpdateTrack, compact = false, slim = false, onVolumeInteractStart, onVolumeInteractEnd }) => {
   const meterRootRef = useRef<HTMLDivElement | null>(null);
   const leftBarRef = useRef<HTMLDivElement | null>(null);
   const rightBarRef = useRef<HTMLDivElement | null>(null);
@@ -323,16 +324,25 @@ export const LiveTrackStereoMeter: React.FC<{
   };
 
   return (
-    <div className="flex-1 flex items-center gap-1 ml-1" onClick={(e) => e.stopPropagation()}>
+    <div
+      className={
+        slim
+          ? 'flex items-center gap-1 min-w-[76px] max-w-[116px] shrink-0'
+          : 'flex-1 flex items-center gap-1 ml-1'
+      }
+      onClick={(e) => e.stopPropagation()}
+    >
       <span ref={iconWrapRef} className="shrink-0 transition-colors" style={{ color: '#6c7d74' }}>
-        <Volume2 className="w-3 h-3" />
+        <Volume2 className={slim ? 'w-2.5 h-2.5' : 'w-3 h-3'} />
       </span>
       <div
         ref={meterRootRef}
         data-testid={`track-meter-${track.id}`}
         data-left-level={0}
         data-right-level={0}
-        className="relative flex-1 h-4 bg-[#101412] rounded-xs border border-[#252e29] overflow-hidden flex flex-col justify-center gap-[1px] px-0.5 py-[2px]"
+        className={`relative flex-1 ${
+          slim ? 'h-3.5 min-w-[44px]' : 'h-4'
+        } bg-[#101412] rounded-xs border border-[#252e29] overflow-hidden flex flex-col justify-center gap-[1px] px-0.5 py-[1.5px]`}
         title={`${track.name} Volume (${Math.round(track.volume * 100)}%) • L: 0% R: 0% (${panRoutingText})`}
       >
         {/* Left Channel Meter */}
@@ -434,7 +444,7 @@ export const LiveTrackStereoMeter: React.FC<{
             e.stopPropagation();
             openVolInput();
           }}
-          className="text-[9px] font-mono text-[#8e9e95] hover:text-white w-7 text-right tabular-nums cursor-text"
+          className={`${slim ? 'text-[8.5px] w-6' : 'text-[9px] w-7'} font-mono text-[#8e9e95] hover:text-white text-right tabular-nums cursor-text shrink-0`}
           title="Double-click to type volume %"
         >
           {Math.round(track.volume * 100)}%
@@ -451,9 +461,10 @@ export const LiveMasterStereoMeter: React.FC<{
   masterVolume: number;
   onMasterVolumeChange: (vol: number) => void;
   compact?: boolean;
+  slim?: boolean;
   onInteractStart?: () => void;
   onInteractEnd?: () => void;
-}> = React.memo(({ masterVolume, onMasterVolumeChange, compact = false, onInteractStart, onInteractEnd }) => {
+}> = React.memo(({ masterVolume, onMasterVolumeChange, compact = false, slim = false, onInteractStart, onInteractEnd }) => {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const leftRef = useRef<HTMLDivElement | null>(null);
   const rightRef = useRef<HTMLDivElement | null>(null);
@@ -522,12 +533,17 @@ export const LiveMasterStereoMeter: React.FC<{
   };
 
   return (
-    <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-      <Volume2 className="w-3 h-3 shrink-0 text-[var(--daw-accent)]" />
+    <div
+      className={slim ? 'flex items-center gap-1 min-w-[78px] max-w-[122px] shrink-0' : 'flex items-center gap-1.5'}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <Volume2 className={`${slim ? 'w-2.5 h-2.5' : 'w-3 h-3'} shrink-0 text-[var(--daw-accent)]`} />
       <div
         ref={rootRef}
         data-testid="master-meter"
-        className="relative flex-1 h-4 bg-[#101412] rounded-xs border border-[#252e29] overflow-hidden flex flex-col justify-center gap-[1px] px-0.5 py-[2px]"
+        className={`relative flex-1 ${
+          slim ? 'h-3.5 min-w-[44px]' : 'h-4'
+        } bg-[#101412] rounded-xs border border-[#252e29] overflow-hidden flex flex-col justify-center gap-[1px] px-0.5 py-[1.5px]`}
         title={`Master Output (${Math.round(masterVolume * 100)}%) • L: 0% R: 0%`}
       >
         <div className="relative w-full h-[5px] bg-[var(--daw-well-bg)] rounded-[1px] overflow-hidden flex items-center">
@@ -623,7 +639,7 @@ export const LiveMasterStereoMeter: React.FC<{
             e.stopPropagation();
             openMasterVolInput();
           }}
-          className="text-[9px] font-mono text-[var(--daw-text-muted)] hover:text-white w-8 text-right tabular-nums cursor-text"
+          className={`${slim ? 'text-[8.5px] w-7' : 'text-[9px] w-8'} font-mono text-[var(--daw-text-muted)] hover:text-white text-right tabular-nums cursor-text shrink-0`}
           title="Double-click to type Master Volume %"
         >
           {Math.round(masterVolume * 100)}%
@@ -730,10 +746,11 @@ export const LiveMixerStereoMeter: React.FC<{
   track?: Track;
   isMaster?: boolean;
   heightClass?: string;
+  heightPx?: number;
   showDbBoxes?: boolean;
   meterMode?: 'led' | 'waveform';
   accentColor?: string;
-}> = React.memo(({ track, isMaster = false, heightClass = 'h-[112px]', showDbBoxes = true, meterMode = 'led', accentColor = '#57d99f' }) => {
+}> = React.memo(({ track, isMaster = false, heightClass = 'h-[112px]', heightPx, showDbBoxes = true, meterMode = 'led', accentColor = '#57d99f' }) => {
   const leftBarRef = useRef<HTMLDivElement | null>(null);
   const rightBarRef = useRef<HTMLDivElement | null>(null);
   const leftHoldRef = useRef<HTMLDivElement | null>(null);
@@ -884,7 +901,10 @@ export const LiveMixerStereoMeter: React.FC<{
           -inf
         </span>
       )}
-      <div className={`flex flex-col items-center gap-[2px] ${heightClass}`}>
+      <div
+        className={`flex flex-col items-center gap-[2px] ${heightPx ? '' : heightClass}`}
+        style={heightPx ? { height: `${heightPx}px` } : undefined}
+      >
         <button
           ref={clipDotRef}
           type="button"

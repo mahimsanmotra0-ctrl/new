@@ -3,7 +3,7 @@
  * Matches the Mint-Mocha Ableton Live 12 arrangement header exactly
  */
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -27,10 +27,16 @@ import {
   Command,
   History,
   VolumeX,
+  Sliders,
 } from 'lucide-react';
 import type { WorkspacePresetId } from '../utils/workspaceManager';
 import type { AutomationRecordMode } from '../types/daw';
 import { WebMidiDevice, MidiActivityEvent } from '../utils/midiManager';
+import {
+  createInitialTapTempoState,
+  recordTapTempo,
+  TAP_TEMPO_TIMEOUT_MS,
+} from '../utils/tapTempo';
 import {
   DawColorMode,
   DawDisplaySettings,
@@ -131,6 +137,9 @@ interface TopBarProps {
   undoHistoryCount?: number;
   snapshotCount?: number;
   onKillLingeringTails?: () => void;
+  isMixerOpen?: boolean;
+  isMixerFloating?: boolean;
+  onToggleMixer?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -209,12 +218,48 @@ export const TopBar: React.FC<TopBarProps> = ({
   undoHistoryCount = 0,
   snapshotCount = 0,
   onKillLingeringTails,
+  isMixerOpen = false,
+  isMixerFloating = false,
+  onToggleMixer,
 }) => {
   const [isAutoSaveOpen, setIsAutoSaveOpen] = useState<boolean>(false);
   const [isThemeMenuOpen, setIsThemeMenuOpen] = useState<boolean>(false);
   const [themeAnchorRect, setThemeAnchorRect] = useState<DOMRect | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const themeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const tapStateRef = useRef(createInitialTapTempoState());
+  const tapResetTimerRef = useRef<number | null>(null);
+  const tapFlashTimerRef = useRef<number | null>(null);
+  const [tapCount, setTapCount] = useState<number>(0);
+  const [isTapFlashing, setIsTapFlashing] = useState<boolean>(false);
+
+  useEffect(() => {
+    return () => {
+      if (tapResetTimerRef.current !== null) window.clearTimeout(tapResetTimerRef.current);
+      if (tapFlashTimerRef.current !== null) window.clearTimeout(tapFlashTimerRef.current);
+    };
+  }, []);
+
+  const handleTapTempo = () => {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const res = recordTapTempo(tapStateRef.current, now);
+    tapStateRef.current = res.nextState;
+    setTapCount(res.tapCount);
+
+    setIsTapFlashing(true);
+    if (tapFlashTimerRef.current !== null) window.clearTimeout(tapFlashTimerRef.current);
+    tapFlashTimerRef.current = window.setTimeout(() => setIsTapFlashing(false), 140);
+
+    if (tapResetTimerRef.current !== null) window.clearTimeout(tapResetTimerRef.current);
+    tapResetTimerRef.current = window.setTimeout(() => {
+      tapStateRef.current = createInitialTapTempoState();
+      setTapCount(0);
+    }, TAP_TEMPO_TIMEOUT_MS);
+
+    if (res.bpm !== null) {
+      onBpmChange(res.bpm);
+    }
+  };
 
   const activeTheme = getDawThemeById(dawThemeId);
 
@@ -671,8 +716,25 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="flex items-center justify-between px-3 h-11 gap-2">
         {/* Left Section: Tap, BPM, Time Sig, Metronome */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <button className="px-2 py-1 text-[11px] font-semibold rounded-[5px] bg-white/[0.05] hover:bg-white/[0.1] text-[var(--daw-text-muted)] hover:text-white border border-white/[0.08] liquid-glass-interactive cursor-pointer">
-            Tap
+          <button
+            type="button"
+            data-testid="topbar-tap-tempo-btn"
+            onClick={handleTapTempo}
+            className={`px-2 py-1 text-[11px] font-semibold rounded-[5px] border liquid-glass-interactive cursor-pointer transition-all flex items-center gap-1 tabular-nums ${
+              isTapFlashing
+                ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-[var(--daw-accent)] shadow-[0_0_8px_var(--daw-accent-ring)] scale-[0.97]'
+                : tapCount > 0
+                ? 'bg-[var(--daw-accent-soft)] text-[var(--daw-accent)] border-[var(--daw-accent-ring)]'
+                : 'bg-white/[0.05] hover:bg-white/[0.1] text-[var(--daw-text-muted)] hover:text-white border-white/[0.08]'
+            }`}
+            title="Tap rhythmically to detect & set project BPM (resets after 2.2s pause)"
+          >
+            <span>Tap</span>
+            {tapCount > 0 && (
+              <span data-testid="topbar-tap-count" className="text-[9.5px] font-mono opacity-85">
+                ·{tapCount}
+              </span>
+            )}
           </button>
 
           <div className="flex items-center bg-black/25 px-2 py-1 rounded-[5px] border border-white/[0.08]">
@@ -860,6 +922,29 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </select>
               )}
             </div>
+          )}
+
+          {onToggleMixer && (
+            <button
+              type="button"
+              data-testid="topbar-mixer-btn"
+              onClick={onToggleMixer}
+              className={`flex items-center gap-1 px-2 h-7 rounded-[5px] border text-[11px] font-semibold tracking-tight transition-colors cursor-pointer liquid-glass-interactive ${
+                isMixerOpen
+                  ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
+                  : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
+              }`}
+              title={
+                isMixerOpen
+                  ? isMixerFloating
+                    ? 'Mixer Floating Window Open — Click to toggle'
+                    : 'Mixer Docked Open — Click to close'
+                  : 'Open Hybrid Console Mixer'
+              }
+            >
+              <Sliders className="w-3.5 h-3.5 text-[var(--daw-accent)]" />
+              <span>Mix</span>
+            </button>
           )}
 
           {/* Built-in Spectrum Analyzer (Click for Master, or Drag & Drop onto any Track / Master) */}
