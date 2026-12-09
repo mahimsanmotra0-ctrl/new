@@ -1748,7 +1748,31 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                                   } else if (entry.kind === 'key_instrument') {
                                     e.dataTransfer.setData('application/json', JSON.stringify({ dragKind: 'instrument', ...buildTrackPresetForPianoSkin(entry.item.skinId) }));
                                   } else if (entry.kind === 'core_instrument') {
-                                    e.dataTransfer.setData('application/json', JSON.stringify({ dragKind: 'instrument', name: entry.name, type: 'midi', instrumentType: entry.instrumentPresetId === 'simpler' ? 'sampler' : entry.instrumentPresetId === 'drumrack' || entry.instrumentPresetId === 'sequencer' ? 'drums' : 'synth' }));
+                                    e.dataTransfer.setData(
+                                      'application/json',
+                                      JSON.stringify(
+                                        entry.instrumentPresetId === 'sequencer'
+                                          ? {
+                                              dragKind: 'instrument',
+                                              name: entry.name,
+                                              type: 'midi',
+                                              instrumentType: 'drums',
+                                              isSequencerTrack: true,
+                                              sequencer: createDefaultUltimateSequencer(),
+                                            }
+                                          : {
+                                              dragKind: 'instrument',
+                                              name: entry.name,
+                                              type: 'midi',
+                                              instrumentType:
+                                                entry.instrumentPresetId === 'simpler'
+                                                  ? 'sampler'
+                                                  : entry.instrumentPresetId === 'drumrack'
+                                                  ? 'drums'
+                                                  : 'synth',
+                                            }
+                                      )
+                                    );
                                   }
                                   e.dataTransfer.setData('text/plain', entry.name);
                                 }}

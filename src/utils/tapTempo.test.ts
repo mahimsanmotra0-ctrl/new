@@ -87,3 +87,18 @@ test('tapTempo clamps extremes within [40, 240] BPM', () => {
   const slow = recordTapTempo(slowState, 2900); // 1900ms -> 31.6 BPM -> clamped to 40
   assert.equal(slow.bpm, TAP_TEMPO_MIN_BPM);
 });
+
+test('tapTempo lock confidence climbs with steady taps', () => {
+  let state = createInitialTapTempoState();
+  const r1 = recordTapTempo(state, 1000);
+  state = r1.nextState;
+  const r2 = recordTapTempo(state, 1500);
+  state = r2.nextState;
+  const r3 = recordTapTempo(state, 2000);
+  state = r3.nextState;
+  const r4 = recordTapTempo(state, 2500);
+  assert.equal(r1.confidence, 'waiting');
+  assert.equal(r2.confidence, 'locking');
+  assert.equal(r3.confidence, 'locking');
+  assert.equal(r4.confidence, 'locked');
+});

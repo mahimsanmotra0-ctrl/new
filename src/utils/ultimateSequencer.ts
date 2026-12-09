@@ -15,6 +15,7 @@ import type {
   SeqCondition,
   SeqDirection,
   SeqLane,
+  SeqPatternSlot,
   SeqPatternSlotId,
   SeqStep,
   UltimateSequencerState,
@@ -184,12 +185,14 @@ export function createDefaultUltimateSequencer(): UltimateSequencerState {
 /**
  * Bjorklund Euclidean Rhythm Generator: returns boolean[] of length `steps` with `pulses` evenly distributed.
  */
+export const MAX_SEQ_STEPS = 512;
+
 export function generateEuclideanPattern(
   steps: number,
   pulses: number,
   rotation: number = 0
 ): boolean[] {
-  const n = Math.max(1, Math.min(64, Math.round(steps)));
+  const n = Math.max(1, Math.min(MAX_SEQ_STEPS, Math.round(steps)));
   const k = Math.max(0, Math.min(n, Math.round(pulses)));
   if (k === 0) return new Array<boolean>(n).fill(false);
   if (k === n) return new Array<boolean>(n).fill(true);
@@ -402,7 +405,11 @@ export function compileSequencerToMidiNotes(
 ): MidiNote[] {
   const chain = seq.patternChain.length > 0 ? seq.patternChain : [seq.activePattern];
   const notes: MidiNote[] = [];
-  const patternBeats = 4; // Each chained pattern slot advances cleanly across 1-bar or requested span
+  const maxLaneSpanBeats = seq.patterns[chain[0]]?.lanes.reduce((acc, l) => {
+    const sb = SEQ_CLOCK_STEP_BEATS[l.clockDivider] || 0.25;
+    return Math.max(acc, Math.max(1, l.stepCount) * sb);
+  }, 4) ?? 4;
+  const patternBeats = Math.max(4, Math.ceil(maxLaneSpanBeats / 4) * 4);
   const totalSlots = Math.max(1, Math.ceil(totalBeats / patternBeats));
 
   for (let slotIdx = 0; slotIdx < totalSlots; slotIdx++) {
@@ -419,7 +426,7 @@ export function compileSequencerToMidiNotes(
       if (hasSolo && !lane.solo) continue;
 
       const stepBeats = SEQ_CLOCK_STEP_BEATS[lane.clockDivider] || 0.25;
-      const stepCount = Math.max(1, Math.min(64, lane.stepCount));
+      const stepCount = Math.max(1, Math.min(MAX_SEQ_STEPS, lane.stepCount));
       let tick = Math.floor(windowStart / stepBeats);
 
       while (tick * stepBeats < windowEnd - 1e-5) {
@@ -569,4 +576,34 @@ export function toggleLaneSoloInList(
     if (l.id === laneId) return { ...l, solo: nextSolo };
     return exclusive && nextSolo ? { ...l, solo: false } : l;
   });
+}
+
+/**
+ * Expands or resizes a lane's step array smoothly up to MAX_SEQ_STEPS while preserving existing programming.
+ */
+export function resizeLaneSteps(lane: SeqLane, targetSteps: number): SeqLane {
+  const clamped = Math.max(1, Math.min(MAX_SEQ_STEPS, Math.round(targetSteps)));
+  const steps = [...lane.steps];
+  while (steps.length < clamped) {
+    steps.push(createDefaultSeqStep(false, 100));
+  }
+  return {
+    ...lane,
+    stepCount: clamped,
+    steps,
+  };
+}
+
+/**
+ * Expands all lanes in a sequencer pattern to at least `targetSteps` (e.g. +16 step bars for infinite scrolling).
+ */
+export function expandPatternToSteps(
+  pattern: SeqPatternSlot,
+  targetSteps: number
+): SeqPatternSlot {
+  const clamped = Math.max(4, Math.min(MAX_SEQ_STEPS, Math.round(targetSteps)));
+  return {
+    ...pattern,
+    lanes: pattern.lanes.map((lane) => resizeLaneSteps(lane, clamped)),
+  };
 }

@@ -1,18 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_SEQ_STEPS,
   clearLaneSteps,
   compileSequencerToMidiNotes,
   createDefaultSeqStep,
   createDefaultUltimateSequencer,
   duplicatePatternToSlot,
   evaluateSeqCondition,
+  expandPatternToSteps,
   expandStepToTriggerEvents,
   fillLaneEveryNSteps,
   generateEuclideanPattern,
   lockNoteToScale,
   nudgeLaneSteps,
   paintLaneStep,
+  resizeLaneSteps,
   resolveStepIndexForDirection,
   toggleLaneSoloInList,
 } from './ultimateSequencer';
@@ -128,4 +131,31 @@ test('fillLaneEveryNSteps, clearLaneSteps, paintLaneStep, duplicatePatternToSlot
   const exclusiveNext = toggleLaneSoloInList(soloed, 'seq_lane_snare', true);
   assert.equal(exclusiveNext.find((l) => l.id === 'seq_lane_kick')?.solo, false);
   assert.equal(exclusiveNext.find((l) => l.id === 'seq_lane_snare')?.solo, true);
+});
+
+test('resizeLaneSteps & expandPatternToSteps expand up to MAX_SEQ_STEPS while preserving audio_file lanes and compiling >16 steps', () => {
+  const seq = createDefaultUltimateSequencer();
+  const audioLane = {
+    ...seq.patterns.A.lanes[0],
+    sourceMode: 'audio_file' as const,
+    customAudioBufferId: 'buf_custom_1',
+    customAudioName: 'Chop.wav',
+  };
+  const resized = resizeLaneSteps(audioLane, 64);
+  assert.equal(resized.stepCount, 64);
+  assert.equal(resized.steps.length, 64);
+  assert.equal(resized.steps[0].active, true);
+  assert.equal(resized.sourceMode, 'audio_file');
+  assert.equal(resized.customAudioBufferId, 'buf_custom_1');
+
+  const capped = resizeLaneSteps(resized, 9999);
+  assert.equal(capped.stepCount, MAX_SEQ_STEPS);
+
+  const expandedPattern = expandPatternToSteps(seq.patterns.A, 64);
+  assert.ok(expandedPattern.lanes.every((l) => l.stepCount === 64 && l.steps.length >= 64));
+  // Activate step 48 (bar 4) and confirm multi-bar MIDI compilation covers it
+  expandedPattern.lanes[0].steps[48] = { ...expandedPattern.lanes[0].steps[48], active: true };
+  seq.patterns.A = expandedPattern;
+  const compiled = compileSequencerToMidiNotes(seq, 16, 0);
+  assert.ok(compiled.some((n) => n.startBeat >= 12));
 });

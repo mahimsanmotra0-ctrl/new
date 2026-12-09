@@ -327,7 +327,7 @@ export const LiveTrackStereoMeter: React.FC<{
     <div
       className={
         slim
-          ? 'flex items-center gap-1 min-w-[76px] max-w-[116px] shrink-0'
+          ? 'flex items-center gap-1 min-w-[108px] max-w-[162px] flex-1 shrink-0'
           : 'flex-1 flex items-center gap-1 ml-1'
       }
       onClick={(e) => e.stopPropagation()}
@@ -341,7 +341,7 @@ export const LiveTrackStereoMeter: React.FC<{
         data-left-level={0}
         data-right-level={0}
         className={`relative flex-1 ${
-          slim ? 'h-3.5 min-w-[44px]' : 'h-4'
+          slim ? 'h-3.5 min-w-[74px]' : 'h-4'
         } bg-[#101412] rounded-xs border border-[#252e29] overflow-hidden flex flex-col justify-center gap-[1px] px-0.5 py-[1.5px]`}
         title={`${track.name} Volume (${Math.round(track.volume * 100)}%) • L: 0% R: 0% (${panRoutingText})`}
       >

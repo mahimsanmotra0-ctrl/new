@@ -33,7 +33,9 @@ import type { WorkspacePresetId } from '../utils/workspaceManager';
 import type { AutomationRecordMode } from '../types/daw';
 import { WebMidiDevice, MidiActivityEvent } from '../utils/midiManager';
 import {
+  clampTapBpm,
   createInitialTapTempoState,
+  getTapBeatIntervalMs,
   recordTapTempo,
   TAP_TEMPO_TIMEOUT_MS,
 } from '../utils/tapTempo';
@@ -231,7 +233,17 @@ export const TopBar: React.FC<TopBarProps> = ({
   const tapResetTimerRef = useRef<number | null>(null);
   const tapFlashTimerRef = useRef<number | null>(null);
   const [tapCount, setTapCount] = useState<number>(0);
+  const [tapConfidence, setTapConfidence] = useState<'waiting' | 'locking' | 'locked'>('waiting');
   const [isTapFlashing, setIsTapFlashing] = useState<boolean>(false);
+  const [beatPulseOn, setBeatPulseOn] = useState<boolean>(false);
+  const [isEditingBpm, setIsEditingBpm] = useState<boolean>(false);
+  const [bpmDraft, setBpmDraft] = useState<string>(() => bpm.toFixed(1));
+
+  useEffect(() => {
+    if (!isEditingBpm) {
+      setBpmDraft(bpm.toFixed(1));
+    }
+  }, [bpm, isEditingBpm]);
 
   useEffect(() => {
     return () => {
@@ -240,11 +252,44 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
   }, []);
 
-  const handleTapTempo = () => {
+  // Visual beat-pulse LED synced to tapped/project BPM
+  useEffect(() => {
+    if (!isPlaying && tapCount === 0) {
+      setBeatPulseOn(false);
+      return;
+    }
+    const intervalMs = Math.max(200, getTapBeatIntervalMs(bpm));
+    let offTimer: number | null = null;
+    const pulse = () => {
+      setBeatPulseOn(true);
+      if (offTimer !== null) window.clearTimeout(offTimer);
+      offTimer = window.setTimeout(() => setBeatPulseOn(false), Math.min(130, intervalMs * 0.35));
+    };
+    pulse();
+    const id = window.setInterval(pulse, intervalMs);
+    return () => {
+      window.clearInterval(id);
+      if (offTimer !== null) window.clearTimeout(offTimer);
+    };
+  }, [bpm, isPlaying, tapCount]);
+
+  const resetTapSession = () => {
+    tapStateRef.current = createInitialTapTempoState();
+    setTapCount(0);
+    setTapConfidence('waiting');
+    if (tapResetTimerRef.current !== null) window.clearTimeout(tapResetTimerRef.current);
+  };
+
+  const handleTapTempo = (e?: React.MouseEvent) => {
+    if (e?.shiftKey) {
+      resetTapSession();
+      return;
+    }
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const res = recordTapTempo(tapStateRef.current, now);
     tapStateRef.current = res.nextState;
     setTapCount(res.tapCount);
+    setTapConfidence(res.confidence);
 
     setIsTapFlashing(true);
     if (tapFlashTimerRef.current !== null) window.clearTimeout(tapFlashTimerRef.current);
@@ -254,12 +299,29 @@ export const TopBar: React.FC<TopBarProps> = ({
     tapResetTimerRef.current = window.setTimeout(() => {
       tapStateRef.current = createInitialTapTempoState();
       setTapCount(0);
+      setTapConfidence('waiting');
     }, TAP_TEMPO_TIMEOUT_MS);
 
     if (res.bpm !== null) {
       onBpmChange(res.bpm);
     }
   };
+
+  // Global Alt+T shortcut for hands-free pro tap tempo without interfering with piano keyboard
+  const handleTapRef = useRef(handleTapTempo);
+  handleTapRef.current = handleTapTempo;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 't' || e.key === 'T' || e.code === 'KeyT')) {
+        const el = e.target as HTMLElement | null;
+        if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+        e.preventDefault();
+        handleTapRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const activeTheme = getDawThemeById(dawThemeId);
 
@@ -719,34 +781,94 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             data-testid="topbar-tap-tempo-btn"
-            onClick={handleTapTempo}
-            className={`px-2 py-1 text-[11px] font-semibold rounded-[5px] border liquid-glass-interactive cursor-pointer transition-all flex items-center gap-1 tabular-nums ${
+            onClick={(e) => handleTapTempo(e)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              resetTapSession();
+            }}
+            className={`px-2 py-1 text-[11px] font-semibold rounded-[5px] border liquid-glass-interactive cursor-pointer transition-all flex items-center gap-1.5 tabular-nums ${
               isTapFlashing
-                ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-[var(--daw-accent)] shadow-[0_0_8px_var(--daw-accent-ring)] scale-[0.97]'
+                ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-[var(--daw-accent)] shadow-[0_0_10px_var(--daw-accent-ring)] scale-[0.97]'
                 : tapCount > 0
                 ? 'bg-[var(--daw-accent-soft)] text-[var(--daw-accent)] border-[var(--daw-accent-ring)]'
                 : 'bg-white/[0.05] hover:bg-white/[0.1] text-[var(--daw-text-muted)] hover:text-white border-white/[0.08]'
             }`}
-            title="Tap rhythmically to detect & set project BPM (resets after 2.2s pause)"
+            title="Tap rhythmically or press Alt+T to set BPM · Shift+Click / Right-Click to reset"
           >
+            <span
+              className={`w-1.5 h-1.5 rounded-full transition-all duration-75 ${
+                isTapFlashing || beatPulseOn
+                  ? tapConfidence === 'locked'
+                    ? 'bg-emerald-300 shadow-[0_0_6px_#6ee7b7] scale-125'
+                    : 'bg-[var(--daw-accent)] shadow-[0_0_6px_var(--daw-accent)] scale-125'
+                  : tapCount > 0
+                  ? 'bg-[var(--daw-accent)]/60'
+                  : 'bg-white/25'
+              }`}
+            />
             <span>Tap</span>
             {tapCount > 0 && (
-              <span data-testid="topbar-tap-count" className="text-[9.5px] font-mono opacity-85">
-                ·{tapCount}
+              <span data-testid="topbar-tap-count" className="text-[9.5px] font-mono opacity-90">
+                {tapConfidence === 'locked' ? `✓${tapCount}` : `·${tapCount}`}
               </span>
             )}
           </button>
 
-          <div className="flex items-center bg-black/25 px-2 py-1 rounded-[5px] border border-white/[0.08]">
+          <div
+            className="flex items-center bg-black/25 px-2 py-1 rounded-[5px] border border-white/[0.08]"
+            title="Project Tempo (BPM) · Type or scroll wheel to adjust (Shift+Wheel for 0.1)"
+          >
             <input
-              type="number"
-              min="40"
-              max="240"
-              step="0.1"
-              value={bpm.toFixed(2)}
-              onChange={(e) => onBpmChange(Number(e.target.value))}
-              className="w-[4.25rem] bg-transparent font-mono text-xs font-bold tabular-nums text-[var(--daw-text)] focus:outline-none"
+              type="text"
+              inputMode="decimal"
+              aria-label="Tempo BPM"
+              value={isEditingBpm ? bpmDraft : bpm.toFixed(1)}
+              onFocus={(e) => {
+                setIsEditingBpm(true);
+                setBpmDraft(bpm.toFixed(1));
+                e.currentTarget.select();
+              }}
+              onChange={(e) => {
+                setBpmDraft(e.target.value);
+                const parsed = Number(e.target.value);
+                if (Number.isFinite(parsed) && parsed >= 40 && parsed <= 240) {
+                  onBpmChange(clampTapBpm(parsed));
+                }
+              }}
+              onBlur={() => {
+                const parsed = Number(bpmDraft);
+                if (Number.isFinite(parsed) && parsed > 0) {
+                  onBpmChange(clampTapBpm(parsed));
+                }
+                setIsEditingBpm(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const parsed = Number(bpmDraft);
+                  if (Number.isFinite(parsed) && parsed > 0) {
+                    onBpmChange(clampTapBpm(parsed));
+                  }
+                  setIsEditingBpm(false);
+                  e.currentTarget.blur();
+                } else if (e.key === 'Escape') {
+                  setIsEditingBpm(false);
+                  e.currentTarget.blur();
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  onBpmChange(clampTapBpm(bpm + (e.shiftKey ? 0.1 : 1)));
+                } else if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  onBpmChange(clampTapBpm(bpm - (e.shiftKey ? 0.1 : 1)));
+                }
+              }}
+              onWheel={(e) => {
+                e.preventDefault();
+                const delta = e.deltaY < 0 ? (e.shiftKey ? 0.1 : 1) : (e.shiftKey ? -0.1 : -1);
+                onBpmChange(clampTapBpm(bpm + delta));
+              }}
+              className="w-[3.4rem] bg-transparent font-mono text-xs font-bold tabular-nums text-[var(--daw-text)] focus:outline-none text-right"
             />
+            <span className="ml-1 text-[9px] font-mono text-[var(--daw-text-subtle)] select-none">BPM</span>
           </div>
 
           <div className="hidden xl:flex items-center text-[var(--daw-text-subtle)] px-0.5 font-mono text-xs">

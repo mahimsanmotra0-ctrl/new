@@ -5311,6 +5311,26 @@ export class AudioEngine {
                   for (const ev of subEvents) {
                     const evTime = nextStepTime + Math.max(0, (ev.startBeat - beatPosition) * secPerBeat);
                     const evDur = Math.max(0.03, ev.durationBeats * secPerBeat);
+                    if (lane.sourceMode === 'audio_file' && lane.customAudioBufferId) {
+                      const buf =
+                        this.audioBuffers.get(lane.customAudioBufferId) ||
+                        this.ensureSamplerAudioBuffer(lane.customAudioBufferId);
+                      if (buf) {
+                        const pitchDiff = ev.midiNote - lane.midiNote;
+                        const gain = Math.max(0.02, Math.min(1.5, (lane.volume ?? 0.9) * (ev.velocity / 110)));
+                        this.playAudioBuffer(
+                          lane.customAudioBufferId,
+                          track.id,
+                          evTime,
+                          0,
+                          Math.min(Math.max(0.06, buf.duration), Math.max(0.18, evDur * 2)),
+                          pitchDiff,
+                          gain,
+                          0
+                        );
+                        continue;
+                      }
+                    }
                     if ((lane.sourceMode === 'drum_pad' || lane.sourceMode === 'slice') && track.drumPads && lane.padIndex !== undefined) {
                       const pad = track.drumPads[lane.padIndex];
                       if (pad) {

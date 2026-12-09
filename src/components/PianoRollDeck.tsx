@@ -82,6 +82,7 @@ import type { BottomDeckTabId } from '../utils/workspaceManager';
 import type { PitchEditorSessionState } from '../types/pitchEditor';
 import type { HarmonyTrackSpec } from '../utils/pitchEditorMath';
 import { ClipEnvelopesDrawer, useClipEnvelopeDrawerState } from './ClipEnvelopesDrawer';
+import { DawContextMenu, DawContextMenuItem } from './DawContextMenu';
 import { PianoRollFullExpressionView } from './PianoRollFullExpressionView';
 import { SpectrumAnalyzerPanel, SpectrumPlacementMode } from './SpectrumAnalyzerPanel';
 import { KeyInstrumentFaceplate, NoteActivityPing } from './KeyInstrumentFaceplate';
@@ -157,7 +158,6 @@ import {
   mergeOverlappingSamePitchNotes,
   moveSelectedNotesBatch,
   pastePianoRollClipboard,
-  resolveNotesToDeleteOnRightClick,
 } from '../utils/pianoRollSelection';
 import {
   DEFAULT_RIFF_MACHINE_OPTIONS,
@@ -294,6 +294,10 @@ interface PianoRollDeckProps {
   onAutoRouteTracksSequential?: () => void;
   onReorderTrackFx?: (targetId: 'master' | string, fromIdx: number, toIdx: number) => void;
   onCopyFxToTrack?: (sourceTargetId: 'master' | string, instanceId: string, destTargetId: 'master' | string) => void;
+  isMixerFloating?: boolean;
+  onToggleMixerFloating?: () => void;
+  isMixerMinimized?: boolean;
+  onToggleMixerMinimized?: () => void;
 }
 
 export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
@@ -388,6 +392,10 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   onAutoRouteTracksSequential,
   onReorderTrackFx,
   onCopyFxToTrack,
+  isMixerFloating = false,
+  onToggleMixerFloating,
+  isMixerMinimized = false,
+  onToggleMixerMinimized,
 }) => {
   const [localMinimized, setLocalMinimized] = useState<boolean>(false);
   const isMinimized = controlledMinimized !== undefined ? controlledMinimized : localMinimized;
@@ -572,7 +580,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   const [velocityLaneHeight, setVelocityLaneHeight] = useState<number>(128);
 
   const [bottomMixerHeightPx, setBottomMixerHeightPx] = useState<number>(276);
-  const effectiveMixerHeightPx = trackControlsPlacement === 'bottom' ? bottomMixerHeightPx : 0;
+  const effectiveMixerHeightPx =
+    trackControlsPlacement === 'bottom' && !isMixerFloating ? bottomMixerHeightPx : 0;
 
   const baseEditorHeight =
     !isFullScreen && !isMinimized
@@ -604,7 +613,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       onOverlayHeightChange?.(0);
       return;
     }
-    const minimizedHeight = trackControlsPlacement === 'bottom' ? effectiveMixerHeightPx + 36 : 42;
+    const minimizedHeight =
+      trackControlsPlacement === 'bottom' && !isMixerFloating ? effectiveMixerHeightPx + 36 : 42;
     onOverlayHeightChange?.(isFullScreen ? 0 : (showDeckMinimized ? minimizedHeight : effectiveDeckHeight));
   }, [
     selectedTrack,
@@ -616,6 +626,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
     effectiveDeckHeight,
     effectiveMixerHeightPx,
     trackControlsPlacement,
+    isMixerFloating,
     onOverlayHeightChange,
   ]);
   const [isResizingVelocityLane, setIsResizingVelocityLane] = useState<boolean>(false);
@@ -634,6 +645,12 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(() => new Set());
   const [pianoRollClipboard, setPianoRollClipboard] = useState<PianoRollNoteClipboard | null>(null);
+  const [noteContextMenu, setNoteContextMenu] = useState<{
+    x: number;
+    y: number;
+    noteId: string;
+    isDrum: boolean;
+  } | null>(null);
   const [extraBars, setExtraBars] = useState<number>(0);
 
   const selectSingleNote = useCallback((id: string | null) => {
@@ -4540,7 +4557,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
           ? 'fixed inset-0 z-50 h-screen w-screen liquid-glass-surface border-t border-white/[0.12]'
           : showDeckMinimized
           ? `absolute bottom-0 left-0 z-30 ${
-              trackControlsPlacement === 'bottom'
+              trackControlsPlacement === 'bottom' && !isMixerFloating
                 ? 'liquid-glass-surface border-t border-white/[0.12]'
                 : 'h-[42px] pointer-events-none bg-transparent border-t-0'
             } overflow-visible`
@@ -4550,7 +4567,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
         !isFullScreen
           ? {
               height: showDeckMinimized
-                ? trackControlsPlacement === 'bottom'
+                ? trackControlsPlacement === 'bottom' && !isMixerFloating
                   ? `${effectiveMixerHeightPx + 36}px`
                   : '42px'
                 : `${effectiveDeckHeight}px`,
@@ -4602,6 +4619,58 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             >
               <div className="w-16 h-1 bg-white/25 group-hover:bg-stone-950 rounded-full transition-colors" />
             </div>
+          )}
+
+          {/* MIXER ABOVE PIANO ROLL: When Piano Roll is open, docked Mixer sits cleanly above it */}
+          {trackControlsPlacement === 'bottom' && !isMixerFloating && (
+            <BottomTrackControlsBar
+              allTracks={allTracks}
+              selectedTrack={selectedTrack}
+              isMasterSelected={isMasterSelected}
+              masterVolume={masterVolume}
+              masterFxChain={masterFxChain}
+              onSelectTrack={onSelectTrack}
+              onSelectMaster={onSelectMaster}
+              onUpdateTrack={onUpdateTrack}
+              onMasterVolumeChange={onMasterVolumeChange}
+              onToggleTrackControlsPlacement={onToggleTrackControlsPlacement}
+              onSplitTrackByChannel={onSplitTrackByChannel}
+              onAutoRouteTrackMixer={onAutoRouteTrackMixer}
+              onAddMidiTrack={onAddMidiTrack}
+              onAddAudioTrack={onAddAudioTrack}
+              onAddReturnTrack={onAddReturnTrack}
+              onOpenAbleEqPro={onOpenAbleEqPro}
+              onInspectTrackFx={onInspectTrackFx}
+              onAddMasterFxToTarget={onAddMasterFxToTarget}
+              onToggleMasterFxCard={onToggleMasterFxCard}
+              onUpdateMasterFxCardMix={onUpdateMasterFxCardMix}
+              onOpenMasterLimiter={onOpenMasterLimiter}
+              onOpenTrackEditor={(trackId) => {
+                const targetTrack = allTracks.find((t) => t.id === trackId);
+                openTabExplicitly(resolvePrimaryTabForTrackDoubleClick(targetTrack));
+              }}
+              onMixerHeightChange={setBottomMixerHeightPx}
+              isFloating={false}
+              onToggleFloating={onToggleMixerFloating}
+              isMixerMinimized={isMixerMinimized}
+              onToggleMixerMinimized={onToggleMixerMinimized}
+              onCloseMixer={onToggleTrackControlsPlacement}
+              vcaGroups={vcaGroups}
+              vcaGroupsSuspended={vcaGroupsSuspended}
+              spilledBusId={spilledBusId}
+              faderFlipBusId={faderFlipBusId}
+              crossfaderPosition={crossfaderPosition}
+              mixerViewMatrix={mixerViewMatrix}
+              mixerSnapshots={mixerSnapshots}
+              activeMixerSnapshotId={activeMixerSnapshotId}
+              channelStripPresets={channelStripPresets}
+              masterControlRoom={masterControlRoom}
+              selectedTrackIds={selectedTrackIds}
+              onUpdateProjectConsole={onUpdateProjectConsole}
+              onAutoRouteTracksSequential={onAutoRouteTracksSequential}
+              onReorderTrackFx={onReorderTrackFx}
+              onCopyFxToTrack={onCopyFxToTrack}
+            />
           )}
 
           {/* Clean Single-Row Reorganized Header Bar */}
@@ -5182,6 +5251,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                     onUpdateTrack={(updated) => onUpdateTrack?.(selectedTrack.id, updated)}
                     isFloating={isFloatingSurface}
                     onToggleFloating={() => toggleTabFloating('sequencer')}
+                    onOpenPianoRollTab={() => openTabExplicitly('piano')}
                     onPushToTimelineMidi={(compiledNotes) => {
                       if (!onUpdateTrack) return;
                       onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
@@ -5922,18 +5992,14 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                         stepPixelWidth,
                         noteDuration: effectiveGrid.visualDuration,
                         variant: 'drum',
-                        barColor: 'var(--daw-drum-grid-bar)',
-                        beatColor: 'var(--daw-drum-grid-beat)',
-                        eighthColor: 'rgba(255, 255, 255, 0.055)',
-                        subColor: 'var(--daw-drum-grid-sub)',
-                        altBeatColor: 'var(--daw-drum-grid-alt)',
+                        omitVerticalLines: true,
                         baseColor: 'transparent',
                       });
 
                       return (
                         <div
                           key={pad.id}
-                          className="flex border-b border-[var(--daw-lane-divider)] hover:brightness-110 group shrink-0"
+                          className="flex border-b border-white/[0.04] hover:brightness-110 group shrink-0"
                           style={{ height: `${drumRowHeight}px` }}
                         >
                           {/* Sticky Left Pad Trigger + Pad/Slicer/Choke Inspect Button */}
@@ -6125,19 +6191,15 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                     e.preventDefault();
                                     e.stopPropagation();
                                     if (isSketchMode || suppressNextContextMenuRef.current) return;
-                                    const toRemove = resolveNotesToDeleteOnRightClick(note.id, selectedNoteIds);
-                                    if (toRemove.length > 1 && selectedTrack && onUpdateTrack) {
-                                      onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
-                                      onUpdateTrack(selectedTrack.id, {
-                                        notes: filterOutNoteIds(selectedTrack.notes, toRemove),
-                                      });
-                                      selectSingleNote(null);
-                                    } else {
-                                      onDeleteNote(note.id);
-                                      const next = new Set(selectedNoteIds);
-                                      next.delete(note.id);
-                                      selectNoteSet(next);
+                                    if (!selectedNoteIds.has(note.id)) {
+                                      selectSingleNote(note.id);
                                     }
+                                    setNoteContextMenu({
+                                      x: e.clientX,
+                                      y: e.clientY,
+                                      noteId: note.id,
+                                      isDrum: true,
+                                    });
                                   }}
                                   className={`group/note piano-note-chip absolute top-[1px] bottom-[1px] rounded-[4px] flex items-center justify-between z-20 border ${
                                     isSelected
@@ -6225,6 +6287,20 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                         </div>
                       );
                     })}
+                    {/* Crisp Front Vertical Gridlines — always rendered in front of drum hits & selection glows */}
+                    <div
+                      data-testid="piano-roll-front-grid"
+                      className="absolute top-0 bottom-0 left-16 right-0 pointer-events-none z-[38]"
+                      style={buildPianoRollGridBackground({
+                        stepPixelWidth,
+                        noteDuration: effectiveGrid.visualDuration,
+                        variant: 'drum',
+                        barColor: 'rgba(255, 255, 255, 0.14)',
+                        beatColor: 'rgba(255, 255, 255, 0.06)',
+                        subColor: 'rgba(255, 255, 255, 0.025)',
+                        baseColor: 'transparent',
+                      })}
+                    />
                     </div>
                     {/* Seamless bottom grid filler when deck height exceeds 16 drum lanes */}
                     <div className="flex flex-1 min-h-0">
@@ -6235,11 +6311,9 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                           stepPixelWidth,
                           noteDuration: effectiveGrid.visualDuration,
                           variant: 'drum',
-                          barColor: 'var(--daw-drum-grid-bar)',
-                          beatColor: 'var(--daw-drum-grid-beat)',
-                          eighthColor: 'rgba(255, 255, 255, 0.055)',
-                          subColor: 'var(--daw-drum-grid-sub)',
-                          altBeatColor: 'var(--daw-drum-grid-alt)',
+                          barColor: 'rgba(255, 255, 255, 0.14)',
+                          beatColor: 'rgba(255, 255, 255, 0.06)',
+                          subColor: 'rgba(255, 255, 255, 0.025)',
                           baseColor: 'transparent',
                         })}
                       />
@@ -6449,12 +6523,9 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                         stepPixelWidth,
                         noteDuration: effectiveGrid.visualDuration,
                         variant: 'chromatic',
+                        omitVerticalLines: true,
                         isBlackKey: k.isBlack,
                         isCKey: isC,
-                        barColor: 'var(--daw-piano-grid-bar)',
-                        beatColor: 'var(--daw-piano-grid-beat)',
-                        eighthColor: 'rgba(255, 255, 255, 0.055)',
-                        subColor: 'var(--daw-piano-grid-sub)',
                         baseColor: showScaleTint
                           ? 'rgba(87, 217, 159, 0.065)'
                           : k.isBlack
@@ -6470,8 +6541,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                         <div
                           key={k.pitch}
                           data-piano-pitch={k.pitch}
-                          className={`flex border-b border-[var(--daw-lane-divider)]/45 group shrink-0 ${
-                            isC ? 'border-b-[var(--daw-lane-divider)]/75' : ''
+                          className={`flex border-b border-white/[0.04] group shrink-0 ${
+                            isC ? 'border-b-white/[0.09]' : ''
                           }`}
                           style={{ height: `${pianoRowHeight}px` }}
                         >
@@ -6706,19 +6777,15 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                                        e.preventDefault();
                                        e.stopPropagation();
                                        if (isSketchMode || suppressNextContextMenuRef.current) return;
-                                       const toRemove = resolveNotesToDeleteOnRightClick(note.id, selectedNoteIds);
-                                       if (toRemove.length > 1 && selectedTrack && onUpdateTrack) {
-                                         onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
-                                         onUpdateTrack(selectedTrack.id, {
-                                           notes: filterOutNoteIds(selectedTrack.notes, toRemove),
-                                         });
-                                         selectSingleNote(null);
-                                       } else {
-                                         onDeleteNote(note.id);
-                                         const next = new Set(selectedNoteIds);
-                                         next.delete(note.id);
-                                         selectNoteSet(next);
+                                       if (!selectedNoteIds.has(note.id)) {
+                                         selectSingleNote(note.id);
                                        }
+                                       setNoteContextMenu({
+                                         x: e.clientX,
+                                         y: e.clientY,
+                                         noteId: note.id,
+                                         isDrum: false,
+                                       });
                                      }}
                                      className={`group/note piano-note-chip absolute top-[1px] bottom-[1px] rounded-[4px] flex items-center justify-between z-20 border ${
                                        pianoToolMode === 'chop'
@@ -6869,6 +6936,20 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                         style={{ height: `${visibleChromaticRange.bottomSpacerPx}px` }}
                       />
                     )}
+                    {/* Crisp Front Vertical Gridlines — always rendered in front of notes & selection glows */}
+                    <div
+                      data-testid="piano-roll-front-grid"
+                      className="absolute top-0 bottom-0 left-16 right-0 pointer-events-none z-[38]"
+                      style={buildPianoRollGridBackground({
+                        stepPixelWidth,
+                        noteDuration: effectiveGrid.visualDuration,
+                        variant: 'chromatic',
+                        barColor: 'rgba(255, 255, 255, 0.14)',
+                        beatColor: 'rgba(255, 255, 255, 0.06)',
+                        subColor: 'rgba(255, 255, 255, 0.025)',
+                        baseColor: 'transparent',
+                      })}
+                    />
                     </div>
                   </>
                 )}
@@ -7778,8 +7859,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
         </div>
       )}
 
-      {/* HYBRID ABLETON + FL STUDIO MIXER DOCK (Always docked at bottom when trackControlsPlacement === 'bottom') */}
-      {trackControlsPlacement === 'bottom' && (
+      {/* Docked Mixer when Piano Roll is minimized or Floating Mixer portal */}
+      {trackControlsPlacement === 'bottom' && (showDeckMinimized || isMixerFloating) && (
         <BottomTrackControlsBar
           allTracks={allTracks}
           selectedTrack={selectedTrack}
@@ -7807,6 +7888,11 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
             openTabExplicitly(resolvePrimaryTabForTrackDoubleClick(targetTrack));
           }}
           onMixerHeightChange={setBottomMixerHeightPx}
+          isFloating={isMixerFloating}
+          onToggleFloating={onToggleMixerFloating}
+          isMixerMinimized={isMixerMinimized}
+          onToggleMixerMinimized={onToggleMixerMinimized}
+          onCloseMixer={onToggleTrackControlsPlacement}
           vcaGroups={vcaGroups}
           vcaGroupsSuspended={vcaGroupsSuspended}
           spilledBusId={spilledBusId}
@@ -7825,6 +7911,206 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
         />
       )}
 
+      {/* Oscilloscope-Style Note Right-Click Context Menu */}
+      {noteContextMenu && selectedTrack && (() => {
+        const targetIds =
+          selectedNoteIds.has(noteContextMenu.noteId) && selectedNoteIds.size > 0
+            ? selectedNoteIds
+            : new Set([noteContextMenu.noteId]);
+        const targetNotes = selectedTrack.notes.filter((n) => targetIds.has(n.id));
+        const leadNote = targetNotes[0];
+        if (!leadNote) return null;
+
+        const transposeNotes = (deltaSt: number) => {
+          if (!onUpdateTrack) return;
+          onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+          onUpdateTrack(selectedTrack.id, {
+            notes: selectedTrack.notes.map((n) =>
+              targetIds.has(n.id)
+                ? { ...n, pitch: Math.max(0, Math.min(127, n.pitch + deltaSt)) }
+                : n
+            ),
+          });
+        };
+
+        const items: DawContextMenuItem[] = [
+          {
+            id: 'copy-notes',
+            label: targetNotes.length > 1 ? `Copy ${targetNotes.length} Notes` : 'Copy Note',
+            shortcut: '⌘C',
+            icon: <Copy className="w-3 h-3" />,
+            onSelect: () => {
+              const copied = copyNotesToPianoRollClipboard(
+                selectedTrack.notes,
+                targetIds,
+                selectedTrack.id
+              );
+              if (copied) {
+                setPianoRollClipboard(copied);
+                setRiffFeedback(`Copied ${copied.notes.length} note${copied.notes.length > 1 ? 's' : ''}`);
+              }
+            },
+          },
+          {
+            id: 'dup-notes',
+            label: targetNotes.length > 1 ? 'Duplicate Selection' : 'Duplicate Note',
+            shortcut: '⌘D',
+            icon: <CopyPlus className="w-3 h-3" />,
+            onSelect: () => {
+              if (!onUpdateTrack) return;
+              const dup = duplicateSelectedNotes(selectedTrack.notes, targetIds, noteDuration);
+              if (dup.duplicatedIds.length > 0) {
+                onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                onUpdateTrack(selectedTrack.id, { notes: dup.nextNotes });
+                selectNoteSet(new Set(dup.duplicatedIds), dup.duplicatedIds[0] ?? null);
+              }
+            },
+          },
+          {
+            id: 'paste-notes',
+            label: 'Paste Notes Here',
+            shortcut: '⌘V',
+            icon: <ClipboardPaste className="w-3 h-3" />,
+            disabled: !pianoRollClipboard || pianoRollClipboard.notes.length === 0,
+            onSelect: () => {
+              if (!onUpdateTrack || !pianoRollClipboard) return;
+              const anchorBeat =
+                localPreviewState !== 'stopped' ? localPreviewBeat : audioEngine.getPlayheadBeat();
+              const pasted = pastePianoRollClipboard({
+                existingNotes: selectedTrack.notes,
+                clipboard: pianoRollClipboard,
+                targetTrackId: selectedTrack.id,
+                playheadBeat: anchorBeat,
+                fallbackStepBeats: noteDuration,
+              });
+              if (pasted.pastedIds.length > 0) {
+                onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                onUpdateTrack(selectedTrack.id, { notes: pasted.nextNotes });
+                selectNoteSet(new Set(pasted.pastedIds), pasted.pastedIds[0] ?? null);
+              }
+            },
+          },
+          { id: 'sep-1', type: 'separator' },
+          {
+            id: 'quantize-notes',
+            label: 'Quantize to Grid',
+            shortcut: 'Q',
+            icon: <Magnet className="w-3 h-3" />,
+            onSelect: () => {
+              if (!onUpdateTrack) return;
+              onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+              const qStep = effectiveGrid.snapStepBeats;
+              const updated = selectedTrack.notes.map((n) => {
+                if (!targetIds.has(n.id)) return n;
+                const snapped = Math.max(0, Math.round(n.startBeat / qStep) * qStep);
+                return { ...n, startBeat: snapped };
+              });
+              onUpdateTrack(selectedTrack.id, { notes: updated });
+            },
+          },
+          {
+            id: 'chop-half',
+            label: 'Chop Note in Half',
+            icon: <Scissors className="w-3 h-3" />,
+            onSelect: () => {
+              if (!onUpdateTrack) return;
+              onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+              onUpdateTrack(selectedTrack.id, {
+                notes: chopNoteAtBeat(
+                  selectedTrack.notes,
+                  leadNote.id,
+                  leadNote.startBeat + leadNote.durationBeats * 0.5
+                ),
+              });
+            },
+          },
+          ...(!noteContextMenu.isDrum
+            ? ([
+                {
+                  id: 'toggle-slide',
+                  label: leadNote.isSlide ? 'Disable Slide' : 'Enable Slide',
+                  shortcut: 'S',
+                  checked: Boolean(leadNote.isSlide),
+                  icon: <TrendingUp className="w-3 h-3" />,
+                  onSelect: () => {
+                    if (!onUpdateTrack) return;
+                    onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                    onUpdateTrack(selectedTrack.id, {
+                      notes: toggleSlideOnNotes(selectedTrack.notes, targetIds),
+                    });
+                  },
+                },
+                {
+                  id: 'snap-scale',
+                  label: 'Snap to Active Scale',
+                  shortcut: '⌥K',
+                  icon: <Sparkles className="w-3 h-3" />,
+                  onSelect: () => {
+                    if (!onUpdateTrack) return;
+                    onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                    onUpdateTrack(selectedTrack.id, {
+                      notes: snapMidiNotesToScale({
+                        notes: selectedTrack.notes,
+                        rootSemitone: sketchRootSemitone,
+                        scaleId: sketchScaleId,
+                        selectedNoteIds: targetIds,
+                      }),
+                    });
+                  },
+                },
+                { id: 'sep-2', type: 'separator' },
+                {
+                  id: 'oct-up',
+                  label: 'Transpose +1 Octave (+12 st)',
+                  onSelect: () => transposeNotes(12),
+                },
+                {
+                  id: 'oct-down',
+                  label: 'Transpose -1 Octave (-12 st)',
+                  onSelect: () => transposeNotes(-12),
+                },
+              ] as DawContextMenuItem[])
+            : []),
+          { id: 'sep-3', type: 'separator' },
+          {
+            id: 'delete-notes',
+            label: targetNotes.length > 1 ? `Delete ${targetNotes.length} Notes` : 'Delete Note',
+            shortcut: 'Del',
+            danger: true,
+            icon: <Trash2 className="w-3 h-3" />,
+            onSelect: () => {
+              if (targetIds.size > 1 && onUpdateTrack) {
+                onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
+                onUpdateTrack(selectedTrack.id, {
+                  notes: filterOutNoteIds(selectedTrack.notes, targetIds),
+                });
+                selectSingleNote(null);
+              } else {
+                onDeleteNote(leadNote.id);
+                const next = new Set(selectedNoteIds);
+                next.delete(leadNote.id);
+                selectNoteSet(next);
+              }
+            },
+          },
+        ];
+
+        return (
+          <DawContextMenu
+            x={noteContextMenu.x}
+            y={noteContextMenu.y}
+            title={
+              targetNotes.length > 1
+                ? `${targetNotes.length} Notes Selected`
+                : noteContextMenu.isDrum
+                ? 'Drum Hit Actions'
+                : `Note ${formatMidiPitchName(leadNote.pitch)}`
+            }
+            items={items}
+            onClose={() => setNoteContextMenu(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

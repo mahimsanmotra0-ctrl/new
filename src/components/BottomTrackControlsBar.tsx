@@ -502,6 +502,8 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
   const effectiveFloatMinimized = isFloating
     ? (controlledMinimized ?? localFloatMinimized)
     : false;
+  const isDockedMinimized =
+    !isFloating && (controlledMinimized !== undefined ? controlledMinimized : layoutMode === 'mini');
   const [floatingRect, setFloatingRect] = useState<{
     x: number;
     y: number;
@@ -623,8 +625,8 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
 
   const resolvedHeightPx = isFloating
     ? Math.max(240, floatingRect.height - 36)
-    : activeDisplayMode === 'mini'
-    ? DEFAULT_HEIGHT_BY_MODE.mini
+    : isDockedMinimized
+    ? 36
     : customHeightPx ?? DEFAULT_HEIGHT_BY_MODE[activeDisplayMode];
 
   useLayoutEffect(() => {
@@ -632,12 +634,16 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
   }, [isFloating, resolvedHeightPx, onMixerHeightChange]);
 
   const handleToggleMinimizeAction = useCallback(() => {
-    if (isFloating) {
-      if (onToggleMixerMinimized) {
-        onToggleMixerMinimized();
-      } else {
-        setLocalFloatMinimized((prev) => !prev);
+    if (onToggleMixerMinimized) {
+      if (!isFloating && isDockedMinimized && layoutMode === 'mini') {
+        setCustomHeightPx(null);
+        setLayoutMode(lastExpandedMode);
       }
+      onToggleMixerMinimized();
+      return;
+    }
+    if (isFloating) {
+      setLocalFloatMinimized((prev) => !prev);
       return;
     }
     if (layoutMode === 'mini') {
@@ -648,7 +654,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
       setCustomHeightPx(null);
       setLayoutMode('mini');
     }
-  }, [isFloating, onToggleMixerMinimized, layoutMode, lastExpandedMode]);
+  }, [isFloating, isDockedMinimized, onToggleMixerMinimized, layoutMode, lastExpandedMode]);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -2089,12 +2095,79 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
     </div>
   );
 
+  if (isDockedMinimized) {
+    return (
+      <div
+        data-testid="bottom-track-controls-bar"
+        data-mixer-minimized="true"
+        style={{ height: '36px' }}
+        className="w-full h-[36px] shrink-0 bg-[#0b100e]/95 backdrop-blur-md border-b border-white/[0.08] px-3 flex items-center justify-between gap-2 text-[10px] font-mono select-none"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {onToggleTrackControlsPlacement && (
+            <button
+              type="button"
+              data-testid="bottom-controls-undock-btn"
+              onClick={onToggleTrackControlsPlacement}
+              className="px-1.5 py-0.5 rounded-[5px] bg-white/[0.05] border border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] cursor-pointer whitespace-nowrap"
+            >
+              Timeline ↗
+            </button>
+          )}
+          <span className="px-1.5 py-0.5 rounded-[5px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] font-bold text-[8.5px] flex items-center gap-1 shrink-0">
+            <span>✦</span>
+            <span>Mixer</span>
+          </span>
+          <span className="text-[9.5px] text-[var(--daw-text-muted)] truncate">
+            {allTracks.length} Ch · {isMasterSelected ? 'Master Bus' : selectedTrack?.name || 'No Track'}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            data-testid="mixer-minimize-toggle-btn"
+            onClick={handleToggleMinimizeAction}
+            className="px-2 py-0.5 rounded-[5px] border border-white/[0.1] bg-white/[0.06] hover:bg-white/[0.14] text-[#e6ece9] flex items-center gap-1 text-[9px] font-semibold cursor-pointer"
+            title="Expand Mixer Console"
+          >
+            <Maximize2 className="w-2.5 h-2.5" />
+            <span>Expand</span>
+          </button>
+          {onToggleFloating && (
+            <button
+              type="button"
+              data-testid="mixer-float-toggle-btn"
+              onClick={onToggleFloating}
+              className="px-2 py-0.5 rounded-[5px] border border-[var(--daw-accent-ring)] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] text-[var(--daw-accent)] hover:text-stone-950 flex items-center gap-1 text-[9px] font-bold cursor-pointer"
+              title="Float Mixer in a movable & resizable window"
+            >
+              <Maximize2 className="w-2.5 h-2.5" />
+              <span>Float</span>
+            </button>
+          )}
+          {onCloseMixer && (
+            <button
+              type="button"
+              data-testid="mixer-close-btn"
+              onClick={onCloseMixer}
+              className="p-1 rounded-[5px] border border-white/[0.08] bg-white/[0.04] hover:border-red-400/50 hover:text-red-300 text-[var(--daw-text-muted)] cursor-pointer"
+              title="Close Bottom Mixer"
+              aria-label="Close Mixer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   const mainConsoleSurface = (
     <div
       data-testid="bottom-track-controls-bar"
       style={isFloating ? undefined : { height: `${resolvedHeightPx}px` }}
       className={`${
-        isFloating ? 'flex-1 min-h-0' : 'shrink-0 border-t border-white/[0.09]'
+        isFloating ? 'flex-1 min-h-0' : 'shrink-0 border-b border-white/[0.08]'
       } w-full bg-[#0b100e]/95 backdrop-blur-md flex flex-col text-[10px] font-mono select-none relative`}
     >
       {/* Top Vertical Resize Handle (Docked Mode Only) */}
@@ -2145,6 +2218,9 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
                   if (mode === 'mini') {
                     handleToggleMinimizeAction();
                     return;
+                  }
+                  if (controlledMinimized && onToggleMixerMinimized) {
+                    onToggleMixerMinimized();
                   }
                   setLastExpandedMode(mode);
                   setCustomHeightPx(null);
@@ -3111,7 +3187,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         data-testid="floating-mixer-window"
         role="dialog"
         aria-label="Floating AbleConsole Pro Mixer"
-        className="fixed flex flex-col rounded-[11px] liquid-glass-popover border border-white/[0.14] shadow-[0_24px_64px_rgba(0,0,0,0.6)] overflow-hidden select-none z-[92]"
+        className="fixed flex flex-col rounded-[11px] liquid-glass-popover border border-white/[0.14] shadow-[0_24px_64px_rgba(0,0,0,0.6)] overflow-hidden select-none z-[96]"
         style={{
           left: `${floatingRect.x}px`,
           top: `${floatingRect.y}px`,

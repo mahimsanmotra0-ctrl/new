@@ -22,6 +22,12 @@ export interface TapTempoResult {
   bpm: number | null;
   tapCount: number;
   isReset: boolean;
+  confidence: 'waiting' | 'locking' | 'locked';
+}
+
+export function getTapBeatIntervalMs(bpm: number): number {
+  const safeBpm = clampTapBpm(bpm);
+  return Math.round(60000 / safeBpm);
 }
 
 export function createInitialTapTempoState(): TapTempoState {
@@ -74,6 +80,7 @@ export function recordTapTempo(
       bpm: null,
       tapCount: nextTaps.length,
       isReset: shouldReset,
+      confidence: 'waiting',
     };
   }
 
@@ -91,6 +98,7 @@ export function recordTapTempo(
       bpm: null,
       tapCount: nextTaps.length,
       isReset: false,
+      confidence: 'waiting',
     };
   }
 
@@ -124,5 +132,6 @@ export function recordTapTempo(
     bpm,
     tapCount: nextTaps.length,
     isReset: false,
+    confidence: filteredIntervals.length >= 3 ? 'locked' : 'locking',
   };
 }

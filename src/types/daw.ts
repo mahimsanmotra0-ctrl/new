@@ -907,7 +907,7 @@ export type SeqClockDivider =
   | '3:4';
 
 export type SeqDirection = 'forward' | 'reverse' | 'pingpong' | 'random';
-export type SeqSourceMode = 'drum_pad' | 'slice' | 'synth' | 'soundfont';
+export type SeqSourceMode = 'drum_pad' | 'slice' | 'synth' | 'soundfont' | 'audio_file';
 export type SeqCondition = 'always' | '1:2' | '2:2' | '1:4' | '2:4' | '3:4' | '4:4' | 'fill' | '!fill' | 'first';
 export type SeqPatternSlotId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H';
 export type SeqSubLaneType = 'velocity' | 'probability' | 'ratchet' | 'micro' | 'gate' | 'pitch' | 'plock';
@@ -949,11 +949,15 @@ export interface SeqLane {
   pitchOffset: number; // -24..+24
   filterCutoff: number; // 60..18000
   swingPct: number; // 0..100
-  stepCount: number; // 1..64
+  stepCount: number; // 1..512+ (expandable)
   clockDivider: SeqClockDivider;
   direction: SeqDirection;
   euclideanPulses: number;
   euclideanRotation: number;
+  customAudioBufferId?: string;
+  customAudioName?: string;
+  customAudioPeaks?: number[];
+  customAudioDurationSec?: number;
   steps: SeqStep[];
 }
 

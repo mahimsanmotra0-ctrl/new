@@ -325,6 +325,34 @@ export default function App() {
       // ignore
     }
   }, [trackControlsPlacement]);
+  const [isMixerFloating, setIsMixerFloating] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('ablemini_mixer_floating') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('ablemini_mixer_floating', String(isMixerFloating));
+    } catch {
+      // ignore
+    }
+  }, [isMixerFloating]);
+  const [isMixerMinimized, setIsMixerMinimized] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('ablemini_mixer_minimized') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('ablemini_mixer_minimized', String(isMixerMinimized));
+    } catch {
+      // ignore
+    }
+  }, [isMixerMinimized]);
   const [isDeckMinimized, setIsDeckMinimized] = useState<boolean>(true);
   const deckAutoHideGraceUntilRef = useRef<number>(0);
   const manualDeckMinimizeUntilRef = useRef<number>(0);
@@ -3170,14 +3198,38 @@ export default function App() {
     if (!def) return;
     if (def.type === 'instrument') {
       const trk = projectRef.current.tracks.find((t) => t.id === trackId);
-      if (trk && trk.type === 'midi') {
+      if (trk) {
         const inst = createVstInstance(def);
         pushUndoSnapshot();
         setProject((p) => ({
           ...p,
-          tracks: p.tracks.map((t) =>
-            t.id === trackId ? { ...t, activeVstInstrument: inst } : t
-          ),
+          selectedTrackId: trackId,
+          tracks: p.tracks.map((t) => {
+            if (t.id !== trackId) return t;
+            const hasMidiClips = Boolean(t.midiClips && t.midiClips.length > 0);
+            const fallbackMidiClips =
+              t.type === 'audio' && !hasMidiClips
+                ? [
+                    {
+                      id: `mclip_vst_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                      name: `${def.name} Pattern`,
+                      startBeat: 0,
+                      durationBeats: 8,
+                      color: t.color,
+                    },
+                  ]
+                : t.midiClips;
+            return {
+              ...t,
+              type: 'midi',
+              instrumentType: 'synth',
+              isSequencerTrack: false,
+              keyInstrumentId: undefined,
+              instrumentSettings: undefined,
+              activeVstInstrument: inst,
+              midiClips: fallbackMidiClips,
+            };
+          }),
         }));
         setActiveVstModal({ instance: inst, trackName: trk.name, trackId });
         if (def.isNative && def.path) {
@@ -4147,7 +4199,7 @@ export default function App() {
     copyOnly: boolean = false
   ): TimelineSelection | null => {
     const safeTargetBeat = Math.max(0, targetStartBeat);
-    const dur = Math.max(0.05, sel.endBeat - sel.startBeat);
+    const dur = Math.max(0.0005, sel.endBeat - sel.startBeat);
     const extractedClipId = `${sel.clipKind === 'audio' ? 'aclip' : 'mclip'}_ext_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
     const newTrackId =
       targetTrackId === '__new__'
@@ -4164,7 +4216,10 @@ export default function App() {
         const clip = srcClips.find((c) => c.id === sel.clipId);
         if (!clip) return p;
 
-        const sliced = sliceAudioClipRange(clip, sel.startBeat, sel.endBeat);
+        const sliced = sliceAudioClipRange(clip, sel.startBeat, sel.endBeat, undefined, {
+          minSelectionBeats: 0.0005,
+          minSliverBeats: 0.0005,
+        });
         if (!sliced) return p;
 
         const movedExtracted: AudioClipData = {
@@ -4263,7 +4318,10 @@ export default function App() {
       const clip = srcMidiClips.find((c) => c.id === sel.clipId);
       if (!clip) return p;
 
-      const sliced = sliceMidiClipAndNotes(clip, src.notes || [], sel.startBeat, sel.endBeat);
+      const sliced = sliceMidiClipAndNotes(clip, src.notes || [], sel.startBeat, sel.endBeat, undefined, {
+        minSelectionBeats: 0.0005,
+        minSliverBeats: 0.0005,
+      });
       if (!sliced) return p;
 
       const delta = safeTargetBeat - sliced.extractedClip.startBeat;
@@ -4465,7 +4523,10 @@ export default function App() {
           sel.endBeat,
           options?.zeroCrossingSnap
         );
-        const sliced = sliceAudioClipRange(clip, resolvedRange.startBeat, resolvedRange.endBeat);
+        const sliced = sliceAudioClipRange(clip, resolvedRange.startBeat, resolvedRange.endBeat, undefined, {
+          minSelectionBeats: 0.0005,
+          minSliverBeats: 0.0005,
+        });
         if (!sliced) return p;
         const nextClips = srcClips
           .flatMap((c) =>
@@ -4487,7 +4548,10 @@ export default function App() {
       const srcMidiClips = getTrackMidiClips(src);
       const clip = srcMidiClips.find((c) => c.id === sel.clipId);
       if (!clip) return p;
-      const sliced = sliceMidiClipAndNotes(clip, src.notes || [], sel.startBeat, sel.endBeat);
+      const sliced = sliceMidiClipAndNotes(clip, src.notes || [], sel.startBeat, sel.endBeat, undefined, {
+        minSelectionBeats: 0.0005,
+        minSliverBeats: 0.0005,
+      });
       if (!sliced) return p;
       const nextMidiClips = srcMidiClips
         .flatMap((c) =>
@@ -4534,7 +4598,10 @@ export default function App() {
           sel.endBeat,
           options?.zeroCrossingSnap
         );
-        const sliced = sliceAudioClipRange(clip, resolvedRange.startBeat, resolvedRange.endBeat);
+        const sliced = sliceAudioClipRange(clip, resolvedRange.startBeat, resolvedRange.endBeat, undefined, {
+          minSelectionBeats: 0.0005,
+          minSliverBeats: 0.0005,
+        });
         if (!sliced) return p;
         const nextClips = srcClips.flatMap((c) =>
           c.id === sel.clipId
@@ -4552,7 +4619,10 @@ export default function App() {
       const srcMidiClips = getTrackMidiClips(src);
       const clip = srcMidiClips.find((c) => c.id === sel.clipId);
       if (!clip) return p;
-      const sliced = sliceMidiClipAndNotes(clip, src.notes || [], sel.startBeat, sel.endBeat);
+      const sliced = sliceMidiClipAndNotes(clip, src.notes || [], sel.startBeat, sel.endBeat, undefined, {
+        minSelectionBeats: 0.0005,
+        minSliverBeats: 0.0005,
+      });
       if (!sliced) return p;
       const nextMidiClips = srcMidiClips.flatMap((c) =>
         c.id === sel.clipId
@@ -4631,9 +4701,12 @@ export default function App() {
       const srcClips = getTrackAudioClips(src);
       const clip = srcClips.find((c) => c.id === clipId);
       if (!clip) return;
-      const clipEnd = clip.startBeat + Math.max(0.1, clip.durationBeats);
-      if (splitBeat <= clip.startBeat + 0.05 || splitBeat >= clipEnd - 0.05) return;
-      const sliced = sliceAudioClipRange(clip, splitBeat, clipEnd);
+      const clipEnd = clip.startBeat + Math.max(0.001, clip.durationBeats);
+      if (splitBeat <= clip.startBeat + 0.0005 || splitBeat >= clipEnd - 0.0005) return;
+      const sliced = sliceAudioClipRange(clip, splitBeat, clipEnd, undefined, {
+        minSelectionBeats: 0.0005,
+        minSliverBeats: 0.0005,
+      });
       if (!sliced) return;
       const nextClips = srcClips
         .flatMap((c) =>
@@ -4657,9 +4730,12 @@ export default function App() {
     const srcMidiClips = getTrackMidiClips(src);
     const clip = srcMidiClips.find((c) => c.id === clipId);
     if (!clip) return;
-    const clipEnd = clip.startBeat + Math.max(0.1, clip.durationBeats);
-    if (splitBeat <= clip.startBeat + 0.05 || splitBeat >= clipEnd - 0.05) return;
-    const sliced = sliceMidiClipAndNotes(clip, src.notes || [], splitBeat, clipEnd);
+    const clipEnd = clip.startBeat + Math.max(0.001, clip.durationBeats);
+    if (splitBeat <= clip.startBeat + 0.0005 || splitBeat >= clipEnd - 0.0005) return;
+    const sliced = sliceMidiClipAndNotes(clip, src.notes || [], splitBeat, clipEnd, undefined, {
+      minSelectionBeats: 0.0005,
+      minSliverBeats: 0.0005,
+    });
     if (!sliced) return;
     const nextMidiClips = srcMidiClips
       .flatMap((c) =>
@@ -4806,11 +4882,11 @@ export default function App() {
       if (!origClip) return;
 
       const origStart = origClip.startBeat || 0;
-      const origDur = Math.max(0.05, origClip.durationBeats || 4);
+      const origDur = Math.max(0.0005, origClip.durationBeats || 4);
       const origEnd = origStart + origDur;
       const startBeat = Math.max(origStart, Math.min(target.startBeat, target.endBeat));
       const endBeat = Math.min(origEnd, Math.max(target.startBeat, target.endBeat));
-      const dur = Math.max(0.05, endBeat - startBeat);
+      const dur = Math.max(0.0005, endBeat - startBeat);
 
       const baseTrimStart = origClip.trimStart ?? 0;
       const baseTrimEnd = origClip.trimEnd ?? 1;
@@ -4860,7 +4936,10 @@ export default function App() {
           const existing = getTrackAudioClips(t);
           const targetOrig = existing.find((c) => c.id === target.clipId);
           if (!targetOrig) return t;
-          const sliced = sliceAudioClipRange(targetOrig, startBeat, endBeat);
+          const sliced = sliceAudioClipRange(targetOrig, startBeat, endBeat, undefined, {
+            minSelectionBeats: 0.0005,
+            minSliverBeats: 0.0005,
+          });
           const nextClips = (
             sliced
               ? existing.flatMap((c) =>
@@ -4891,11 +4970,11 @@ export default function App() {
     if (!origMidiClip) return;
 
     const origStart = origMidiClip.startBeat;
-    const origDur = Math.max(0.05, origMidiClip.durationBeats ?? 16);
+    const origDur = Math.max(0.0005, origMidiClip.durationBeats ?? 16);
     const origEnd = origStart + origDur;
     const startBeat = Math.max(origStart, Math.min(target.startBeat, target.endBeat));
     const endBeat = Math.min(origEnd, Math.max(target.startBeat, target.endBeat));
-    const dur = Math.max(0.05, endBeat - startBeat);
+    const dur = Math.max(0.0005, endBeat - startBeat);
 
     const rendered = await audioEngine.renderClipInPlaceToBuffer(
       srcTrack,
@@ -4934,7 +5013,10 @@ export default function App() {
         let nextNotes = t.notes || [];
 
         if (curClip) {
-          const sliced = sliceMidiClipAndNotes(curClip, t.notes || [], startBeat, endBeat);
+          const sliced = sliceMidiClipAndNotes(curClip, t.notes || [], startBeat, endBeat, undefined, {
+            minSelectionBeats: 0.0005,
+            minSliverBeats: 0.0005,
+          });
           if (sliced) {
             nextMidiClips = curMidiClips
               .flatMap((c) =>
@@ -4951,6 +5033,7 @@ export default function App() {
           getTrackAudioClips(t),
           renderedAudioClip
         );
+        const noRemainingMidi = nextMidiClips.length === 0 && nextNotes.length === 0;
 
         return {
           ...t,
@@ -4958,9 +5041,9 @@ export default function App() {
           notes: nextNotes,
           clipStartBeat: nextMidiClips[0]?.startBeat ?? 0,
           clipDurationBeats: nextMidiClips[0]?.durationBeats ?? 0,
-          sampleBufferId: t.sampleBufferId || rendered.bufferId,
-          samplePeaks: t.samplePeaks || rendered.peaks,
-          sampleDurationSeconds: t.sampleDurationSeconds || rendered.durationSeconds,
+          sampleBufferId: t.sampleBufferId || (noRemainingMidi ? rendered.bufferId : undefined),
+          samplePeaks: t.samplePeaks || (noRemainingMidi ? rendered.peaks : undefined),
+          sampleDurationSeconds: t.sampleDurationSeconds || (noRemainingMidi ? rendered.durationSeconds : undefined),
           ...buildAudioClipUpdates(nextAudioClips),
         };
       }),
@@ -5295,6 +5378,7 @@ export default function App() {
           return {
             ...t,
             ...patch,
+            activeVstInstrument: undefined,
           };
         }),
       }));
@@ -5557,13 +5641,15 @@ export default function App() {
       selectedTrackId: targetTrackId,
       tracks: p.tracks.map((t) => {
         if (t.id !== targetTrackId) return t;
+        const isSimpler = t.type === 'midi' && t.instrumentType === 'sampler';
         const nextClips = resolveNonOverlappingAudioClips(getTrackAudioClips(t), newClip!);
         return {
           ...t,
-          sampleBufferId: t.sampleBufferId || newClip!.bufferId,
-          sampleFileName: t.sampleFileName || newClip!.name,
-          samplePeaks: t.samplePeaks || newClip!.peaks,
-          sampleDurationSeconds: t.sampleDurationSeconds || durationSec,
+          sampleBufferId: isSimpler ? newClip!.bufferId : t.sampleBufferId || newClip!.bufferId,
+          sampleFileName: isSimpler ? newClip!.name : t.sampleFileName || newClip!.name,
+          samplePeaks: isSimpler ? newClip!.peaks : t.samplePeaks || newClip!.peaks,
+          sampleDurationSeconds: isSimpler ? durationSec : t.sampleDurationSeconds || durationSec,
+          ...(isSimpler ? { sampleTrimStart: 0, sampleTrimEnd: 1 } : {}),
           ...buildAudioClipUpdates(nextClips),
         };
       }),
@@ -6547,6 +6633,11 @@ export default function App() {
         undoHistoryCount={labeledHistoryEntries.length}
         snapshotCount={namedSnapshots.length}
         onKillLingeringTails={handleKillLingeringTails}
+        isMixerOpen={trackControlsPlacement === 'bottom'}
+        isMixerFloating={isMixerFloating}
+        onToggleMixer={() =>
+          setTrackControlsPlacement((prev) => (prev === 'bottom' ? 'timeline' : 'bottom'))
+        }
       />
 
       {/* Collapsible Universal Knobs Macro & Character Bay */}
@@ -6953,6 +7044,10 @@ export default function App() {
           onToggleTrackControlsPlacement={() =>
             setTrackControlsPlacement((prev) => (prev === 'timeline' ? 'bottom' : 'timeline'))
           }
+          isMixerFloating={isMixerFloating}
+          onToggleMixerFloating={() => setIsMixerFloating((prev) => !prev)}
+          isMixerMinimized={isMixerMinimized}
+          onToggleMixerMinimized={() => setIsMixerMinimized((prev) => !prev)}
           onSplitTrackByChannel={handleSplitTrackByChannel}
           onAutoRouteTrackMixer={handleAutoRouteTrackMixer}
           isMasterSelected={isMasterSelected}

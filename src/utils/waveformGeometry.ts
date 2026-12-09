@@ -801,6 +801,7 @@ export function buildPianoRollGridBackground(params: {
   subColor?: string;
   altBeatColor?: string;
   baseColor?: string;
+  omitVerticalLines?: boolean;
 }): { backgroundImage: string; backgroundSize: string; backgroundColor: string } {
   const {
     stepPixelWidth,
@@ -814,6 +815,7 @@ export function buildPianoRollGridBackground(params: {
     subColor = 'rgba(255,255,255,0.032)',
     altBeatColor = 'rgba(255,255,255,0.015)',
     baseColor,
+    omitVerticalLines = false,
   } = params;
   const pxPerBeat = Math.max(4, stepPixelWidth * 4);
   const pxPerBar = pxPerBeat * 4;
@@ -824,46 +826,48 @@ export function buildPianoRollGridBackground(params: {
   const layers: string[] = [];
   const sizes: string[] = [];
 
-  // 1. Bar boundary line (aligned to exact beat 0, 4, 8... column origin at 0..1px)
-  layers.push(
-    `repeating-linear-gradient(to right, ${barColor} 0, ${barColor} 1px, transparent 1px, transparent ${pxPerBar}px)`
-  );
-  sizes.push(`${pxPerBar}px 100%`);
-
-  // 2. Beat boundary line (when >= 10px apart so zoomed-out bars remain legible)
-  if (pxPerBeat >= 10) {
+  if (!omitVerticalLines) {
+    // 1. Bar boundary line (aligned to exact beat 0, 4, 8... column origin at 0..1px)
     layers.push(
-      `repeating-linear-gradient(to right, ${beatColor} 0, ${beatColor} 1px, transparent 1px, transparent ${pxPerBeat}px)`
+      `repeating-linear-gradient(to right, ${barColor} 0, ${barColor} 1px, transparent 1px, transparent ${pxPerBar}px)`
     );
-    sizes.push(`${pxPerBeat}px 100%`);
-  }
+    sizes.push(`${pxPerBar}px 100%`);
 
-  // 2b. Optional eighth-note intermediate hierarchy when zoomed into 1/16 or 1/32
-  if (eighthColor && pxPerSub < pxPerEighth - 0.5 && pxPerEighth >= 12) {
-    layers.push(
-      `repeating-linear-gradient(to right, ${eighthColor} 0, ${eighthColor} 1px, transparent 1px, transparent ${pxPerEighth}px)`
-    );
-    sizes.push(`${pxPerEighth}px 100%`);
-  }
+    // 2. Beat boundary line (when >= 10px apart so zoomed-out bars remain legible)
+    if (pxPerBeat >= 10) {
+      layers.push(
+        `repeating-linear-gradient(to right, ${beatColor} 0, ${beatColor} 1px, transparent 1px, transparent ${pxPerBeat}px)`
+      );
+      sizes.push(`${pxPerBeat}px 100%`);
+    }
 
-  // 3. Active subdivision line (only when spaced >= 6.5px and distinct from beat/bar)
-  if (
-    pxPerSub >= 6.5 &&
-    Math.abs(pxPerSub - pxPerBeat) > 0.5 &&
-    Math.abs(pxPerSub - pxPerBar) > 0.5
-  ) {
-    layers.push(
-      `repeating-linear-gradient(to right, ${subColor} 0, ${subColor} 1px, transparent 1px, transparent ${pxPerSub}px)`
-    );
-    sizes.push(`${pxPerSub}px 100%`);
-  }
+    // 2b. Optional eighth-note intermediate hierarchy when zoomed into 1/16 or 1/32
+    if (eighthColor && pxPerSub < pxPerEighth - 0.5 && pxPerEighth >= 12) {
+      layers.push(
+        `repeating-linear-gradient(to right, ${eighthColor} 0, ${eighthColor} 1px, transparent 1px, transparent ${pxPerEighth}px)`
+      );
+      sizes.push(`${pxPerEighth}px 100%`);
+    }
 
-  // 4. Drum alternating beat shading (1 beat light, 1 beat slightly darker)
-  if (variant === 'drum') {
-    layers.push(
-      `repeating-linear-gradient(to right, ${altBeatColor} 0, ${altBeatColor} ${pxPerBeat}px, transparent ${pxPerBeat}px, transparent ${pxPerBeat * 2}px)`
-    );
-    sizes.push(`${pxPerBeat * 2}px 100%`);
+    // 3. Active subdivision line (only when spaced >= 8px and distinct from beat/bar)
+    if (
+      pxPerSub >= 8 &&
+      Math.abs(pxPerSub - pxPerBeat) > 0.5 &&
+      Math.abs(pxPerSub - pxPerBar) > 0.5
+    ) {
+      layers.push(
+        `repeating-linear-gradient(to right, ${subColor} 0, ${subColor} 1px, transparent 1px, transparent ${pxPerSub}px)`
+      );
+      sizes.push(`${pxPerSub}px 100%`);
+    }
+
+    // 4. Drum alternating beat shading (1 beat light, 1 beat slightly darker)
+    if (variant === 'drum') {
+      layers.push(
+        `repeating-linear-gradient(to right, ${altBeatColor} 0, ${altBeatColor} ${pxPerBeat}px, transparent ${pxPerBeat}px, transparent ${pxPerBeat * 2}px)`
+      );
+      sizes.push(`${pxPerBeat * 2}px 100%`);
+    }
   }
 
   const backgroundColor =
@@ -877,8 +881,8 @@ export function buildPianoRollGridBackground(params: {
       : 'rgba(255, 255, 255, 0.022)');
 
   return {
-    backgroundImage: layers.join(', '),
-    backgroundSize: sizes.join(', '),
+    backgroundImage: layers.length > 0 ? layers.join(', ') : 'none',
+    backgroundSize: sizes.length > 0 ? sizes.join(', ') : 'auto',
     backgroundColor,
   };
 }

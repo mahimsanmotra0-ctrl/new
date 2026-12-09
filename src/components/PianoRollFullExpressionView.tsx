@@ -811,12 +811,6 @@ export const PianoRollFullExpressionView: React.FC<PianoRollFullExpressionViewPr
             className="flex-1 relative cursor-crosshair overflow-hidden"
             style={{
               backgroundColor: 'rgba(9, 13, 11, 0.94)',
-              backgroundImage: `repeating-linear-gradient(90deg, rgba(255,255,255,0.09) 0px, rgba(255,255,255,0.09) 1px, transparent 1px, transparent ${
-                beatPx * 4
-              }px), repeating-linear-gradient(90deg, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 1px, transparent 1px, transparent ${Math.max(
-                10,
-                beatPx * gridStepBeats
-              )}px)`,
             }}
           >
             {/* Ghost MIDI Notes Backdrop */}
@@ -976,6 +970,20 @@ export const PianoRollFullExpressionView: React.FC<PianoRollFullExpressionViewPr
                   );
                 })}
             </svg>
+
+            {/* Front Vertical Grid Overlay — always visible above ghost notes and expression curves */}
+            <div
+              data-testid="expression-front-grid"
+              className="absolute inset-0 pointer-events-none z-[25]"
+              style={{
+                backgroundImage: `repeating-linear-gradient(90deg, rgba(255,255,255,0.12) 0px, rgba(255,255,255,0.12) 1px, transparent 1px, transparent ${
+                  beatPx * 4
+                }px), repeating-linear-gradient(90deg, rgba(255,255,255,0.045) 0px, rgba(255,255,255,0.045) 1px, transparent 1px, transparent ${Math.max(
+                  10,
+                  beatPx * gridStepBeats
+                )}px)`,
+              }}
+            />
           </div>
         </div>
       </div>

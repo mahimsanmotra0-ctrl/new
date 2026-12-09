@@ -402,19 +402,22 @@ export function sliceAudioClipRange(
   clip: AudioClipData,
   rawSelStart: number,
   rawSelEnd: number,
-  newClipId: string = `clip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+  newClipId: string = `clip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+  options?: { minSelectionBeats?: number; minSliverBeats?: number }
 ): AudioSliceResult | null {
+  const minSel = Math.max(0.00025, options?.minSelectionBeats ?? MIN_CLIP_SLIVER);
+  const minSliver = Math.max(0.00025, options?.minSliverBeats ?? MIN_CLIP_SLIVER);
   const clipStart = clip.startBeat;
-  const clipDur = Math.max(0.125, clip.durationBeats);
+  const clipDur = Math.max(0.0005, clip.durationBeats);
   const clipEnd = clipStart + clipDur;
 
   const selStart = Math.max(clipStart, Math.min(rawSelStart, rawSelEnd));
   const selEnd = Math.min(clipEnd, Math.max(rawSelStart, rawSelEnd));
-  if (selEnd - selStart < 0.05) return null;
+  if (selEnd - selStart < minSel) return null;
 
   const baseTrimStart = clip.trimStart ?? 0;
   const baseTrimEnd = clip.trimEnd ?? 1;
-  const trimSpan = Math.max(0.001, baseTrimEnd - baseTrimStart);
+  const trimSpan = Math.max(0.0001, baseTrimEnd - baseTrimStart);
 
   const fracStart = (selStart - clipStart) / clipDur;
   const fracEnd = (selEnd - clipStart) / clipDur;
@@ -447,7 +450,7 @@ export function sliceAudioClipRange(
   };
 
   let leftRemainder: AudioClipData | undefined;
-  if (selStart - clipStart > MIN_CLIP_SLIVER) {
+  if (selStart - clipStart > minSliver) {
     leftRemainder = {
       ...clip,
       id: `${clip.id}_L_${Math.random().toString(36).slice(2, 5)}`,
@@ -462,7 +465,7 @@ export function sliceAudioClipRange(
   }
 
   let rightRemainder: AudioClipData | undefined;
-  if (clipEnd - selEnd > MIN_CLIP_SLIVER) {
+  if (clipEnd - selEnd > minSliver) {
     rightRemainder = {
       ...clip,
       id: `${clip.id}_R_${Math.random().toString(36).slice(2, 5)}`,
@@ -492,15 +495,18 @@ export function sliceMidiClipAndNotes(
   allNotes: MidiNote[],
   rawSelStart: number,
   rawSelEnd: number,
-  newClipId: string = `mclip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+  newClipId: string = `mclip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+  options?: { minSelectionBeats?: number; minSliverBeats?: number }
 ): MidiSliceResult | null {
+  const minSel = Math.max(0.00025, options?.minSelectionBeats ?? MIN_CLIP_SLIVER);
+  const minSliver = Math.max(0.00025, options?.minSliverBeats ?? MIN_CLIP_SLIVER);
   const clipStart = clip.startBeat;
-  const clipDur = Math.max(0.125, clip.durationBeats);
+  const clipDur = Math.max(0.0005, clip.durationBeats);
   const clipEnd = clipStart + clipDur;
 
   const selStart = Math.max(clipStart, Math.min(rawSelStart, rawSelEnd));
   const selEnd = Math.min(clipEnd, Math.max(rawSelStart, rawSelEnd));
-  if (selEnd - selStart < 0.05) return null;
+  if (selEnd - selStart < minSel) return null;
 
   const memOrigin = clip.memoryOriginBeat ?? clipStart;
   const memDur = Math.max(0.25, clip.memoryDurationBeats ?? clipDur);
@@ -523,7 +529,7 @@ export function sliceMidiClipAndNotes(
   };
 
   const leftClip: MidiClipData | undefined =
-    selStart - clipStart > MIN_CLIP_SLIVER
+    selStart - clipStart > minSliver
       ? {
           ...clip,
           ...memoryPatch,
@@ -542,7 +548,7 @@ export function sliceMidiClipAndNotes(
   };
 
   const rightClip: MidiClipData | undefined =
-    clipEnd - selEnd > MIN_CLIP_SLIVER
+    clipEnd - selEnd > minSliver
       ? {
           ...clip,
           ...memoryPatch,
@@ -1373,7 +1379,8 @@ export function getColumnSelectionSnapStep(
   if (freeMode) {
     if (pxPerBeat < 12) return 0.25;
     if (pxPerBeat < 28) return 0.125;
-    return 0.0625;
+    if (pxPerBeat < 96) return 0.0625;
+    return Math.max(1 / 16384, Math.min(0.0625, 4 / pxPerBeat));
   }
 
   let step =
@@ -1396,7 +1403,7 @@ export function getColumnSelectionSnapStep(
 /**
  * Computes an inclusive column-aligned or free drag range between rawStartBeat and rawCurrentBeat.
  * In snapped mode, dragging within any single visible column selects exactly that 1 column ([col, col + step])
- * rather than rounding endpoints apart into 4-column jumps.
+ * rather than rounding endpoints apart into 4-column jumps, and preserves ultra-fine sub-beat precision when zoomed in.
  */
 export function computeInclusiveColumnSelectionRange(
   rawStartBeat: number,
@@ -1410,18 +1417,18 @@ export function computeInclusiveColumnSelectionRange(
     const lo = Math.min(s, c);
     const hi = Math.max(s, c);
     return {
-      startBeat: Number(lo.toFixed(4)),
-      endBeat: Number(hi.toFixed(4)),
+      startBeat: Number(lo.toFixed(6)),
+      endBeat: Number(hi.toFixed(6)),
     };
   }
-  const safeStep = Math.max(0.0625, colStep || 1);
+  const safeStep = Math.max(1 / 16384, colStep || 1);
   const startCol = Math.floor(s / safeStep) * safeStep;
   const curCol = Math.floor(c / safeStep) * safeStep;
   const loCol = Math.min(startCol, curCol);
   const hiCol = Math.max(startCol, curCol) + safeStep;
   return {
-    startBeat: Number(loCol.toFixed(6)),
-    endBeat: Number(hiCol.toFixed(6)),
+    startBeat: Number(loCol.toFixed(8)),
+    endBeat: Number(hiCol.toFixed(8)),
   };
 }
 
