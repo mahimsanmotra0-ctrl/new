@@ -138,6 +138,7 @@ import {
   resolveNonOverlappingMidiClipsAndNotes,
   sliceAudioClipRange,
   sliceMidiClipAndNotes,
+  slicePeaksRange,
 } from './utils/timelineClips';
 import { STUDIO_INSPIRATION_QUOTES } from './data/dawTutorialSlides';
 import {
@@ -1047,8 +1048,8 @@ export default function App() {
       bufferId,
       startBeat: result.startBeat,
       durationBeats: result.take.durationBeats,
-      sourceDurationBeats: result.take.durationBeats,
       peaks,
+      sourcePeaks: peaks,
       trimStart: 0,
       trimEnd: 1,
       volume: 1,
@@ -2437,6 +2438,7 @@ export default function App() {
         startBeat: 0,
         durationBeats: durBeats,
         peaks: res.peaks,
+        sourcePeaks: res.peaks,
         trimStart: 0,
         trimEnd: 1,
       });
@@ -2692,7 +2694,7 @@ export default function App() {
     const buf = generateSampleAudioBuffer(ctx, sampleItem);
     const bufId = `buf_${Date.now()}_${sampleItem.id}`;
     audioEngine.storeAudioBuffer(bufId, buf);
-    const realPeaks = audioEngine.extractPeaks(buf, 128);
+    const realPeaks = audioEngine.extractPeaks(buf, 512);
     const durBeats = Math.max(
       1,
       Math.round((sampleItem.durationSeconds / (60 / (projectRef.current.bpm || 120))) * 4) / 4
@@ -2704,6 +2706,7 @@ export default function App() {
       startBeat: 0,
       durationBeats: durBeats,
       peaks: realPeaks,
+      sourcePeaks: realPeaks,
       trimStart: 0,
       trimEnd: 1,
     });
@@ -2767,6 +2770,7 @@ export default function App() {
         startBeat: sourceTrack.audioClips?.[0]?.startBeat ?? sourceTrack.audioClip?.startBeat ?? 0,
         durationBeats: spec.durationBeats,
         peaks: spec.peaks,
+        sourcePeaks: spec.peaks,
         trimStart: 0,
         trimEnd: 1,
         pitchEditorCommitted: true,
@@ -2888,6 +2892,7 @@ export default function App() {
                   ...c,
                   bufferId: params.bufferId,
                   peaks: params.peaks,
+                  sourcePeaks: params.peaks,
                   durationBeats: Math.max(c.durationBeats, params.durationBeats),
                   pitchEditorState: params.sessionState,
                   pitchEditorCommitted: true,
@@ -3906,18 +3911,30 @@ export default function App() {
             nextDurationBeats
           );
           const updated = clips
-            .map((c) =>
-              c.id === clipId
-                ? {
-                    ...c,
-                    startBeat: clamped.startBeat,
-                    durationBeats: clamped.durationBeats,
-                    trimStart: nextTrimStart ?? c.trimStart,
-                    trimEnd: nextTrimEnd ?? c.trimEnd,
-                    sourceDurationBeats: nextSourceDurationBeats,
-                  }
-                : c
-            )
+            .map((c) => {
+              if (c.id !== clipId) return c;
+              const resolvedTrimStart = nextTrimStart ?? c.trimStart ?? 0;
+              const resolvedTrimEnd = nextTrimEnd ?? c.trimEnd ?? 1;
+              const fullSourcePeaks =
+                c.sourcePeaks && c.sourcePeaks.length > 0
+                  ? c.sourcePeaks
+                  : (c.trimStart ?? 0) <= 1e-4 && (c.trimEnd ?? 1) >= 1 - 1e-4 && c.peaks?.length
+                  ? c.peaks
+                  : undefined;
+              const refreshedPeaks = fullSourcePeaks
+                ? slicePeaksRange(fullSourcePeaks, resolvedTrimStart, resolvedTrimEnd)
+                : c.peaks;
+              return {
+                ...c,
+                startBeat: clamped.startBeat,
+                durationBeats: clamped.durationBeats,
+                trimStart: resolvedTrimStart,
+                trimEnd: resolvedTrimEnd,
+                sourceDurationBeats: nextSourceDurationBeats,
+                sourcePeaks: fullSourcePeaks,
+                peaks: refreshedPeaks,
+              };
+            })
             .sort((a, b) => a.startBeat - b.startBeat);
           return { ...t, ...buildAudioClipUpdates(updated) };
         }
@@ -3987,15 +4004,31 @@ export default function App() {
         nextTrimEnd
       );
       if (merged.mergedIds.length === 0) {
+        const committedClips = merged.clips.map((c) => {
+          if (c.id !== clipId) return c;
+          const resolvedTrimStart = nextTrimStart ?? c.trimStart ?? 0;
+          const resolvedTrimEnd = nextTrimEnd ?? c.trimEnd ?? 1;
+          const fullSourcePeaks =
+            c.sourcePeaks && c.sourcePeaks.length > 0
+              ? c.sourcePeaks
+              : (c.trimStart ?? 0) <= 1e-4 && (c.trimEnd ?? 1) >= 1 - 1e-4 && c.peaks?.length
+              ? c.peaks
+              : undefined;
+          return {
+            ...c,
+            sourceDurationBeats: nextSourceDurationBeats,
+            sourcePeaks: fullSourcePeaks,
+            peaks: fullSourcePeaks
+              ? slicePeaksRange(fullSourcePeaks, resolvedTrimStart, resolvedTrimEnd)
+              : c.peaks,
+          };
+        });
+        pushUndoSnapshot();
         setProject((p) => ({
           ...p,
-          tracks: p.tracks.map((t) => {
-            if (t.id !== trackId) return t;
-            const curClips = getTrackAudioClips(t).map((c) =>
-              c.id === clipId ? { ...c, sourceDurationBeats: nextSourceDurationBeats } : c
-            );
-            return { ...t, ...buildAudioClipUpdates(curClips) };
-          }),
+          tracks: p.tracks.map((t) =>
+            t.id === trackId ? { ...t, ...buildAudioClipUpdates(committedClips) } : t
+          ),
         }));
         return;
       }
@@ -4015,6 +4048,7 @@ export default function App() {
                   ...c,
                   bufferId: bounced.bufferId,
                   peaks: bounced.peaks,
+                  sourcePeaks: bounced.peaks,
                   trimStart: 0,
                   trimEnd: 1,
                 }
@@ -4230,6 +4264,13 @@ export default function App() {
         ...sliced.extractedClip,
         id: extractedClipId,
         startBeat: safeTargetBeat,
+        ...(sliced.extractedClip.memoryOriginBeat !== undefined
+          ? {
+              memoryOriginBeat: Number(
+                (sliced.extractedClip.memoryOriginBeat + delta).toFixed(6)
+              ),
+            }
+          : {}),
       };
       const movedExtractedNotes: MidiNote[] = sliced.extractedNotes.map((n) => ({
         ...n,
@@ -4546,9 +4587,14 @@ export default function App() {
     }
   };
 
-  const handlePasteAtPlayhead = (preferredTrackId?: string) => {
+  const handlePasteAtPlayhead = (preferredTrackId?: string, beatOverride?: number) => {
     if (!timelineClipboard) return;
-    const pasteBeat = Math.max(0, audioEngine.getPlayheadBeat());
+    const pasteBeat = Math.max(
+      0,
+      beatOverride !== undefined && Number.isFinite(beatOverride)
+        ? beatOverride
+        : audioEngine.getPlayheadBeat()
+    );
     const result = pasteClipboardOntoTracks(
       projectRef.current.tracks,
       timelineClipboard,
@@ -4564,6 +4610,74 @@ export default function App() {
       selectedTrackId: result.pastedTrackId,
     }));
     audioEngine.setPlayheadBeat(result.nextPlayheadBeat);
+  };
+
+  const handleSplitClipAtBeat = (
+    trackId: string,
+    clipId: string,
+    clipKind: 'audio' | 'midi',
+    splitBeat: number
+  ) => {
+    const src = projectRef.current.tracks.find((t) => t.id === trackId);
+    if (!src) return;
+    if (clipKind === 'audio') {
+      const srcClips = getTrackAudioClips(src);
+      const clip = srcClips.find((c) => c.id === clipId);
+      if (!clip) return;
+      const clipEnd = clip.startBeat + Math.max(0.1, clip.durationBeats);
+      if (splitBeat <= clip.startBeat + 0.05 || splitBeat >= clipEnd - 0.05) return;
+      const sliced = sliceAudioClipRange(clip, splitBeat, clipEnd);
+      if (!sliced) return;
+      const nextClips = srcClips
+        .flatMap((c) =>
+          c.id === clipId
+            ? ([sliced.leftRemainder, sliced.extracted, sliced.rightRemainder].filter(
+                Boolean
+              ) as AudioClipData[])
+            : [c]
+        )
+        .sort((a, b) => a.startBeat - b.startBeat);
+      pushUndoSnapshot('Split Audio Clip');
+      setProject((p) => ({
+        ...p,
+        tracks: p.tracks.map((t) =>
+          t.id === trackId ? { ...t, ...buildAudioClipUpdates(nextClips) } : t
+        ),
+      }));
+      return;
+    }
+
+    const srcMidiClips = getTrackMidiClips(src);
+    const clip = srcMidiClips.find((c) => c.id === clipId);
+    if (!clip) return;
+    const clipEnd = clip.startBeat + Math.max(0.1, clip.durationBeats);
+    if (splitBeat <= clip.startBeat + 0.05 || splitBeat >= clipEnd - 0.05) return;
+    const sliced = sliceMidiClipAndNotes(clip, src.notes || [], splitBeat, clipEnd);
+    if (!sliced) return;
+    const nextMidiClips = srcMidiClips
+      .flatMap((c) =>
+        c.id === clipId
+          ? ([sliced.leftClip, sliced.extractedClip, sliced.rightClip].filter(
+              Boolean
+            ) as MidiClipData[])
+          : [c]
+      )
+      .sort((a, b) => a.startBeat - b.startBeat);
+    pushUndoSnapshot('Split MIDI Clip');
+    setProject((p) => ({
+      ...p,
+      tracks: p.tracks.map((t) =>
+        t.id === trackId
+          ? {
+              ...t,
+              midiClips: nextMidiClips,
+              notes: [...sliced.remainingNotes, ...sliced.extractedNotes],
+              clipStartBeat: nextMidiClips[0]?.startBeat ?? t.clipStartBeat,
+              clipDurationBeats: nextMidiClips[0]?.durationBeats ?? t.clipDurationBeats,
+            }
+          : t
+      ),
+    }));
   };
 
   const handleDeleteClips = (targets: SelectedClipRef[]) => {
@@ -4724,6 +4838,7 @@ export default function App() {
         startBeat,
         durationBeats: dur,
         peaks: rendered.peaks,
+        sourcePeaks: rendered.peaks,
         trimStart: 0,
         trimEnd: 1,
         volume: 1,
@@ -4794,6 +4909,7 @@ export default function App() {
       startBeat,
       durationBeats: dur,
       peaks: rendered.peaks,
+      sourcePeaks: rendered.peaks,
       trimStart: 0,
       trimEnd: 1,
       volume: 1,
@@ -5303,6 +5419,7 @@ export default function App() {
           startBeat: Math.max(0, dropBeat),
           durationBeats: durBeats,
           peaks: res.peaks,
+          sourcePeaks: res.peaks,
           trimStart: 0,
           trimEnd: 1,
         };
@@ -5325,6 +5442,7 @@ export default function App() {
         startBeat: Math.max(0, dropBeat),
         durationBeats: durBeats,
         peaks: realPeaks,
+        sourcePeaks: realPeaks,
         trimStart: 0,
         trimEnd: 1,
       };
@@ -5347,6 +5465,7 @@ export default function App() {
         startBeat: Math.max(0, dropBeat),
         durationBeats: durBeats,
         peaks,
+        sourcePeaks: peaks,
         trimStart: 0,
         trimEnd: 1,
       };
@@ -6669,6 +6788,7 @@ export default function App() {
           onCopyTimelineSelection={handleCopyTimelineSelection}
           onCopyWholeClip={handleCopyWholeClip}
           onPasteAtPlayhead={handlePasteAtPlayhead}
+          onSplitClipAtBeat={handleSplitClipAtBeat}
           onRenameClip={handleRenameClip}
           bottomClearancePx={Math.max(
             trackControlsPlacement === 'bottom' || activeTrack || (isSpectrumDeckOpen && spectrumPlacement === 'dock')

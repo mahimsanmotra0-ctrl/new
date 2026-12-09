@@ -195,7 +195,7 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
     for (let i = 0; i < ordered.length - 1; i++) {
       const p0 = ordered[i];
       const p1 = ordered[i + 1];
-      const samples = p0.curve === 'linear' && Math.abs(p0.tension) < 0.01 ? 2 : 14;
+      const samples = p0.curve === 'linear' && Math.abs(p0.tension) < 0.01 ? 2 : 24;
       for (let s = 0; s <= samples; s++) {
         const t = s / samples;
         const beat = p0.beat + (p1.beat - p0.beat) * t;
@@ -433,38 +433,78 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
           </>
         )}
 
-        {/* Subtle Segment Curve Tension Handles (solid pill, Alt+drag or drag midpoint) */}
+        {/* Circular Segment Curve Bending Nodes (drag vertically to bend, double-click to reset, right-click to cycle curve) */}
         {!readOnly &&
           sortedPoints.slice(0, -1).map((p0, idx) => {
           const p1 = sortedPoints[idx + 1];
-          if ((p1.beat - p0.beat) * pixelsPerBeat < 28) return null;
+          if ((p1.beat - p0.beat) * pixelsPerBeat < 24) return null;
           const midBeat = (p0.beat + p1.beat) / 2;
           const midVal = interpolateAutomationSegment(p0.value, p1.value, 0.5, p0.curve, p0.tension);
           const cx = midBeat * pixelsPerBeat - windowOriginPx;
           if (cx < -12 || cx > svgWidth + 12) return null;
           const cy = Math.max(4, Math.min(svgHeight - 4, (1 - midVal) * svgHeight));
+          const isBent = Math.abs(p0.tension || 0) > 0.02 || p0.curve !== 'linear';
           return (
-            <rect
+            <g
               key={`st_${p0.id}`}
-              x={cx - 4.5}
-              y={cy - 1.75}
-              width={9}
-              height={3.5}
-              rx={1.75}
-              fill="#0b1510"
-              stroke={strokeHex}
-              strokeOpacity={0.68}
-              strokeWidth={1}
-              className="pointer-events-auto cursor-ns-resize opacity-55 hover:opacity-100 transition-opacity"
+              className={`group/bend pointer-events-auto cursor-ns-resize transition-opacity ${
+                isBent ? 'opacity-95' : 'opacity-65 hover:opacity-100'
+              }`}
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => {
                 if (e.button !== 0) return;
                 e.stopPropagation();
                 handleDragSegmentTension(p0, e.clientY);
               }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                commitUpdatedPoints(
+                  sortedPoints.map((p) =>
+                    p.id === p0.id ? { ...p, tension: 0, curve: 'linear' } : p
+                  )
+                );
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const order: AutomationCurveType[] = ['linear', 'scurve', 'exp', 'step'];
+                const nextCurve = order[(order.indexOf(p0.curve) + 1) % order.length];
+                commitUpdatedPoints(
+                  sortedPoints.map((p) =>
+                    p.id === p0.id ? { ...p, curve: nextCurve } : p
+                  )
+                );
+              }}
             >
-              <title>Drag vertically (or Alt+Drag segment) to bend curve tension</title>
-            </rect>
+              <title>{`Drag vertically to bend curve (${p0.curve}, ${(p0.tension || 0).toFixed(2)}) · Double-click reset · Right-click cycle shape`}</title>
+              <circle cx={cx} cy={cy} r={7.5} fill="transparent" />
+              <circle
+                cx={cx}
+                cy={cy}
+                r={isBent ? 5.6 : 4.8}
+                fill={strokeHex}
+                fillOpacity={isBent ? 0.14 : 0}
+                stroke={strokeHex}
+                strokeOpacity={isBent ? 0.35 : 0}
+                strokeWidth={0.8}
+              />
+              <circle
+                cx={cx}
+                cy={cy}
+                r={3.2}
+                fill="#07100c"
+                stroke={strokeHex}
+                strokeOpacity={isBent ? 0.95 : 0.72}
+                strokeWidth={1.35}
+              />
+              <circle
+                cx={cx}
+                cy={cy}
+                r={isBent ? 1.35 : 1}
+                fill={isBent ? '#ffffff' : strokeHex}
+                fillOpacity={isBent ? 0.95 : 0.65}
+              />
+            </g>
           );
         })}
 
@@ -694,7 +734,7 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
     for (let i = 0; i < sortedPoints.length - 1; i++) {
       const p0 = sortedPoints[i];
       const p1 = sortedPoints[i + 1];
-      const samples = p0.curve === 'linear' && Math.abs(p0.tension) < 0.01 ? 2 : 16;
+      const samples = p0.curve === 'linear' && Math.abs(p0.tension) < 0.01 ? 2 : 24;
       for (let s = 0; s <= samples; s++) {
         const t = s / samples;
         const beat = p0.beat + (p1.beat - p0.beat) * t;
@@ -1034,35 +1074,78 @@ const SingleAutomationLaneCanvas: React.FC<SingleAutomationLaneCanvasProps> = ({
           />
         )}
 
-        {/* Minimalist Segment Tension Pill Handles */}
+        {/* Circular Segment Curve Bending Nodes */}
         {sortedPoints.slice(0, -1).map((p0, idx) => {
           const p1 = sortedPoints[idx + 1];
-          if ((p1.beat - p0.beat) * pixelsPerBeat < 24) return null;
+          if ((p1.beat - p0.beat) * pixelsPerBeat < 22) return null;
           const midBeat = (p0.beat + p1.beat) / 2;
           const midVal = interpolateAutomationSegment(p0.value, p1.value, 0.5, p0.curve, p0.tension);
           const cx = midBeat * pixelsPerBeat;
           const cy = Math.max(4, Math.min(heightPx - 4, (1 - midVal) * heightPx));
+          const isBent = Math.abs(p0.tension || 0) > 0.02 || p0.curve !== 'linear';
           return (
-            <rect
+            <g
               key={`t_${p0.id}`}
-              x={cx - 4.5}
-              y={cy - 1.75}
-              width={9}
-              height={3.5}
-              rx={1.75}
-              fill="#0a130f"
-              stroke={accentColor}
-              strokeOpacity={0.75}
-              strokeWidth={1}
-              className="cursor-ns-resize opacity-60 hover:opacity-100 transition-opacity"
+              className={`cursor-ns-resize transition-opacity ${
+                isBent ? 'opacity-95' : 'opacity-70 hover:opacity-100'
+              }`}
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => {
+                if (e.button !== 0) return;
                 e.stopPropagation();
                 handleDragTension(p0, e.clientY);
               }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                onUpdateLane({
+                  ...lane,
+                  points: sortedPoints.map((p) =>
+                    p.id === p0.id ? { ...p, tension: 0, curve: 'linear' } : p
+                  ),
+                });
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const order: AutomationCurveType[] = ['linear', 'scurve', 'exp', 'step'];
+                const nextCurve = order[(order.indexOf(p0.curve) + 1) % order.length];
+                onUpdateLane({
+                  ...lane,
+                  points: sortedPoints.map((p) =>
+                    p.id === p0.id ? { ...p, curve: nextCurve } : p
+                  ),
+                });
+              }}
             >
-              <title>Drag vertically (or Alt+Drag segment) to bend curve tension ({p0.curve})</title>
-            </rect>
+              <title>{`Drag vertically to bend curve (${p0.curve}, ${(p0.tension || 0).toFixed(2)}) · Double-click reset · Right-click cycle shape`}</title>
+              <circle cx={cx} cy={cy} r={8} fill="transparent" />
+              <circle
+                cx={cx}
+                cy={cy}
+                r={isBent ? 5.8 : 5}
+                fill={accentColor}
+                fillOpacity={isBent ? 0.14 : 0}
+                stroke={accentColor}
+                strokeOpacity={isBent ? 0.38 : 0}
+                strokeWidth={0.85}
+              />
+              <circle
+                cx={cx}
+                cy={cy}
+                r={3.4}
+                fill="#0a130f"
+                stroke={accentColor}
+                strokeOpacity={isBent ? 0.96 : 0.78}
+                strokeWidth={1.35}
+              />
+              <circle
+                cx={cx}
+                cy={cy}
+                r={isBent ? 1.4 : 1.05}
+                fill={isBent ? '#ffffff' : accentColor}
+                fillOpacity={isBent ? 0.95 : 0.7}
+              />
+            </g>
           );
         })}
 

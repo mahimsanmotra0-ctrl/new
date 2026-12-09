@@ -362,22 +362,32 @@ export function buildAudioClipUpdates(clips: AudioClipData[]): Partial<Track> {
 
 export function slicePeaksRange(peaks: number[] | undefined, normStart: number, normEnd: number): number[] {
   if (!peaks || peaks.length === 0) return [];
-  const startIdx = Math.max(0, Math.floor(normStart * peaks.length));
-  const endIdx = Math.min(peaks.length, Math.ceil(normEnd * peaks.length));
-  if (endIdx <= startIdx) {
-    const idx = Math.min(peaks.length - 1, Math.max(0, startIdx));
-    return [peaks[idx], peaks[idx], peaks[idx], peaks[idx]];
+  const lo = Math.max(0, Math.min(1, Math.min(normStart, normEnd)));
+  const hi = Math.max(lo, Math.min(1, Math.max(normStart, normEnd)));
+  const startIdx = Math.max(0, Math.floor(lo * peaks.length));
+  const endIdx = Math.min(peaks.length, Math.ceil(hi * peaks.length));
+  if (endIdx - startIdx >= 8) {
+    return peaks.slice(startIdx, endIdx);
   }
-  const sliced = peaks.slice(startIdx, endIdx);
-  if (sliced.length >= 4) return sliced;
-  // Upsample short slice slightly for clean visual rendering
+  // High-precision fractional linear interpolation across short slices so waveforms never flatten to a single bar
+  const targetCount = 16;
+  const maxIndex = Math.max(0, peaks.length - 1);
+  if (maxIndex === 0) {
+    return new Array(targetCount).fill(peaks[0]);
+  }
+  let startPos = lo * maxIndex;
+  let endPos = hi * maxIndex;
+  if (endPos - startPos < 1e-4) {
+    startPos = Math.max(0, startPos - 0.5);
+    endPos = Math.min(maxIndex, endPos + 0.5);
+  }
   const out: number[] = [];
-  for (let i = 0; i < 8; i++) {
-    const pos = (i / 7) * (sliced.length - 1);
-    const lo = Math.floor(pos);
-    const hi = Math.min(sliced.length - 1, Math.ceil(pos));
-    const frac = pos - lo;
-    out.push(sliced[lo] * (1 - frac) + sliced[hi] * frac);
+  for (let i = 0; i < targetCount; i++) {
+    const pos = startPos + (i / (targetCount - 1)) * (endPos - startPos);
+    const idxLo = Math.max(0, Math.min(maxIndex, Math.floor(pos)));
+    const idxHi = Math.max(0, Math.min(maxIndex, Math.ceil(pos)));
+    const frac = pos - idxLo;
+    out.push(peaks[idxLo] * (1 - frac) + peaks[idxHi] * frac);
   }
   return out;
 }
@@ -412,6 +422,18 @@ export function sliceAudioClipRange(
   const extTrimStart = baseTrimStart + fracStart * trimSpan;
   const extTrimEnd = baseTrimStart + fracEnd * trimSpan;
 
+  const fullSourcePeaks =
+    clip.sourcePeaks && clip.sourcePeaks.length > 0
+      ? clip.sourcePeaks
+      : Math.abs(baseTrimStart) < 1e-4 && Math.abs(baseTrimEnd - 1) < 1e-4 && clip.peaks?.length
+      ? clip.peaks
+      : undefined;
+
+  const computeSlicePeaks = (tA: number, tB: number, fA: number, fB: number): number[] =>
+    fullSourcePeaks
+      ? slicePeaksRange(fullSourcePeaks, tA, tB)
+      : slicePeaksRange(clip.peaks, fA, fB);
+
   const extracted: AudioClipData = {
     ...clip,
     id: newClipId,
@@ -419,7 +441,9 @@ export function sliceAudioClipRange(
     durationBeats: selEnd - selStart,
     trimStart: extTrimStart,
     trimEnd: extTrimEnd,
-    peaks: slicePeaksRange(clip.peaks, fracStart, fracEnd),
+    sourceDurationBeats: undefined,
+    sourcePeaks: fullSourcePeaks,
+    peaks: computeSlicePeaks(extTrimStart, extTrimEnd, fracStart, fracEnd),
   };
 
   let leftRemainder: AudioClipData | undefined;
@@ -431,7 +455,9 @@ export function sliceAudioClipRange(
       durationBeats: selStart - clipStart,
       trimStart: baseTrimStart,
       trimEnd: extTrimStart,
-      peaks: slicePeaksRange(clip.peaks, 0, fracStart),
+      sourceDurationBeats: undefined,
+      sourcePeaks: fullSourcePeaks,
+      peaks: computeSlicePeaks(baseTrimStart, extTrimStart, 0, fracStart),
     };
   }
 
@@ -444,7 +470,9 @@ export function sliceAudioClipRange(
       durationBeats: clipEnd - selEnd,
       trimStart: extTrimEnd,
       trimEnd: baseTrimEnd,
-      peaks: slicePeaksRange(clip.peaks, fracEnd, 1),
+      sourceDurationBeats: undefined,
+      sourcePeaks: fullSourcePeaks,
+      peaks: computeSlicePeaks(extTrimEnd, baseTrimEnd, fracEnd, 1),
     };
   }
 
@@ -474,10 +502,31 @@ export function sliceMidiClipAndNotes(
   const selEnd = Math.min(clipEnd, Math.max(rawSelStart, rawSelEnd));
   if (selEnd - selStart < 0.05) return null;
 
+  const memOrigin = clip.memoryOriginBeat ?? clipStart;
+  const memDur = Math.max(0.25, clip.memoryDurationBeats ?? clipDur);
+  const clipOwnNotes = allNotes.filter(
+    (n) => n.startBeat >= clipStart - EPS && n.startBeat < clipEnd - EPS
+  );
+  const fullArchivedNotes: MidiNote[] =
+    clip.archivedNotes && clip.archivedNotes.length > 0
+      ? clip.archivedNotes.map((n) => ({ ...n }))
+      : clipOwnNotes.map((n) => ({
+          ...n,
+          startBeat: Math.max(0, Number((n.startBeat - memOrigin).toFixed(6))),
+        }));
+
+  const memoryPatch = {
+    sourceDurationBeats: undefined,
+    memoryOriginBeat: memOrigin,
+    memoryDurationBeats: memDur,
+    archivedNotes: fullArchivedNotes,
+  };
+
   const leftClip: MidiClipData | undefined =
     selStart - clipStart > MIN_CLIP_SLIVER
       ? {
           ...clip,
+          ...memoryPatch,
           id: `${clip.id}_L_${Math.random().toString(36).slice(2, 5)}`,
           startBeat: clipStart,
           durationBeats: selStart - clipStart,
@@ -486,6 +535,7 @@ export function sliceMidiClipAndNotes(
 
   const extractedClip: MidiClipData = {
     ...clip,
+    ...memoryPatch,
     id: newClipId,
     startBeat: selStart,
     durationBeats: selEnd - selStart,
@@ -495,6 +545,7 @@ export function sliceMidiClipAndNotes(
     clipEnd - selEnd > MIN_CLIP_SLIVER
       ? {
           ...clip,
+          ...memoryPatch,
           id: `${clip.id}_R_${Math.random().toString(36).slice(2, 5)}`,
           startBeat: selEnd,
           durationBeats: clipEnd - selEnd,
@@ -593,6 +644,9 @@ export function moveMidiClipWithNotes(
     updatedClip: {
       ...clip,
       startBeat: safeTargetStart,
+      ...(clip.memoryOriginBeat !== undefined
+        ? { memoryOriginBeat: Number((clip.memoryOriginBeat + delta).toFixed(6)) }
+        : {}),
     },
     movedNotes,
     remainingNotes,
@@ -638,32 +692,48 @@ export function resolveNonOverlappingAudioClips(
     const baseTrimStart = clip.trimStart ?? 0;
     const baseTrimEnd = clip.trimEnd ?? 1;
     const trimSpan = Math.max(0.001, baseTrimEnd - baseTrimStart);
+    const fullSourcePeaks =
+      clip.sourcePeaks && clip.sourcePeaks.length > 0
+        ? clip.sourcePeaks
+        : Math.abs(baseTrimStart) < 1e-4 && Math.abs(baseTrimEnd - 1) < 1e-4 && clip.peaks?.length
+        ? clip.peaks
+        : undefined;
 
     // Keep left remnant [cStart .. inStart]
     if (inStart - cStart > 0.05) {
       const fracEnd = (inStart - cStart) / cDur;
+      const nextTrimEnd = baseTrimStart + fracEnd * trimSpan;
       next.push({
         ...clip,
         id: `${clip.id}_pL_${Math.random().toString(36).slice(2, 5)}`,
         startBeat: cStart,
         durationBeats: inStart - cStart,
         trimStart: baseTrimStart,
-        trimEnd: baseTrimStart + fracEnd * trimSpan,
-        peaks: slicePeaksRange(clip.peaks, 0, fracEnd),
+        trimEnd: nextTrimEnd,
+        sourceDurationBeats: undefined,
+        sourcePeaks: fullSourcePeaks,
+        peaks: fullSourcePeaks
+          ? slicePeaksRange(fullSourcePeaks, baseTrimStart, nextTrimEnd)
+          : slicePeaksRange(clip.peaks, 0, fracEnd),
       });
     }
 
     // Keep right remnant [inEnd .. cEnd]
     if (cEnd - inEnd > 0.05) {
       const fracStart = (inEnd - cStart) / cDur;
+      const nextTrimStart = baseTrimStart + fracStart * trimSpan;
       next.push({
         ...clip,
         id: `${clip.id}_pR_${Math.random().toString(36).slice(2, 5)}`,
         startBeat: inEnd,
         durationBeats: cEnd - inEnd,
-        trimStart: baseTrimStart + fracStart * trimSpan,
+        trimStart: nextTrimStart,
         trimEnd: baseTrimEnd,
-        peaks: slicePeaksRange(clip.peaks, fracStart, 1),
+        sourceDurationBeats: undefined,
+        sourcePeaks: fullSourcePeaks,
+        peaks: fullSourcePeaks
+          ? slicePeaksRange(fullSourcePeaks, nextTrimStart, baseTrimEnd)
+          : slicePeaksRange(clip.peaks, fracStart, 1),
       });
     }
   }
@@ -1059,10 +1129,26 @@ export function mergeExtendedMidiClips(
         )
       : curEnd;
 
+  const keepMemory =
+    involved.every(
+      (c) =>
+        c.memoryOriginBeat !== undefined &&
+        Math.abs((c.memoryOriginBeat ?? 0) - (cur.memoryOriginBeat ?? 0)) < 1e-3 &&
+        Math.abs((c.memoryDurationBeats ?? 0) - (cur.memoryDurationBeats ?? 0)) < 1e-3
+    );
+
   const mergedClip: MidiClipData = {
     ...cur,
     startBeat: mergedStart,
     durationBeats: Math.max(0.25, mergedEnd - mergedStart),
+    ...(keepMemory
+      ? {}
+      : {
+          memoryOriginBeat: undefined,
+          memoryDurationBeats: undefined,
+          archivedNotes: undefined,
+          sourceDurationBeats: undefined,
+        }),
   };
 
   const nextClips = [
@@ -1187,11 +1273,17 @@ export function mergeExtendedAudioClips(
     ? Math.max(...ordered.map((c) => c.trimEnd ?? 1))
     : 1;
 
+  const mergedSourcePeaks = allSameBuffer
+    ? ordered.find((c) => c.sourcePeaks && c.sourcePeaks.length > 0)?.sourcePeaks ?? cur.sourcePeaks
+    : undefined;
+
   const mergedClip: AudioClipData = {
     ...cur,
     startBeat: mergedStart,
     durationBeats: Math.max(0.25, mergedEnd - mergedStart),
     peaks: combinedPeaks.length > 0 ? combinedPeaks : cur.peaks,
+    sourcePeaks: mergedSourcePeaks,
+    sourceDurationBeats: undefined,
     trimStart: mergedTrimStart,
     trimEnd: mergedTrimEnd,
   };
@@ -1504,6 +1596,9 @@ export function duplicateClipsInTracks(
           ...src,
           id: dupId,
           startBeat: Number((src.startBeat + shiftBeats).toFixed(6)),
+          ...(src.memoryOriginBeat !== undefined
+            ? { memoryOriginBeat: Number((src.memoryOriginBeat + shiftBeats).toFixed(6)) }
+            : {}),
         };
         const srcNotes = getNotesInClip(trk.notes || [], src);
         const dupNotes: MidiNote[] = srcNotes.map((n, nIdx) => ({
@@ -1694,6 +1789,9 @@ export function moveSelectedClipsByDelta(
       const updatedClip: MidiClipData = {
         ...item.midiClip,
         startBeat: Math.max(0, Number((item.midiClip.startBeat + appliedDeltaBeats).toFixed(6))),
+        ...(item.midiClip.memoryOriginBeat !== undefined
+          ? { memoryOriginBeat: Number((item.midiClip.memoryOriginBeat + appliedDeltaBeats).toFixed(6)) }
+          : {}),
       };
       const shiftedNotes: MidiNote[] = (item.midiNotes || []).map((n) => ({
         ...n,
@@ -2243,9 +2341,11 @@ export function expandMidiClipWithNotes(params: {
 
   const initStart = Math.max(0, initialStartBeat);
   const initDur = Math.max(0.25, initialDurationBeats);
-  const cycleBeats = Math.max(
+  const memDur = Math.max(
     0.25,
-    clip.sourceDurationBeats && clip.sourceDurationBeats > 0.05
+    clip.memoryDurationBeats && clip.memoryDurationBeats > 0.05
+      ? clip.memoryDurationBeats
+      : clip.sourceDurationBeats && clip.sourceDurationBeats > 0.05
       ? clip.sourceDurationBeats
       : initDur
   );
@@ -2253,21 +2353,92 @@ export function expandMidiClipWithNotes(params: {
   const curStart = clip.startBeat;
   const curEnd = clip.startBeat + Math.max(0.05, clip.durationBeats);
 
-  // Extract base motif notes from the anchor cycle [baseOrigin, baseOrigin + cycleBeats)
-  const baseOrigin =
-    edge === 'right'
+  const memOrigin =
+    clip.memoryOriginBeat !== undefined
+      ? clip.memoryOriginBeat
+      : edge === 'right'
       ? initStart
-      : Math.max(0, initStart + initDur - cycleBeats);
+      : Math.max(0, initStart + initDur - memDur);
 
   const curClipNotes = allNotes.filter(
     (n) => n.startBeat >= curStart - EPS && n.startBeat < curEnd - EPS
   );
-  const basePatternNotes = curClipNotes
-    .filter((n) => n.startBeat >= baseOrigin - EPS && n.startBeat < baseOrigin + cycleBeats - EPS)
-    .map((n) => ({
-      note: n,
-      relBeat: Math.max(0, Number((n.startBeat - baseOrigin).toFixed(6))),
-    }));
+
+  // Build / reconcile full relative note memory across [0 .. memDur)
+  let mergedArchive: Array<{ note: MidiNote; relBeat: number }> = [];
+  if (clip.archivedNotes && clip.archivedNotes.length > 0) {
+    const winRelStart = Math.max(0, Number((curStart - memOrigin).toFixed(6)));
+    const winRelEnd = Math.min(memDur, Number((curEnd - memOrigin).toFixed(6)));
+    const insideCurWindowNotes = curClipNotes
+      .filter((n) => n.startBeat >= memOrigin - EPS && n.startBeat < memOrigin + memDur - EPS)
+      .map((n) => ({
+        note: n,
+        relBeat: Math.max(0, Number((n.startBeat - memOrigin).toFixed(6))),
+      }));
+
+    // Keep archived notes outside the currently visible portion [winRelStart, winRelEnd)
+    // AND keep any boundary-crossing notes whose startBeat preceded winRelStart or exceeded winRelEnd intact
+    const keptOutsideArchive: Array<{ note: MidiNote; relBeat: number }> = [];
+    const preservedBoundaryMatches = new Set<number>();
+
+    for (const an of clip.archivedNotes) {
+      const anStart = an.startBeat;
+      const anEnd = an.startBeat + Math.max(0.05, an.durationBeats);
+      if (anStart < winRelStart - EPS) {
+        // Started before visible left edge (either outside left or clipped at curStart)
+        if (anEnd > winRelStart + EPS) {
+          const clippedIdx = insideCurWindowNotes.findIndex(
+            (cn, idx) =>
+              !preservedBoundaryMatches.has(idx) &&
+              cn.note.pitch === an.pitch &&
+              Math.abs(cn.relBeat - winRelStart) <= 0.02
+          );
+          if (clippedIdx >= 0) preservedBoundaryMatches.add(clippedIdx);
+        }
+        keptOutsideArchive.push({
+          note: { ...an, startBeat: Number((memOrigin + anStart).toFixed(6)) },
+          relBeat: anStart,
+        });
+      } else if (anStart >= winRelEnd - EPS) {
+        // Starts after visible right edge
+        keptOutsideArchive.push({
+          note: { ...an, startBeat: Number((memOrigin + anStart).toFixed(6)) },
+          relBeat: anStart,
+        });
+      } else if (anEnd > winRelEnd + EPS) {
+        // Started inside visible window but extended past visible right edge
+        const clippedIdx = insideCurWindowNotes.findIndex(
+          (cn, idx) =>
+            !preservedBoundaryMatches.has(idx) &&
+            cn.note.pitch === an.pitch &&
+            Math.abs(cn.relBeat - anStart) <= 0.02 &&
+            cn.relBeat + cn.note.durationBeats >= winRelEnd - 0.02
+        );
+        if (clippedIdx >= 0) {
+          preservedBoundaryMatches.add(clippedIdx);
+          keptOutsideArchive.push({
+            note: {
+              ...insideCurWindowNotes[clippedIdx].note,
+              durationBeats: an.durationBeats,
+              startBeat: Number((memOrigin + anStart).toFixed(6)),
+            },
+            relBeat: anStart,
+          });
+        }
+      }
+    }
+
+    const activeInside = insideCurWindowNotes.filter((_, idx) => !preservedBoundaryMatches.has(idx));
+    mergedArchive = [...keptOutsideArchive, ...activeInside].sort((a, b) => a.relBeat - b.relBeat || a.note.pitch - b.note.pitch);
+  } else {
+    mergedArchive = curClipNotes
+      .filter((n) => n.startBeat >= memOrigin - EPS && n.startBeat < memOrigin + memDur - EPS)
+      .map((n) => ({
+        note: n,
+        relBeat: Math.max(0, Number((n.startBeat - memOrigin).toFixed(6))),
+      }))
+      .sort((a, b) => a.relBeat - b.relBeat || a.note.pitch - b.note.pitch);
+  }
 
   // Strip current clip notes and anything overlapping our target span on the same track
   const preservedNotes = allNotes.filter((n) => {
@@ -2277,25 +2448,41 @@ export function expandMidiClipWithNotes(params: {
   });
 
   const tiledNotes: MidiNote[] = [];
-  if (basePatternNotes.length > 0) {
-    const firstCycleIdx = Math.floor((safeNextStart - baseOrigin - EPS) / cycleBeats);
-    const lastCycleIdx = Math.ceil((safeNextEnd - baseOrigin - EPS) / cycleBeats) - 1;
+  if (mergedArchive.length > 0) {
+    const firstCycleIdx = Math.floor((safeNextStart - memOrigin - EPS) / memDur);
+    const lastCycleIdx = Math.ceil((safeNextEnd - memOrigin - EPS) / memDur) - 1;
     const clampedLastIdx = Math.min(firstCycleIdx + 256, lastCycleIdx);
 
     for (let k = firstCycleIdx; k <= clampedLastIdx; k++) {
-      const cycleStart = baseOrigin + k * cycleBeats;
-      for (let idx = 0; idx < basePatternNotes.length; idx++) {
-        const { note: srcNote, relBeat } = basePatternNotes[idx];
+      const cycleStart = memOrigin + k * memDur;
+      for (let idx = 0; idx < mergedArchive.length; idx++) {
+        const { note: srcNote, relBeat } = mergedArchive[idx];
         const absStart = Number((cycleStart + relBeat).toFixed(6));
-        if (absStart < safeNextStart - EPS || absStart >= safeNextEnd - EPS) continue;
+        const noteDur = Math.max(0.05, srcNote.durationBeats);
+        const absEnd = absStart + noteDur;
+
+        // If a boundary-crossing note started before safeNextStart and extends into [safeNextStart, safeNextEnd), preserve its tail
+        if (absStart < safeNextStart - EPS) {
+          if (absEnd > safeNextStart + EPS && absStart < safeNextEnd - EPS) {
+            const visibleEnd = Math.min(absEnd, safeNextEnd);
+            const clippedDur = Math.max(0.05, visibleEnd - safeNextStart);
+            tiledNotes.push({
+              ...srcNote,
+              id: k === 0 ? `${srcNote.id}_clipL` : `${srcNote.id}_${uidPrefix}_c${k}_${idx}`,
+              startBeat: safeNextStart,
+              durationBeats: Number(clippedDur.toFixed(6)),
+            });
+          }
+          continue;
+        }
+        if (absStart >= safeNextEnd - EPS) continue;
+
         const maxDur = Math.max(0.05, safeNextEnd - absStart);
-        const clippedDur = Math.min(Math.max(0.05, srcNote.durationBeats), maxDur);
+        const clippedDur = Math.min(noteDur, maxDur);
         const isOriginalInstance = k === 0;
         tiledNotes.push({
           ...srcNote,
-          id: isOriginalInstance
-            ? srcNote.id
-            : `${srcNote.id}_${uidPrefix}_c${k}_${idx}`,
+          id: isOriginalInstance ? srcNote.id : `${srcNote.id}_${uidPrefix}_c${k}_${idx}`,
           startBeat: Math.max(0, absStart),
           durationBeats: Number(clippedDur.toFixed(6)),
         });
@@ -2303,9 +2490,15 @@ export function expandMidiClipWithNotes(params: {
     }
   }
 
+  const nextArchivedNotes: MidiNote[] = mergedArchive.map(({ note, relBeat }) => ({
+    ...note,
+    startBeat: Number(relBeat.toFixed(6)),
+  }));
+
+  const spansBeyondOriginEnd = safeNextEnd > memOrigin + memDur + 0.02 || safeNextStart < memOrigin - 0.02;
   const nextSourceDuration =
-    safeNextDur > cycleBeats + 0.02
-      ? Number(cycleBeats.toFixed(6))
+    spansBeyondOriginEnd || safeNextDur > memDur + 0.02
+      ? Number(memDur.toFixed(6))
       : clip.sourceDurationBeats && safeNextDur <= clip.sourceDurationBeats + 0.02
       ? clip.sourceDurationBeats
       : undefined;
@@ -2314,6 +2507,9 @@ export function expandMidiClipWithNotes(params: {
     ...clip,
     startBeat: safeNextStart,
     durationBeats: safeNextDur,
+    memoryOriginBeat: Number(memOrigin.toFixed(6)),
+    memoryDurationBeats: Number(memDur.toFixed(6)),
+    archivedNotes: nextArchivedNotes,
     ...(nextSourceDuration ? { sourceDurationBeats: nextSourceDuration } : { sourceDurationBeats: undefined }),
   };
 
@@ -2508,6 +2704,13 @@ export function moveGridSlicesByDelta(params: {
         ...sliced.extractedClip,
         id: `mclip_g_${uidPrefix}_${seq}`,
         startBeat: Math.max(0, Number((sliced.extractedClip.startBeat + appliedDeltaBeats).toFixed(6))),
+        ...(sliced.extractedClip.memoryOriginBeat !== undefined
+          ? {
+              memoryOriginBeat: Number(
+                (sliced.extractedClip.memoryOriginBeat + appliedDeltaBeats).toFixed(6)
+              ),
+            }
+          : {}),
       };
       const movedNotes: MidiNote[] = sliced.extractedNotes.map((n, nIdx) => ({
         ...n,

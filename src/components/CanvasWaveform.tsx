@@ -19,6 +19,7 @@ import { WaveformFadeCurve, evaluateFadeCurveGain } from '../utils/waveformFades
 
 interface CanvasWaveformProps {
   peaks?: number[];
+  sourcePeaks?: number[];
   bufferId?: string;
   drumPad?: DrumPad;
   color?: string;
@@ -44,6 +45,7 @@ const EMPTY_PEAKS: number[] = [];
 
 const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
   peaks = EMPTY_PEAKS,
+  sourcePeaks,
   bufferId,
   drumPad,
   color = '#57d99f',
@@ -104,7 +106,8 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
       const safeGainScale = Math.max(0, Math.min(1.5, Number.isFinite(gainScale) ? gainScale : 1));
       const safeFadeIn = Math.max(0, Math.min(0.98, Number.isFinite(fadeInFrac) ? fadeInFrac : 0));
       const safeFadeOut = Math.max(0, Math.min(0.98 - safeFadeIn, Number.isFinite(fadeOutFrac) ? fadeOutFrac : 0));
-      const drawSig = `${rawNextW}|${nextH}|${bufferId ?? ''}|${drumPad?.id ?? ''}|${drumPad?.bufferId ?? ''}|${isReversed ? 1 : 0}|${safeGainScale.toFixed(3)}|${safeFadeIn.toFixed(4)}|${safeFadeOut.toFixed(4)}|${fadeInCurve}|${fadeOutCurve}|${pcmLen}|${peaks.length}|${color}|${safeTrimStart.toFixed(6)}|${safeTrimEnd.toFixed(6)}|${safeViewStart.toFixed(7)}|${safeViewEnd.toFixed(7)}|${sliceView ? 1 : 0}|${beats}|${gridLines}`;
+      const srcPeaksLen = sourcePeaks?.length ?? 0;
+      const drawSig = `${rawNextW}|${nextH}|${bufferId ?? ''}|${drumPad?.id ?? ''}|${drumPad?.bufferId ?? ''}|${isReversed ? 1 : 0}|${safeGainScale.toFixed(3)}|${safeFadeIn.toFixed(4)}|${safeFadeOut.toFixed(4)}|${fadeInCurve}|${fadeOutCurve}|${pcmLen}|${peaks.length}|${srcPeaksLen}|${color}|${safeTrimStart.toFixed(6)}|${safeTrimEnd.toFixed(6)}|${safeViewStart.toFixed(7)}|${safeViewEnd.toFixed(7)}|${sliceView ? 1 : 0}|${beats}|${gridLines}`;
       if (!forceRedraw && lastDrawSigRef.current === drawSig && canvas.width === rawNextW && canvas.height === nextH) {
         return;
       }
@@ -286,16 +289,41 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
             ctx.restore();
           }
         }
-      } else if (peaks && peaks.length > 0) {
+      } else if ((sourcePeaks && sourcePeaks.length > 0) || (peaks && peaks.length > 0)) {
         // Fallback peak array rendering when AudioBuffer isn't decoded yet
+        const hasFullSourcePeaks = Boolean(sourcePeaks && sourcePeaks.length > 0);
+        const activePeaks = hasFullSourcePeaks ? sourcePeaks! : peaks;
         canvas.dataset.channels = '1';
         canvas.dataset.renderMode = 'peaks';
         const midY = h / 2;
-        const startIdx = Math.floor(safeViewStart * (peaks.length - 1));
-        const endIdx = Math.max(startIdx + 1, Math.ceil(safeViewEnd * peaks.length));
-        const slice = peaks.slice(startIdx, endIdx);
+
+        // When sourcePeaks covers [0..1] of the buffer, slice directly with [safeViewStart..safeViewEnd].
+        // Otherwise `peaks` is already cropped to [safeTrimStart..safeTrimEnd], so remap [safeViewStart..safeViewEnd]
+        // into local [0..1] of `peaks` to avoid double-slicing short cut clips into a flat bar.
+        const trimSpan = Math.max(0.0001, safeTrimEnd - safeTrimStart);
+        const localStart = hasFullSourcePeaks
+          ? safeViewStart
+          : Math.max(0, Math.min(1, (safeViewStart - safeTrimStart) / trimSpan));
+        const localEnd = hasFullSourcePeaks
+          ? safeViewEnd
+          : Math.max(localStart + 0.0001, Math.min(1, (safeViewEnd - safeTrimStart) / trimSpan));
+
+        const maxIdx = Math.max(0, activePeaks.length - 1);
+        const rawSpanSamples = (localEnd - localStart) * activePeaks.length;
+        const sampleCount = Math.max(16, Math.min(Math.max(24, Math.floor(w)), Math.max(16, Math.ceil(rawSpanSamples * 2))));
+        const step = w / Math.max(1, sampleCount - 1);
+        const slice: number[] = new Array(sampleCount);
+        const startPos = localStart * maxIdx;
+        const endPos = localEnd * maxIdx;
+        for (let i = 0; i < sampleCount; i++) {
+          const t = sampleCount === 1 ? 0.5 : i / (sampleCount - 1);
+          const pos = startPos + t * (endPos - startPos);
+          const lo = Math.max(0, Math.min(maxIdx, Math.floor(pos)));
+          const hi = Math.max(0, Math.min(maxIdx, Math.ceil(pos)));
+          const frac = pos - lo;
+          slice[i] = activePeaks[lo] * (1 - frac) + activePeaks[hi] * frac;
+        }
         const count = slice.length;
-        const step = w / Math.max(1, count - 1);
 
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.20)';
         ctx.lineWidth = 1;
@@ -381,6 +409,7 @@ const CanvasWaveformInner: React.FC<CanvasWaveformProps> = ({
     };
   }, [
     peaks,
+    sourcePeaks,
     bufferId,
     drumPad,
     color,

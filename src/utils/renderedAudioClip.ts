@@ -114,6 +114,7 @@ export function buildRenderedAudioClipData(params: BuildRenderedClipParams): Aud
     durationBeats: safeDur,
     sourceDurationBeats: safeDur,
     peaks: params.peaks,
+    sourcePeaks: params.peaks,
     trimStart: 0,
     trimEnd: 1,
     volume: 1,

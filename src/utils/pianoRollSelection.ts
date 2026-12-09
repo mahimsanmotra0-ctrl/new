@@ -243,6 +243,16 @@ function createUniqueMidiNoteId(prefix: string, idx: number): string {
   return `${prefix}_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function cloneMidiNoteMpe(mpe: MidiNote['mpe']): MidiNote['mpe'] {
+  if (!mpe) return undefined;
+  return {
+    ...(mpe.snapSemitones !== undefined ? { snapSemitones: mpe.snapSemitones } : {}),
+    ...(mpe.pitchGlidePoints ? { pitchGlidePoints: mpe.pitchGlidePoints.map((pt) => ({ ...pt })) } : {}),
+    ...(mpe.slidePoints ? { slidePoints: mpe.slidePoints.map((pt) => ({ ...pt })) } : {}),
+    ...(mpe.pressurePoints ? { pressurePoints: mpe.pressurePoints.map((pt) => ({ ...pt })) } : {}),
+  };
+}
+
 /**
  * Duplicates the selected MIDI notes immediately after their bounding span (`maxEndBeat - minStartBeat`).
  * Returns the updated notes list and the IDs of the newly created duplicate notes.
@@ -280,10 +290,12 @@ export function duplicateSelectedNotes(
   const clones: MidiNote[] = selected.map((note, idx) => {
     const newId = createUniqueMidiNoteId('n_dup', idx);
     duplicatedIds.push(newId);
+    const clonedMpe = cloneMidiNoteMpe(note.mpe);
     return {
       ...note,
       id: newId,
       startBeat: Number((note.startBeat + spanBeats).toFixed(4)),
+      ...(clonedMpe ? { mpe: clonedMpe } : {}),
     };
   });
 
@@ -321,7 +333,13 @@ export function copyNotesToPianoRollClipboard(
   );
 
   return {
-    notes: selected.map((n) => ({ ...n })),
+    notes: selected.map((n) => {
+      const clonedMpe = cloneMidiNoteMpe(n.mpe);
+      return {
+        ...n,
+        ...(clonedMpe ? { mpe: clonedMpe } : {}),
+      };
+    }),
     minStartBeat,
     maxEndBeat,
     sourceTrackId,
@@ -396,10 +414,12 @@ export function pastePianoRollClipboard(params: {
     const newId = createUniqueMidiNoteId('n_pst', idx);
     pastedIds.push(newId);
     const offset = src.startBeat - clipboard.minStartBeat;
+    const clonedMpe = cloneMidiNoteMpe(src.mpe);
     return {
       ...src,
       id: newId,
       startBeat: Number(Math.max(0, anchorBeat + offset).toFixed(4)),
+      ...(clonedMpe ? { mpe: clonedMpe } : {}),
     };
   });
 

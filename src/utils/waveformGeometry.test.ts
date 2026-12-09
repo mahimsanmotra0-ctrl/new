@@ -414,6 +414,51 @@ test('getPianoRollVisibleSnapStep and computePianoRollBeatFromOffset lock to exa
   );
 });
 
+test('computeResizedMidiNoteMemory retains originalDurationBeats on shrink and softly restores on re-extend', async () => {
+  const { computeResizedMidiNoteMemory } = await import('./waveformGeometry');
+
+  // Shrink 2-beat note down to 1 beat -> remembers originalDurationBeats = 2
+  const shrunk = computeResizedMidiNoteMemory({
+    initialStartBeat: 4,
+    initialDurationBeats: 2,
+    deltaBeats: -1,
+    edge: 'right',
+    snapEnabled: true,
+    snapStepBeats: 0.25,
+  });
+  assert.equal(shrunk.startBeat, 4);
+  assert.equal(shrunk.durationBeats, 1);
+  assert.equal(shrunk.originalDurationBeats, 2);
+
+  // Re-extend close to remembered 2 beats -> snaps cleanly back to 2 and clears memory
+  const restored = computeResizedMidiNoteMemory({
+    initialStartBeat: 4,
+    initialDurationBeats: shrunk.durationBeats,
+    initialOriginalDurationBeats: shrunk.originalDurationBeats,
+    deltaBeats: 0.95,
+    edge: 'right',
+    snapEnabled: false,
+  });
+  assert.equal(restored.startBeat, 4);
+  assert.equal(restored.durationBeats, 2);
+  assert.equal(restored.originalDurationBeats, undefined);
+
+  // Extend clearly past remembered duration -> clears memory and adopts new length
+  const extendedPast = computeResizedMidiNoteMemory({
+    initialStartBeat: 4,
+    initialDurationBeats: shrunk.durationBeats,
+    initialOriginalDurationBeats: shrunk.originalDurationBeats,
+    deltaBeats: 2,
+    edge: 'right',
+    snapEnabled: true,
+    snapStepBeats: 0.25,
+  });
+  assert.equal(extendedPast.startBeat, 4);
+  assert.equal(extendedPast.durationBeats, 3);
+  assert.equal(extendedPast.originalDurationBeats, undefined);
+});
+
+
 
 
 

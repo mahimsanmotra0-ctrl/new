@@ -37,6 +37,7 @@ import {
   SlidersHorizontal,
   Mic,
   MoreHorizontal,
+  Play,
 } from 'lucide-react';
 import { RotaryKnob } from './RotaryKnob';
 import { AudioEngine } from '../audio/AudioEngine';
@@ -292,7 +293,13 @@ interface ArrangementTimelineProps {
   clipboardLabel?: string;
   onCopyTimelineSelection?: (selection: TimelineSelection) => void;
   onCopyWholeClip?: (clip: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' }) => void;
-  onPasteAtPlayhead?: (preferredTrackId?: string) => void;
+  onPasteAtPlayhead?: (preferredTrackId?: string, beatOverride?: number) => void;
+  onSplitClipAtBeat?: (
+    trackId: string,
+    clipId: string,
+    clipKind: 'audio' | 'midi',
+    splitBeat: number
+  ) => void;
   onRenameClip?: (
     trackId: string,
     clipId: string,
@@ -401,6 +408,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   onCopyTimelineSelection,
   onCopyWholeClip,
   onPasteAtPlayhead,
+  onSplitClipAtBeat,
   onRenameClip,
   bottomClearancePx = 0,
   bpm = 120,
@@ -3200,9 +3208,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       targetStartBeat = selectedClip.startBeat;
       targetEndBeat = selectedClip.startBeat + selectedClip.durationBeats;
       targetTrackId = selectedClip.trackId;
-    } else if (gridHighlight && !gridHighlight.isPointClick) {
+    } else if (gridHighlight) {
       targetStartBeat = gridHighlight.startBeat;
-      targetEndBeat = gridHighlight.endBeat;
+      targetEndBeat = gridHighlight.isPointClick ? gridHighlight.startBeat : gridHighlight.endBeat;
       targetTrackId = gridHighlight.primaryTrackId || gridHighlight.trackIds[0] || null;
     }
 
@@ -3533,6 +3541,240 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           title="Drag vertically to resize Arrangement Overview Bar"
         />
       </div>
+
+      {/* Vertical Line-Click Contextual Placement Pill (Main Timeline Click) */}
+      {gridHighlight?.isPointClick &&
+        !selection &&
+        !selectedClip &&
+        selectedClips.length === 0 &&
+        !marqueeDrag?.hasMoved &&
+        (() => {
+          const lineBeat = Math.max(0, gridHighlight.startBeat);
+          const lineTrackId = gridHighlight.primaryTrackId || gridHighlight.trackIds[0] || selectedTrackId;
+          const lineTrack = tracks.find((t) => t.id === lineTrackId);
+          const spanningAudio = lineTrack
+            ? getTrackAudioClips(lineTrack).find(
+                (c) =>
+                  lineBeat > c.startBeat + 0.05 &&
+                  lineBeat < c.startBeat + Math.max(0.1, c.durationBeats) - 0.05
+              )
+            : undefined;
+          const spanningMidi =
+            !spanningAudio && lineTrack
+              ? getTrackMidiClips(lineTrack).find(
+                  (c) =>
+                    lineBeat > c.startBeat + 0.05 &&
+                    lineBeat < c.startBeat + Math.max(0.1, c.durationBeats) - 0.05
+                )
+              : undefined;
+          const defaultClipDur = Math.max(
+            0.25,
+            Math.min(4, (gridHighlight.endBeat - gridHighlight.startBeat) >= 1 ? gridHighlight.endBeat - gridHighlight.startBeat : 4)
+          );
+
+          return (
+            <div
+              data-testid="timeline-line-action-pill"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              style={
+                nearbySelectionBarCoords
+                  ? {
+                      left: `${nearbySelectionBarCoords.left}px`,
+                      top: `${nearbySelectionBarCoords.top}px`,
+                    }
+                  : {
+                      bottom: `${Math.max(10, bottomClearancePx + 10)}px`,
+                    }
+              }
+              className={`absolute ${
+                nearbySelectionBarCoords ? '' : 'left-1/2 -translate-x-1/2'
+              } z-40 max-w-[94%] rounded-[10px] liquid-glass-popover border border-[var(--daw-border-strong)] px-2.5 py-1 flex items-center gap-1.5 text-[10px] font-mono text-[var(--daw-text-muted)] shadow-[0_14px_34px_rgba(0,0,0,0.45)] whitespace-nowrap overflow-x-auto no-scrollbar`}
+            >
+              <span className="px-1.5 py-0.5 rounded-[5px] bg-[var(--daw-selection)] text-[#04121b] font-bold shrink-0 tabular-nums">
+                {lineBeat.toFixed(2)}b
+              </span>
+
+              {hasClipboardItem && onPasteAtPlayhead && (
+                <button
+                  type="button"
+                  data-testid="timeline-line-paste-btn"
+                  onClick={() => {
+                    onPasteAtPlayhead(lineTrackId, lineBeat);
+                    setGridHighlight(null);
+                  }}
+                  className="px-2 py-0.5 rounded-[5px] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] text-[var(--daw-accent)] border border-[var(--daw-accent-ring)] font-bold flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  title={`Paste "${clipboardLabel || 'Copied Clip'}" right at ${lineBeat.toFixed(2)}b`}
+                >
+                  <ClipboardPaste className="w-3 h-3 shrink-0" />
+                  <span>Paste</span>
+                </button>
+              )}
+
+              {onCreateEmptyMidiClip && lineTrack && !isGroupTrack(lineTrack) && !isReturnTrack(lineTrack) && (
+                <button
+                  type="button"
+                  data-testid="timeline-line-add-midi-btn"
+                  onClick={() => {
+                    const created = onCreateEmptyMidiClip(lineTrackId, lineBeat, defaultClipDur);
+                    setGridHighlight(null);
+                    if (created) {
+                      setSelectedClips([{ trackId: created.trackId, clipId: created.clipId, clipKind: 'midi' }]);
+                      setSelectedClip({
+                        trackId: created.trackId,
+                        clipId: created.clipId,
+                        clipKind: 'midi',
+                        startBeat: created.startBeat,
+                        durationBeats: created.durationBeats,
+                        name: created.name,
+                      });
+                    }
+                  }}
+                  className="px-2 py-0.5 rounded-[5px] bg-[var(--daw-control-bg)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] text-[var(--daw-text)] border border-[var(--daw-control-border)] font-bold flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  title={`Insert new MIDI clip at ${lineBeat.toFixed(2)}b`}
+                >
+                  <Plus className="w-3 h-3 shrink-0" />
+                  <span>+ MIDI</span>
+                </button>
+              )}
+
+              {(spanningAudio || spanningMidi) && onSplitClipAtBeat && (
+                <button
+                  type="button"
+                  data-testid="timeline-line-split-btn"
+                  onClick={() => {
+                    if (spanningAudio) {
+                      onSplitClipAtBeat(lineTrackId, spanningAudio.id, 'audio', lineBeat);
+                    } else if (spanningMidi) {
+                      onSplitClipAtBeat(lineTrackId, spanningMidi.id, 'midi', lineBeat);
+                    }
+                    setGridHighlight(null);
+                  }}
+                  className="px-2 py-0.5 rounded-[5px] bg-[var(--daw-control-bg)] hover:bg-[var(--daw-selection)] hover:text-[#04121b] text-[var(--daw-selection)] border border-[var(--daw-control-border)] font-bold flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  title={`Split clip at ${lineBeat.toFixed(2)}b`}
+                >
+                  <Scissors className="w-3 h-3 shrink-0" />
+                  <span>Split</span>
+                </button>
+              )}
+
+              {onUpdateTimelineMarkers && (
+                <button
+                  type="button"
+                  data-testid="timeline-line-add-marker-btn"
+                  onClick={() => {
+                    handleAddMarkerAtBeat(Number(lineBeat.toFixed(3)));
+                    setGridHighlight(null);
+                  }}
+                  className="px-2 py-0.5 rounded-[5px] bg-[var(--daw-control-bg)] hover:bg-white/15 text-[var(--daw-text)] border border-[var(--daw-control-border)] font-semibold flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  title={`Add Timeline Marker at ${lineBeat.toFixed(2)}b`}
+                >
+                  <Plus className="w-3 h-3 text-[var(--daw-accent)] shrink-0" />
+                  <span>Marker</span>
+                </button>
+              )}
+
+              {lineTrack && !isGroupTrack(lineTrack) && !isReturnTrack(lineTrack) && (
+                <button
+                  type="button"
+                  data-testid="timeline-line-add-auto-btn"
+                  onClick={() => {
+                    onFocusTrackVolumeAutomation?.(lineTrack.id, lineTrack.volume);
+                    const lanes = lineTrack.automationLanes || [];
+                    const volLane: AutomationLane = lanes.find((l) => l.paramId === 'track:volume') || {
+                      id: `auto_${lineTrack.id}_track:volume`,
+                      trackId: lineTrack.id,
+                      paramId: 'track:volume',
+                      paramLabel: 'Volume',
+                      color: '#57d99f',
+                      min: 0,
+                      max: 1.25,
+                      unit: 'dB',
+                      expanded: true,
+                      bypassed: false,
+                      points: [
+                        {
+                          id: `apt_0_${Date.now().toString(36)}`,
+                          beat: 0,
+                          value: Math.max(0, Math.min(1, lineTrack.volume / 1.25)),
+                          curve: 'linear' as const,
+                          tension: 0,
+                        },
+                      ],
+                    };
+                    const valAtBeat = Math.max(0, Math.min(1, lineTrack.volume / 1.25));
+                    const nextPt = {
+                      id: `apt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+                      beat: Number(lineBeat.toFixed(3)),
+                      value: Number(valAtBeat.toFixed(3)),
+                      curve: 'linear' as const,
+                      tension: 0,
+                    };
+                    const existingPts = [...(volLane.points || [])].filter(
+                      (pt) => Math.abs(pt.beat - nextPt.beat) > 0.08
+                    );
+                    const updatedLane = {
+                      ...volLane,
+                      expanded: true,
+                      points: [...existingPts, nextPt].sort((a, b) => a.beat - b.beat),
+                    };
+                    const nextLanes = lanes.some((l) => l.paramId === 'track:volume')
+                      ? lanes.map((l) => (l.paramId === 'track:volume' ? updatedLane : l))
+                      : [...lanes, updatedLane];
+                    onUpdateTrack(lineTrack.id, { automationLanes: nextLanes });
+                    setGridHighlight(null);
+                  }}
+                  className="px-2 py-0.5 rounded-[5px] bg-[var(--daw-control-bg)] hover:bg-white/15 text-[var(--daw-text)] border border-[var(--daw-control-border)] font-semibold flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  title={`Add automation breakpoint on ${lineTrack.name} at ${lineBeat.toFixed(2)}b`}
+                >
+                  <Activity className="w-3 h-3 text-[#57d99f] shrink-0" />
+                  <span>Auto Pt</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="timeline-line-play-btn"
+                onClick={() => {
+                  if (onPlayFromBeat) onPlayFromBeat(lineBeat);
+                  else onScrubTimeline(lineBeat);
+                  setGridHighlight(null);
+                }}
+                className="px-2 py-0.5 rounded-[5px] bg-[var(--daw-control-bg)] hover:bg-white/15 text-[var(--daw-text)] border border-[var(--daw-control-border)] font-semibold flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                title={`Play from ${lineBeat.toFixed(2)}b`}
+              >
+                <Play className="w-2.5 h-2.5 text-[var(--daw-accent)] shrink-0" />
+                <span>Play</span>
+              </button>
+
+              {onSetLoopRange && (
+                <button
+                  type="button"
+                  data-testid="timeline-line-loop-btn"
+                  onClick={() => {
+                    const nextLoopEnd =
+                      loopEndBeat > lineBeat + 0.5 ? loopEndBeat : lineBeat + 4;
+                    onSetLoopRange(lineBeat, nextLoopEnd, true);
+                    setGridHighlight(null);
+                  }}
+                  className="px-2 py-0.5 rounded-[5px] bg-[var(--daw-control-bg)] hover:bg-white/15 text-[var(--daw-text)] border border-[var(--daw-control-border)] font-semibold cursor-pointer shrink-0"
+                  title={`Set loop start to ${lineBeat.toFixed(2)}b`}
+                >
+                  Loop In
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setGridHighlight(null)}
+                className="px-1.5 py-0.5 rounded text-[var(--daw-text-subtle)] hover:text-[var(--daw-text)] cursor-pointer shrink-0"
+                title="Dismiss line"
+              >
+                ✕
+              </button>
+            </div>
+          );
+        })()}
 
       {/* Active Selection / Multi-Clip / Highlighted Range Floating Bar (Clean primary actions + organized dot-options popover) */}
       {(selection || selectedClip || selectedClips.length > 0 || (gridHighlight && !gridHighlight.isPointClick)) && (
@@ -4463,8 +4705,13 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         initialEndBeat: loopEndBeat,
                       });
                     }}
-                    className="absolute top-0 bottom-0 bg-[color-mix(in_srgb,var(--daw-accent)_72%,var(--daw-surface))] border-b border-[var(--daw-accent)]/50 rounded-xs z-20 flex items-stretch justify-between cursor-grab active:cursor-grabbing select-none overflow-hidden"
-                    style={{ left: `${loopStartX}px`, width: `${loopWidth}px` }}
+                    className="absolute top-0 bottom-0 bg-[color-mix(in_srgb,var(--daw-accent)_72%,var(--daw-surface))] border-b border-[var(--daw-accent)]/60 rounded-xs z-20 flex items-stretch justify-between cursor-grab active:cursor-grabbing select-none overflow-visible"
+                    style={{
+                      left: `${loopStartX}px`,
+                      width: `${loopWidth}px`,
+                      boxShadow:
+                        '-3px 0 8px -2px color-mix(in srgb, var(--daw-accent) 55%, transparent), 3px 0 8px -2px color-mix(in srgb, var(--daw-accent) 55%, transparent)',
+                    }}
                     title="Drag center to move loop • Drag [ or ] edges to resize"
                   >
                     <div
@@ -4479,7 +4726,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           initialEndBeat: loopEndBeat,
                         });
                       }}
-                      className={`h-full ${loopWidth < 36 ? 'w-1' : 'w-1.5'} flex items-center justify-start cursor-ew-resize hover:bg-black/20 shrink-0 z-10`}
+                      className={`relative h-full ${loopWidth < 36 ? 'w-1' : 'w-1.5'} flex items-center justify-start cursor-ew-resize hover:bg-black/20 shrink-0 z-10`}
+                      style={{
+                        borderLeft: '2px solid color-mix(in srgb, var(--daw-accent) 85%, white)',
+                        boxShadow: '0 0 8px color-mix(in srgb, var(--daw-accent) 75%, transparent)',
+                      }}
                       title="Drag to resize loop start"
                     >
                       <span className="text-[7.5px] font-bold text-[var(--daw-accent-ink)] font-mono pointer-events-none leading-none">[</span>
@@ -4503,7 +4754,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           initialEndBeat: loopEndBeat,
                         });
                       }}
-                      className={`h-full ${loopWidth < 36 ? 'w-1' : 'w-1.5'} flex items-center justify-end cursor-ew-resize hover:bg-black/20 shrink-0 z-10`}
+                      className={`relative h-full ${loopWidth < 36 ? 'w-1' : 'w-1.5'} flex items-center justify-end cursor-ew-resize hover:bg-black/20 shrink-0 z-10`}
+                      style={{
+                        borderRight: '2px solid color-mix(in srgb, var(--daw-accent) 85%, white)',
+                        boxShadow: '0 0 8px color-mix(in srgb, var(--daw-accent) 75%, transparent)',
+                      }}
                       title="Drag to resize loop end"
                     >
                       <span className="text-[7.5px] font-bold text-[var(--daw-accent-ink)] font-mono pointer-events-none leading-none">]</span>
@@ -5740,6 +5995,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                   >
                                     <CanvasWaveform
                                       peaks={clip.peaks || []}
+                                      sourcePeaks={clip.sourcePeaks}
                                       bufferId={clip.bufferId}
                                       reverse={Boolean(clip.reverse)}
                                       color={audioTokens.waveformColor}
@@ -5795,6 +6051,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               >
                                 <CanvasWaveform
                                   peaks={clip.peaks || []}
+                                  sourcePeaks={clip.sourcePeaks}
                                   bufferId={clip.bufferId}
                                   reverse={Boolean(clip.reverse)}
                                   color={audioTokens.waveformColor}

@@ -100,6 +100,7 @@ export interface MidiNote {
   chance?: number; // 0 to 100 probability percentage (default 100)
   isSlide?: boolean; // FL Studio-style portamento/slide note
   muted?: boolean; // Note mute toggle
+  originalDurationBeats?: number; // Non-destructive memory of full note duration before shrinking
   mpe?: MidiNoteMpeCurveSet;
 }
 
@@ -110,7 +111,8 @@ export interface AudioClipData {
   startBeat: number;
   durationBeats: number;
   sourceDurationBeats?: number;
-  peaks: number[]; // for waveform
+  peaks: number[]; // for waveform (may represent trimmed slice)
+  sourcePeaks?: number[]; // full [0..1] source buffer peak contour for lossless slice & re-extend rendering
   trimStart?: number; // 0 to 1
   trimEnd?: number; // 0 to 1
   pitchSemitones?: number; // -24 to +24
@@ -359,6 +361,9 @@ export interface MidiClipData {
   startBeat: number;
   durationBeats: number;
   sourceDurationBeats?: number;
+  memoryOriginBeat?: number;
+  memoryDurationBeats?: number;
+  archivedNotes?: MidiNote[];
   color?: string;
   fxChain?: MasterFxChainNode[];
   clipEnvelopes?: ClipEnvelopeLane[];

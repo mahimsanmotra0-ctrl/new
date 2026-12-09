@@ -184,6 +184,7 @@ export function reverseAudioClip(clip: AudioClipData): AudioClipData {
     trimStart: mirrored.trimStart,
     trimEnd: mirrored.trimEnd,
     peaks: reversePeaksArray(clip.peaks || []),
+    ...(clip.sourcePeaks?.length ? { sourcePeaks: reversePeaksArray(clip.sourcePeaks) } : {}),
   };
 }
 

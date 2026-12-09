@@ -608,6 +608,93 @@ export function computePianoRollResizedNote(params: {
 }
 
 /**
+ * Resizes a MIDI note while preserving non-destructive length memory:
+ * - Shrinking keeps `originalDurationBeats` of the longest prior length.
+ * - Re-extending softly snaps back to `originalDurationBeats` and restores exact memory.
+ * - Extending beyond `originalDurationBeats` updates memory to the new length (`undefined`).
+ */
+export function computeResizedMidiNoteMemory(params: {
+  initialStartBeat: number;
+  initialDurationBeats: number;
+  initialOriginalDurationBeats?: number;
+  deltaBeats: number;
+  edge: 'left' | 'right';
+  snapEnabled: boolean;
+  snapStepBeats?: number;
+  minDurationBeats?: number;
+}): { startBeat: number; durationBeats: number; originalDurationBeats?: number } {
+  const {
+    initialStartBeat,
+    initialDurationBeats,
+    initialOriginalDurationBeats,
+    deltaBeats,
+    edge,
+    snapEnabled,
+    snapStepBeats = 0.25,
+    minDurationBeats,
+  } = params;
+
+  const safeInitStart = Math.max(0, initialStartBeat);
+  const safeInitDur = Math.max(0.04, initialDurationBeats);
+  const initialEnd = safeInitStart + safeInitDur;
+  const remembered = Math.max(safeInitDur, initialOriginalDurationBeats ?? safeInitDur);
+
+  const resized = computePianoRollResizedNote({
+    initialStartBeat: safeInitStart,
+    initialDurationBeats: safeInitDur,
+    deltaBeats,
+    edge,
+    snapEnabled,
+    snapStepBeats,
+    minDurationBeats,
+  });
+
+  // If edge flipped past opposite anchor, treat as a brand new geometry without old tail memory
+  const flipped =
+    (edge === 'right' && resized.startBeat < safeInitStart - 1e-4) ||
+    (edge === 'left' && resized.startBeat >= initialEnd - 1e-4);
+  if (flipped) {
+    return {
+      startBeat: resized.startBeat,
+      durationBeats: resized.durationBeats,
+      originalDurationBeats: undefined,
+    };
+  }
+
+  let nextStart = resized.startBeat;
+  let nextDur = resized.durationBeats;
+
+  if (remembered > safeInitDur + 1e-4) {
+    const snapWindow = Math.min(0.09, Math.max(0.04, snapStepBeats * 0.25));
+    if (Math.abs(nextDur - remembered) <= snapWindow) {
+      if (edge === 'right') {
+        nextDur = Number(remembered.toFixed(4));
+      } else {
+        const candStart = initialEnd - remembered;
+        if (candStart >= 0) {
+          nextStart = Number(candStart.toFixed(4));
+          nextDur = Number(remembered.toFixed(4));
+        }
+      }
+    }
+  }
+
+  if (nextDur < remembered - 1e-4) {
+    return {
+      startBeat: nextStart,
+      durationBeats: nextDur,
+      originalDurationBeats: Number(remembered.toFixed(4)),
+    };
+  }
+
+  return {
+    startBeat: nextStart,
+    durationBeats: nextDur,
+    originalDurationBeats: undefined,
+  };
+}
+
+/**
  * Build layered CSS linear-gradient grid lines synced 1:1 with stepPixelWidth and noteDuration
  * so Piano Roll & Drum Lanes render smoothly at 60 FPS with 1 DOM element per row.
  */

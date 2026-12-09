@@ -4781,7 +4781,7 @@ export class AudioEngine {
 
     const newId = `buf_merged_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
     this.storeAudioBuffer(newId, merged);
-    const peaks = this.extractPeaks(merged, 120);
+    const peaks = this.extractPeaks(merged, 512);
     return { bufferId: newId, buffer: merged, peaks };
   }
 

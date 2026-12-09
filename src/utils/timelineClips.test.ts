@@ -6,6 +6,7 @@ import {
   snapBeatToGrid,
   getTrackAudioClips,
   getTrackMidiClips,
+  slicePeaksRange,
   sliceAudioClipRange,
   sliceMidiClipAndNotes,
   moveMidiClipWithNotes,
@@ -1011,6 +1012,66 @@ test('moveGridSlicesByDelta moves marquee-selected partial clip slices across be
     isPointClick: false,
   });
 });
+
+test('slicePeaksRange preserves non-flat high-resolution contour even on very narrow cuts', () => {
+  const source = [0.05, 0.25, 0.9, 0.35, 0.1, 0.8, 0.4, 0.2];
+  // Very narrow cut inside [0.22..0.34] covers < 8 bins directly -> should smoothly interpolate 16 non-flat points
+  const narrow = slicePeaksRange(source, 0.22, 0.34);
+  assert.equal(narrow.length, 16);
+  const minVal = Math.min(...narrow);
+  const maxVal = Math.max(...narrow);
+  assert.ok(maxVal - minVal > 0.1, `Expected contoured slice, got flat range [${minVal}, ${maxVal}]`);
+});
+
+test('expandMidiClipWithNotes preserves archived notes on shrink and restores them cleanly when re-extended', () => {
+  const clip: MidiClipData = { id: 'mc_mem', name: 'Arp', startBeat: 0, durationBeats: 8 };
+  const notes: MidiNote[] = [
+    { id: 'n1', pitch: 60, startBeat: 0.5, durationBeats: 0.5, velocity: 100 },
+    { id: 'n2', pitch: 64, startBeat: 2.5, durationBeats: 0.5, velocity: 105 },
+    { id: 'n3', pitch: 67, startBeat: 4.5, durationBeats: 0.5, velocity: 110 },
+    { id: 'n4', pitch: 72, startBeat: 6.5, durationBeats: 0.5, velocity: 115 },
+  ];
+
+  // Shrink clip from 8 beats down to 4 beats -> n3 & n4 are archived in clip memory
+  const shrunk = expandMidiClipWithNotes({
+    clip,
+    allNotes: notes,
+    edge: 'right',
+    initialStartBeat: 0,
+    initialDurationBeats: 8,
+    nextStartBeat: 0,
+    nextDurationBeats: 4,
+  });
+
+  assert.equal(shrunk.updatedClip.durationBeats, 4);
+  assert.equal(shrunk.updatedNotes.length, 2);
+  assert.equal(shrunk.updatedClip.archivedNotes?.length, 4);
+  assert.equal(shrunk.updatedClip.memoryDurationBeats, 8);
+
+  // Re-extend back to 8 beats -> exact original n3 & n4 are restored at 4.5 and 6.5
+  const restored = expandMidiClipWithNotes({
+    clip: shrunk.updatedClip,
+    allNotes: shrunk.updatedNotes,
+    edge: 'right',
+    initialStartBeat: 0,
+    initialDurationBeats: 4,
+    nextStartBeat: 0,
+    nextDurationBeats: 8,
+  });
+
+  assert.equal(restored.updatedClip.durationBeats, 8);
+  assert.equal(restored.updatedNotes.length, 4);
+  assert.deepEqual(
+    restored.updatedNotes.map((n) => ({ pitch: n.pitch, start: n.startBeat })),
+    [
+      { pitch: 60, start: 0.5 },
+      { pitch: 64, start: 2.5 },
+      { pitch: 67, start: 4.5 },
+      { pitch: 72, start: 6.5 },
+    ]
+  );
+});
+
 
 
 

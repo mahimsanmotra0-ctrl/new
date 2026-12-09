@@ -16,10 +16,19 @@ export interface AudioClipboardItem {
   bufferId: string;
   durationBeats: number;
   peaks: number[];
+  sourcePeaks?: number[];
   trimStart: number;
   trimEnd: number;
   pitchSemitones?: number;
+  fineTuneCents?: number;
   volume?: number;
+  reverse?: boolean;
+  sourceBpm?: number;
+  detectedBpm?: number;
+  warpToProjectBpm?: boolean;
+  warpAlgorithm?: AudioClipData['warpAlgorithm'];
+  fadeInCurve?: AudioClipData['fadeInCurve'];
+  fadeOutCurve?: AudioClipData['fadeOutCurve'];
   sourceTrackId: string;
 }
 
@@ -29,6 +38,9 @@ export interface MidiClipboardItem {
   durationBeats: number;
   color?: string;
   relativeNotes: Array<Omit<MidiNote, 'id'>>;
+  memoryOffsetBeats?: number;
+  memoryDurationBeats?: number;
+  archivedNotes?: Array<Omit<MidiNote, 'id'>>;
   sourceTrackId: string;
 }
 
@@ -46,6 +58,32 @@ export interface ClipboardWholeClipInput {
   trackId: string;
   clipId: string;
   clipKind: 'audio' | 'midi';
+}
+
+function cloneOptionalMpe(mpe: MidiNote['mpe']): MidiNote['mpe'] {
+  if (!mpe) return undefined;
+  return {
+    ...(mpe.snapSemitones !== undefined ? { snapSemitones: mpe.snapSemitones } : {}),
+    ...(mpe.pitchGlidePoints ? { pitchGlidePoints: mpe.pitchGlidePoints.map((pt) => ({ ...pt })) } : {}),
+    ...(mpe.slidePoints ? { slidePoints: mpe.slidePoints.map((pt) => ({ ...pt })) } : {}),
+    ...(mpe.pressurePoints ? { pressurePoints: mpe.pressurePoints.map((pt) => ({ ...pt })) } : {}),
+  };
+}
+
+function serializeRelativeMidiNote(n: MidiNote, baseBeat: number): Omit<MidiNote, 'id'> {
+  const mpe = cloneOptionalMpe(n.mpe);
+  return {
+    pitch: n.pitch,
+    startBeat: Math.max(0, Number((n.startBeat - baseBeat).toFixed(6))),
+    durationBeats: n.durationBeats,
+    velocity: n.velocity,
+    ...(n.velocityDeviation !== undefined ? { velocityDeviation: n.velocityDeviation } : {}),
+    ...(n.chance !== undefined ? { chance: n.chance } : {}),
+    ...(n.isSlide !== undefined ? { isSlide: n.isSlide } : {}),
+    ...(n.muted !== undefined ? { muted: n.muted } : {}),
+    ...(n.originalDurationBeats !== undefined ? { originalDurationBeats: n.originalDurationBeats } : {}),
+    ...(mpe ? { mpe } : {}),
+  };
 }
 
 export function copyFromTimelineSelection(
@@ -72,10 +110,21 @@ export function copyFromTimelineSelection(
       bufferId: sliced.extracted.bufferId,
       durationBeats: sliced.extracted.durationBeats,
       peaks: [...(sliced.extracted.peaks || [])],
+      ...(sliced.extracted.sourcePeaks?.length
+        ? { sourcePeaks: [...sliced.extracted.sourcePeaks] }
+        : {}),
       trimStart: sliced.extracted.trimStart ?? 0,
       trimEnd: sliced.extracted.trimEnd ?? 1,
       pitchSemitones: sliced.extracted.pitchSemitones,
+      fineTuneCents: sliced.extracted.fineTuneCents,
       volume: sliced.extracted.volume,
+      reverse: sliced.extracted.reverse,
+      sourceBpm: sliced.extracted.sourceBpm,
+      detectedBpm: sliced.extracted.detectedBpm,
+      warpToProjectBpm: sliced.extracted.warpToProjectBpm,
+      warpAlgorithm: sliced.extracted.warpAlgorithm,
+      fadeInCurve: sliced.extracted.fadeInCurve,
+      fadeOutCurve: sliced.extracted.fadeOutCurve,
       sourceTrackId: srcTrack.id,
     };
   }
@@ -92,17 +141,21 @@ export function copyFromTimelineSelection(
   if (!sliced) return null;
 
   const baseBeat = sliced.extractedClip.startBeat;
+  const memOrigin = sliced.extractedClip.memoryOriginBeat ?? baseBeat;
+  const memDur = sliced.extractedClip.memoryDurationBeats ?? sliced.extractedClip.durationBeats;
+  const archivedRelative = sliced.extractedClip.archivedNotes
+    ? sliced.extractedClip.archivedNotes.map((n) => serializeRelativeMidiNote(n, 0))
+    : undefined;
+
   return {
     kind: 'midi',
     name: sliced.extractedClip.name,
     durationBeats: sliced.extractedClip.durationBeats,
     color: sliced.extractedClip.color ?? srcTrack.color,
-    relativeNotes: sliced.extractedNotes.map((n) => ({
-      pitch: n.pitch,
-      startBeat: Math.max(0, Number((n.startBeat - baseBeat).toFixed(6))),
-      durationBeats: n.durationBeats,
-      velocity: n.velocity,
-    })),
+    relativeNotes: sliced.extractedNotes.map((n) => serializeRelativeMidiNote(n, baseBeat)),
+    memoryOffsetBeats: Number((baseBeat - memOrigin).toFixed(6)),
+    memoryDurationBeats: memDur,
+    ...(archivedRelative ? { archivedNotes: archivedRelative } : {}),
     sourceTrackId: srcTrack.id,
   };
 }
@@ -117,16 +170,33 @@ export function copyFromWholeClip(
   if (target.clipKind === 'audio') {
     const clip = getTrackAudioClips(srcTrack).find((c) => c.id === target.clipId);
     if (!clip) return null;
+    const trimA = clip.trimStart ?? 0;
+    const trimB = clip.trimEnd ?? 1;
+    const fullSourcePeaks =
+      clip.sourcePeaks && clip.sourcePeaks.length > 0
+        ? clip.sourcePeaks
+        : Math.abs(trimA) < 1e-4 && Math.abs(trimB - 1) < 1e-4 && clip.peaks?.length
+        ? clip.peaks
+        : undefined;
     return {
       kind: 'audio',
       name: clip.name,
       bufferId: clip.bufferId,
       durationBeats: Math.max(0.05, clip.durationBeats || 4),
       peaks: [...(clip.peaks || [])],
-      trimStart: clip.trimStart ?? 0,
-      trimEnd: clip.trimEnd ?? 1,
+      ...(fullSourcePeaks ? { sourcePeaks: [...fullSourcePeaks] } : {}),
+      trimStart: trimA,
+      trimEnd: trimB,
       pitchSemitones: clip.pitchSemitones,
+      fineTuneCents: clip.fineTuneCents,
       volume: clip.volume,
+      reverse: clip.reverse,
+      sourceBpm: clip.sourceBpm,
+      detectedBpm: clip.detectedBpm,
+      warpToProjectBpm: clip.warpToProjectBpm,
+      warpAlgorithm: clip.warpAlgorithm,
+      fadeInCurve: clip.fadeInCurve,
+      fadeOutCurve: clip.fadeOutCurve,
       sourceTrackId: srcTrack.id,
     };
   }
@@ -134,18 +204,22 @@ export function copyFromWholeClip(
   const clip = getTrackMidiClips(srcTrack).find((c) => c.id === target.clipId);
   if (!clip) return null;
   const clipNotes = getNotesInClip(srcTrack.notes || [], clip);
+  const memOrigin = clip.memoryOriginBeat ?? clip.startBeat;
+  const memDur = clip.memoryDurationBeats ?? Math.max(0.05, clip.durationBeats || 4);
+  const archivedRelative =
+    clip.archivedNotes && clip.archivedNotes.length > 0
+      ? clip.archivedNotes.map((n) => serializeRelativeMidiNote(n, 0))
+      : undefined;
 
   return {
     kind: 'midi',
     name: clip.name || srcTrack.name,
     durationBeats: Math.max(0.05, clip.durationBeats || 4),
     color: clip.color ?? srcTrack.color,
-    relativeNotes: clipNotes.map((n) => ({
-      pitch: n.pitch,
-      startBeat: Math.max(0, Number((n.startBeat - clip.startBeat).toFixed(6))),
-      durationBeats: n.durationBeats,
-      velocity: n.velocity,
-    })),
+    relativeNotes: clipNotes.map((n) => serializeRelativeMidiNote(n, clip.startBeat)),
+    memoryOffsetBeats: Number((clip.startBeat - memOrigin).toFixed(6)),
+    memoryDurationBeats: memDur,
+    ...(archivedRelative ? { archivedNotes: archivedRelative } : {}),
     sourceTrackId: srcTrack.id,
   };
 }
@@ -187,10 +261,19 @@ export function pasteClipboardOntoTracks(
       startBeat: pasteBeat,
       durationBeats,
       peaks: [...clipboard.peaks],
+      ...(clipboard.sourcePeaks?.length ? { sourcePeaks: [...clipboard.sourcePeaks] } : {}),
       trimStart: clipboard.trimStart,
       trimEnd: clipboard.trimEnd,
       pitchSemitones: clipboard.pitchSemitones,
+      fineTuneCents: clipboard.fineTuneCents,
       volume: clipboard.volume,
+      reverse: clipboard.reverse,
+      sourceBpm: clipboard.sourceBpm,
+      detectedBpm: clipboard.detectedBpm,
+      warpToProjectBpm: clipboard.warpToProjectBpm,
+      warpAlgorithm: clipboard.warpAlgorithm,
+      fadeInCurve: clipboard.fadeInCurve,
+      fadeOutCurve: clipboard.fadeOutCurve,
     };
 
     const nextTracks = tracks.map((t) => {
@@ -222,19 +305,38 @@ export function pasteClipboardOntoTracks(
   }
 
   const pastedClipId = `mclip_paste_${uidSuffix}`;
+  const hasMemory =
+    clipboard.archivedNotes &&
+    clipboard.archivedNotes.length > 0 &&
+    clipboard.memoryDurationBeats !== undefined;
+  const restoredMemoryOrigin = hasMemory
+    ? Number((pasteBeat - (clipboard.memoryOffsetBeats ?? 0)).toFixed(6))
+    : undefined;
+
   const pastedClip: MidiClipData = {
     id: pastedClipId,
     name: clipboard.name,
     startBeat: pasteBeat,
     durationBeats,
     color: clipboard.color ?? targetTrack.color,
+    ...(hasMemory
+      ? {
+          memoryOriginBeat: restoredMemoryOrigin,
+          memoryDurationBeats: clipboard.memoryDurationBeats,
+          archivedNotes: clipboard.archivedNotes!.map((an, idx) => ({
+            ...an,
+            id: `note_arch_${uidSuffix}_${idx}`,
+            ...(an.mpe ? { mpe: cloneOptionalMpe(an.mpe) } : {}),
+          })),
+        }
+      : {}),
   };
   const pastedNotes: MidiNote[] = clipboard.relativeNotes.map((rn, idx) => ({
+    ...rn,
     id: `note_paste_${uidSuffix}_${idx}`,
-    pitch: rn.pitch,
     startBeat: Number((pasteBeat + rn.startBeat).toFixed(6)),
     durationBeats: Math.max(0.0625, rn.durationBeats),
-    velocity: rn.velocity,
+    ...(rn.mpe ? { mpe: cloneOptionalMpe(rn.mpe) } : {}),
   }));
 
   const nextTracks = tracks.map((t) => {

@@ -6,6 +6,7 @@ import {
   copyFromWholeClip,
   pasteClipboardOntoTracks,
 } from './timelineClipboard';
+import { expandMidiClipWithNotes } from './timelineClips';
 
 function makeAudioTrack(): Track {
   return {
@@ -153,4 +154,83 @@ test('timelineClipboard copy & paste workflows', async (t) => {
     const uniqueIds = new Set(finalClips.map((c) => c.id));
     assert.equal(uniqueIds.size, 3);
   });
+
+  await t.test('preserves precise sliced waveform and restores full source audio/MIDI memory when pasted slice is extended', () => {
+    const tracks = [makeAudioTrack(), makeMidiTrack()];
+
+    // Narrow audio selection [2..3] out of 8 beats -> sliced waveform should retain contoured peaks + sourcePeaks
+    const copiedAudio = copyFromTimelineSelection(tracks, {
+      trackId: 'trk_aud',
+      clipId: 'clip_a1',
+      clipKind: 'audio',
+      startBeat: 2,
+      endBeat: 3,
+    });
+    assert.ok(copiedAudio && copiedAudio.kind === 'audio');
+    assert.ok((copiedAudio.sourcePeaks?.length ?? 0) === 8);
+    assert.ok(copiedAudio.peaks.length >= 8);
+    assert.ok(Math.max(...copiedAudio.peaks) - Math.min(...copiedAudio.peaks) > 0.05);
+
+    const pastedAudio = pasteClipboardOntoTracks(tracks, copiedAudio, 'trk_aud', 12, 'mem_a');
+    assert.ok(pastedAudio);
+    const pastedAudioClip = pastedAudio.tracks[0].audioClips?.find((c) => c.startBeat === 12);
+    assert.ok(pastedAudioClip);
+    assert.deepEqual(pastedAudioClip.sourcePeaks, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]);
+    assert.equal(pastedAudioClip.trimStart, 0.25);
+    assert.equal(pastedAudioClip.trimEnd, 0.375);
+
+    // Partial MIDI selection [2..4] out of 8-beat clip (excludes n1@0.5 and n3@4.5)
+    const copiedMidi = copyFromTimelineSelection(tracks, {
+      trackId: 'trk_mid',
+      clipId: 'mclip_1',
+      clipKind: 'midi',
+      startBeat: 2,
+      endBeat: 4,
+    });
+    assert.ok(copiedMidi && copiedMidi.kind === 'midi');
+    assert.equal(copiedMidi.memoryOffsetBeats, 2);
+    assert.equal(copiedMidi.memoryDurationBeats, 8);
+    assert.equal(copiedMidi.archivedNotes?.length, 3);
+
+    const pastedMidi = pasteClipboardOntoTracks(tracks, copiedMidi, 'trk_mid', 16, 'mem_m');
+    assert.ok(pastedMidi);
+    const pastedClip = pastedMidi.tracks[1].midiClips?.find((c) => c.startBeat === 16);
+    assert.ok(pastedClip);
+    assert.equal(pastedClip.memoryOriginBeat, 14);
+    assert.equal(pastedClip.memoryDurationBeats, 8);
+    assert.equal(pastedClip.archivedNotes?.length, 3);
+    assert.deepEqual(
+      pastedClip.archivedNotes?.map((n) => n.startBeat),
+      [0.5, 2.5, 4.5]
+    );
+
+    // Re-extending the pasted [16..18] slice right to beat 22 and left to beat 14 restores n1 & n3
+    const extendedRight = expandMidiClipWithNotes({
+      clip: pastedClip,
+      allNotes: pastedMidi.tracks[1].notes,
+      edge: 'right',
+      initialStartBeat: 16,
+      initialDurationBeats: 2,
+      nextStartBeat: 16,
+      nextDurationBeats: 6,
+    });
+    const extendedFull = expandMidiClipWithNotes({
+      clip: extendedRight.updatedClip,
+      allNotes: extendedRight.updatedNotes,
+      edge: 'left',
+      initialStartBeat: 16,
+      initialDurationBeats: 6,
+      nextStartBeat: 14,
+      nextDurationBeats: 8,
+    });
+    assert.deepEqual(
+      extendedFull.updatedNotes.filter((n) => n.startBeat >= 14).map((n) => ({ pitch: n.pitch, start: n.startBeat })),
+      [
+        { pitch: 60, start: 14.5 },
+        { pitch: 64, start: 16.5 },
+        { pitch: 67, start: 18.5 },
+      ]
+    );
+  });
 });
+
