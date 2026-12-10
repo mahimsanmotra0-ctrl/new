@@ -267,6 +267,9 @@ export interface TimelineMarkerLaneProps {
   onDeleteMarker: (markerId: string) => void;
   onLoopMarkerSection: (markerId: string) => void;
   onAddMarkerAtBeat: (beat: number) => void;
+  externalEditingMarkerId?: string | null;
+  isNewPendingMarker?: boolean;
+  onFinishExternalEditing?: (markerId: string, committedName?: string) => void;
 }
 
 export const TimelineMarkerLane: React.FC<TimelineMarkerLaneProps> = ({
@@ -288,8 +291,12 @@ export const TimelineMarkerLane: React.FC<TimelineMarkerLaneProps> = ({
   onDeleteMarker,
   onLoopMarkerSection,
   onAddMarkerAtBeat,
+  externalEditingMarkerId,
+  isNewPendingMarker = false,
+  onFinishExternalEditing,
 }) => {
   const laneRef = useRef<HTMLDivElement | null>(null);
+  const prevExternalEditRef = useRef<string | null>(null);
 
   const visibleMarkers = useMemo(
     () => filterMarkersInViewport(markers, visBeatStart, visBeatEnd, 6),
@@ -397,12 +404,30 @@ export const TimelineMarkerLane: React.FC<TimelineMarkerLaneProps> = ({
     [hoveredMarkerId, contextMenu, draggingMarker, visibleMarkers]
   );
 
+  useEffect(() => {
+    if (externalEditingMarkerId && externalEditingMarkerId !== prevExternalEditRef.current) {
+      const target = markers.find((m) => m.id === externalEditingMarkerId);
+      if (target) {
+        prevExternalEditRef.current = externalEditingMarkerId;
+        setHoveredMarkerId(null);
+        setEditingMarkerId(externalEditingMarkerId);
+        setDraftName(isNewPendingMarker ? '' : target.name);
+      }
+    } else if (!externalEditingMarkerId) {
+      prevExternalEditRef.current = null;
+    }
+  }, [externalEditingMarkerId, isNewPendingMarker, markers]);
+
   const commitInlineRename = (markerId: string) => {
     const trimmed = draftName.trim();
     if (trimmed) {
       onUpdateMarker(markerId, { name: trimmed });
+      setEditingMarkerId(null);
+      onFinishExternalEditing?.(markerId, trimmed);
+    } else {
+      setEditingMarkerId(null);
+      onFinishExternalEditing?.(markerId, undefined);
     }
-    setEditingMarkerId(null);
   };
 
   return (
@@ -512,16 +537,28 @@ export const TimelineMarkerLane: React.FC<TimelineMarkerLaneProps> = ({
                   autoFocus
                   data-testid="marker-inline-rename-input"
                   aria-label="Rename marker"
+                  placeholder="Name marker..."
                   value={draftName}
+                  onFocus={(e) => {
+                    if (!isNewPendingMarker) {
+                      e.currentTarget.select();
+                    }
+                  }}
                   onChange={(e) => setDraftName(e.target.value)}
                   onMouseDown={(e) => e.stopPropagation()}
                   onBlur={() => commitInlineRename(marker.id)}
                   onKeyDown={(e) => {
                     e.stopPropagation();
-                    if (e.key === 'Enter') commitInlineRename(marker.id);
-                    if (e.key === 'Escape') setEditingMarkerId(null);
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitInlineRename(marker.id);
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setEditingMarkerId(null);
+                      onFinishExternalEditing?.(marker.id, undefined);
+                    }
                   }}
-                  className="w-20 bg-black/70 border border-white/20 rounded px-1 py-0 text-[9px] font-semibold text-white focus:outline-none"
+                  className="w-28 bg-black/75 border border-[var(--daw-accent)]/70 rounded px-1.5 py-0 text-[9px] font-semibold text-white placeholder:text-white/40 focus:outline-none"
                 />
               ) : (
                 <span className="text-[9px] font-semibold text-[#e2ebe6] truncate whitespace-nowrap">
@@ -796,6 +833,7 @@ export interface TimelineMarkerGuideLinesProps {
   pixelsPerBeat: number;
   windowOriginPx: number;
   timelinePixelWidth: number;
+  topOffsetPx?: number;
 }
 
 export const TimelineMarkerGuideLines: React.FC<TimelineMarkerGuideLinesProps> = ({
@@ -805,6 +843,7 @@ export const TimelineMarkerGuideLines: React.FC<TimelineMarkerGuideLinesProps> =
   pixelsPerBeat,
   windowOriginPx,
   timelinePixelWidth,
+  topOffsetPx = 60,
 }) => {
   const visibleMarkers = useMemo(
     () => filterMarkersInViewport(markers, visBeatStart, visBeatEnd, 4),
@@ -816,8 +855,8 @@ export const TimelineMarkerGuideLines: React.FC<TimelineMarkerGuideLinesProps> =
   return (
     <div
       data-testid="timeline-marker-guides-overlay"
-      className="absolute top-[60px] bottom-0 left-0 pointer-events-none z-[11] overflow-hidden"
-      style={{ width: `${timelinePixelWidth}px` }}
+      className="absolute bottom-0 left-0 pointer-events-none z-[11] overflow-hidden"
+      style={{ top: `${topOffsetPx}px`, width: `${timelinePixelWidth}px` }}
     >
       {visibleMarkers.map((m) => {
         const leftPx = m.beat * pixelsPerBeat - windowOriginPx;

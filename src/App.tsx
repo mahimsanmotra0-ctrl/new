@@ -4976,6 +4976,11 @@ export default function App() {
     const endBeat = Math.min(origEnd, Math.max(target.startBeat, target.endBeat));
     const dur = Math.max(0.0005, endBeat - startBeat);
 
+    const hasNotesInRange = (srcTrack.notes || []).some(
+      (n) => n.startBeat + n.durationBeats > startBeat + 1e-4 && n.startBeat < endBeat - 1e-4
+    );
+    if (!hasNotesInRange) return;
+
     const rendered = await audioEngine.renderClipInPlaceToBuffer(
       srcTrack,
       {

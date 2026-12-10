@@ -304,19 +304,24 @@
     inset 0 -1px 0 rgba(16, 36, 26, 0.08);
 }
 
-/* Frosted Liquid Glass across all Track Controls sections (header, track rows, master controls) */
+/* Unified Frosted Liquid Glass across all Track Controls sections (header, track rows, master controls, return buses & empty-space rail) */
 .liquid-glass-track-controls {
   background-color: transparent !important;
   background-image:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.015) 45%, rgba(255, 255, 255, 0.04) 100%),
+    linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.105) 0%,
+      rgba(255, 255, 255, 0.025) 44%,
+      rgba(255, 255, 255, 0.055) 100%
+    ),
     var(--glass-track-controls-bg);
-  backdrop-filter: blur(var(--glass-blur-track-controls)) saturate(calc(var(--glass-saturate) + 55%)) brightness(1.08);
-  -webkit-backdrop-filter: blur(var(--glass-blur-track-controls)) saturate(calc(var(--glass-saturate) + 55%)) brightness(1.08);
+  backdrop-filter: blur(clamp(18px, calc(var(--glass-blur-track-controls) * 0.28), 30px)) saturate(calc(var(--glass-saturate) + 45%)) brightness(1.06);
+  -webkit-backdrop-filter: blur(clamp(18px, calc(var(--glass-blur-track-controls) * 0.28), 30px)) saturate(calc(var(--glass-saturate) + 45%)) brightness(1.06);
   backface-visibility: hidden;
   box-shadow:
-    inset 1px 0 0 rgba(255, 255, 255, 0.16),
-    inset 0 0 28px rgba(255, 255, 255, 0.03),
-    -10px 0 28px rgba(0, 0, 0, 0.24);
+    inset 1px 0 0 rgba(255, 255, 255, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    inset 0 0 24px rgba(255, 255, 255, 0.03);
   transition:
     background 190ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 190ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -324,15 +329,19 @@
 
 [data-color-mode="light"] .liquid-glass-track-controls {
   background-image:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.22) 48%, rgba(255, 252, 240, 0.36) 100%),
+    linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.68) 0%,
+      rgba(255, 255, 255, 0.28) 46%,
+      rgba(255, 252, 240, 0.44) 100%
+    ),
     var(--glass-track-controls-bg);
-  backdrop-filter: blur(var(--glass-blur-track-controls)) saturate(calc(var(--glass-saturate) + 28%)) brightness(1.03);
-  -webkit-backdrop-filter: blur(var(--glass-blur-track-controls)) saturate(calc(var(--glass-saturate) + 28%)) brightness(1.03);
+  backdrop-filter: blur(clamp(18px, calc(var(--glass-blur-track-controls) * 0.28), 30px)) saturate(calc(var(--glass-saturate) + 26%)) brightness(1.03);
+  -webkit-backdrop-filter: blur(clamp(18px, calc(var(--glass-blur-track-controls) * 0.28), 30px)) saturate(calc(var(--glass-saturate) + 26%)) brightness(1.03);
   box-shadow:
     inset 1px 0 0 rgba(255, 255, 255, 0.88),
     inset 0 1px 0 rgba(255, 255, 255, 0.72),
-    inset 0 0 24px rgba(255, 255, 255, 0.26),
-    -8px 0 20px rgba(15, 34, 24, 0.07);
+    inset 0 0 22px rgba(255, 255, 255, 0.24);
 }
 
 [data-track-row-id] {
@@ -341,27 +350,11 @@
   margin: 0;
 }
 
-[data-track-row-id] .liquid-glass-track-controls {
-  background-color: transparent !important;
-  backdrop-filter: blur(var(--glass-blur-track-controls)) saturate(calc(var(--glass-saturate) + 55%)) brightness(1.08);
-  -webkit-backdrop-filter: blur(var(--glass-blur-track-controls)) saturate(calc(var(--glass-saturate) + 55%)) brightness(1.08);
-  box-shadow:
-    inset 1px 0 0 rgba(255, 255, 255, 0.14),
-    inset 0 0 24px rgba(255, 255, 255, 0.025);
-}
-
-[data-color-mode="light"] [data-track-row-id] .liquid-glass-track-controls {
-  backdrop-filter: blur(var(--glass-blur-track-controls)) saturate(calc(var(--glass-saturate) + 24%)) brightness(1.02);
-  -webkit-backdrop-filter: blur(var(--glass-blur-track-controls)) saturate(calc(var(--glass-saturate) + 24%)) brightness(1.02);
-  box-shadow:
-    inset 1px 0 0 rgba(255, 255, 255, 0.86),
-    inset 0 0 20px rgba(255, 255, 255, 0.22);
-}
-
 .liquid-glass-track-controls:hover {
   box-shadow:
     inset 1px 0 0 var(--glass-specular),
-    -6px 0 22px var(--daw-hover-glow);
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 0 26px rgba(255, 255, 255, 0.045);
 }
 
 /* Heavy frosted dock surface for Piano Roll (single compositor layer on outer shell only; zero inner blur) */

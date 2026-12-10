@@ -301,11 +301,11 @@ export function deriveTrackVisualTokens(
     const pearlTintBot = mixHexColors('#eef3f0', base, isSelected ? 0.24 : 0.16);
     const solidHeaderHex =
       baseSat < 8
-        ? mixHexColors('#dde5e1', '#ced8d3', isSelected ? 0.65 : 0.25)
+        ? mixHexColors('#d6e0db', '#c5d2cb', isSelected ? 0.65 : 0.25)
         : hsvToHex(
             baseHue,
-            Math.min(44, Math.max(24, baseSat * 0.88)),
-            isSelected ? 82 : 87
+            Math.min(64, Math.max(40, baseSat * 1.12)),
+            isSelected ? 86 : 82
           );
 
     const outlineColor = railHex;
@@ -384,13 +384,16 @@ export function deriveTrackVisualTokens(
   const bodyTintBot = mixHexColors('#101412', base, isSelected ? 0.18 : 0.13);
   const solidHeaderHex =
     baseSat < 8
-      ? mixHexColors('#222a26', '#333f39', isSelected ? 0.72 : 0.36)
+      ? mixHexColors('#a4b3ab', '#c4d1ca', isSelected ? 0.72 : 0.25)
       : hsvToHex(
           baseHue,
-          Math.min(56, Math.max(26, baseSat * 0.96)),
-          isSelected ? Math.min(46, Math.max(33, baseVal * 0.86)) : Math.min(39, Math.max(27, baseVal * 0.74))
+          Math.min(72, Math.max(46, baseSat * 1.18)),
+          isSelected ? 88 : 80
         );
-  const clipHeaderInkColor = mixHexColors(headerInkColor, '#ffffff', isSelected ? 0.58 : 0.36);
+  const clipHeaderInkColor =
+    getRelativeLuminance(solidHeaderHex) > 0.18
+      ? hsvToHex(baseHue, Math.min(44, Math.max(16, baseSat * 0.65)), 12)
+      : '#f5f9f7';
 
   return {
     baseColor: base,
@@ -414,7 +417,7 @@ export function deriveTrackVisualTokens(
     clipShadow: isSelected
       ? `inset 0 1px 0 rgba(255,255,255,0.16), 0 6px 20px rgba(0,0,0,0.42)`
       : `inset 0 1px 0 rgba(255,255,255,0.09), 0 3px 10px rgba(0,0,0,0.28)`,
-    metaMutedColor: 'rgba(232, 242, 237, 0.74)',
+    metaMutedColor: hexToRgba(clipHeaderInkColor, 0.78),
   };
 }
 
