@@ -113,7 +113,7 @@ export const DEFAULT_COLOR_MODE: DawColorMode = 'dark';
 export const DEFAULT_GLASS_BLEND = 0.25;
 export const DEFAULT_HIGH_CONTRAST = true;
 export const DEFAULT_HIGH_CONTRAST_LEVEL = 0.5;
-export const DEFAULT_GRID_VISIBILITY = 0.9;
+export const DEFAULT_GRID_VISIBILITY = 0.7;
 export const DEFAULT_GLOBAL_GLOW = false;
 export const DEFAULT_GLOBAL_GLOW_LEVEL = 0.55;
 

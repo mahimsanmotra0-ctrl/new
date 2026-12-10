@@ -3410,7 +3410,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       : Math.max(3, Math.min(7, Math.floor((laneHeightPx - 14) / Math.max(8, maxP - minP))));
 
     const tokens = deriveTrackVisualTokens(clip.color || track.color, false, colorMode, {
-      solidMatte: Boolean(clip.solidMatte ?? track.solidMatte),
+      solidMatte: Boolean(clip.solidMatte ?? track.solidMatte ?? true),
     });
 
     return (
@@ -4116,7 +4116,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     clearTrackControlsAutoHide();
                     if (autoHideTrackControls) setIsTrackControlsMinimized(false);
                   }}
-                  className="sticky right-0 w-9 border-l border-[color-mix(in_srgb,var(--daw-lane-divider)_72%,rgba(255,255,255,0.14))] liquid-glass-track-controls shrink-0 z-40 flex items-center justify-center"
+                  className="sticky right-0 w-9 border-l border-b border-[var(--daw-border)] liquid-glass-track-controls shrink-0 z-40 flex items-center justify-center"
                 >
                   <button
                     onClick={() => setIsTrackControlsMinimized(false)}
@@ -4134,7 +4134,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                   data-timeline-cursor-allow="true"
                   onMouseEnter={clearTrackControlsAutoHide}
                   onMouseLeave={scheduleTrackControlsAutoHide}
-                  className="sticky right-0 border-l border-[color-mix(in_srgb,var(--daw-lane-divider)_72%,rgba(255,255,255,0.16))] px-2.5 flex items-center justify-between gap-2 text-[10px] font-bold uppercase text-[var(--daw-text-muted)] liquid-glass-track-controls shrink-0 z-40"
+                  className="sticky right-0 border-l border-b border-[var(--daw-border)] px-2.5 flex items-center justify-between gap-2 text-[10px] font-bold uppercase text-[var(--daw-text-muted)] liquid-glass-track-controls shrink-0 z-40"
                   style={{ width: `${trackControlsWidth}px` }}
                 >
                   <div
@@ -4317,7 +4317,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
               className={`flex-1 min-h-[190px] flex items-center text-center text-[var(--daw-text-subtle)] border-b transition-colors shrink-0 ${
                 dragOverTarget === '__new__'
                   ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)]'
-                  : 'border-[var(--daw-border)]'
+                  : 'bg-transparent border-[var(--daw-border)]'
               }`}
               style={{ width: `${timelinePixelWidth}px` }}
             >
@@ -4568,18 +4568,18 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                   }
                 }}
                 onDrop={(e) => handleDropOnTarget(e, track.id)}
-                className={`border-b flex items-stretch transition-colors cursor-pointer relative select-none m-0 ${
+                className={`flex items-stretch transition-colors cursor-pointer relative select-none m-0 ${
                   isDraggedTrackSource ? 'opacity-50' : ''
                 } ${
                   isExternalDropHover || isInternalDragTarget
-                    ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] ring-1 ring-inset ring-[var(--daw-accent)]'
+                    ? 'bg-[var(--daw-accent-soft)] ring-1 ring-inset ring-[var(--daw-accent)]'
                     : isTrackSolidMatte
-                    ? 'border-white/[0.08]'
+                    ? ''
                     : isSelected
-                    ? 'bg-[color-mix(in_srgb,var(--daw-selection)_2.5%,transparent)] border-white/[0.04]'
+                    ? 'bg-[color-mix(in_srgb,var(--daw-selection)_2.5%,transparent)]'
                     : trackIdx % 2 === 1
-                    ? 'bg-[color-mix(in_srgb,var(--daw-surface-alt)_18%,transparent)] hover:bg-[var(--daw-surface-alt)]/34 border-white/[0.04]'
-                    : 'bg-transparent hover:bg-[var(--daw-surface-alt)]/28 border-white/[0.04]'
+                    ? 'bg-[color-mix(in_srgb,var(--daw-surface-alt)_18%,transparent)] hover:bg-[var(--daw-surface-alt)]/34'
+                    : 'bg-transparent hover:bg-[var(--daw-surface-alt)]/28'
                 }`}
                 style={{
                   height: `${Math.round(rowTotalH)}px`,
@@ -4589,20 +4589,27 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         ? trackRowTokens.clipBodySolidBg
                         : `color-mix(in srgb, ${trackRowTokens.clipBodySolidBg} 44%, var(--daw-surface))`
                       : undefined,
-                  borderTop: isDraggedTrackTargetAbove ? '2px solid var(--daw-accent)' : undefined,
-                  borderBottom: isDraggedTrackTargetBelow ? '2px solid var(--daw-accent)' : undefined,
-                  borderBottomColor:
-                    isExternalDropHover || isInternalDragTarget
-                      ? 'var(--daw-accent)'
-                      : undefined,
-                  boxShadow:
-                    isSelected && !isExternalDropHover && !isInternalDragTarget
-                      ? 'inset 2px 0 0 color-mix(in srgb, var(--daw-selection) 40%, transparent)'
-                      : undefined,
+                  boxShadow: isDraggedTrackTargetAbove
+                    ? 'inset 0 2px 0 var(--daw-accent)'
+                    : isDraggedTrackTargetBelow
+                    ? 'inset 0 -2px 0 var(--daw-accent)'
+                    : isExternalDropHover || isInternalDragTarget
+                    ? 'inset 0 -1px 0 var(--daw-accent)'
+                    : isSelected
+                    ? 'inset 2px 0 0 color-mix(in srgb, var(--daw-selection) 40%, transparent)'
+                    : undefined,
                 }}
               >
                 {/* Track Timeline Lane + Optional Inline Automation Lanes */}
-                <div className="flex flex-col shrink-0" style={{ width: `${timelinePixelWidth}px` }}>
+                <div
+                  className="flex flex-col shrink-0"
+                  style={{
+                    width: `${timelinePixelWidth}px`,
+                    boxShadow: isTrackSolidMatte
+                      ? 'inset 0 -1px 0 var(--daw-border-strong)'
+                      : 'inset 0 -1px 0 var(--daw-border)',
+                  }}
+                >
                 <div
                   data-timeline-surface="true"
                   data-timeline-lane={track.id}
@@ -5019,7 +5026,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     const subViewStart = trimA + (bucket.startPx / clipWidth) * trimSpan;
                     const subViewEnd = trimA + (bucket.endPx / clipWidth) * trimSpan;
 
-                    const isAudioSolidMatte = Boolean(clip.solidMatte ?? track.solidMatte);
+                    const isAudioSolidMatte = Boolean(clip.solidMatte ?? track.solidMatte ?? true);
                     const audioTokens = deriveTrackVisualTokens(
                       clip.color || track.color,
                       isMergeTarget || isWholeClipSelected || isExternalDropHover,
@@ -5644,7 +5651,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 return (
                                   <div
                                     key={`loop-seg-${seg.index}`}
-                                    className="absolute top-0 bottom-0 overflow-hidden z-[5] daw-waveform-glow"
+                                    className={`absolute top-0 bottom-0 overflow-hidden z-[5] ${
+                                      audioTokens.isSolidMatte ? '' : 'daw-waveform-glow'
+                                    }`}
                                     style={{
                                       left: `${segLeftInClip - renderStartInClip}px`,
                                       width: `${Math.max(4, segWidthPx)}px`,
@@ -5700,7 +5709,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           ) : (
                             bucket.hasWindow && (
                               <div
-                                className="absolute top-0 bottom-0 overflow-hidden z-[5] daw-waveform-glow"
+                                className={`absolute top-0 bottom-0 overflow-hidden z-[5] ${
+                                  audioTokens.isSolidMatte ? '' : 'daw-waveform-glow'
+                                }`}
                                 style={{
                                   left: `${bucket.startPx - renderStartInClip}px`,
                                   width: `${Math.max(8, bucket.endPx - bucket.startPx)}px`,
@@ -5983,7 +5994,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           selectedClip?.clipKind === 'midi'));
                     const midiClipDisplayName = clip.name || track.name;
 
-                    const isMidiSolidMatte = Boolean(clip.solidMatte ?? track.solidMatte);
+                    const isMidiSolidMatte = Boolean(clip.solidMatte ?? track.solidMatte ?? true);
                     const midiTokens = deriveTrackVisualTokens(
                       clip.color || track.color,
                       isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover,
@@ -6824,7 +6835,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             triggerOrigin: 'track',
                           });
                         }}
-                        className="sticky right-0 w-9 border-l border-[color-mix(in_srgb,var(--daw-lane-divider)_72%,rgba(255,255,255,0.14))] py-1 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
+                        className="sticky right-0 w-9 border-l border-b border-[var(--daw-border)] py-1 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
                         style={{
                           borderLeft: groupColorBar ? `3px solid ${groupColorBar}` : undefined,
                           borderRight: `3px solid ${ctrlTokens.railColor}`,
@@ -6974,7 +6985,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           triggerOrigin: 'track',
                         });
                       }}
-                      className={`sticky right-0 border-l border-[color-mix(in_srgb,var(--daw-lane-divider)_72%,rgba(255,255,255,0.16))] py-1.5 flex flex-col justify-center gap-1 shrink-0 liquid-glass-track-controls z-30 overflow-hidden ${
+                      className={`sticky right-0 border-l border-b border-[var(--daw-border)] py-1.5 flex flex-col justify-center gap-1 shrink-0 liquid-glass-track-controls z-30 overflow-hidden ${
                         isGroupedChild ? 'pl-2.5 pr-2' : 'px-2.5'
                       }`}
                       style={{
@@ -7464,17 +7475,15 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       onDropAssetOnTrack?.('master', 0, { kind: 'vst', vstPluginId: vstId });
                     }
                   }}
-                  className={`border-b flex items-stretch relative select-none shrink-0 transition-colors cursor-pointer ${
+                  className={`flex items-stretch relative select-none shrink-0 transition-colors cursor-pointer ${
                     dragOverTarget === 'master'
-                      ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] ring-1 ring-inset ring-[var(--daw-accent)]'
+                      ? 'bg-[var(--daw-accent-soft)] ring-1 ring-inset ring-[var(--daw-accent)]'
                       : isMasterSelected
                       ? 'bg-[color-mix(in_srgb,var(--daw-selection)_2.5%,transparent)]'
                       : 'bg-transparent hover:bg-[var(--daw-surface-alt)]/30'
                   }`}
                   style={{
                     height: `${masterRowH}px`,
-                    borderBottomColor:
-                      dragOverTarget === 'master' ? 'var(--daw-accent)' : 'var(--daw-lane-divider)',
                     boxShadow:
                       isMasterSelected && dragOverTarget !== 'master'
                         ? 'inset 2px 0 0 color-mix(in srgb, var(--daw-selection) 38%, transparent)'
@@ -7482,7 +7491,13 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                   }}
                 >
                   {/* Master Timeline Lane + Optional Master Automation Curves */}
-                  <div className="flex flex-col shrink-0" style={{ width: `${timelinePixelWidth}px` }}>
+                  <div
+                    className="flex flex-col shrink-0"
+                    style={{
+                      width: `${timelinePixelWidth}px`,
+                      boxShadow: `inset 0 -1px 0 ${dragOverTarget === 'master' ? 'var(--daw-accent)' : 'var(--daw-lane-divider)'}`,
+                    }}
+                  >
                     <div
                       data-testid="master-track-lane"
                       data-timeline-surface="true"
@@ -7550,7 +7565,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       data-track-controls="true"
                       data-selected={isMasterSelected ? 'true' : 'false'}
                       data-timeline-cursor-allow="true"
-                      className="sticky right-0 w-9 border-l border-[color-mix(in_srgb,var(--daw-lane-divider)_72%,rgba(255,255,255,0.14))] py-1 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
+                      className="sticky right-0 w-9 border-l border-b border-[var(--daw-border)] py-1 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
                       style={{
                         borderRight: '3px solid var(--daw-accent)',
                         outline: isMasterSelected
@@ -7591,7 +7606,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       data-track-controls="true"
                       data-selected={isMasterSelected ? 'true' : 'false'}
                       data-timeline-cursor-allow="true"
-                      className="sticky right-0 border-l border-[color-mix(in_srgb,var(--daw-lane-divider)_72%,rgba(255,255,255,0.16))] px-2.5 py-1.5 flex flex-col justify-center gap-1 shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
+                      className="sticky right-0 border-l border-b border-[var(--daw-border)] px-2.5 py-1.5 flex flex-col justify-center gap-1 shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
                       style={{
                         width: `${trackControlsWidth}px`,
                         borderRight: '3.5px solid var(--daw-accent)',
@@ -7723,12 +7738,12 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 {/* ABLETON-STYLE MASTER RETURNS / SEND FX DRAWER (Lives directly inside Master Track Section) */}
                 <div
                   data-testid="master-returns-drawer"
-                  className="flex flex-col shrink-0 bg-[var(--daw-surface-alt)]/80 border-b border-[var(--daw-lane-divider)]"
+                  className="flex flex-col shrink-0 bg-[var(--daw-surface-alt)]/80"
                 >
                   {/* Sub-header Bar for Send & Return FX Inside Master */}
-                  <div className="flex items-stretch h-7 border-b border-[var(--daw-border)]">
+                  <div className="flex items-stretch h-7">
                     <div
-                      className="flex items-center px-4 shrink-0 text-[9px] font-mono text-[var(--daw-text-subtle)] bg-[var(--daw-surface)]/82"
+                      className="flex items-center px-4 shrink-0 text-[9px] font-mono text-[var(--daw-text-subtle)] bg-[var(--daw-surface)]/82 border-b border-[var(--daw-border)]"
                       style={{ width: `${timelinePixelWidth}px` }}
                     >
                       <button
@@ -7752,7 +7767,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     </div>
                     {!hideRightTrackControls && (
                     <div
-                      className={`sticky right-0 border-l border-[color-mix(in_srgb,var(--daw-lane-divider)_72%,rgba(255,255,255,0.14))] flex items-center justify-between shrink-0 liquid-glass-track-controls z-30 ${
+                      className={`sticky right-0 border-l border-b border-[var(--daw-border)] flex items-center justify-between shrink-0 liquid-glass-track-controls z-30 ${
                         isTrackControlsMinimized ? 'w-9 justify-center px-0' : 'px-2'
                       }`}
                       style={!isTrackControlsMinimized ? { width: `${trackControlsWidth}px` } : undefined}
@@ -7823,11 +7838,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             e.stopPropagation();
                             handleDropOnTarget(e, ret.id);
                           }}
-                          className={`border-b border-white/[0.06] flex items-stretch relative select-none transition-colors cursor-pointer ${
+                          className={`flex items-stretch relative select-none transition-colors cursor-pointer ${
                             dragOverTarget === ret.id
-                              ? 'bg-[#38bdf8]/15 border-[#38bdf8]'
+                              ? 'bg-[#38bdf8]/15 ring-1 ring-inset ring-[#38bdf8]'
                               : isRetSelected
-                              ? 'bg-[color-mix(in_srgb,var(--daw-selection)_2%,transparent)]'
+                              ? 'bg-[color-mix(in_srgb,var(--daw-selection)_2.5%,transparent)]'
                               : 'bg-black/20 hover:bg-white/[0.03]'
                           }`}
                           style={{
@@ -7838,7 +7853,13 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           }}
                         >
                           {/* Return Timeline Surface & Return Automation */}
-                          <div className="flex flex-col shrink-0" style={{ width: `${timelinePixelWidth}px` }}>
+                          <div
+                            className="flex flex-col shrink-0"
+                            style={{
+                              width: `${timelinePixelWidth}px`,
+                              boxShadow: `inset 0 -1px 0 ${dragOverTarget === ret.id ? '#38bdf8' : 'var(--daw-border)'}`,
+                            }}
+                          >
                             <div
                               data-timeline-surface="true"
                               data-timeline-lane={ret.id}
@@ -7935,7 +7956,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 lastInteractionFocusRef.current = 'track';
                                 onSelectTrack(ret.id);
                               }}
-                              className="sticky right-0 w-9 border-l border-[color-mix(in_srgb,var(--daw-lane-divider)_72%,rgba(255,255,255,0.14))] py-1 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
+                              className="sticky right-0 w-9 border-l border-b border-[var(--daw-border)] py-1 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
                               style={{ borderRight: '3px solid #38bdf8' }}
                             >
                               <span
@@ -7964,7 +7985,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 lastInteractionFocusRef.current = 'track';
                                 onSelectTrack(ret.id);
                               }}
-                              className="sticky right-0 border-l border-[color-mix(in_srgb,var(--daw-lane-divider)_72%,rgba(255,255,255,0.14))] px-2 py-1 flex flex-col justify-center gap-[3px] shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
+                              className="sticky right-0 border-l border-b border-[var(--daw-border)] px-2 py-1 flex flex-col justify-center gap-[3px] shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
                               style={{
                                 width: `${trackControlsWidth}px`,
                                 borderRight: `3px solid #38bdf8`,
@@ -8112,7 +8133,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 (draggingSelection?.hasMoved && draggingSelection.targetTrackId === '__new__') ||
                 (draggingGridSlices?.hasMoved && draggingGridSlices.targetTrackId === '__new__')
                   ? 'bg-[#1a2c22]/80 border-t-2 border-dashed border-[#57d99f] text-[#57d99f]'
-                  : 'border-[color-mix(in_srgb,var(--daw-lane-divider)_55%,transparent)] text-[#55665d] hover:text-[#7e8f86]'
+                  : 'border-[color-mix(in_srgb,var(--daw-lane-divider)_55%,transparent)] bg-transparent text-[#55665d] hover:text-[#7e8f86]'
               }`}
               style={{
                 width: `${timelinePixelWidth}px`,
@@ -8150,7 +8171,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           ? activeClipObj?.color || activePopTrack?.color || '#284a40'
           : activePopTrack?.color || '#284a40';
         const resolvedSolidMatte = isClipTarget
-          ? Boolean(activeClipObj?.solidMatte ?? activePopTrack?.solidMatte)
+          ? Boolean(activeClipObj?.solidMatte ?? activePopTrack?.solidMatte ?? true)
           : Boolean(activePopTrack?.solidMatte);
 
         return (
@@ -8444,7 +8465,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             timelineCtxMenu.clipKind === 'audio' ? true : targetMidiNotes.length > 0;
 
           const activeClipSolidMatte = Boolean(
-            (targetAudioClip || targetMidiClip)?.solidMatte ?? ctxTrack.solidMatte
+            (targetAudioClip || targetMidiClip)?.solidMatte ?? ctxTrack.solidMatte ?? true
           );
           const toggleClipSolidMatte = () => {
             if (!timelineCtxMenu.clipId || !timelineCtxMenu.clipKind) return;
@@ -8874,7 +8895,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       const bodyClip = bodyAudio || bodyMidi;
                       if (!bodyClip) return [];
                       const bodyClipName = bodyClip.name || ctxTrack.name;
-                      const bodyClipSolidMatte = Boolean(bodyClip.solidMatte ?? ctxTrack.solidMatte);
+                      const bodyClipSolidMatte = Boolean(bodyClip.solidMatte ?? ctxTrack.solidMatte ?? true);
                       return [
                         {
                           id: 'rename-clip-body',

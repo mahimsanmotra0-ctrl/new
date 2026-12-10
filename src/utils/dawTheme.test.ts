@@ -151,11 +151,11 @@ test('dawTheme catalog, Light/Dark modes, Display Settings & Apple Liquid Glass'
     assert.ok(parseInt(vars['--daw-track-ctrl-w'], 10) < 256);
   });
 
-  await t.test('defaults Contrast ON at 50%, defaults Gridlines Intensity to 90% with non-whitish colors, and keeps Piano Roll heavily frosted', () => {
+  await t.test('defaults Contrast ON at 50%, defaults Gridlines Intensity to 70% with non-whitish colors, and keeps Piano Roll heavily frosted', () => {
     assert.equal(DEFAULT_HIGH_CONTRAST, true);
     assert.equal(DEFAULT_HIGH_CONTRAST_LEVEL, 0.5);
-    assert.equal(DEFAULT_GRID_VISIBILITY, 0.9);
-    assert.equal(DEFAULT_DISPLAY_SETTINGS.gridVisibility, 0.9);
+    assert.equal(DEFAULT_GRID_VISIBILITY, 0.7);
+    assert.equal(DEFAULT_DISPLAY_SETTINGS.gridVisibility, 0.7);
 
     assert.equal(clampGridVisibility(0), 0.15);
     assert.equal(clampGridVisibility(5), 2.0);
@@ -177,7 +177,7 @@ test('dawTheme catalog, Light/Dark modes, Display Settings & Apple Liquid Glass'
     );
     assert.ok(
       extractAlpha(defaultGrid['--daw-grid-beat-line']) >= 0.11,
-      'Default grid beat visibility should remain readable at 90% default intensity'
+      'Default grid beat visibility should remain readable at 70% default intensity'
     );
     assert.ok(
       !defaultGrid['--daw-grid-bar-line'].startsWith('rgba(255, 255, 255'),

@@ -333,10 +333,10 @@ export function deriveTrackVisualTokens(
 
     const noteAndWaveInk = bodyIsVeryBright ? '#101814' : '#ffffff';
     const gridInk = bodyIsVeryBright ? '#0c1511' : '#ffffff';
-    const gridMajor = hexToRgba(gridInk, isSelected ? 0.20 : 0.15);
-    const gridBar = hexToRgba(gridInk, isSelected ? 0.12 : 0.09);
-    const gridBeat = hexToRgba(gridInk, isSelected ? 0.065 : 0.048);
-    const gridSub = hexToRgba(gridInk, isSelected ? 0.034 : 0.024);
+    const gridMajor = hexToRgba(gridInk, isSelected ? 0.42 : 0.34);
+    const gridBar = hexToRgba(gridInk, isSelected ? 0.30 : 0.24);
+    const gridBeat = hexToRgba(gridInk, isSelected ? 0.18 : 0.14);
+    const gridSub = hexToRgba(gridInk, isSelected ? 0.10 : 0.075);
 
     const outlineHex = bodyIsVeryBright
       ? mixHexColors(matteBodyHex, '#0c1612', 0.30)
@@ -364,11 +364,11 @@ export function deriveTrackVisualTokens(
       clipHeaderBg: 'none',
       clipHeaderSolidBg: matteHeaderHex,
       clipHeaderInkColor: headerInk,
-      clipBorderColor: isSelected ? selectedOutlineHex : hexToRgba(outlineHex, 0.65),
+      clipBorderColor: isSelected ? selectedOutlineHex : hexToRgba(outlineHex, 0.78),
       clipSpecularColor: 'rgba(255, 255, 255, 0)',
       clipShadow: isSelected
-        ? `0 0 0 1px ${hexToRgba(selectedOutlineHex, 0.72)}, 0 6px 18px rgba(0, 0, 0, 0.30)`
-        : `0 1px 4px rgba(0, 0, 0, 0.22)`,
+        ? `0 0 0 1px ${hexToRgba(selectedOutlineHex, 0.82)}, 0 4px 14px rgba(0, 0, 0, 0.32)`
+        : `0 1px 3px rgba(0, 0, 0, 0.24)`,
       metaMutedColor: hexToRgba(headerInk, 0.82),
       isSolidMatte: true,
       clipGridColorMajor: gridMajor,
