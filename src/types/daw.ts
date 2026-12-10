@@ -132,6 +132,8 @@ export interface AudioClipData {
   fadeInCurve?: WaveformFadeCurve;
   fadeOutCurve?: WaveformFadeCurve;
   reverse?: boolean;
+  color?: string;
+  solidMatte?: boolean;
   fxChain?: MasterFxChainNode[];
   clipEnvelopes?: ClipEnvelopeLane[];
   clipEnvelopeState?: ClipEnvelopeEditorState;
@@ -365,6 +367,7 @@ export interface MidiClipData {
   memoryDurationBeats?: number;
   archivedNotes?: MidiNote[];
   color?: string;
+  solidMatte?: boolean;
   fxChain?: MasterFxChainNode[];
   clipEnvelopes?: ClipEnvelopeLane[];
   clipEnvelopeState?: ClipEnvelopeEditorState;
@@ -1102,6 +1105,7 @@ export interface Track {
   name: string;
   type: TrackType;
   color: string;
+  solidMatte?: boolean;
   instrumentSymbol?: InstrumentSymbolId;
   // Live Audio / Vocal Recording Input Routing
   recordArmed?: boolean;

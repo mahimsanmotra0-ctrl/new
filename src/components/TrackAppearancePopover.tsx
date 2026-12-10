@@ -16,9 +16,12 @@ interface TrackAppearancePopoverProps {
   isOpen: boolean;
   anchorRect: DOMRect | null;
   trackName: string;
+  targetKind?: 'track' | 'clip';
   color: string;
+  solidMatte?: boolean;
   symbolId: InstrumentSymbolId;
   onChangeColor: (hex: string) => void;
+  onToggleSolidMatte?: (solidMatte: boolean) => void;
   onChangeSymbol: (symbolId: InstrumentSymbolId) => void;
   onClose: () => void;
 }
@@ -27,9 +30,12 @@ export const TrackAppearancePopover: React.FC<TrackAppearancePopoverProps> = ({
   isOpen,
   anchorRect,
   trackName,
+  targetKind = 'track',
   color,
+  solidMatte = false,
   symbolId,
   onChangeColor,
+  onToggleSolidMatte,
   onChangeSymbol,
   onClose,
 }) => {
@@ -133,7 +139,7 @@ export const TrackAppearancePopover: React.FC<TrackAppearancePopoverProps> = ({
 
   if (!isOpen || !anchorRect) return null;
 
-  const tokens = deriveTrackVisualTokens(color, true);
+  const tokens = deriveTrackVisualTokens(color, true, 'dark', { solidMatte });
   const pureHueHex = hsvToHex(hsv.h, 100, 100);
 
   return createPortal(
@@ -161,7 +167,9 @@ export const TrackAppearancePopover: React.FC<TrackAppearancePopoverProps> = ({
           <div className="min-w-0">
             <div className="text-[11px] font-bold text-[#eef5f1] truncate">{trackName}</div>
             <div className="text-[8.5px] font-mono text-[#8fa197] uppercase tracking-wider">
-              Color Spectrum &amp; Instrument Symbol
+              {targetKind === 'clip'
+                ? 'Clip Color & Solid Matte Finish'
+                : 'Color Spectrum, Matte Finish & Symbol'}
             </div>
           </div>
         </div>
@@ -303,6 +311,42 @@ export const TrackAppearancePopover: React.FC<TrackAppearancePopoverProps> = ({
               })}
             </div>
           </div>
+
+          {/* Surface Finish Selector: Liquid Glass vs Solid Matte Finish */}
+          {onToggleSolidMatte && (
+            <div className="pt-1 border-t border-white/[0.08] space-y-1">
+              <div className="flex items-center justify-between text-[8px] font-mono uppercase tracking-wider text-[#788a80]">
+                <span>Surface Finish</span>
+                <span className="text-[#9db0a6]">{solidMatte ? 'Solid Matte' : 'Liquid Glass'}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1 bg-black/35 p-0.5 rounded-[5px] border border-white/[0.08]">
+                <button
+                  type="button"
+                  data-testid="appearance-finish-glass-btn"
+                  onClick={() => onToggleSolidMatte(false)}
+                  className={`py-1 px-1.5 rounded-[4px] text-[8.5px] font-semibold transition-colors cursor-pointer ${
+                    !solidMatte
+                      ? 'bg-white/[0.14] text-white border border-white/[0.18]'
+                      : 'text-[#8fa197] hover:text-white'
+                  }`}
+                >
+                  Liquid Glass
+                </button>
+                <button
+                  type="button"
+                  data-testid="appearance-finish-matte-btn"
+                  onClick={() => onToggleSolidMatte(true)}
+                  className={`py-1 px-1.5 rounded-[4px] text-[8.5px] font-semibold transition-colors cursor-pointer ${
+                    solidMatte
+                      ? 'bg-[var(--daw-accent)] text-[#0a130f] font-bold'
+                      : 'text-[#8fa197] hover:text-white'
+                  }`}
+                >
+                  Solid Matte
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* RIGHT: Major Instrument Symbols Grid */}

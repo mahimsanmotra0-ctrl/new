@@ -12,6 +12,7 @@
  */
 
 import React, { useRef, useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Plus,
   Upload,
@@ -121,6 +122,24 @@ import {
   stepBrowserHistoryBack,
   stepBrowserHistoryForward,
 } from '../utils/studioBrowserHistory';
+import {
+  createInitialDragWiggleState,
+  decayDragWiggleState,
+  formatDragWiggleTransform,
+  stepDragWiggleState,
+} from '../utils/dragWiggleMath';
+
+let transparentDragImg: HTMLCanvasElement | null = null;
+function getTransparentDragImage(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!transparentDragImg) {
+    const c = document.createElement('canvas');
+    c.width = 1;
+    c.height = 1;
+    transparentDragImg = c;
+  }
+  return transparentDragImg;
+}
 
 const DEFAULT_INSTRUMENT_BAY_ORDER = [
   'blank_midi',
@@ -560,6 +579,103 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   );
   const draggingWidgetRef = useRef<{ group: 'bay' | 'keys' | 'section'; id: string } | null>(null);
   const [dragOverWidgetKey, setDragOverWidgetKey] = useState<string | null>(null);
+
+  const [browserDragGhost, setBrowserDragGhost] = useState<{
+    id: string;
+    label: string;
+    subtitle?: string;
+    accentColor: string;
+    x: number;
+    y: number;
+    transform: string;
+  } | null>(null);
+  const browserDragWiggleRef = useRef(createInitialDragWiggleState(0, 0, 0));
+  const browserDragDecayRef = useRef<number | null>(null);
+
+  const startBrowserDragGhost = (
+    e: React.DragEvent,
+    id: string,
+    label: string,
+    accentColor: string = '#57d99f',
+    subtitle?: string
+  ) => {
+    const img = getTransparentDragImage();
+    if (img && e.dataTransfer?.setDragImage) {
+      try {
+        e.dataTransfer.setDragImage(img, 0, 0);
+      } catch {
+        // ignore if unsupported in headless browser
+      }
+    }
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const initialWiggle = createInitialDragWiggleState(e.clientX, e.clientY, now);
+    browserDragWiggleRef.current = initialWiggle;
+    setBrowserDragGhost({
+      id,
+      label,
+      subtitle,
+      accentColor,
+      x: e.clientX,
+      y: e.clientY,
+      transform: formatDragWiggleTransform(
+        initialWiggle.angleDeg,
+        initialWiggle.scale,
+        initialWiggle.liftY
+      ),
+    });
+  };
+
+  const stopBrowserDragGhost = () => {
+    if (browserDragDecayRef.current !== null) {
+      window.clearTimeout(browserDragDecayRef.current);
+      browserDragDecayRef.current = null;
+    }
+    setBrowserDragGhost(null);
+  };
+
+  useEffect(() => {
+    if (!browserDragGhost) return;
+    const handleDragOver = (ev: DragEvent) => {
+      if (ev.clientX === 0 && ev.clientY === 0) return;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const next = stepDragWiggleState(browserDragWiggleRef.current, ev.clientX, ev.clientY, now, {
+        maxTiltDeg: 2.6,
+        liftScale: 1.018,
+      });
+      browserDragWiggleRef.current = next;
+      const transform = formatDragWiggleTransform(next.angleDeg, next.scale, next.liftY);
+      setBrowserDragGhost((prev) =>
+        prev
+          ? {
+              ...prev,
+              x: ev.clientX,
+              y: ev.clientY,
+              transform,
+            }
+          : null
+      );
+      if (browserDragDecayRef.current !== null) {
+        window.clearTimeout(browserDragDecayRef.current);
+      }
+      browserDragDecayRef.current = window.setTimeout(() => {
+        const decayed = decayDragWiggleState(browserDragWiggleRef.current);
+        browserDragWiggleRef.current = decayed;
+        const settled = formatDragWiggleTransform(decayed.angleDeg, decayed.scale, decayed.liftY);
+        setBrowserDragGhost((prev) => (prev ? { ...prev, transform: settled } : null));
+      }, 75);
+    };
+    const handleDragDone = () => {
+      stopBrowserDragGhost();
+    };
+    window.addEventListener('dragover', handleDragOver);
+    window.addEventListener('dragend', handleDragDone);
+    window.addEventListener('drop', handleDragDone);
+    return () => {
+      window.removeEventListener('dragover', handleDragOver);
+      window.removeEventListener('dragend', handleDragDone);
+      window.removeEventListener('drop', handleDragDone);
+    };
+  }, [Boolean(browserDragGhost)]);
 
   useEffect(() => {
     try {
@@ -1775,8 +1891,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                                     );
                                   }
                                   e.dataTransfer.setData('text/plain', entry.name);
+                                  startBrowserDragGhost(e, entry.id, entry.name, '#57d99f', entry.subtitle);
                                 }}
-                                className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing ${
+                                onDragEnd={stopBrowserDragGhost}
+                                className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 group cursor-grab active:cursor-grabbing transition-transform duration-150 ${
+                                  browserDragGhost?.id === entry.id ? 'fl-drag-wiggle-soft opacity-75' : ''
+                                } ${
                                   isSelected
                                     ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
                                     : ''
@@ -1986,10 +2106,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     onDragStart={(e) => {
                       draggingWidgetRef.current = { group: 'section', id: 'track_bay' };
                       e.dataTransfer.setData('text/plain', 'Instrument Track Bay');
+                      startBrowserDragGhost(e, 'section:track_bay', 'Instrument Track Bay', '#88bba3');
                     }}
                     onDragEnd={() => {
                       draggingWidgetRef.current = null;
                       setDragOverWidgetKey(null);
+                      stopBrowserDragGhost();
                     }}
                     className="text-[9px] font-bold text-[#e6ece9] uppercase tracking-wide flex items-center gap-1.5 cursor-grab active:cursor-grabbing"
                     title="Drag or use arrows to move Instrument Track Bay up/down"
@@ -2038,6 +2160,13 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           draggingWidgetRef.current = { group: 'bay', id: widget.id };
                           e.dataTransfer.setData('application/json', JSON.stringify(widget.dragPayload));
                           e.dataTransfer.setData('text/plain', widget.dragPlainText);
+                          startBrowserDragGhost(
+                            e,
+                            `bay:${widget.id}`,
+                            widget.dragPlainText,
+                            widget.dragPayload.color || '#57d99f',
+                            'Instrument'
+                          );
                         }}
                         onDragOver={(e) => {
                           if (draggingWidgetRef.current?.group === 'bay') {
@@ -2058,8 +2187,11 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         onDragEnd={() => {
                           draggingWidgetRef.current = null;
                           setDragOverWidgetKey(null);
+                          stopBrowserDragGhost();
                         }}
                         className={`group rounded-[7px] liquid-glass-item transition-all flex items-center justify-between gap-1 px-2 py-1.5 cursor-grab active:cursor-grabbing ${
+                          browserDragGhost?.id === `bay:${widget.id}` ? 'fl-drag-wiggle-soft opacity-75' : ''
+                        } ${
                           dragOverWidgetKey === dropKey ||
                           (selectedBrowserItem?.id === `core_${widget.id}` &&
                             selectedBrowserItem?.kind === 'core_instrument')
@@ -2171,10 +2303,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     onDragStart={(e) => {
                       draggingWidgetRef.current = { group: 'section', id: 'keys' };
                       e.dataTransfer.setData('text/plain', 'Keys');
+                      startBrowserDragGhost(e, 'section:keys', 'Keys', '#d4a359');
                     }}
                     onDragEnd={() => {
                       draggingWidgetRef.current = null;
                       setDragOverWidgetKey(null);
+                      stopBrowserDragGhost();
                     }}
                     className="flex items-center gap-1.5 cursor-grab active:cursor-grabbing"
                     title="Drag or use arrows to move Keys widget up/down"
@@ -2231,6 +2365,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                             })
                           );
                           e.dataTransfer.setData('text/plain', item.name);
+                          startBrowserDragGhost(e, `keys:${item.skinId}`, item.name, '#d4a359', 'Key Instrument');
                         }}
                         onDragOver={(e) => {
                           if (draggingWidgetRef.current?.group === 'keys') {
@@ -2251,8 +2386,11 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         onDragEnd={() => {
                           draggingWidgetRef.current = null;
                           setDragOverWidgetKey(null);
+                          stopBrowserDragGhost();
                         }}
                         className={`group px-2 py-1.5 rounded-[7px] liquid-glass-item transition-all flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                          browserDragGhost?.id === `keys:${item.skinId}` ? 'fl-drag-wiggle-soft opacity-75' : ''
+                        } ${
                           dragOverWidgetKey === dropKey ||
                           (selectedBrowserItem?.id === `key_${item.skinId}` &&
                             selectedBrowserItem?.kind === 'key_instrument')
@@ -2420,8 +2558,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           JSON.stringify({ ...smp, dragKind: 'sample' })
                         );
                         e.dataTransfer.setData('text/plain', smp.name);
+                        startBrowserDragGhost(e, `sample:${smp.id}`, smp.name, '#57d99f', `${smp.durationSeconds}s Sample`);
                       }}
-                      className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between group cursor-grab ${
+                      onDragEnd={stopBrowserDragGhost}
+                      className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between group cursor-grab transition-transform duration-150 ${
+                        browserDragGhost?.id === `sample:${smp.id}` ? 'fl-drag-wiggle-soft opacity-75' : ''
+                      } ${
                         isSelected
                           ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
                           : ''
@@ -2515,7 +2657,9 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       })
                     );
                     e.dataTransfer.setData('text/plain', 'Master Limiter & Soft Clipper');
+                    startBrowserDragGhost(e, 'fx:master_dynamics', 'Master Limiter & Soft Clipper', '#57d99f', 'Master Dynamics');
                   }}
+                  onDragEnd={stopBrowserDragGhost}
                   onClick={() => {
                     recordBrowserItemSelection(
                       {
@@ -2529,6 +2673,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     onOpenMasterLimiter?.();
                   }}
                   className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                    browserDragGhost?.id === 'fx:master_dynamics' ? 'fl-drag-wiggle-soft opacity-75' : ''
+                  } ${
                     selectedBrowserItem?.id === 'master_dynamics' && selectedBrowserItem?.kind === 'fx'
                       ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
                       : ''
@@ -2582,7 +2728,9 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         })
                       );
                       e.dataTransfer.setData('text/plain', 'Equalizer (AbleEQ Pro)');
+                      startBrowserDragGhost(e, 'fx:parametric_eq', 'Equalizer (AbleEQ Pro)', '#57d99f', '24-Band EQ');
                     }}
+                    onDragEnd={stopBrowserDragGhost}
                     onClick={() => {
                       recordBrowserItemSelection(
                         {
@@ -2596,6 +2744,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       onOpenAbleEqPro('master');
                     }}
                     className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                      browserDragGhost?.id === 'fx:parametric_eq' ? 'fl-drag-wiggle-soft opacity-75' : ''
+                    } ${
                       selectedBrowserItem?.id === 'parametric_eq' && selectedBrowserItem?.kind === 'fx'
                         ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
                         : ''
@@ -2685,8 +2835,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                       })
                     );
                     e.dataTransfer.setData('text/plain', 'Brickwall Limiter');
+                    startBrowserDragGhost(e, 'fx:brickwall_limiter', 'Brickwall Limiter', '#ef4444', 'Dynamics');
                   }}
+                  onDragEnd={stopBrowserDragGhost}
                   className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                    browserDragGhost?.id === 'fx:brickwall_limiter' ? 'fl-drag-wiggle-soft opacity-75' : ''
+                  } ${
                     selectedBrowserItem?.id === 'brickwall_limiter' && selectedBrowserItem?.kind === 'fx'
                       ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
                       : ''
@@ -2773,8 +2927,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                               })
                             );
                             e.dataTransfer.setData('text/plain', fx.name);
+                            startBrowserDragGhost(e, `fx:${fx.id}`, fx.name, fx.accentColor, fx.subtitle);
                           }}
+                          onDragEnd={stopBrowserDragGhost}
                           className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                            browserDragGhost?.id === `fx:${fx.id}` ? 'fl-drag-wiggle-soft opacity-75' : ''
+                          } ${
                             isSelected
                               ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
                               : ''
@@ -2858,8 +3016,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           })
                         );
                         e.dataTransfer.setData('text/plain', mod.name);
+                        startBrowserDragGhost(e, `mod:${mod.kind}`, mod.name, mod.color, mod.sub);
                       }}
+                      onDragEnd={stopBrowserDragGhost}
                       className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                        browserDragGhost?.id === `mod:${mod.kind}` ? 'fl-drag-wiggle-soft opacity-75' : ''
+                      } ${
                         isSelected
                           ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
                           : ''
@@ -2980,8 +3142,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           })
                         );
                         e.dataTransfer.setData('text/plain', vst.name);
+                        startBrowserDragGhost(e, `fxvst:${vst.id}`, vst.name, vst.color, `${vst.format} · ${vst.vendor}`);
                       }}
+                      onDragEnd={stopBrowserDragGhost}
                       className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                        browserDragGhost?.id === `fxvst:${vst.id}` ? 'fl-drag-wiggle-soft opacity-75' : ''
+                      } ${
                         isSelected
                           ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
                           : ''
@@ -3298,8 +3464,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                             })
                           );
                           e.dataTransfer.setData('text/plain', plugin.name);
+                          startBrowserDragGhost(e, `plugin:${plugin.id}`, plugin.name, plugin.color, `${plugin.format} • ${plugin.vendor}`);
                         }}
+                        onDragEnd={stopBrowserDragGhost}
                         className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing group ${
+                          browserDragGhost?.id === `plugin:${plugin.id}` ? 'fl-drag-wiggle-soft opacity-75' : ''
+                        } ${
                           isSelected
                             ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
                             : ''
@@ -3452,8 +3622,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                             })
                           );
                           e.dataTransfer.setData('text/plain', smp.name);
+                          startBrowserDragGhost(e, `user:${smp.id}`, smp.name, '#38bdf8', smp.fileSizeFormatted);
                         }}
+                        onDragEnd={stopBrowserDragGhost}
                         className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between group cursor-grab ${
+                          browserDragGhost?.id === `user:${smp.id}` ? 'fl-drag-wiggle-soft opacity-75' : ''
+                        } ${
                           isSelected
                             ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[#193329]/55'
                             : ''
@@ -4233,6 +4407,39 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
           </div>
         </div>
       </div>
+      {browserDragGhost &&
+        typeof document !== 'undefined' &&
+        document.body &&
+        createPortal(
+          <div
+            data-testid="studio-browser-drag-ghost"
+            className="fixed pointer-events-none z-[140] px-2.5 py-1.5 rounded-[9px] liquid-glass-popover border border-[var(--daw-accent)]/70 shadow-[0_14px_34px_rgba(0,0,0,0.6)] flex items-center gap-2 fl-drag-wiggle-ghost"
+            style={{
+              left: `${browserDragGhost.x + 12}px`,
+              top: `${browserDragGhost.y - 14}px`,
+              transform: browserDragGhost.transform,
+            }}
+          >
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0 shadow-[0_0_8px_currentColor]"
+              style={{
+                backgroundColor: browserDragGhost.accentColor,
+                color: browserDragGhost.accentColor,
+              }}
+            />
+            <div className="min-w-0 max-w-[190px]">
+              <div className="text-[10px] font-semibold text-[var(--daw-text)] truncate">
+                {browserDragGhost.label}
+              </div>
+              {browserDragGhost.subtitle && (
+                <div className="text-[8px] font-mono text-[var(--daw-text-subtle)] truncate">
+                  {browserDragGhost.subtitle}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
     </aside>
   );
 };

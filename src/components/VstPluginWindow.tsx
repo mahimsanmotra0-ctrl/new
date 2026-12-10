@@ -9,7 +9,7 @@
  * - Crash Recovery Card ("Plugin Crashed — Click to Reload Last State") & Missing-Plugin Placeholder.
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Minus,
@@ -34,6 +34,12 @@ import { getVstDefinition, isPluginMissing } from '../utils/vstPlugins';
 import { formatLatencyMs, parsePluginPresetBlob, serializePluginPresetBlob } from '../utils/pdcGraph';
 import { NativeVstBridge } from '../utils/nativeVstBridge';
 import { RotaryKnob } from './RotaryKnob';
+import {
+  createInitialDragWiggleState,
+  decayDragWiggleState,
+  formatDragWiggleTransform,
+  stepDragWiggleState,
+} from '../utils/dragWiggleMath';
 
 interface VstPluginWindowProps {
   instance: VstPluginInstance | null;
@@ -86,6 +92,77 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
     max: number;
     unit?: string;
   } | null>(null);
+  const [windowOffset, setWindowOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isDraggingWindow, setIsDraggingWindow] = useState(false);
+  const [windowWiggleTransform, setWindowWiggleTransform] = useState<string | null>(null);
+  const dragWindowRef = useRef<{
+    startX: number;
+    startY: number;
+    startOffsetX: number;
+    startOffsetY: number;
+  } | null>(null);
+  const dragWiggleRef = useRef(createInitialDragWiggleState(0, 0, 0));
+  const dragWiggleDecayTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setWindowOffset({ x: 0, y: 0 });
+  }, [instance?.instanceId]);
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const drag = dragWindowRef.current;
+      if (!drag) return;
+      const nextWiggle = stepDragWiggleState(
+        dragWiggleRef.current,
+        e.clientX,
+        e.clientY,
+        typeof performance !== 'undefined' ? performance.now() : Date.now(),
+        { maxTiltDeg: 1.9, liftScale: 1.006, activeLiftY: -1 }
+      );
+      dragWiggleRef.current = nextWiggle;
+      setWindowWiggleTransform(
+        formatDragWiggleTransform(nextWiggle.angleDeg, nextWiggle.scale, nextWiggle.liftY)
+      );
+      if (dragWiggleDecayTimerRef.current !== null) {
+        window.clearTimeout(dragWiggleDecayTimerRef.current);
+      }
+      dragWiggleDecayTimerRef.current = window.setTimeout(() => {
+        const decayed = decayDragWiggleState(dragWiggleRef.current);
+        dragWiggleRef.current = decayed;
+        if (dragWindowRef.current) {
+          setWindowWiggleTransform(
+            formatDragWiggleTransform(decayed.angleDeg, decayed.scale, decayed.liftY)
+          );
+        }
+      }, 70);
+
+      setWindowOffset({
+        x: Math.round(drag.startOffsetX + (e.clientX - drag.startX)),
+        y: Math.round(drag.startOffsetY + (e.clientY - drag.startY)),
+      });
+    };
+    const onUp = () => {
+      if (!dragWindowRef.current) return;
+      dragWindowRef.current = null;
+      if (dragWiggleDecayTimerRef.current !== null) {
+        window.clearTimeout(dragWiggleDecayTimerRef.current);
+        dragWiggleDecayTimerRef.current = null;
+      }
+      setIsDraggingWindow(false);
+      setWindowWiggleTransform(null);
+      document.body.style.cursor = '';
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      if (dragWiggleDecayTimerRef.current !== null) {
+        window.clearTimeout(dragWiggleDecayTimerRef.current);
+      }
+      document.body.style.cursor = '';
+    };
+  }, []);
 
   const definition: VstPluginDefinition | undefined = instance
     ? getVstDefinition(instance.pluginId)
@@ -297,9 +374,44 @@ export const VstPluginWindow: React.FC<VstPluginWindowProps> = ({
       data-testid="vst-plugin-wrapper-modal"
       className={`fixed inset-0 ${pinnedAlwaysOnTop ? 'z-[60]' : 'z-50'} flex items-center justify-center bg-black/55 backdrop-blur-sm p-4 select-none`}
     >
-      <div className="relative w-full max-w-3xl bg-[#121614]/90 backdrop-blur-2xl border border-white/[0.08] rounded-xl shadow-[0_24px_64px_rgba(0,0,0,0.65)] flex flex-col text-[#d6ded9] overflow-hidden max-h-[90vh]">
-        {/* WRAPPER TOP CONTROL STRIP */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-white/[0.035] border-b border-white/[0.07]">
+      <div
+        className={`relative w-full max-w-3xl bg-[#121614]/90 backdrop-blur-2xl border border-white/[0.08] rounded-xl flex flex-col text-[#d6ded9] overflow-hidden max-h-[90vh] transition-[box-shadow,transform] duration-150 ${
+          isDraggingWindow
+            ? 'fl-drag-wiggle-active shadow-[0_32px_84px_rgba(0,0,0,0.78)]'
+            : 'shadow-[0_24px_64px_rgba(0,0,0,0.65)]'
+        }`}
+        style={{
+          transform: `translate3d(${windowOffset.x}px, ${windowOffset.y}px, 0)${
+            isDraggingWindow && windowWiggleTransform ? ` ${windowWiggleTransform}` : ''
+          }`,
+        }}
+      >
+        {/* WRAPPER TOP CONTROL STRIP (Draggable) */}
+        <div
+          data-testid="vst-plugin-window-header"
+          onMouseDown={(e) => {
+            if ((e.target as HTMLElement).closest('button, select, input, a, [role="slider"]')) return;
+            e.preventDefault();
+            dragWindowRef.current = {
+              startX: e.clientX,
+              startY: e.clientY,
+              startOffsetX: windowOffset.x,
+              startOffsetY: windowOffset.y,
+            };
+            const initialWiggle = createInitialDragWiggleState(
+              e.clientX,
+              e.clientY,
+              typeof performance !== 'undefined' ? performance.now() : Date.now()
+            );
+            dragWiggleRef.current = initialWiggle;
+            setIsDraggingWindow(true);
+            setWindowWiggleTransform(
+              formatDragWiggleTransform(initialWiggle.angleDeg, initialWiggle.scale, initialWiggle.liftY)
+            );
+            document.body.style.cursor = 'grabbing';
+          }}
+          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-white/[0.035] border-b border-white/[0.07] cursor-grab active:cursor-grabbing"
+        >
           {/* Left: Power/Bypass + Title + CLAP/VST3 Pill */}
           <div className="flex items-center gap-2 min-w-0">
             <button

@@ -2,6 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { GripHorizontal, Minimize2, X } from 'lucide-react';
 import type { BottomDeckTabId } from '../utils/workspaceManager';
+import {
+  createInitialDragWiggleState,
+  decayDragWiggleState,
+  formatDragWiggleTransform,
+  stepDragWiggleState,
+} from '../utils/dragWiggleMath';
 
 export interface FloatingDeckWindowRect {
   x: number;
@@ -110,6 +116,11 @@ export const FloatingDeckWindow: React.FC<FloatingDeckWindowProps> = ({
   const onDockRef = useRef(onDock);
   onDockRef.current = onDock;
 
+  const [isMovingWindow, setIsMovingWindow] = useState(false);
+  const [moveDragTransform, setMoveDragTransform] = useState<string | null>(null);
+  const dragWiggleRef = useRef(createInitialDragWiggleState(0, 0, 0));
+  const dragWiggleDecayTimerRef = useRef<number | null>(null);
+
   const dragSessionRef = useRef<{
     kind: 'move' | `resize-${ResizeDirection}`;
     startX: number;
@@ -143,6 +154,30 @@ export const FloatingDeckWindow: React.FC<FloatingDeckWindowProps> = ({
       const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
 
       if (s.kind === 'move') {
+        const nextWiggle = stepDragWiggleState(
+          dragWiggleRef.current,
+          e.clientX,
+          e.clientY,
+          typeof performance !== 'undefined' ? performance.now() : Date.now(),
+          { maxTiltDeg: 1.9, liftScale: 1.006, activeLiftY: -1 }
+        );
+        dragWiggleRef.current = nextWiggle;
+        setMoveDragTransform(
+          formatDragWiggleTransform(nextWiggle.angleDeg, nextWiggle.scale, nextWiggle.liftY)
+        );
+        if (dragWiggleDecayTimerRef.current !== null) {
+          window.clearTimeout(dragWiggleDecayTimerRef.current);
+        }
+        dragWiggleDecayTimerRef.current = window.setTimeout(() => {
+          const decayed = decayDragWiggleState(dragWiggleRef.current);
+          dragWiggleRef.current = decayed;
+          if (dragSessionRef.current?.kind === 'move') {
+            setMoveDragTransform(
+              formatDragWiggleTransform(decayed.angleDeg, decayed.scale, decayed.liftY)
+            );
+          }
+        }, 70);
+
         const maxX = Math.max(8, vw - Math.min(s.startWidth, 200));
         const minX = -Math.max(0, s.startWidth - 200);
         const nextX = Math.max(minX, Math.min(maxX, s.startLeft + dx));
@@ -216,6 +251,12 @@ export const FloatingDeckWindow: React.FC<FloatingDeckWindowProps> = ({
     const wasMoving = dragSessionRef.current?.kind === 'move';
     const shouldDock = wasMoving && isOverDockRef.current;
     dragSessionRef.current = null;
+    if (dragWiggleDecayTimerRef.current !== null) {
+      window.clearTimeout(dragWiggleDecayTimerRef.current);
+      dragWiggleDecayTimerRef.current = null;
+    }
+    setIsMovingWindow(false);
+    setMoveDragTransform(null);
     document.body.style.cursor = '';
     if (isOverDockRef.current) {
       setDockDropIndicator(false);
@@ -231,6 +272,9 @@ export const FloatingDeckWindow: React.FC<FloatingDeckWindowProps> = ({
     return () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
+      if (dragWiggleDecayTimerRef.current !== null) {
+        window.clearTimeout(dragWiggleDecayTimerRef.current);
+      }
       document.body.style.cursor = '';
       delete document.documentElement.dataset.dockDropActive;
     };
@@ -262,10 +306,19 @@ export const FloatingDeckWindow: React.FC<FloatingDeckWindowProps> = ({
         width: `${rect.width}px`,
         height: `${rect.height}px`,
         zIndex,
+        transform: isOverDock
+          ? 'scale(0.985)'
+          : isMovingWindow && moveDragTransform
+          ? moveDragTransform
+          : undefined,
       }}
       className={`fixed flex flex-col rounded-xl liquid-glass-popover text-[var(--daw-text)] overflow-hidden transition-[box-shadow,transform,opacity] duration-150 ${
+        isMovingWindow ? 'fl-drag-wiggle-active' : ''
+      } ${
         isOverDock
-          ? 'ring-2 ring-[var(--daw-accent)] shadow-[0_0_30px_var(--daw-accent-ring),0_20px_50px_rgba(0,0,0,0.55)] opacity-95 scale-[0.985]'
+          ? 'ring-2 ring-[var(--daw-accent)] shadow-[0_0_30px_var(--daw-accent-ring),0_20px_50px_rgba(0,0,0,0.55)] opacity-95'
+          : isMovingWindow
+          ? 'shadow-[0_28px_80px_rgba(0,0,0,0.72)]'
           : 'shadow-[0_24px_70px_rgba(0,0,0,0.6)]'
       }`}
     >
@@ -330,6 +383,16 @@ export const FloatingDeckWindow: React.FC<FloatingDeckWindowProps> = ({
             startWidth: rect.width,
             startHeight: rect.height,
           };
+          const initialWiggle = createInitialDragWiggleState(
+            e.clientX,
+            e.clientY,
+            typeof performance !== 'undefined' ? performance.now() : Date.now()
+          );
+          dragWiggleRef.current = initialWiggle;
+          setIsMovingWindow(true);
+          setMoveDragTransform(
+            formatDragWiggleTransform(initialWiggle.angleDeg, initialWiggle.scale, initialWiggle.liftY)
+          );
           document.body.style.cursor = 'grabbing';
         }}
         className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[var(--daw-control-bg)] border-b border-[var(--glass-border)] cursor-grab active:cursor-grabbing select-none shrink-0"

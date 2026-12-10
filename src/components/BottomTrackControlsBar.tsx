@@ -68,6 +68,13 @@ import { RotaryKnob } from './RotaryKnob';
 import { TrackInputPopover } from './TrackInputPopover';
 import { isResetModifierClick } from '../utils/parameterControl';
 import {
+  createInitialDragWiggleState,
+  decayDragWiggleState,
+  DragWigglePhysicsState,
+  formatDragWiggleTransform,
+  stepDragWiggleState,
+} from '../utils/dragWiggleMath';
+import {
   AbleConsoleRoutingCanvas,
   AbleConsoleRoutingContextMenu,
   RoutingContextMenuState,
@@ -135,9 +142,9 @@ const MIXER_SHOW_FX_KEY = 'ablemini_hybrid_mixer_show_fx';
 
 const DEFAULT_HEIGHT_BY_MODE: Record<MixerLayoutMode, number> = {
   mini: 46,
-  compact: 244,
-  studio: 308,
-  wide: 348,
+  compact: 266,
+  studio: 330,
+  wide: 370,
 };
 
 const STRIP_WIDTH_PX: Record<MixerWidthMode, number> = {
@@ -530,6 +537,13 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
     startWidth: number;
     startHeight: number;
   } | null>(null);
+  const floatWiggleRef = useRef<DragWigglePhysicsState | null>(null);
+  const [floatWiggleStyle, setFloatWiggleStyle] = useState<{
+    isMoving: boolean;
+    angleDeg: number;
+    liftY: number;
+    scale: number;
+  }>({ isMoving: false, angleDeg: 0, liftY: 0, scale: 1 });
 
   const [customHeightPx, setCustomHeightPx] = useState<number | null>(null);
   const [showFxInspector, setShowFxInspector] = useState<boolean>(() => {
@@ -657,6 +671,13 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
   }, [isFloating, isDockedMinimized, onToggleMixerMinimized, layoutMode, lastExpandedMode]);
 
   useEffect(() => {
+    let decayTimer: number | null = null;
+    const stopDecay = () => {
+      if (decayTimer !== null) {
+        window.clearInterval(decayTimer);
+        decayTimer = null;
+      }
+    };
     const onMove = (e: MouseEvent) => {
       const s = floatDragRef.current;
       if (!s) return;
@@ -673,6 +694,37 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
           x: Math.round(nextX),
           y: Math.round(nextY),
         }));
+        const now = performance.now();
+        const prevPhysics = floatWiggleRef.current ?? createInitialDragWiggleState(e.clientX, e.clientY, now);
+        const nextPhysics = stepDragWiggleState(prevPhysics, e.clientX, e.clientY, now, {
+          maxTiltDeg: 1.45,
+          tiltSensitivity: 0.065,
+          liftScale: 1.008,
+          activeLiftY: -2,
+        });
+        floatWiggleRef.current = nextPhysics;
+        setFloatWiggleStyle({
+          isMoving: true,
+          angleDeg: nextPhysics.angleDeg,
+          liftY: nextPhysics.liftY,
+          scale: nextPhysics.scale,
+        });
+        if (decayTimer === null) {
+          decayTimer = window.setInterval(() => {
+            if (!floatDragRef.current || floatDragRef.current.kind !== 'move' || !floatWiggleRef.current) {
+              stopDecay();
+              return;
+            }
+            const decayed = decayDragWiggleState(floatWiggleRef.current);
+            floatWiggleRef.current = decayed;
+            setFloatWiggleStyle({
+              isMoving: true,
+              angleDeg: decayed.angleDeg,
+              liftY: decayed.liftY,
+              scale: decayed.scale,
+            });
+          }, 28);
+        }
         return;
       }
 
@@ -712,10 +764,14 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
 
     const onUp = () => {
       floatDragRef.current = null;
+      floatWiggleRef.current = null;
+      stopDecay();
+      setFloatWiggleStyle({ isMoving: false, angleDeg: 0, liftY: 0, scale: 1 });
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     return () => {
+      stopDecay();
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
@@ -2188,544 +2244,573 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         </div>
       )}
 
-      {/* Top Console Toolbar: Brand, View Matrix, Width/Layout, VCA, Snapshots, Actions */}
-      <div className="h-[28px] px-2 border-b border-white/[0.07] bg-black/30 flex items-center justify-between gap-1.5 shrink-0">
-        <div className="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar">
-          {!isFloating && onToggleTrackControlsPlacement && (
-            <button
-              type="button"
-              data-testid="bottom-controls-undock-btn"
-              onClick={onToggleTrackControlsPlacement}
-              className="px-1.5 py-0.5 rounded-[5px] bg-white/[0.05] border border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] cursor-pointer whitespace-nowrap"
-            >
-              Timeline ↗
-            </button>
-          )}
-
-          <span className="px-1.5 py-0.5 rounded-[5px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] font-bold text-[8.5px] flex items-center gap-1 shrink-0">
-            <span>✦</span>
-            <span>AbleConsole Pro</span>
-          </span>
-
-          {/* Layout / Width Mode Selector */}
-          <div className="flex items-center bg-black/45 p-[1.5px] rounded-[5px] border border-white/[0.08] text-[8px] shrink-0">
-            {(['mini', 'compact', 'studio', 'wide'] as MixerLayoutMode[]).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                data-testid={`mixer-layout-${mode}`}
-                onClick={() => {
-                  if (mode === 'mini') {
-                    handleToggleMinimizeAction();
-                    return;
-                  }
-                  if (controlledMinimized && onToggleMixerMinimized) {
-                    onToggleMixerMinimized();
-                  }
-                  setLastExpandedMode(mode);
-                  setCustomHeightPx(null);
-                  setLayoutMode(mode);
-                  updateViewMatrix({
-                    widthMode:
-                      mode === 'wide' ? 'wide' : mode === 'compact' ? 'compact' : 'standard',
-                  });
-                }}
-                className={`px-1.5 py-[1px] rounded-[4px] capitalize cursor-pointer transition-colors ${
-                  activeDisplayMode === mode
-                    ? 'bg-[var(--daw-accent)] text-stone-950 font-bold'
-                    : 'text-[var(--daw-text-muted)] hover:text-white'
-                }`}
-              >
-                {mode}
-              </button>
-            ))}
-          </div>
-
-          {/* Anti-Congestion View Matrix Toggles */}
-          <div className="flex items-center gap-0.5 bg-black/40 p-[1.5px] rounded-[5px] border border-white/[0.07] text-[8px] shrink-0">
-            {(
-              [
-                ['showIo', 'I/O'],
-                ['showRoutingStrings', 'Strings'],
-                ['showFxSlots', 'FX Slots'],
-                ['showConsoleStrip', 'Console'],
-                ['showTrackDelay', 'Delay'],
-                ['showCrossfader', 'X-Fader'],
-              ] as Array<[keyof MixerViewMatrixState, string]>
-            ).map(([key, label]) => {
-              const active = Boolean(viewMatrix[key]);
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  data-testid={`view-matrix-${key}`}
-                  onClick={() => updateViewMatrix({ [key]: !active })}
-                  className={`px-1.5 py-[1px] rounded-[3px] cursor-pointer whitespace-nowrap transition-colors ${
-                    active
-                      ? 'bg-white/[0.12] text-[#86efac] font-semibold'
-                      : 'text-[var(--daw-text-subtle)] hover:text-white'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Strings Overlay + Opacity */}
-          {viewMatrix.showRoutingStrings && (
-            <div className="flex items-center gap-1 px-1.5 py-[1px] rounded-[5px] bg-black/35 border border-white/[0.07] text-[8px] shrink-0">
+      {/* Organized 2-Tier Console Header: Primary Actions (Row 1) + View & Utility Strip (Row 2) */}
+      <div className="border-b border-white/[0.08] bg-black/28 backdrop-blur-sm flex flex-col shrink-0">
+        {/* Tier 1: Brand, Console Density, Add Channels, Routing & Window Controls */}
+        <div className="h-[28px] px-2.5 flex items-center justify-between gap-2 border-b border-white/[0.05]">
+          <div className="flex items-center gap-2 min-w-0">
+            {!isFloating && onToggleTrackControlsPlacement && (
               <button
                 type="button"
-                onClick={() => updateViewMatrix({ showAllStrings: !viewMatrix.showAllStrings })}
-                className={`cursor-pointer whitespace-nowrap ${
-                  viewMatrix.showAllStrings ? 'text-[#57d99f] font-bold' : 'text-[var(--daw-text-muted)]'
-                }`}
-                title="Show routing strings for all tracks simultaneously"
+                data-testid="bottom-controls-undock-btn"
+                onClick={onToggleTrackControlsPlacement}
+                className="px-2 py-[2px] rounded-[5px] bg-white/[0.055] border border-white/[0.09] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] hover:border-[var(--daw-accent-ring)] text-[8.5px] font-semibold cursor-pointer whitespace-nowrap transition-colors"
               >
-                All Strings
+                Timeline ↗
               </button>
-              {viewMatrix.showAllStrings && (
-                <input
-                  type="range"
-                  aria-label="Routing Strings Opacity"
-                  min={0.15}
-                  max={1}
-                  step={0.05}
-                  value={viewMatrix.stringsOpacity}
-                  onChange={(e) => updateViewMatrix({ stringsOpacity: Number(e.target.value) })}
-                  className="w-10 h-1 accent-[#57d99f] cursor-pointer"
-                />
-              )}
-            </div>
-          )}
+            )}
 
-          {/* Meter Mode (Alt+W), Trim Mode, Dock Side, Current Track */}
-          <button
-            type="button"
-            data-testid="mixer-meter-mode-btn"
-            onClick={() =>
-              updateViewMatrix({
-                meterMode: viewMatrix.meterMode === 'waveform' ? 'led' : 'waveform',
-              })
-            }
-            className={`px-1.5 py-0.5 rounded-[4px] border text-[8px] cursor-pointer whitespace-nowrap flex items-center gap-0.5 ${
-              viewMatrix.meterMode === 'waveform'
-                ? 'bg-[#57d99f]/20 border-[#57d99f]/50 text-[#57d99f] font-bold'
-                : 'bg-white/[0.04] border-white/[0.08] text-[var(--daw-text-muted)]'
-            }`}
-            title="Toggle LED vs Scrolling Waveform Meter Mode (Alt/Opt + W)"
-          >
-            <Activity className="w-2.5 h-2.5" />
-            <span>{viewMatrix.meterMode === 'waveform' ? 'Wave' : 'LED'}</span>
-          </button>
+            <span className="px-2 py-[2px] rounded-[5px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] font-bold text-[9px] flex items-center gap-1 shrink-0">
+              <span>✦</span>
+              <span>AbleConsole Pro</span>
+            </span>
 
-          <button
-            type="button"
-            onClick={() => updateViewMatrix({ relativeTrimMode: !viewMatrix.relativeTrimMode })}
-            className={`px-1.5 py-0.5 rounded-[4px] border text-[8px] cursor-pointer whitespace-nowrap ${
-              viewMatrix.relativeTrimMode
-                ? 'bg-amber-400/20 border-amber-300/60 text-amber-300 font-bold'
-                : 'bg-white/[0.04] border-white/[0.08] text-[var(--daw-text-muted)]'
-            }`}
-            title="Relative Trim Mode (-12..+12 dB trim over automated faders)"
-          >
-            Trim
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              updateViewMatrix({
-                dockSide: viewMatrix.dockSide === 'right' ? 'left' : 'right',
-              })
-            }
-            className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.04] border border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white text-[8px] cursor-pointer whitespace-nowrap"
-            title="Pin Master + Current dock on Left or Right"
-          >
-            Dock:{viewMatrix.dockSide === 'right' ? 'R' : 'L'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => updateViewMatrix({ showCurrentTrack: !viewMatrix.showCurrentTrack })}
-            className={`px-1.5 py-0.5 rounded-[4px] border text-[8px] cursor-pointer whitespace-nowrap ${
-              viewMatrix.showCurrentTrack
-                ? 'bg-[#57d99f]/18 border-[#57d99f]/45 text-[#57d99f]'
-                : 'bg-white/[0.04] border-white/[0.08] text-[var(--daw-text-subtle)]'
-            }`}
-            title="Show/Hide Auto-Mirroring Current Track Analyzer"
-          >
-            Current
-          </button>
-        </div>
-
-        {/* Right Toolbar: VCA, Snapshots 1-4, Add, Routing Shortcuts, FX Panel */}
-        <div className="flex items-center gap-1 shrink-0 relative">
-          {spilledBusId && (
-            <button
-              type="button"
-              onClick={() => onUpdateProjectConsole?.({ spilledBusId: null })}
-              className="px-1.5 py-0.5 rounded-[4px] bg-[var(--daw-accent)] text-stone-950 font-bold text-[8px] cursor-pointer whitespace-nowrap flex items-center gap-0.5"
-              title="Exit Bus Spill View"
-            >
-              <span>Spill</span>
-              <X className="w-2.5 h-2.5" />
-            </button>
-          )}
-
-          {activeFaderFlipReturn && (
-            <button
-              type="button"
-              onClick={() => onUpdateProjectConsole?.({ faderFlipBusId: null })}
-              className="px-1.5 py-0.5 rounded-[4px] bg-sky-400 text-stone-950 font-bold text-[8px] cursor-pointer whitespace-nowrap flex items-center gap-0.5"
-            >
-              <span>Flip:{activeFaderFlipReturn.returnSlot || 'R'}</span>
-              <X className="w-2.5 h-2.5" />
-            </button>
-          )}
-
-          {/* VCA Groups Manager Button */}
-          <button
-            type="button"
-            onClick={() => setVcaPopoverOpen((v) => !v)}
-            className={`px-1.5 py-0.5 rounded-[4px] border text-[8px] cursor-pointer whitespace-nowrap ${
-              vcaPopoverOpen || vcaGroupsSuspended
-                ? 'bg-amber-400/20 border-amber-300/55 text-amber-200 font-bold'
-                : 'bg-white/[0.04] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
-            }`}
-            title="Configure VCA / Link Groups, Trim Faders & Suspend"
-          >
-            VCA{vcaGroupsSuspended ? ' (Susp)' : ''}
-          </button>
-
-          {/* Mixer Snapshots 1-4 */}
-          <div className="flex items-center gap-0.5 bg-black/40 p-[1.5px] rounded-[4px] border border-white/[0.07] text-[8px]">
-            {['snap_1', 'snap_2', 'snap_3', 'snap_4'].map((snapId, idx) => {
-              const saved = mixerSnapshots.find((s) => s.id === snapId);
-              const isCur = activeMixerSnapshotId === snapId;
-              return (
+            {/* Layout / Width Mode Selector */}
+            <div className="flex items-center gap-0.5 bg-black/45 p-[2px] rounded-[6px] border border-white/[0.08] text-[9px] shrink-0">
+              {(['mini', 'compact', 'studio', 'wide'] as MixerLayoutMode[]).map((mode) => (
                 <button
-                  key={snapId}
+                  key={mode}
                   type="button"
-                  onClick={(e) => {
-                    if (e.shiftKey || !saved) {
-                      const nextSnaps = captureMixerSnapshot(
-                        {
-                          id: 'cur',
-                          name: 'Cur',
-                          bpm: 120,
-                          timeSignature: [4, 4],
-                          tracks: allTracks,
-                          selectedTrackId: selectedTrack?.id || '',
-                          masterVolume,
-                          isLooping: false,
-                          loopStartBeat: 0,
-                          loopEndBeat: 16,
-                        },
-                        snapId,
-                        `Snap ${idx + 1}`,
-                        mixerSnapshots
-                      );
-                      onUpdateProjectConsole?.({
-                        mixerSnapshots: nextSnaps,
-                        activeMixerSnapshotId: snapId,
-                      });
-                    } else {
-                      const recalled = applyMixerSnapshot(
-                        {
-                          id: 'cur',
-                          name: 'Cur',
-                          bpm: 120,
-                          timeSignature: [4, 4],
-                          tracks: allTracks,
-                          selectedTrackId: selectedTrack?.id || '',
-                          masterVolume,
-                          isLooping: false,
-                          loopStartBeat: 0,
-                          loopEndBeat: 16,
-                        },
-                        saved
-                      );
-                      onUpdateProjectConsole?.(
-                        {
-                          tracks: recalled.tracks,
-                          masterVolume: recalled.masterVolume,
-                          activeMixerSnapshotId: snapId,
-                        },
-                        `Recall Snap ${idx + 1}`
-                      );
+                  data-testid={`mixer-layout-${mode}`}
+                  onClick={() => {
+                    if (mode === 'mini') {
+                      handleToggleMinimizeAction();
+                      return;
                     }
+                    if (controlledMinimized && onToggleMixerMinimized) {
+                      onToggleMixerMinimized();
+                    }
+                    setLastExpandedMode(mode);
+                    setCustomHeightPx(null);
+                    setLayoutMode(mode);
+                    updateViewMatrix({
+                      widthMode:
+                        mode === 'wide' ? 'wide' : mode === 'compact' ? 'compact' : 'standard',
+                    });
                   }}
-                  title={
-                    saved
-                      ? `Click: Recall Snap ${idx + 1} · Shift+Click: Overwrite Snap ${idx + 1}`
-                      : `Click to Save Snap ${idx + 1}`
-                  }
-                  className={`px-1 py-[0.5px] rounded-[3px] cursor-pointer font-bold ${
-                    isCur
-                      ? 'bg-[#57d99f] text-stone-950'
-                      : saved
-                      ? 'bg-white/[0.1] text-[#86efac]'
-                      : 'text-[var(--daw-text-subtle)] hover:text-white'
+                  className={`px-2 py-[1.5px] rounded-[4px] capitalize cursor-pointer transition-colors ${
+                    activeDisplayMode === mode
+                      ? 'bg-[var(--daw-accent)] text-stone-950 font-bold'
+                      : 'text-[var(--daw-text-muted)] hover:text-white'
                   }`}
                 >
-                  S{idx + 1}
+                  {mode}
                 </button>
-              );
-            })}
-          </div>
+              ))}
+            </div>
 
-          {/* Add MIDI / Audio / Return */}
-          {onAddMidiTrack && (
-            <button
-              type="button"
-              onClick={onAddMidiTrack}
-              className="px-1 py-0.5 rounded-[4px] bg-white/[0.04] border border-white/[0.08] hover:border-[var(--daw-accent)] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] text-[8px] cursor-pointer flex items-center gap-0.5"
-            >
-              <Plus className="w-2.5 h-2.5" />
-              <span>MIDI</span>
-            </button>
-          )}
-          {onAddAudioTrack && (
-            <button
-              type="button"
-              onClick={onAddAudioTrack}
-              className="px-1 py-0.5 rounded-[4px] bg-white/[0.04] border border-white/[0.08] hover:border-[var(--daw-accent)] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] text-[8px] cursor-pointer flex items-center gap-0.5"
-            >
-              <Plus className="w-2.5 h-2.5" />
-              <span>Aud</span>
-            </button>
-          )}
-          {onAddReturnTrack && (
-            <button
-              type="button"
-              onClick={onAddReturnTrack}
-              className="px-1 py-0.5 rounded-[4px] bg-sky-500/10 border border-sky-400/30 hover:border-sky-300 text-sky-300 text-[8px] cursor-pointer flex items-center gap-0.5"
-            >
-              <Plus className="w-2.5 h-2.5" />
-              <span>Ret</span>
-            </button>
-          )}
-
-          {onSplitTrackByChannel && selectedTrack && (selectedTrack.notes?.length || 0) > 0 && (
-            <button
-              type="button"
-              data-testid="bottom-split-channel-btn"
-              onClick={() => onSplitTrackByChannel(selectedTrack.id)}
-              className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.04] border border-white/[0.08] hover:border-[var(--daw-accent)] text-[var(--daw-text-muted)] text-[8px] cursor-pointer"
-            >
-              Split
-            </button>
-          )}
-          {onAutoRouteTrackMixer && selectedTrack && (
-            <button
-              type="button"
-              data-testid="bottom-auto-route-btn"
-              onClick={(e) =>
-                e.shiftKey && onAutoRouteTracksSequential
-                  ? onAutoRouteTracksSequential()
-                  : onAutoRouteTrackMixer(selectedTrack.id)
-              }
-              className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.04] border border-white/[0.08] hover:border-[var(--daw-accent)] text-[var(--daw-text-muted)] text-[8px] cursor-pointer"
-              title="Ctrl+L: Route Track · Shift+Click / Shift+Ctrl+L: Route All Sequentially"
-            >
-              Mix ^L
-            </button>
-          )}
-          {onAutoRouteTracksSequential && (
-            <button
-              type="button"
-              data-testid="bottom-seq-route-btn"
-              onClick={onAutoRouteTracksSequential}
-              className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.04] border border-white/[0.08] hover:border-[var(--daw-accent)] text-[var(--daw-text-muted)] text-[8px] cursor-pointer"
-              title="Shift+Ctrl+L: Route Selected/Unrouted Tracks Sequentially"
-            >
-              Seq ⇧^L
-            </button>
-          )}
-
-          <button
-            type="button"
-            data-testid="mixer-toggle-fx-inspector-btn"
-            aria-pressed={showFxInspector}
-            onClick={() => setShowFxInspector((v) => !v)}
-            className={`px-1.5 py-0.5 rounded-[4px] border flex items-center gap-0.5 text-[8px] font-semibold cursor-pointer ${
-              showFxInspector
-                ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
-                : 'bg-white/[0.04] border-white/[0.08] text-[var(--daw-text-muted)]'
-            }`}
-          >
-            <PanelRight className="w-2.5 h-2.5" />
-            <span>FX</span>
-          </button>
-
-          {!isFloating && (
-            <>
+            {spilledBusId && (
               <button
                 type="button"
-                data-testid="mixer-minimize-toggle-btn"
-                onClick={handleToggleMinimizeAction}
-                className="px-1.5 py-0.5 rounded-[4px] border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.1] text-[var(--daw-text-muted)] hover:text-white flex items-center gap-0.5 text-[8px] font-semibold cursor-pointer"
-                title="Minimize Mixer into compact strip"
+                onClick={() => onUpdateProjectConsole?.({ spilledBusId: null })}
+                className="px-1.5 py-[2px] rounded-[4px] bg-[var(--daw-accent)] text-stone-950 font-bold text-[8px] cursor-pointer whitespace-nowrap flex items-center gap-0.5 shrink-0"
+                title="Exit Bus Spill View"
               >
-                <Minimize2 className="w-2.5 h-2.5" />
-                <span>Min</span>
+                <span>Spill</span>
+                <X className="w-2.5 h-2.5" />
               </button>
-              {onToggleFloating && (
-                <button
-                  type="button"
-                  data-testid="mixer-float-toggle-btn"
-                  onClick={onToggleFloating}
-                  className="px-1.5 py-0.5 rounded-[4px] border border-[var(--daw-accent-ring)] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] text-[var(--daw-accent)] hover:text-stone-950 flex items-center gap-0.5 text-[8px] font-bold cursor-pointer"
-                  title="Float Mixer in a movable & resizable window"
-                >
-                  <Maximize2 className="w-2.5 h-2.5" />
-                  <span>Float</span>
-                </button>
-              )}
-              {onCloseMixer && (
-                <button
-                  type="button"
-                  data-testid="mixer-close-btn"
-                  onClick={onCloseMixer}
-                  className="p-0.5 rounded-[4px] border border-white/[0.08] bg-white/[0.04] hover:border-red-400/50 hover:text-red-300 text-[var(--daw-text-muted)] cursor-pointer"
-                  title="Close Bottom Mixer"
-                  aria-label="Close Mixer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </>
-          )}
+            )}
 
-          {/* VCA Groups Floating Popover */}
-          {vcaPopoverOpen && (
-            <div
-              className="absolute right-0 top-7 z-50 w-[264px] rounded-[8px] bg-[#0d1311]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl p-2 space-y-1.5 text-[8.5px]"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between border-b border-white/[0.08] pb-1">
-                <span className="font-bold text-[var(--daw-text)]">VCA / Link Groups</span>
-                <div className="flex items-center gap-1">
+            {activeFaderFlipReturn && (
+              <button
+                type="button"
+                onClick={() => onUpdateProjectConsole?.({ faderFlipBusId: null })}
+                className="px-1.5 py-[2px] rounded-[4px] bg-sky-400 text-stone-950 font-bold text-[8px] cursor-pointer whitespace-nowrap flex items-center gap-0.5 shrink-0"
+              >
+                <span>Flip:{activeFaderFlipReturn.returnSlot || 'R'}</span>
+                <X className="w-2.5 h-2.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Right Tier 1: Channel Creation, Auto-Routing & Window Controls */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {(onAddMidiTrack || onAddAudioTrack || onAddReturnTrack) && (
+              <div className="flex items-center gap-0.5 bg-black/35 p-[2px] rounded-[6px] border border-white/[0.07]">
+                {onAddMidiTrack && (
                   <button
                     type="button"
-                    onClick={() =>
-                      onUpdateProjectConsole?.({ vcaGroupsSuspended: !vcaGroupsSuspended })
-                    }
-                    className={`px-1.5 py-0.5 rounded border cursor-pointer ${
-                      vcaGroupsSuspended
-                        ? 'bg-amber-400 border-amber-300 text-stone-950 font-bold'
-                        : 'bg-white/[0.05] border-white/[0.1] text-[var(--daw-text-muted)]'
-                    }`}
+                    onClick={onAddMidiTrack}
+                    className="px-1.5 py-[1.5px] rounded-[4px] hover:bg-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] text-[8px] font-semibold cursor-pointer flex items-center gap-0.5 transition-colors"
+                    title="Add MIDI Channel"
                   >
-                    {vcaGroupsSuspended ? 'Suspended' : 'Suspend All'}
+                    <Plus className="w-2.5 h-2.5" />
+                    <span>MIDI</span>
                   </button>
+                )}
+                {onAddAudioTrack && (
                   <button
                     type="button"
-                    onClick={() => setVcaPopoverOpen(false)}
-                    className="text-[var(--daw-text-subtle)] hover:text-white cursor-pointer"
+                    onClick={onAddAudioTrack}
+                    className="px-1.5 py-[1.5px] rounded-[4px] hover:bg-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] text-[8px] font-semibold cursor-pointer flex items-center gap-0.5 transition-colors"
+                    title="Add Audio Channel"
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                    <span>Audio</span>
+                  </button>
+                )}
+                {onAddReturnTrack && (
+                  <button
+                    type="button"
+                    onClick={onAddReturnTrack}
+                    className="px-1.5 py-[1.5px] rounded-[4px] bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 text-[8px] font-semibold cursor-pointer flex items-center gap-0.5 transition-colors"
+                    title="Add Return / Aux Bus"
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                    <span>Return</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {((onSplitTrackByChannel && selectedTrack && (selectedTrack.notes?.length || 0) > 0) ||
+              (onAutoRouteTrackMixer && selectedTrack) ||
+              onAutoRouteTracksSequential) && (
+              <div className="flex items-center gap-0.5 bg-black/35 p-[2px] rounded-[6px] border border-white/[0.07]">
+                {onSplitTrackByChannel && selectedTrack && (selectedTrack.notes?.length || 0) > 0 && (
+                  <button
+                    type="button"
+                    data-testid="bottom-split-channel-btn"
+                    onClick={() => onSplitTrackByChannel(selectedTrack.id)}
+                    className="px-1.5 py-[1.5px] rounded-[4px] hover:bg-white/[0.08] text-[var(--daw-text-muted)] hover:text-white text-[8px] cursor-pointer"
+                  >
+                    Split
+                  </button>
+                )}
+                {onAutoRouteTrackMixer && selectedTrack && (
+                  <button
+                    type="button"
+                    data-testid="bottom-auto-route-btn"
+                    onClick={(e) =>
+                      e.shiftKey && onAutoRouteTracksSequential
+                        ? onAutoRouteTracksSequential()
+                        : onAutoRouteTrackMixer(selectedTrack.id)
+                    }
+                    className="px-1.5 py-[1.5px] rounded-[4px] hover:bg-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] text-[8px] cursor-pointer"
+                    title="Ctrl+L: Route Track · Shift+Click / Shift+Ctrl+L: Route All Sequentially"
+                  >
+                    Mix ^L
+                  </button>
+                )}
+                {onAutoRouteTracksSequential && (
+                  <button
+                    type="button"
+                    data-testid="bottom-seq-route-btn"
+                    onClick={onAutoRouteTracksSequential}
+                    className="px-1.5 py-[1.5px] rounded-[4px] hover:bg-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] text-[8px] cursor-pointer"
+                    title="Shift+Ctrl+L: Route Selected/Unrouted Tracks Sequentially"
+                  >
+                    Seq ⇧^L
+                  </button>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              data-testid="mixer-toggle-fx-inspector-btn"
+              aria-pressed={showFxInspector}
+              onClick={() => setShowFxInspector((v) => !v)}
+              className={`px-2 py-[2px] rounded-[5px] border flex items-center gap-1 text-[8px] font-semibold cursor-pointer transition-colors ${
+                showFxInspector
+                  ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
+                  : 'bg-white/[0.04] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
+              }`}
+            >
+              <PanelRight className="w-2.5 h-2.5" />
+              <span>FX Rack</span>
+            </button>
+
+            {!isFloating && (
+              <div className="flex items-center gap-1 pl-1 border-l border-white/[0.08]">
+                <button
+                  type="button"
+                  data-testid="mixer-minimize-toggle-btn"
+                  onClick={handleToggleMinimizeAction}
+                  className="px-1.5 py-[2px] rounded-[5px] border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.1] text-[var(--daw-text-muted)] hover:text-white flex items-center gap-0.5 text-[8px] font-semibold cursor-pointer"
+                  title="Minimize Mixer into compact strip"
+                >
+                  <Minimize2 className="w-2.5 h-2.5" />
+                  <span>Min</span>
+                </button>
+                {onToggleFloating && (
+                  <button
+                    type="button"
+                    data-testid="mixer-float-toggle-btn"
+                    onClick={onToggleFloating}
+                    className="px-1.5 py-[2px] rounded-[5px] border border-[var(--daw-accent-ring)] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] text-[var(--daw-accent)] hover:text-stone-950 flex items-center gap-0.5 text-[8px] font-bold cursor-pointer transition-colors"
+                    title="Float Mixer in a movable & resizable window"
+                  >
+                    <Maximize2 className="w-2.5 h-2.5" />
+                    <span>Float</span>
+                  </button>
+                )}
+                {onCloseMixer && (
+                  <button
+                    type="button"
+                    data-testid="mixer-close-btn"
+                    onClick={onCloseMixer}
+                    className="p-0.5 rounded-[5px] border border-white/[0.08] bg-white/[0.04] hover:border-red-400/50 hover:text-red-300 text-[var(--daw-text-muted)] cursor-pointer"
+                    title="Close Bottom Mixer"
+                    aria-label="Close Mixer"
                   >
                     <X className="w-3 h-3" />
                   </button>
-                </div>
+                )}
               </div>
+            )}
+          </div>
+        </div>
 
-              {selectedTrack && !isMasterSelected && (
-                <div className="flex items-center justify-between gap-1 bg-black/35 rounded p-1 border border-white/[0.06]">
-                  <span className="truncate text-[var(--daw-text-muted)]">
-                    Link {selectedTrack.name}:
-                  </span>
-                  <select
-                    aria-label="Assign Track to VCA Group"
-                    value={selectedTrack.vcaGroupId || ''}
-                    onChange={(e) =>
-                      onUpdateTrack?.(selectedTrack.id, { vcaGroupId: e.target.value || null })
-                    }
-                    className="px-1 py-0.5 rounded bg-black/60 border border-white/[0.1] text-[8.5px] text-white cursor-pointer"
+        {/* Tier 2: View Matrix, Routing Strings, Meter/Trim/Dock Utilities, VCA & Snapshots */}
+        <div className="h-[26px] px-2.5 flex items-center justify-between gap-2 bg-black/20">
+          <div className="flex items-center gap-2 min-w-0 overflow-x-auto no-scrollbar">
+            {/* View Matrix Strip Modules */}
+            <div className="flex items-center gap-0.5 bg-black/40 p-[2px] rounded-[6px] border border-white/[0.07] text-[9px] shrink-0">
+              <span className="px-1.5 text-[7.5px] uppercase tracking-wider text-[var(--daw-text-subtle)] font-semibold hidden sm:inline">
+                View
+              </span>
+              {(
+                [
+                  ['showIo', 'I/O'],
+                  ['showRoutingStrings', 'Strings'],
+                  ['showFxSlots', 'FX Slots'],
+                  ['showConsoleStrip', 'Console'],
+                  ['showTrackDelay', 'Delay'],
+                  ['showCrossfader', 'X-Fader'],
+                ] as Array<[keyof MixerViewMatrixState, string]>
+              ).map(([key, label]) => {
+                const active = Boolean(viewMatrix[key]);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    data-testid={`view-matrix-${key}`}
+                    onClick={() => updateViewMatrix({ [key]: !active })}
+                    className={`px-2 py-[1.5px] rounded-[4px] cursor-pointer whitespace-nowrap tracking-[0.01em] transition-colors ${
+                      active
+                        ? 'bg-white/[0.13] text-[#86efac] font-semibold'
+                        : 'text-[var(--daw-text-subtle)] hover:text-white'
+                    }`}
                   >
-                    <option value="">None</option>
-                    {vcaGroups.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
 
-              <div className="space-y-1">
-                {vcaGroups.map((vca) => (
-                  <div
-                    key={vca.id}
-                    className="flex items-center gap-1.5 bg-black/30 rounded p-1 border border-white/[0.06]"
-                  >
-                    <span
-                      className="w-2 h-3 rounded-full shrink-0"
-                      style={{ backgroundColor: vca.color }}
-                    />
-                    <span className="w-12 truncate font-semibold">{vca.name}</span>
-                    <input
-                      type="range"
-                      aria-label={`${vca.name} VCA Trim`}
-                      min={0}
-                      max={1.2}
-                      step={0.01}
-                      value={vca.volume}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
+            {/* Strings Overlay + Opacity */}
+            {viewMatrix.showRoutingStrings && (
+              <div className="flex items-center gap-1.5 px-2 py-[1px] rounded-[5px] bg-black/35 border border-white/[0.07] text-[8px] shrink-0">
+                <button
+                  type="button"
+                  onClick={() => updateViewMatrix({ showAllStrings: !viewMatrix.showAllStrings })}
+                  className={`cursor-pointer whitespace-nowrap ${
+                    viewMatrix.showAllStrings ? 'text-[#57d99f] font-bold' : 'text-[var(--daw-text-muted)] hover:text-white'
+                  }`}
+                  title="Show routing strings for all tracks simultaneously"
+                >
+                  All Strings
+                </button>
+                {viewMatrix.showAllStrings && (
+                  <input
+                    type="range"
+                    aria-label="Routing Strings Opacity"
+                    min={0.15}
+                    max={1}
+                    step={0.05}
+                    value={viewMatrix.stringsOpacity}
+                    onChange={(e) => updateViewMatrix({ stringsOpacity: Number(e.target.value) })}
+                    className="w-11 h-1 accent-[#57d99f] cursor-pointer"
+                  />
+                )}
+              </div>
+            )}
+
+            {/* Meter & Dock Controls Group */}
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                data-testid="mixer-meter-mode-btn"
+                onClick={() =>
+                  updateViewMatrix({
+                    meterMode: viewMatrix.meterMode === 'waveform' ? 'led' : 'waveform',
+                  })
+                }
+                className={`px-1.5 py-[1px] rounded-[4px] border text-[8px] cursor-pointer whitespace-nowrap flex items-center gap-1 transition-colors ${
+                  viewMatrix.meterMode === 'waveform'
+                    ? 'bg-[#57d99f]/20 border-[#57d99f]/50 text-[#57d99f] font-bold'
+                    : 'bg-white/[0.04] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
+                }`}
+                title="Toggle LED vs Scrolling Waveform Meter Mode (Alt/Opt + W)"
+              >
+                <Activity className="w-2.5 h-2.5" />
+                <span>{viewMatrix.meterMode === 'waveform' ? 'Wave' : 'LED'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => updateViewMatrix({ relativeTrimMode: !viewMatrix.relativeTrimMode })}
+                className={`px-1.5 py-[1px] rounded-[4px] border text-[8px] cursor-pointer whitespace-nowrap transition-colors ${
+                  viewMatrix.relativeTrimMode
+                    ? 'bg-amber-400/20 border-amber-300/60 text-amber-300 font-bold'
+                    : 'bg-white/[0.04] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
+                }`}
+                title="Relative Trim Mode (-12..+12 dB trim over automated faders)"
+              >
+                Trim
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  updateViewMatrix({
+                    dockSide: viewMatrix.dockSide === 'right' ? 'left' : 'right',
+                  })
+                }
+                className="px-1.5 py-[1px] rounded-[4px] bg-white/[0.04] border border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white text-[8px] cursor-pointer whitespace-nowrap"
+                title="Pin Master + Current dock on Left or Right"
+              >
+                Dock:{viewMatrix.dockSide === 'right' ? 'R' : 'L'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => updateViewMatrix({ showCurrentTrack: !viewMatrix.showCurrentTrack })}
+                className={`px-1.5 py-[1px] rounded-[4px] border text-[8px] cursor-pointer whitespace-nowrap transition-colors ${
+                  viewMatrix.showCurrentTrack
+                    ? 'bg-[#57d99f]/18 border-[#57d99f]/45 text-[#57d99f] font-semibold'
+                    : 'bg-white/[0.04] border-white/[0.08] text-[var(--daw-text-subtle)] hover:text-white'
+                }`}
+                title="Show/Hide Auto-Mirroring Current Track Analyzer"
+              >
+                Current
+              </button>
+            </div>
+          </div>
+
+          {/* Right Tier 2: VCA Groups & Snapshots S1-S4 */}
+          <div className="flex items-center gap-1.5 shrink-0 relative">
+            <button
+              type="button"
+              onClick={() => setVcaPopoverOpen((v) => !v)}
+              className={`px-2 py-[1px] rounded-[4px] border text-[8px] cursor-pointer whitespace-nowrap transition-colors ${
+                vcaPopoverOpen || vcaGroupsSuspended
+                  ? 'bg-amber-400/20 border-amber-300/55 text-amber-200 font-bold'
+                  : 'bg-white/[0.04] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
+              }`}
+              title="Configure VCA / Link Groups, Trim Faders & Suspend"
+            >
+              VCA{vcaGroupsSuspended ? ' (Susp)' : ''}
+            </button>
+
+            <div className="flex items-center gap-0.5 bg-black/40 p-[1.5px] rounded-[4px] border border-white/[0.07] text-[8px]">
+              <span className="px-1 text-[7px] uppercase tracking-wider text-[var(--daw-text-subtle)] hidden sm:inline">
+                Snap
+              </span>
+              {['snap_1', 'snap_2', 'snap_3', 'snap_4'].map((snapId, idx) => {
+                const saved = mixerSnapshots.find((s) => s.id === snapId);
+                const isCur = activeMixerSnapshotId === snapId;
+                return (
+                  <button
+                    key={snapId}
+                    type="button"
+                    onClick={(e) => {
+                      if (e.shiftKey || !saved) {
+                        const nextSnaps = captureMixerSnapshot(
+                          {
+                            id: 'cur',
+                            name: 'Cur',
+                            bpm: 120,
+                            timeSignature: [4, 4],
+                            tracks: allTracks,
+                            selectedTrackId: selectedTrack?.id || '',
+                            masterVolume,
+                            isLooping: false,
+                            loopStartBeat: 0,
+                            loopEndBeat: 16,
+                          },
+                          snapId,
+                          `Snap ${idx + 1}`,
+                          mixerSnapshots
+                        );
                         onUpdateProjectConsole?.({
-                          vcaGroups: vcaGroups.map((g) =>
-                            g.id === vca.id ? { ...g, volume: val } : g
-                          ),
+                          mixerSnapshots: nextSnaps,
+                          activeMixerSnapshotId: snapId,
                         });
-                      }}
-                      onDoubleClick={() =>
-                        onUpdateProjectConsole?.({
-                          vcaGroups: vcaGroups.map((g) =>
-                            g.id === vca.id ? { ...g, volume: 1.0 } : g
-                          ),
-                        })
+                      } else {
+                        const recalled = applyMixerSnapshot(
+                          {
+                            id: 'cur',
+                            name: 'Cur',
+                            bpm: 120,
+                            timeSignature: [4, 4],
+                            tracks: allTracks,
+                            selectedTrackId: selectedTrack?.id || '',
+                            masterVolume,
+                            isLooping: false,
+                            loopStartBeat: 0,
+                            loopEndBeat: 16,
+                          },
+                          saved
+                        );
+                        onUpdateProjectConsole?.(
+                          {
+                            tracks: recalled.tracks,
+                            masterVolume: recalled.masterVolume,
+                            activeMixerSnapshotId: snapId,
+                          },
+                          `Recall Snap ${idx + 1}`
+                        );
                       }
-                      className="flex-1 h-1 accent-[var(--daw-accent)] cursor-pointer"
-                    />
+                    }}
+                    title={
+                      saved
+                        ? `Click: Recall Snap ${idx + 1} · Shift+Click: Overwrite Snap ${idx + 1}`
+                        : `Click to Save Snap ${idx + 1}`
+                    }
+                    className={`px-1.5 py-[0.5px] rounded-[3px] cursor-pointer font-bold transition-colors ${
+                      isCur
+                        ? 'bg-[#57d99f] text-stone-950'
+                        : saved
+                        ? 'bg-white/[0.1] text-[#86efac]'
+                        : 'text-[var(--daw-text-subtle)] hover:text-white'
+                    }`}
+                  >
+                    S{idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* VCA Groups Floating Popover */}
+            {vcaPopoverOpen && (
+              <div
+                className="absolute right-0 top-full mt-1 z-50 w-[264px] rounded-[8px] bg-[#0d1311]/95 backdrop-blur-md border border-white/[0.12] shadow-2xl p-2 space-y-1.5 text-[8.5px]"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b border-white/[0.08] pb-1">
+                  <span className="font-bold text-[var(--daw-text)]">VCA / Link Groups</span>
+                  <div className="flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() =>
-                        onUpdateProjectConsole?.({
-                          vcaGroups: vcaGroups.map((g) =>
-                            g.id === vca.id ? { ...g, mute: !g.mute } : g
-                          ),
-                        })
+                        onUpdateProjectConsole?.({ vcaGroupsSuspended: !vcaGroupsSuspended })
                       }
-                      className={`px-1 rounded border text-[7.5px] font-bold cursor-pointer ${
-                        vca.mute
-                          ? 'bg-red-500 border-red-400 text-white'
-                          : 'bg-white/[0.05] border-white/[0.08] text-[var(--daw-text-muted)]'
+                      className={`px-1.5 py-0.5 rounded border cursor-pointer ${
+                        vcaGroupsSuspended
+                          ? 'bg-amber-400 border-amber-300 text-stone-950 font-bold'
+                          : 'bg-white/[0.05] border-white/[0.1] text-[var(--daw-text-muted)]'
                       }`}
                     >
-                      M
+                      {vcaGroupsSuspended ? 'Suspended' : 'Suspend All'}
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        onUpdateProjectConsole?.({
-                          spilledBusId: spilledBusId === vca.id ? null : vca.id,
-                        })
-                      }
-                      className={`px-1 rounded border text-[7.5px] font-bold cursor-pointer ${
-                        spilledBusId === vca.id
-                          ? 'bg-[var(--daw-accent)] border-[var(--daw-accent)] text-stone-950'
-                          : 'bg-white/[0.05] border-white/[0.08] text-[var(--daw-text-muted)]'
-                      }`}
+                      onClick={() => setVcaPopoverOpen(false)}
+                      className="text-[var(--daw-text-subtle)] hover:text-white cursor-pointer"
                     >
-                      Spill
+                      <X className="w-3 h-3" />
                     </button>
                   </div>
-                ))}
+                </div>
+
+                {selectedTrack && !isMasterSelected && (
+                  <div className="flex items-center justify-between gap-1 bg-black/35 rounded p-1 border border-white/[0.06]">
+                    <span className="truncate text-[var(--daw-text-muted)]">
+                      Link {selectedTrack.name}:
+                    </span>
+                    <select
+                      aria-label="Assign Track to VCA Group"
+                      value={selectedTrack.vcaGroupId || ''}
+                      onChange={(e) =>
+                        onUpdateTrack?.(selectedTrack.id, { vcaGroupId: e.target.value || null })
+                      }
+                      className="px-1 py-0.5 rounded bg-black/60 border border-white/[0.1] text-[8.5px] text-white cursor-pointer"
+                    >
+                      <option value="">None</option>
+                      {vcaGroups.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  {vcaGroups.map((vca) => (
+                    <div
+                      key={vca.id}
+                      className="flex items-center gap-1.5 bg-black/30 rounded p-1 border border-white/[0.06]"
+                    >
+                      <span
+                        className="w-2 h-3 rounded-full shrink-0"
+                        style={{ backgroundColor: vca.color }}
+                      />
+                      <span className="w-12 truncate font-semibold">{vca.name}</span>
+                      <input
+                        type="range"
+                        aria-label={`${vca.name} VCA Trim`}
+                        min={0}
+                        max={1.2}
+                        step={0.01}
+                        value={vca.volume}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          onUpdateProjectConsole?.({
+                            vcaGroups: vcaGroups.map((g) =>
+                              g.id === vca.id ? { ...g, volume: val } : g
+                            ),
+                          });
+                        }}
+                        onDoubleClick={() =>
+                          onUpdateProjectConsole?.({
+                            vcaGroups: vcaGroups.map((g) =>
+                              g.id === vca.id ? { ...g, volume: 1.0 } : g
+                            ),
+                          })
+                        }
+                        className="flex-1 h-1 accent-[var(--daw-accent)] cursor-pointer"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateProjectConsole?.({
+                            vcaGroups: vcaGroups.map((g) =>
+                              g.id === vca.id ? { ...g, mute: !g.mute } : g
+                            ),
+                          })
+                        }
+                        className={`px-1 rounded border text-[7.5px] font-bold cursor-pointer ${
+                          vca.mute
+                            ? 'bg-red-500 border-red-400 text-white'
+                            : 'bg-white/[0.05] border-white/[0.08] text-[var(--daw-text-muted)]'
+                        }`}
+                      >
+                        M
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateProjectConsole?.({
+                            spilledBusId: spilledBusId === vca.id ? null : vca.id,
+                          })
+                        }
+                        className={`px-1 rounded border text-[7.5px] font-bold cursor-pointer ${
+                          spilledBusId === vca.id
+                            ? 'bg-[var(--daw-accent)] border-[var(--daw-accent)] text-stone-950'
+                            : 'bg-white/[0.05] border-white/[0.08] text-[var(--daw-text-muted)]'
+                        }`}
+                      >
+                        Spill
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
 
@@ -3187,12 +3272,23 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         data-testid="floating-mixer-window"
         role="dialog"
         aria-label="Floating AbleConsole Pro Mixer"
-        className="fixed flex flex-col rounded-[11px] liquid-glass-popover border border-white/[0.14] shadow-[0_24px_64px_rgba(0,0,0,0.6)] overflow-hidden select-none z-[96]"
+        className={`fixed flex flex-col rounded-[11px] liquid-glass-popover border border-white/[0.14] overflow-hidden select-none z-[96] fl-drag-wiggle-active ${
+          floatWiggleStyle.isMoving
+            ? 'shadow-[0_28px_72px_rgba(0,0,0,0.68),0_0_24px_var(--daw-accent-ring)]'
+            : 'shadow-[0_24px_64px_rgba(0,0,0,0.6)]'
+        }`}
         style={{
           left: `${floatingRect.x}px`,
           top: `${floatingRect.y}px`,
           width: `${floatingRect.width}px`,
           height: `${windowHeight}px`,
+          transform: floatWiggleStyle.isMoving
+            ? formatDragWiggleTransform(
+                floatWiggleStyle.angleDeg,
+                floatWiggleStyle.scale,
+                floatWiggleStyle.liftY
+              )
+            : undefined,
         }}
       >
         {/* 8-Way Resize Edges when expanded */}

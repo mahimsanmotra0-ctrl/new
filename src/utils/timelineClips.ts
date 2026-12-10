@@ -90,7 +90,7 @@ export function getVisibleGridLines(
   const lastIdx = Math.floor((safeEnd + endEps) / effectiveStep);
 
   for (let idx = firstIdx; idx <= lastIdx; idx++) {
-    const beat = Number((idx * effectiveStep).toFixed(6));
+    const beat = Number((idx * effectiveStep).toFixed(10));
     if (beat < 0) continue;
     const isBar = Math.abs(beat / 4 - Math.round(beat / 4)) < 1e-5;
     let kind: GridLineMarker['kind'] = 'sub';
@@ -123,6 +123,34 @@ export interface TimelineGridBackgroundStyle {
   effectiveStepBeats: number;
 }
 
+export function computeEffectiveGridStepBeats(
+  division: GridDivision,
+  pixelsPerBar: number = 84
+): number {
+  const safeBarPx = Math.max(8, pixelsPerBar);
+  const pxPerBeat = safeBarPx / 4;
+  let effectiveStep = Math.max(0.000244140625, getGridStepBeats(division, pixelsPerBar) || 0.25);
+  while (effectiveStep < 16 && effectiveStep * pxPerBeat < 8) {
+    effectiveStep *= 2;
+  }
+  return effectiveStep;
+}
+
+function formatModularLayerOffsetsPx(periodsPx: number[], phaseOffsetPx: number): string {
+  if (Math.abs(phaseOffsetPx) < 0.001) return '0px';
+  // Keep compact single-value output when offset is well below Blink LayoutUnit / Skia limits
+  if (Math.abs(phaseOffsetPx) < 100_000) {
+    return `${-phaseOffsetPx}px`;
+  }
+  return periodsPx
+    .map((p) => {
+      if (!(p > 0) || !Number.isFinite(p)) return '0px';
+      const mod = ((phaseOffsetPx % p) + p) % p;
+      return Math.abs(mod) < 0.001 ? '0px' : `${-mod}px`;
+    })
+    .join(', ');
+}
+
 /**
  * Builds a single-element layered CSS repeating-linear-gradient grid for the Arrangement
  * Timeline and Clips so zooming from 40px/bar to 4.19M px/bar runs with zero DOM churn.
@@ -152,18 +180,21 @@ export function buildTimelineGridBackground(
 
   const layers: string[] = [];
   const sizes: string[] = [];
+  const periods: number[] = [];
 
   // 1. Major 4-bar boundary (crisp 1px hairline)
   layers.push(
     `repeating-linear-gradient(to right, ${majorBarColor} 0, ${majorBarColor} 1px, transparent 1px, transparent ${pxPerMajorBar}px)`
   );
   sizes.push(`${pxPerMajorBar}px 100%`);
+  periods.push(pxPerMajorBar);
 
   // 2. Bar boundary (1px)
   layers.push(
     `repeating-linear-gradient(to right, ${barColor} 0, ${barColor} 1px, transparent 1px, transparent ${safeBarPx}px)`
   );
   sizes.push(`${safeBarPx}px 100%`);
+  periods.push(safeBarPx);
 
   // 3. Beat boundary (1px when spaced >= 8px)
   if (pxPerBeat >= 8) {
@@ -171,6 +202,7 @@ export function buildTimelineGridBackground(
       `repeating-linear-gradient(to right, ${beatColor} 0, ${beatColor} 1px, transparent 1px, transparent ${pxPerBeat}px)`
     );
     sizes.push(`${pxPerBeat}px 100%`);
+    periods.push(pxPerBeat);
   }
 
   // 4. Subdivision line (1px when distinct from beat and bar and spaced >= 8px)
@@ -179,14 +211,13 @@ export function buildTimelineGridBackground(
       `repeating-linear-gradient(to right, ${subColor} 0, ${subColor} 1px, transparent 1px, transparent ${pxPerSub}px)`
     );
     sizes.push(`${pxPerSub}px 100%`);
+    periods.push(pxPerSub);
   }
-
-  const normalizedOffset = Math.abs(phaseOffsetPx) < 0.001 ? 0 : -phaseOffsetPx;
 
   return {
     backgroundImage: layers.join(', '),
     backgroundSize: sizes.join(', '),
-    backgroundPositionX: `${normalizedOffset}px`,
+    backgroundPositionX: formatModularLayerOffsetsPx(periods, phaseOffsetPx),
     effectiveStepBeats: effectiveStep,
   };
 }
@@ -227,6 +258,7 @@ export function buildTimelineRulerTicksBackground(
   const sizes: string[] = [];
   const repeats: string[] = [];
   const posYs: string[] = [];
+  const periods: number[] = [];
 
   // Major 4-bar line (crisp 1px full tick-area height)
   layers.push(
@@ -235,6 +267,7 @@ export function buildTimelineRulerTicksBackground(
   sizes.push(`${pxPerMajorBar}px 100%`);
   repeats.push('repeat-x');
   posYs.push('bottom');
+  periods.push(pxPerMajorBar);
 
   // Bar boundary line (full tick-area height)
   layers.push(
@@ -243,6 +276,7 @@ export function buildTimelineRulerTicksBackground(
   sizes.push(`${safeBarPx}px 100%`);
   repeats.push('repeat-x');
   posYs.push('bottom');
+  periods.push(safeBarPx);
 
   // Beat tick (bottom 62% of tick area when spaced >= 8px)
   if (pxPerBeat >= 8) {
@@ -252,6 +286,7 @@ export function buildTimelineRulerTicksBackground(
     sizes.push(`${pxPerBeat}px 62%`);
     repeats.push('repeat-x');
     posYs.push('bottom');
+    periods.push(pxPerBeat);
   }
 
   // Subdivision tick (bottom 38% of tick area when spaced >= 8px)
@@ -262,14 +297,13 @@ export function buildTimelineRulerTicksBackground(
     sizes.push(`${pxPerSub}px 38%`);
     repeats.push('repeat-x');
     posYs.push('bottom');
+    periods.push(pxPerSub);
   }
-
-  const normalizedOffset = Math.abs(phaseOffsetPx) < 0.001 ? 0 : -phaseOffsetPx;
 
   return {
     backgroundImage: layers.join(', '),
     backgroundSize: sizes.join(', '),
-    backgroundPositionX: `${normalizedOffset}px`,
+    backgroundPositionX: formatModularLayerOffsetsPx(periods, phaseOffsetPx),
     backgroundPositionY: posYs.join(', '),
     backgroundRepeat: repeats.join(', '),
     effectiveStepBeats: effectiveStep,
@@ -1417,8 +1451,8 @@ export function computeInclusiveColumnSelectionRange(
     const lo = Math.min(s, c);
     const hi = Math.max(s, c);
     return {
-      startBeat: Number(lo.toFixed(6)),
-      endBeat: Number(hi.toFixed(6)),
+      startBeat: Number(lo.toFixed(10)),
+      endBeat: Number(hi.toFixed(10)),
     };
   }
   const safeStep = Math.max(1 / 16384, colStep || 1);
@@ -1427,8 +1461,8 @@ export function computeInclusiveColumnSelectionRange(
   const loCol = Math.min(startCol, curCol);
   const hiCol = Math.max(startCol, curCol) + safeStep;
   return {
-    startBeat: Number(loCol.toFixed(8)),
-    endBeat: Number(hiCol.toFixed(8)),
+    startBeat: Number(loCol.toFixed(10)),
+    endBeat: Number(hiCol.toFixed(10)),
   };
 }
 
@@ -2044,7 +2078,7 @@ export function resolveUnifiedDragSelection(params: {
     };
   }
 
-  const safeStep = Math.max(0.0625, snapStepBeats || 0.25);
+  const safeStep = Math.max(1 / 16384, snapStepBeats || 0.25);
   const clampedStartRow = Math.max(0, Math.min(tracks.length - 1, startRowIdx));
   const clampedCurrentRow = Math.max(0, Math.min(tracks.length - 1, currentRowIdx));
 
@@ -2056,8 +2090,8 @@ export function resolveUnifiedDragSelection(params: {
       gridSelection: {
         trackIds: [trk.id],
         primaryTrackId: trk.id,
-        startBeat: Number(colStart.toFixed(6)),
-        endBeat: Number((colStart + safeStep).toFixed(6)),
+        startBeat: Number(colStart.toFixed(10)),
+        endBeat: Number((colStart + safeStep).toFixed(10)),
         isPointClick: true,
       },
       partialSelection: null,
@@ -2077,8 +2111,8 @@ export function resolveUnifiedDragSelection(params: {
     gridSelection: {
       trackIds: spannedTrackIds,
       primaryTrackId: spannedTrackIds[0],
-      startBeat: Number(loBeat.toFixed(6)),
-      endBeat: Number(effectiveEndBeat.toFixed(6)),
+      startBeat: Number(loBeat.toFixed(10)),
+      endBeat: Number(effectiveEndBeat.toFixed(10)),
       isPointClick: false,
     },
     partialSelection: null,

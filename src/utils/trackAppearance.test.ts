@@ -131,4 +131,28 @@ describe('trackAppearance dark palette & infinite color math', () => {
       assert.ok(getRelativeLuminance(tokens.waveformColor) > 0.18);
     }
   });
+
+  it('derives opaque Logic-Pro-style Solid Matte Finish tokens with pure white notes/waveforms and minimalistic grid contrast', () => {
+    const unselected = deriveTrackVisualTokens('#43705e', false, 'dark', { solidMatte: true });
+    assert.equal(unselected.isSolidMatte, true);
+    assert.equal(unselected.clipBodyBg, 'none');
+    assert.equal(unselected.noteColor, '#ffffff');
+    assert.equal(unselected.waveformColor, '#ffffff');
+    assert.match(unselected.clipBodySolidBg, /^#[0-9a-f]{6}$/);
+
+    const selected = deriveTrackVisualTokens('#43705e', true, 'dark', { solidMatte: true });
+    assert.equal(selected.isSolidMatte, true);
+    assert.equal(selected.clipBodyBg, 'none');
+    assert.equal(selected.noteColor, '#ffffff');
+    assert.equal(selected.waveformColor, '#ffffff');
+    assert.match(selected.clipBodySolidBg, /^#[0-9a-f]{6}$/);
+    assert.notEqual(selected.clipBodySolidBg, unselected.clipBodySolidBg);
+    assert.ok(selected.clipGridColorMajor.startsWith('rgba('));
+    assert.ok(selected.clipGridColorBar.startsWith('rgba('));
+    assert.ok(selected.clipGridColorBeat.startsWith('rgba('));
+
+    const brightSelected = deriveTrackVisualTokens('#f5e6a3', true, 'light', { solidMatte: true });
+    assert.equal(brightSelected.clipHeaderInkColor, '#101814');
+    assert.ok(brightSelected.clipGridColorMajor.startsWith('rgba(12, 21, 17'));
+  });
 });

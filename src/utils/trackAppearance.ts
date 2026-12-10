@@ -257,6 +257,7 @@ export interface TrackVisualTokens {
   badgeIconColor: string;
   railColor: string;
   clipBodyBg: string;
+  clipBodySolidBg: string;
   clipHeaderBg: string;
   clipHeaderSolidBg: string;
   clipHeaderInkColor: string;
@@ -264,21 +265,118 @@ export interface TrackVisualTokens {
   clipSpecularColor: string;
   clipShadow: string;
   metaMutedColor: string;
+  isSolidMatte: boolean;
+  clipGridColorMajor: string;
+  clipGridColorBar: string;
+  clipGridColorBeat: string;
+  clipGridColorSub: string;
+}
+
+export interface DeriveTrackVisualTokenOptions {
+  solidMatte?: boolean;
 }
 
 /**
- * Derives crisp, legible, non-neon outline, glass tint, and high-contrast ink tokens
- * from any arbitrary user-selected track hex color in either Dark or Sunlit Light mode.
+ * Derives crisp, legible, non-neon outline, glass tint or solid matte finish, and high-contrast ink tokens
+ * from any arbitrary user-selected track/clip hex color in either Dark or Sunlit Light mode.
  */
 export function deriveTrackVisualTokens(
   baseHex: string,
   isSelected: boolean = false,
-  colorMode: 'dark' | 'light' = 'dark'
+  colorMode: 'dark' | 'light' = 'dark',
+  options?: DeriveTrackVisualTokenOptions
 ): TrackVisualTokens {
   const base = normalizeHexColor(baseHex, '#284a40');
   const lum = getRelativeLuminance(base);
   const { h: baseHue, s: baseSat, v: baseVal } = hexToHsv(base);
   const isLight = colorMode === 'light';
+  const solidMatte = Boolean(options?.solidMatte);
+
+  if (solidMatte) {
+    // Logic-Pro-inspired solid matte region paint: clean saturated-yet-tasteful flat matte hue
+    // with pure white MIDI notes & audio waveforms and ultra-minimalistic hairline grid lines.
+    const matteBodyHex =
+      baseSat < 8
+        ? hsvToHex(
+            baseHue,
+            baseSat,
+            isSelected
+              ? isLight
+                ? Math.max(54, Math.min(72, baseVal + 10))
+                : Math.max(38, Math.min(56, baseVal + 10))
+              : isLight
+              ? Math.max(48, Math.min(66, baseVal + 4))
+              : Math.max(32, Math.min(48, baseVal + 4))
+          )
+        : hsvToHex(
+            baseHue,
+            Math.min(76, Math.max(36, baseSat * (isSelected ? 1.16 : 1.08))),
+            isSelected
+              ? isLight
+                ? Math.max(66, Math.min(84, baseVal + 16))
+                : Math.max(52, Math.min(72, baseVal + 18))
+              : isLight
+              ? Math.max(58, Math.min(78, baseVal + 8))
+              : Math.max(44, Math.min(62, baseVal + 10))
+          );
+
+    const bodyLum = getRelativeLuminance(matteBodyHex);
+    const bodyIsVeryBright = bodyLum > 0.54;
+
+    const matteHeaderHex = mixHexColors(
+      matteBodyHex,
+      bodyIsVeryBright ? '#14201a' : '#080c0a',
+      isSelected ? 0.16 : 0.22
+    );
+    const matteHeaderLum = getRelativeLuminance(matteHeaderHex);
+    const headerInk = matteHeaderLum > 0.34 ? '#101814' : '#ffffff';
+
+    const noteAndWaveInk = bodyIsVeryBright ? '#101814' : '#ffffff';
+    const gridInk = bodyIsVeryBright ? '#0c1511' : '#ffffff';
+    const gridMajor = hexToRgba(gridInk, isSelected ? 0.20 : 0.15);
+    const gridBar = hexToRgba(gridInk, isSelected ? 0.12 : 0.09);
+    const gridBeat = hexToRgba(gridInk, isSelected ? 0.065 : 0.048);
+    const gridSub = hexToRgba(gridInk, isSelected ? 0.034 : 0.024);
+
+    const outlineHex = bodyIsVeryBright
+      ? mixHexColors(matteBodyHex, '#0c1612', 0.30)
+      : mixHexColors(matteBodyHex, '#ffffff', 0.22);
+    const selectedOutlineHex = bodyIsVeryBright ? '#101814' : '#ffffff';
+
+    const badgeText =
+      lum > 0.48 ? '#0f1814' : '#ffffff';
+
+    return {
+      baseColor: base,
+      outlineColor: outlineHex,
+      selectedOutlineColor: selectedOutlineHex,
+      headerBg: matteHeaderHex,
+      bodyBg: matteBodyHex,
+      headerInkColor: bodyIsVeryBright ? '#101814' : '#ffffff',
+      waveformColor: noteAndWaveInk,
+      noteColor: noteAndWaveInk,
+      badgeFill: matteBodyHex,
+      badgeBorder: hexToRgba(outlineHex, 0.72),
+      badgeIconColor: badgeText,
+      railColor: base,
+      clipBodyBg: 'none',
+      clipBodySolidBg: matteBodyHex,
+      clipHeaderBg: 'none',
+      clipHeaderSolidBg: matteHeaderHex,
+      clipHeaderInkColor: headerInk,
+      clipBorderColor: isSelected ? selectedOutlineHex : hexToRgba(outlineHex, 0.65),
+      clipSpecularColor: 'rgba(255, 255, 255, 0)',
+      clipShadow: isSelected
+        ? `0 0 0 1px ${hexToRgba(selectedOutlineHex, 0.72)}, 0 6px 18px rgba(0, 0, 0, 0.30)`
+        : `0 1px 4px rgba(0, 0, 0, 0.22)`,
+      metaMutedColor: hexToRgba(headerInk, 0.82),
+      isSolidMatte: true,
+      clipGridColorMajor: gridMajor,
+      clipGridColorBar: gridBar,
+      clipGridColorBeat: gridBeat,
+      clipGridColorSub: gridSub,
+    };
+  }
 
   if (isLight) {
     // Sunlit frosted crystal tokens: airy tinted pearl glass + solid saturated jewel clip header
@@ -325,6 +423,7 @@ export function deriveTrackVisualTokens(
       badgeIconColor: deepHueInk,
       railColor: railHex,
       clipBodyBg: `linear-gradient(180deg, ${hexToRgba(pearlTintTop, 0.90)} 0%, ${hexToRgba(pearlTintBot, 0.82)} 100%)`,
+      clipBodySolidBg: 'transparent',
       clipHeaderBg: `linear-gradient(180deg, ${solidHeaderHex} 0%, ${solidHeaderHex} 100%)`,
       clipHeaderSolidBg: solidHeaderHex,
       clipHeaderInkColor: deepHueInk,
@@ -334,6 +433,11 @@ export function deriveTrackVisualTokens(
         ? `inset 0 1px 0 rgba(255,255,255,0.92), 0 6px 18px ${hexToRgba(railHex, 0.20)}, 0 1px 4px rgba(15,28,22,0.08)`
         : `inset 0 1px 0 rgba(255,255,255,0.82), 0 3px 10px rgba(15,28,22,0.08)`,
       metaMutedColor: hexToRgba(deepHueInk, 0.72),
+      isSolidMatte: false,
+      clipGridColorMajor: 'var(--daw-clip-grid-major)',
+      clipGridColorBar: 'var(--daw-clip-grid-bar)',
+      clipGridColorBeat: 'var(--daw-clip-grid-beat)',
+      clipGridColorSub: 'var(--daw-clip-grid-sub)',
     };
   }
 
@@ -409,6 +513,7 @@ export function deriveTrackVisualTokens(
     badgeIconColor,
     railColor,
     clipBodyBg: `linear-gradient(180deg, ${hexToRgba(bodyTintTop, 0.88)} 0%, ${hexToRgba(bodyTintBot, 0.84)} 100%)`,
+    clipBodySolidBg: 'transparent',
     clipHeaderBg: `linear-gradient(180deg, ${solidHeaderHex} 0%, ${solidHeaderHex} 100%)`,
     clipHeaderSolidBg: solidHeaderHex,
     clipHeaderInkColor,
@@ -418,6 +523,11 @@ export function deriveTrackVisualTokens(
       ? `inset 0 1px 0 rgba(255,255,255,0.16), 0 6px 20px rgba(0,0,0,0.42)`
       : `inset 0 1px 0 rgba(255,255,255,0.09), 0 3px 10px rgba(0,0,0,0.28)`,
     metaMutedColor: hexToRgba(clipHeaderInkColor, 0.78),
+    isSolidMatte: false,
+    clipGridColorMajor: 'var(--daw-clip-grid-major)',
+    clipGridColorBar: 'var(--daw-clip-grid-bar)',
+    clipGridColorBeat: 'var(--daw-clip-grid-beat)',
+    clipGridColorSub: 'var(--daw-clip-grid-sub)',
   };
 }
 

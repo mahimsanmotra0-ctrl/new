@@ -20,14 +20,12 @@ import {
   Clock,
   Settings,
   Palette,
-  Activity,
   BookOpen,
   ShieldCheck,
   EyeOff,
   Command,
   History,
   VolumeX,
-  Sliders,
 } from 'lucide-react';
 import type { WorkspacePresetId } from '../utils/workspaceManager';
 import type { AutomationRecordMode } from '../types/daw';
@@ -197,8 +195,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onChangeGlobalGlowLevel,
   displaySettings = DEFAULT_DISPLAY_SETTINGS,
   onChangeDisplaySettings,
-  isSpectrumOpen = false,
-  onOpenSpectrumAnalyzer,
+  isSpectrumOpen: _isSpectrumOpen = false,
+  onOpenSpectrumAnalyzer: _onOpenSpectrumAnalyzer,
   automationVisible = false,
   onToggleAutomation,
   automationRecordMode = 'off',
@@ -220,9 +218,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   undoHistoryCount = 0,
   snapshotCount = 0,
   onKillLingeringTails,
-  isMixerOpen = false,
-  isMixerFloating = false,
-  onToggleMixer,
+  isMixerOpen: _isMixerOpen = false,
+  isMixerFloating: _isMixerFloating = false,
+  onToggleMixer: _onToggleMixer,
 }) => {
   const [isAutoSaveOpen, setIsAutoSaveOpen] = useState<boolean>(false);
   const [isThemeMenuOpen, setIsThemeMenuOpen] = useState<boolean>(false);
@@ -978,6 +976,9 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="flex items-center gap-1 font-mono text-xs text-[var(--daw-text-muted)]">
             <span className="hidden lg:inline">1. 1. 1</span>
             <button
+              type="button"
+              data-testid="top-bar-loop-btn"
+              aria-pressed={Boolean(isLooping)}
               onClick={onToggleLoop}
               className={`p-1 rounded-[5px] border liquid-glass-interactive cursor-pointer ${
                 isLooping
@@ -992,7 +993,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
 
-        {/* Right Section: Symbol-only Automation, SPAN, and FL Studio Toolbar Output Monitor */}
+        {/* Right Section: Symbol-only Automation & FL Studio Toolbar Output Monitor */}
         <div className="flex items-center gap-1.5 shrink-0">
           {/* Automation Lane Toggle (Symbol-Only, Shortcut: A) + Record Mode */}
           {onToggleAutomation && (
@@ -1045,51 +1046,6 @@ export const TopBar: React.FC<TopBarProps> = ({
               )}
             </div>
           )}
-
-          {onToggleMixer && (
-            <button
-              type="button"
-              data-testid="topbar-mixer-btn"
-              onClick={onToggleMixer}
-              className={`flex items-center gap-1 px-2 h-7 rounded-[5px] border text-[11px] font-semibold tracking-tight transition-colors cursor-pointer liquid-glass-interactive ${
-                isMixerOpen
-                  ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
-                  : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
-              }`}
-              title={
-                isMixerOpen
-                  ? isMixerFloating
-                    ? 'Mixer Floating Window Open — Click to toggle'
-                    : 'Mixer Docked Open — Click to close'
-                  : 'Open Hybrid Console Mixer'
-              }
-            >
-              <Sliders className="w-3.5 h-3.5 text-[var(--daw-accent)]" />
-              <span>Mix</span>
-            </button>
-          )}
-
-          {/* Built-in Spectrum Analyzer (Click for Master, or Drag & Drop onto any Track / Master) */}
-          <button
-            type="button"
-            data-testid="top-bar-spectrum-btn"
-            draggable={true}
-            onDragStart={(e) => {
-              e.dataTransfer.setData('application/json', JSON.stringify({ dragKind: 'spectrumAnalyzer' }));
-              e.dataTransfer.setData('spectrum-analyzer', '1');
-              e.dataTransfer.effectAllowed = 'copyMove';
-            }}
-            onClick={() => onOpenSpectrumAnalyzer?.('master')}
-            className={`flex items-center gap-1.5 px-2 h-7 rounded-[5px] border text-[11px] font-semibold tracking-tight transition-colors cursor-grab active:cursor-grabbing liquid-glass-interactive ${
-              isSpectrumOpen
-                ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
-                : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
-            }`}
-            title="Spectrum Analyzer — Click to open Master, or drag & drop onto any Track / Master"
-          >
-            <Activity className="w-3.5 h-3.5 text-[var(--daw-accent)]" />
-            <span>SPAN</span>
-          </button>
 
           {/* Main Output Monitor (Oscilloscope / Spectrogram + Stereo L/R Peak Meters) */}
           <MasterOutputMonitor isPlaying={isPlaying} colorMode={colorMode} />

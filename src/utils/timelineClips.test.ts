@@ -23,6 +23,7 @@ import {
   getVisibleGridLines,
   buildTimelineGridBackground,
   buildTimelineRulerTicksBackground,
+  computeEffectiveGridStepBeats,
   quantizeMidiNotes,
   getSelectionBeatStep,
   getVisibleColumnSnapStep,
@@ -1070,14 +1071,57 @@ test('expandMidiClipWithNotes preserves archived notes on shrink and restores th
       { pitch: 72, start: 6.5 },
     ]
   );
+});test('high-zoom column snapping, resolveUnifiedDragSelection, and visible grid lines align 1:1 up to 4,194,304 px/bar', () => {
+  const highZoomLevels = [4096, 16384, 65536, 262144, 1048576, 4194304];
+  for (const pxPerBar of highZoomLevels) {
+    const pxPerBeat = pxPerBar / 4;
+    const grid = buildTimelineGridBackground({
+      pixelsPerBar: pxPerBar,
+      gridStepBeats: getGridStepBeats('adaptive', pxPerBar),
+      majorBarColor: '#a',
+      barColor: '#b',
+      beatColor: '#c',
+      subColor: '#d',
+      phaseOffsetPx: 50_000_000, // simulates deep bar scroll past Chromium 33.5M LayoutUnit limit
+    });
+    const effStep = computeEffectiveGridStepBeats('adaptive', pxPerBar);
+    const visSnap = getVisibleColumnSnapStep('adaptive', pxPerBar, false);
+    const selSnap = getColumnSelectionSnapStep('adaptive', pxPerBar, false);
+    assert.equal(grid.effectiveStepBeats, effStep);
+    assert.equal(visSnap, effStep);
+    assert.equal(selSnap, effStep);
+
+    // Modular backgroundPositionX keeps all layer offsets bounded well below Chromium LayoutUnit limits
+    const offsets = grid.backgroundPositionX.split(',').map((s) => parseFloat(s));
+    for (const off of offsets) {
+      assert.ok(Number.isFinite(off) && Math.abs(off) <= pxPerBar * 4, `Expected bounded offset at ${pxPerBar}, got ${off}`);
+    }
+
+    // Snap & visible grid lines agree to < 0.001 px
+    const sampleBeat = 12 + 3 * effStep;
+    const lines = getVisibleGridLines(sampleBeat - 2 * effStep, sampleBeat + 2 * effStep, effStep, pxPerBeat);
+    const matched = lines.find((l) => Math.abs(l.beat - sampleBeat) * pxPerBeat < 0.001);
+    assert.ok(matched, `Expected visible grid line matching column edge at beat ${sampleBeat} (${pxPerBar} px/bar)`);
+
+    const trk = makeBaseTrack({ id: 't_hz', type: 'midi', midiClips: [] });
+    const pointRes = resolveUnifiedDragSelection({
+      tracks: [trk],
+      startRowIdx: 0,
+      currentRowIdx: 0,
+      startBeat: sampleBeat + effStep * 0.25,
+      currentBeat: sampleBeat + effStep * 0.25,
+      snapStepBeats: selSnap,
+      hasMoved: false,
+    });
+    assert.ok(pointRes.gridSelection);
+    assert.ok(
+      Math.abs((pointRes.gridSelection?.startBeat ?? 0) - sampleBeat) * pxPerBeat < 0.001,
+      `Expected resolveUnifiedDragSelection to preserve sub-beat column start at ${pxPerBar} px/bar`
+    );
+    assert.ok(
+      Math.abs((pointRes.gridSelection?.endBeat ?? 0) - (sampleBeat + selSnap)) * pxPerBeat < 0.001,
+      `Expected resolveUnifiedDragSelection to preserve exact step width at ${pxPerBar} px/bar`
+    );
+  }
 });
-
-
-
-
-
-
-
-
-
 

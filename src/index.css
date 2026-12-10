@@ -309,52 +309,54 @@
   background-color: transparent !important;
   background-image:
     linear-gradient(
-      145deg,
-      rgba(255, 255, 255, 0.105) 0%,
-      rgba(255, 255, 255, 0.025) 44%,
-      rgba(255, 255, 255, 0.055) 100%
+      148deg,
+      rgba(255, 255, 255, 0.155) 0%,
+      rgba(255, 255, 255, 0.045) 46%,
+      rgba(255, 255, 255, 0.085) 100%
     ),
-    var(--glass-track-controls-bg);
-  backdrop-filter: blur(clamp(18px, calc(var(--glass-blur-track-controls) * 0.28), 30px)) saturate(calc(var(--glass-saturate) + 45%)) brightness(1.06);
-  -webkit-backdrop-filter: blur(clamp(18px, calc(var(--glass-blur-track-controls) * 0.28), 30px)) saturate(calc(var(--glass-saturate) + 45%)) brightness(1.06);
-  backface-visibility: hidden;
+    linear-gradient(180deg, rgba(26, 32, 30, 0.34) 0%, rgba(16, 20, 18, 0.48) 100%);
+  backdrop-filter: blur(clamp(22px, calc(var(--glass-blur-track-controls) * 0.30), 32px)) saturate(calc(var(--glass-saturate) + 55%)) brightness(1.09);
+  -webkit-backdrop-filter: blur(clamp(22px, calc(var(--glass-blur-track-controls) * 0.30), 32px)) saturate(calc(var(--glass-saturate) + 55%)) brightness(1.09);
   box-shadow:
-    inset 1px 0 0 rgba(255, 255, 255, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    inset 0 0 24px rgba(255, 255, 255, 0.03);
+    inset 1px 0 0 rgba(255, 255, 255, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 0 28px rgba(255, 255, 255, 0.055),
+    -10px 0 28px rgba(0, 0, 0, 0.24);
   transition:
     background 190ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 190ms cubic-bezier(0.22, 1, 0.36, 1);
+    border-color 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 190ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-color-mode="light"] .liquid-glass-track-controls {
   background-image:
     linear-gradient(
-      145deg,
-      rgba(255, 255, 255, 0.68) 0%,
-      rgba(255, 255, 255, 0.28) 46%,
-      rgba(255, 252, 240, 0.44) 100%
+      148deg,
+      rgba(255, 255, 255, 0.78) 0%,
+      rgba(255, 255, 255, 0.38) 48%,
+      rgba(255, 252, 240, 0.54) 100%
     ),
     var(--glass-track-controls-bg);
-  backdrop-filter: blur(clamp(18px, calc(var(--glass-blur-track-controls) * 0.28), 30px)) saturate(calc(var(--glass-saturate) + 26%)) brightness(1.03);
-  -webkit-backdrop-filter: blur(clamp(18px, calc(var(--glass-blur-track-controls) * 0.28), 30px)) saturate(calc(var(--glass-saturate) + 26%)) brightness(1.03);
+  backdrop-filter: blur(clamp(24px, calc(var(--glass-blur-track-controls) * 0.36), 34px)) saturate(calc(var(--glass-saturate) + 30%)) brightness(1.04);
+  -webkit-backdrop-filter: blur(clamp(24px, calc(var(--glass-blur-track-controls) * 0.36), 34px)) saturate(calc(var(--glass-saturate) + 30%)) brightness(1.04);
   box-shadow:
-    inset 1px 0 0 rgba(255, 255, 255, 0.88),
-    inset 0 1px 0 rgba(255, 255, 255, 0.72),
-    inset 0 0 22px rgba(255, 255, 255, 0.24);
+    inset 1px 0 0 rgba(255, 255, 255, 0.94),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 0 26px rgba(255, 255, 255, 0.32),
+    -8px 0 22px rgba(15, 34, 24, 0.08);
 }
 
 [data-track-row-id] {
   contain: layout style;
-  transform: translateZ(0);
   margin: 0;
 }
 
 .liquid-glass-track-controls:hover {
   box-shadow:
-    inset 1px 0 0 var(--glass-specular),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    inset 0 0 26px rgba(255, 255, 255, 0.045);
+    inset 1px 0 0 rgba(255, 255, 255, 0.30),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 0 32px rgba(255, 255, 255, 0.065),
+    -12px 0 28px rgba(0, 0, 0, 0.24);
 }
 
 /* Heavy frosted dock surface for Piano Roll (single compositor layer on outer shell only; zero inner blur) */
@@ -648,12 +650,47 @@
     transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.liquid-clip-shell.solid-matte-clip {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 .liquid-clip-shell:hover {
   filter: brightness(1.045);
 }
 
 [data-color-mode="light"] .liquid-clip-shell:hover {
   filter: brightness(1.02) saturate(1.06);
+}
+
+/* Smooth, subtle FL-Studio-inspired damped wiggle & lift while dragging windows, clips, tracks, or browser items */
+@keyframes fl-drag-wiggle-idle {
+  0%, 100% {
+    transform: translate3d(0, -1px, 0) rotate(-0.65deg) scale(1.012);
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) rotate(0.65deg) scale(1.015);
+  }
+}
+
+.fl-drag-wiggle-ghost {
+  will-change: transform, opacity;
+  transform-origin: center center;
+  transition:
+    transform 90ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.fl-drag-wiggle-active {
+  will-change: transform;
+  transform-origin: center center;
+  transition: transform 95ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms ease;
+}
+
+.fl-drag-wiggle-soft {
+  animation: fl-drag-wiggle-idle 1.05s ease-in-out infinite;
+  will-change: transform;
 }
 
 @keyframes liquid-pop-in {
@@ -1290,7 +1327,10 @@
   .liquid-tab-enter,
   .daw-dotted-trace,
   .piano-note-chip,
-  .piano-vel-stem {
+  .piano-vel-stem,
+  .fl-drag-wiggle-ghost,
+  .fl-drag-wiggle-active,
+  .fl-drag-wiggle-soft {
     transition: none !important;
     animation: none !important;
     transform: none !important;

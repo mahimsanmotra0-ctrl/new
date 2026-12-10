@@ -1953,15 +1953,15 @@ export default function App() {
     }));
   };
 
-  // Move Track up or down inside Track Controls
-  const handleMoveTrack = (trackId: string, direction: 'up' | 'down') => {
+  // Move Track up, down, or to an exact target index inside Track Controls
+  const handleMoveTrack = (trackId: string, directionOrIndex: 'up' | 'down' | number) => {
     const current = projectRef.current.tracks;
-    const reordered = reorderTracksInList(current, trackId, direction);
+    const reordered = reorderTracksInList(current, trackId, directionOrIndex);
     if (reordered === current) return;
     pushUndoSnapshot();
     setProject((p) => ({
       ...p,
-      tracks: reorderTracksInList(p.tracks, trackId, direction),
+      tracks: reorderTracksInList(p.tracks, trackId, directionOrIndex),
     }));
   };
 
