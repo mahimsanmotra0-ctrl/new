@@ -42,6 +42,7 @@ import {
   computeAudioClipLoopLayout,
   expandAudioClipForResize,
   expandMidiClipWithNotes,
+  getEmptyTracksInGridRange,
   moveGridSlicesByDelta,
 } from './timelineClips';
 import { AudioClipData, MidiClipData, MidiNote, Track } from '../types/daw';
@@ -1125,3 +1126,69 @@ test('expandMidiClipWithNotes preserves archived notes on shrink and restores th
   }
 });
 
+test('getEmptyTracksInGridRange resolves empty tracks for a 3-4 column range selection so MIDI clips can be inserted there', () => {
+  const midiTrack = makeBaseTrack({
+    id: 't_midi',
+    type: 'midi',
+    midiClips: [{ id: 'm1', name: 'Existing', startBeat: 0, durationBeats: 4 }],
+  });
+  const emptyTrack = makeBaseTrack({
+    id: 't_empty',
+    type: 'midi',
+    midiClips: [],
+  });
+  const groupTrack = makeBaseTrack({
+    id: 't_grp',
+    type: 'group',
+    isGroup: true,
+  });
+  const returnTrack = makeBaseTrack({
+    id: 't_ret',
+    type: 'return',
+  });
+
+  // Select 4 empty columns (beats 4..8) on midiTrack -> empty
+  const singleEmpty = getEmptyTracksInGridRange(
+    [midiTrack, emptyTrack, groupTrack, returnTrack],
+    { trackIds: ['t_midi'], primaryTrackId: 't_midi', startBeat: 4, endBeat: 8, isPointClick: false },
+    't_midi'
+  );
+  assert.equal(singleEmpty.startBeat, 4);
+  assert.equal(singleEmpty.endBeat, 8);
+  assert.equal(singleEmpty.durationBeats, 4);
+  assert.deepEqual(
+    singleEmpty.emptyTracks.map((t) => t.id),
+    ['t_midi']
+  );
+
+  // Create the MIDI clip exactly at the selected range
+  const created = createEmptyMidiClipOnTrack(
+    singleEmpty.emptyTracks[0],
+    singleEmpty.startBeat,
+    singleEmpty.durationBeats,
+    'm_inserted_sel'
+  );
+  assert.equal(created.clip.startBeat, 4);
+  assert.equal(created.clip.durationBeats, 4);
+  assert.ok(
+    getTrackMidiClips(created.track).some((c) => c.id === 'm_inserted_sel' && c.startBeat === 4 && c.durationBeats === 4)
+  );
+
+  // Selection spanning occupied track + empty track + group/return tracks at beats 1..3.5 -> only emptyTrack qualifies
+  const mixed = getEmptyTracksInGridRange(
+    [midiTrack, emptyTrack, groupTrack, returnTrack],
+    {
+      trackIds: ['t_midi', 't_empty', 't_grp', 't_ret'],
+      primaryTrackId: 't_midi',
+      startBeat: 1,
+      endBeat: 3.5,
+      isPointClick: false,
+    },
+    't_empty'
+  );
+  assert.equal(mixed.durationBeats, 2.5);
+  assert.deepEqual(
+    mixed.emptyTracks.map((t) => t.id),
+    ['t_empty']
+  );
+});

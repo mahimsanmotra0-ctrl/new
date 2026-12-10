@@ -13,6 +13,7 @@ import {
   ProjectState,
   Track,
   VcaGroup,
+  WarpAlgorithm,
 } from '../types/daw';
 import { SoundfontManager } from './SoundfontManager';
 import { EffectNodeChain, MODULAR_EFFECTS_REGISTRY } from './ModularEffectsRack';
@@ -34,6 +35,7 @@ import { isSynthInstrumentId } from '../utils/synthInstruments';
 import { isOrchestraInstrumentId } from '../utils/orchestraInstruments';
 import { isDrumVocalInstrumentId } from '../utils/drumVocalInstruments';
 import { isAetherWaveInstrumentId } from '../utils/aetherWave';
+import { isAbleReelProInstrumentId } from '../utils/ableReelPro';
 import { NativeVstBridge } from '../utils/nativeVstBridge';
 import {
   StereoLevels,
@@ -316,7 +318,12 @@ export class AudioEngine {
     fadeGain: GainNode;
     trackId: string;
     clipPitchSemitones: number;
+    trackPitchSemitones: number;
     warpRate: number;
+    warpToProjectBpm: boolean;
+    sourceBpm?: number;
+    warpAlgorithm?: WarpAlgorithm;
+    fineTuneCents?: number;
   }> = [];
   private activeOneShotNodes: AudioScheduledSourceNode[] = [];
 
@@ -3029,11 +3036,12 @@ export class AudioEngine {
       return;
     }
 
-    // Group C, Group D, and Group E are UI preview instruments (no sound for now)
+    // Group C, Group D, Group E, and AbleReel Pro are UI preview instruments (no sound for now)
     if (
       isSynthInstrumentId(track.keyInstrumentId) ||
       isOrchestraInstrumentId(track.keyInstrumentId) ||
-      isDrumVocalInstrumentId(track.keyInstrumentId)
+      isDrumVocalInstrumentId(track.keyInstrumentId) ||
+      isAbleReelProInstrumentId(track.keyInstrumentId)
     ) {
       return;
     }
@@ -4333,7 +4341,13 @@ export class AudioEngine {
       fadeOutSec?: number;
       fadeInCurve?: WaveformFadeCurve;
       fadeOutCurve?: WaveformFadeCurve;
-    } | null
+    } | null,
+    warpMeta?: {
+      warpToProjectBpm?: boolean;
+      sourceBpm?: number;
+      warpAlgorithm?: WarpAlgorithm;
+      fineTuneCents?: number;
+    }
   ): AudioBufferSourceNode | undefined {
     if (!this.ctx || !this.audioBuffers.has(bufferId)) return;
     if (this.ctx.state === 'suspended') {
@@ -4454,7 +4468,18 @@ export class AudioEngine {
 
     source.start(startAt, safeOffset, playDur);
     this.activeBufferSources.push(source);
-    const clipEntry = { source, fadeGain, trackId, clipPitchSemitones: pitchSemitones, warpRate: safeWarp };
+    const clipEntry = {
+      source,
+      fadeGain,
+      trackId,
+      clipPitchSemitones: pitchSemitones,
+      trackPitchSemitones,
+      warpRate: safeWarp,
+      warpToProjectBpm: Boolean(warpMeta?.warpToProjectBpm),
+      sourceBpm: warpMeta?.sourceBpm,
+      warpAlgorithm: warpMeta?.warpAlgorithm,
+      fineTuneCents: warpMeta?.fineTuneCents,
+    };
     this.activeClipSources.push(clipEntry);
     source.onended = () => {
       const idx = this.activeClipSources.indexOf(clipEntry);
@@ -4864,7 +4889,42 @@ export class AudioEngine {
   }
 
   public setBpm(val: number) {
-    this.bpm = Math.max(40, Math.min(240, val));
+    const nextBpm = Math.max(40, Math.min(240, Number(val) || 120));
+    if (this.isPlaying && this.ctx && Math.abs(nextBpm - this.bpm) > 1e-4) {
+      const exactBeatNow = this.getExactContinuousBeat();
+      this.currentBeat = exactBeatNow;
+      this.startPlaybackBeat = exactBeatNow;
+      this.playbackStartTime = this.ctx.currentTime;
+    }
+    this.bpm = nextBpm;
+    if (this.ctx && this.activeClipSources.length > 0) {
+      const now = this.ctx.currentTime;
+      const tc = 0.015;
+      for (const cs of this.activeClipSources) {
+        if (!cs.warpToProjectBpm || !cs.sourceBpm || cs.sourceBpm <= 0) continue;
+        const warpParams = computeClipPlaybackParams({
+          clip: {
+            sourceBpm: cs.sourceBpm,
+            warpToProjectBpm: true,
+            warpAlgorithm: cs.warpAlgorithm,
+            pitchSemitones: cs.clipPitchSemitones,
+            fineTuneCents: cs.fineTuneCents,
+          },
+          projectBpm: nextBpm,
+        });
+        const newWarpRate = computeClipWarpPlaybackRate(cs.sourceBpm, nextBpm, true);
+        cs.warpRate = newWarpRate;
+        const totalRate =
+          Math.pow(2, (cs.clipPitchSemitones + cs.trackPitchSemitones) / 12) * newWarpRate;
+        const detuneCents = warpParams.detuneCents - cs.clipPitchSemitones * 100;
+        try {
+          cs.source.playbackRate.setTargetAtTime(totalRate, now, tc);
+          cs.source.detune.setTargetAtTime(Math.max(-2400, Math.min(2400, detuneCents)), now, tc);
+        } catch {
+          // ignore ended sources
+        }
+      }
+    }
     if (this.workletNode) {
       this.workletNode.port.postMessage({
         type: 'set-transport',
@@ -5188,14 +5248,18 @@ export class AudioEngine {
               fadeOutSec: (clip.fadeOutBeats || 0) * secPerBeat,
               fadeInCurve: clip.fadeInCurve,
               fadeOutCurve: clip.fadeOutCurve,
+            },
+            {
+              warpToProjectBpm: clip.warpToProjectBpm,
+              sourceBpm: clip.sourceBpm ?? clip.detectedBpm,
+              warpAlgorithm: clip.warpAlgorithm,
+              fineTuneCents: clip.fineTuneCents,
             }
           );
         }
       });
     });
 
-    const secPerBeat = 60 / this.bpm;
-    const stepSeconds = secPerBeat / 4; // 16th note in seconds
     let nextStepTime = baseCtxTime;
     let current16th = computeNext16thStepIndex(this.currentBeat);
 
@@ -5205,6 +5269,8 @@ export class AudioEngine {
       // Generous 125ms WebAudio lookahead window keeps DSP scheduling solid even if UI frames dip on low-end GPUs
       while (nextStepTime < this.ctx.currentTime + 0.125) {
         if (!this.isPlaying || this.playbackSessionId !== mySessionId) return;
+        const secPerBeat = 60 / Math.max(40, this.bpm);
+        const stepSeconds = secPerBeat / 4; // 16th note in seconds dynamically synced to live BPM
 
         const beatPosition = current16th / 4;
         const stepBeatEnd = (current16th + 1) / 4;
@@ -5393,6 +5459,12 @@ export class AudioEngine {
                     fadeOutSec: seg.isLastCycle ? (clip.fadeOutBeats || 0) * secPerBeat : 0,
                     fadeInCurve: clip.fadeInCurve,
                     fadeOutCurve: clip.fadeOutCurve,
+                  },
+                  {
+                    warpToProjectBpm: clip.warpToProjectBpm,
+                    sourceBpm: clip.sourceBpm ?? clip.detectedBpm,
+                    warpAlgorithm: clip.warpAlgorithm,
+                    fineTuneCents: clip.fineTuneCents,
                   }
                 );
               }
@@ -6312,13 +6384,14 @@ export class AudioEngine {
           });
         }
       } else if (
-        !allowSynthesizeAll &&
-        (isSynthInstrumentId(track.keyInstrumentId) ||
-          isOrchestraInstrumentId(track.keyInstrumentId) ||
-          isDrumVocalInstrumentId(track.keyInstrumentId) ||
-          isAetherWaveInstrumentId(track.keyInstrumentId))
+        isAbleReelProInstrumentId(track.keyInstrumentId) ||
+        (!allowSynthesizeAll &&
+          (isSynthInstrumentId(track.keyInstrumentId) ||
+            isOrchestraInstrumentId(track.keyInstrumentId) ||
+            isDrumVocalInstrumentId(track.keyInstrumentId) ||
+            isAetherWaveInstrumentId(track.keyInstrumentId)))
       ) {
-        // Silent only when caller explicitly requests allowSynthesizeAll = false
+        // Silent for AbleReel Pro (UI-only) or when caller explicitly requests allowSynthesizeAll = false
       } else if (isAetherWaveInstrumentId(track.keyInstrumentId)) {
         clipNotes.forEach((note) => {
           const clippedStart = Math.max(clipStartBeat, note.startBeat);
@@ -6682,6 +6755,8 @@ export class AudioEngine {
             src.stop(Math.min(totalDurationSec, relStart + playSec + 0.01));
           });
         }
+      } else if (isAbleReelProInstrumentId(track.keyInstrumentId)) {
+        // AbleReel Pro is UI-only (no audio engine)
       } else if (isAetherWaveInstrumentId(track.keyInstrumentId)) {
         validNotes.forEach((note) => {
           const relStart = Math.max(0, note.startBeat - minStartBeat) * secPerBeat;

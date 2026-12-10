@@ -5,6 +5,7 @@
 import type { WaveformFadeCurve } from '../utils/waveformFades';
 import type { PitchEditorSessionState } from './pitchEditor';
 import type { AbleEqProState } from './ableEqPro';
+import type { AbleReelPreset } from './ableReelPro';
 
 export type TrackType = 'midi' | 'audio' | 'group' | 'return';
 
@@ -396,7 +397,8 @@ export type KeyInstrumentId =
   | 'symphonic_brass_section'
   | 'world_plucks'
   | 'vocal_chop_slicer'
-  | 'aether_wave';
+  | 'aether_wave'
+  | 'able_reel_pro';
 
 export type VelocityCurveMode = 'Linear' | 'Soft' | 'Hard' | 'Compressed';
 export type LidPosition = 'Closed' | 'Half' | 'Full';
@@ -529,6 +531,8 @@ export interface KeyInstrumentSettings {
   vocalCrossfadeMs?: number; // 0..50 ms
   // Flagship Master Synth: Aether Wave
   aetherWave?: AetherWaveSettings;
+  // Flagship Rust ReelSynth-Compatible Synth: AbleReel Pro
+  ableReelPro?: AbleReelPreset;
 }
 
 export type AetherTab = 'OSC' | 'MATRIX' | 'FX' | 'ADV';

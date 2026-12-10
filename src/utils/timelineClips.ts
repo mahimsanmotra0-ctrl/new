@@ -1885,7 +1885,7 @@ export function createEmptyMidiClipOnTrack(
   clipId: string = `mclip_empty_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
 ): { track: Track; clip: MidiClipData } {
   const startBeat = Math.max(0, Number(rawStartBeat.toFixed(6)));
-  const durationBeats = Math.max(0.25, Number(rawDurationBeats.toFixed(6)));
+  const durationBeats = Math.max(MIN_CLIP_SLIVER, Number(rawDurationBeats.toFixed(6)));
   const newClip: MidiClipData = {
     id: clipId,
     name: `${track.name || 'MIDI'} Clip`,
@@ -2917,9 +2917,52 @@ export function moveGridSlicesByDelta(params: {
   };
 }
 
+/**
+ * Resolves the beat bounds and eligible non-group/non-return tracks that have empty space
+ * across a unified grid/marquee selection so right-click can offer "Insert MIDI Clip".
+ */
+export function getEmptyTracksInGridRange(
+  tracks: Track[],
+  gridSelection: UnifiedGridSelection,
+  contextTrackId?: string
+): {
+  startBeat: number;
+  endBeat: number;
+  durationBeats: number;
+  emptyTracks: Track[];
+} {
+  const startBeat = Math.max(0, Number(Math.min(gridSelection.startBeat, gridSelection.endBeat).toFixed(6)));
+  const endBeat = Math.max(startBeat, Number(Math.max(gridSelection.startBeat, gridSelection.endBeat).toFixed(6)));
+  const durationBeats = Number(Math.max(MIN_CLIP_SLIVER, endBeat - startBeat).toFixed(6));
 
+  const candidateIds =
+    contextTrackId && !gridSelection.trackIds.includes(contextTrackId)
+      ? [contextTrackId]
+      : gridSelection.trackIds;
 
+  const overlapMargin = Math.min(0.05, Math.max(0.005, (endBeat - startBeat) * 0.1));
+  const emptyTracks: Track[] = [];
+  for (const tid of candidateIds) {
+    const trk = tracks.find((t) => t.id === tid);
+    if (!trk) continue;
+    if (trk.type === 'group' || trk.isGroup || trk.type === 'return') continue;
+    const hasAudio = getTrackAudioClips(trk).some((ac) => {
+      const dur = Math.max(MIN_CLIP_SLIVER, ac.durationBeats ?? 4);
+      return ac.startBeat < endBeat - overlapMargin && ac.startBeat + dur > startBeat + overlapMargin;
+    });
+    const hasMidi = getTrackMidiClips(trk).some((mc) => {
+      const dur = Math.max(MIN_CLIP_SLIVER, mc.durationBeats ?? 4);
+      return mc.startBeat < endBeat - overlapMargin && mc.startBeat + dur > startBeat + overlapMargin;
+    });
+    if (!hasAudio && !hasMidi) {
+      emptyTracks.push(trk);
+    }
+  }
 
-
-
-
+  return {
+    startBeat,
+    endBeat,
+    durationBeats,
+    emptyTracks,
+  };
+}

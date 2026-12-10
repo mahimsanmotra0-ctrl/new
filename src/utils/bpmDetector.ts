@@ -5,6 +5,9 @@
  * - Warp playback rate and beat-duration scaling helpers
  */
 
+import type { AudioClipData, Track } from '../types/daw';
+import { buildAudioClipUpdates, getTrackAudioClips } from './timelineClips';
+
 export interface BpmDetectionResult {
   bpm: number;
   rawLagBpm: number;
@@ -232,3 +235,130 @@ export function computeWarpedClipDurationBeats(params: {
       : Math.max(40, params.projectBpm || 120);
   return Number(Math.max(0.25, activeSeconds * (effectiveBpm / 60)).toFixed(4));
 }
+
+/**
+ * Rescales timeline tracks professionally when Project BPM changes from `oldBpm` to `newBpm`:
+ * - MIDI clips & notes stay locked to musical beats/bars (playback speed follows BPM).
+ * - Warped audio clips (`warpToProjectBpm === true`) stay locked to musical beats/bars and
+ *   preserve their anchor `sourceBpm` so real-time time-stretching tracks the new tempo.
+ * - Unwarped audio clips (`!warpToProjectBpm`) keep their exact real-time duration in seconds,
+ *   so their visual & scheduled beat lengths (`durationBeats`, `sourceDurationBeats`, and fades)
+ *   grow or shrink proportionally against the musical grid with zero rounding drift when a
+ *   decoded buffer duration is known.
+ */
+export function rescaleTracksForBpmChange(params: {
+  tracks: Track[];
+  oldBpm: number;
+  newBpm: number;
+  getAudioBufferDurationSec?: (bufferId: string) => number | undefined;
+}): Track[] {
+  const prevBpm = Math.max(40, Math.min(240, Number(params.oldBpm) || 120));
+  const nextBpm = Math.max(40, Math.min(240, Number(params.newBpm) || 120));
+  if (!Array.isArray(params.tracks) || Math.abs(prevBpm - nextBpm) < 1e-4) {
+    return params.tracks;
+  }
+
+  const ratio = nextBpm / prevBpm;
+  let anyTrackChanged = false;
+
+  const nextTracks = params.tracks.map((track) => {
+    const existingClips = getTrackAudioClips(track);
+    if (existingClips.length === 0) return track;
+
+    let clipChanged = false;
+    const nextClips: AudioClipData[] = existingClips.map((clip) => {
+      if (clip.warpToProjectBpm) {
+        if (clip.sourceBpm && clip.sourceBpm > 0) {
+          return clip;
+        }
+        clipChanged = true;
+        return {
+          ...clip,
+          sourceBpm: clip.detectedBpm || prevBpm,
+        };
+      }
+
+      const oldDur = Math.max(0.05, clip.durationBeats || 4);
+      const rawSecFromEngine = clip.bufferId
+        ? params.getAudioBufferDurationSec?.(clip.bufferId)
+        : undefined;
+      const rawSecFromTrack =
+        track.sampleBufferId === clip.bufferId ? track.sampleDurationSeconds : undefined;
+      const rawSec =
+        rawSecFromEngine && rawSecFromEngine > 0
+          ? rawSecFromEngine
+          : rawSecFromTrack && rawSecFromTrack > 0
+          ? rawSecFromTrack
+          : undefined;
+
+      const trimStart = Math.max(0, Math.min(0.999, clip.trimStart ?? 0));
+      const trimEnd = Math.max(trimStart + 0.001, Math.min(1, clip.trimEnd ?? 1));
+      const trimSpan = Math.max(0.02, trimEnd - trimStart);
+
+      const isLooped =
+        Boolean(clip.sourceDurationBeats) &&
+        (clip.sourceDurationBeats as number) > 0.05 &&
+        oldDur > (clip.sourceDurationBeats as number) + 0.02;
+
+      let nextDur: number;
+      let nextSourceDur: number | undefined = clip.sourceDurationBeats;
+
+      if (isLooped && clip.sourceDurationBeats) {
+        const loopCycles = oldDur / clip.sourceDurationBeats;
+        const cycleBeats =
+          rawSec !== undefined
+            ? Math.max(0.05, rawSec * trimSpan * (nextBpm / 60))
+            : Math.max(0.05, clip.sourceDurationBeats * ratio);
+        nextSourceDur = Number(cycleBeats.toFixed(4));
+        nextDur = Math.max(0.05, Number((cycleBeats * loopCycles).toFixed(4)));
+      } else {
+        const computedDur =
+          rawSec !== undefined
+            ? Math.max(0.05, rawSec * trimSpan * (nextBpm / 60))
+            : Math.max(0.05, oldDur * ratio);
+        nextDur = Number(computedDur.toFixed(4));
+        if (clip.sourceDurationBeats && clip.sourceDurationBeats > 0.05) {
+          nextSourceDur = nextDur;
+        }
+      }
+
+      const fadeScale = nextDur / oldDur;
+      const nextFadeIn =
+        clip.fadeInBeats && clip.fadeInBeats > 0
+          ? Number(Math.min(nextDur * 0.98, clip.fadeInBeats * fadeScale).toFixed(4))
+          : clip.fadeInBeats;
+      const nextFadeOut =
+        clip.fadeOutBeats && clip.fadeOutBeats > 0
+          ? Number(Math.min(nextDur * 0.98, clip.fadeOutBeats * fadeScale).toFixed(4))
+          : clip.fadeOutBeats;
+
+      if (
+        Math.abs(nextDur - oldDur) < 1e-5 &&
+        nextSourceDur === clip.sourceDurationBeats &&
+        nextFadeIn === clip.fadeInBeats &&
+        nextFadeOut === clip.fadeOutBeats
+      ) {
+        return clip;
+      }
+
+      clipChanged = true;
+      return {
+        ...clip,
+        durationBeats: nextDur,
+        ...(nextSourceDur !== undefined ? { sourceDurationBeats: nextSourceDur } : {}),
+        ...(nextFadeIn !== undefined ? { fadeInBeats: nextFadeIn } : {}),
+        ...(nextFadeOut !== undefined ? { fadeOutBeats: nextFadeOut } : {}),
+      };
+    });
+
+    if (!clipChanged) return track;
+    anyTrackChanged = true;
+    return {
+      ...track,
+      ...buildAudioClipUpdates(nextClips),
+    };
+  });
+
+  return anyTrackChanged ? nextTracks : params.tracks;
+}
+

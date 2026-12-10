@@ -127,6 +127,7 @@ import {
   getSelectionBeatStep,
   getVisibleColumnSnapStep,
   getColumnSelectionSnapStep,
+  getEmptyTracksInGridRange,
   computeInclusiveColumnSelectionRange,
   resolveUnifiedDragSelection,
   shouldAutoExtendHorizontalBars,
@@ -3410,7 +3411,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       : Math.max(3, Math.min(7, Math.floor((laneHeightPx - 14) / Math.max(8, maxP - minP))));
 
     const tokens = deriveTrackVisualTokens(clip.color || track.color, false, colorMode, {
-      solidMatte: Boolean(clip.solidMatte ?? track.solidMatte ?? true),
+      solidMatte: Boolean(clip.solidMatte ?? track.solidMatte ?? false),
     });
 
     return (
@@ -4461,6 +4462,31 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       }
                     : undefined
                 }
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!gridHighlight) return;
+                  lastInteractionFocusRef.current = 'point';
+                  const freeMode = !isGridSnapEnabled || e.altKey;
+                  const colStep = getColumnSelectionSnapStep(gridDivision, pixelsPerBar, freeMode);
+                  const rawBeat = getBeatAtClientX(e.clientX);
+                  const snapped = freeMode
+                    ? Math.max(0, Number(rawBeat.toFixed(10)))
+                    : snapBeatToGrid(rawBeat, colStep);
+                  const spatial = findTrackAtClientY(e.clientY, minRow);
+                  const targetTrack =
+                    visibleArrangementTracks[spatial.trackIndex] ||
+                    visibleArrangementTracks[minRow];
+                  if (!targetTrack) return;
+                  setTimelineCtxMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    kind: 'lane',
+                    trackId: targetTrack.id,
+                    beat: snapped,
+                    triggerOrigin: 'lane',
+                  });
+                }}
                 className={`absolute z-[35] rounded-[3px] bg-[var(--daw-selection-soft)] daw-selection-glow ${
                   canDragSlices
                     ? `pointer-events-auto cursor-grab active:cursor-grabbing ${
@@ -4624,7 +4650,14 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     const snapped = freeMode
                       ? Math.max(0, Number(rawBeat.toFixed(10)))
                       : snapBeatToGrid(rawBeat, colStep);
-                    if (!selection && (!gridHighlight || gridHighlight.isPointClick)) {
+                    const isInsideGridRange = Boolean(
+                      gridHighlight &&
+                        !gridHighlight.isPointClick &&
+                        gridHighlight.trackIds.includes(track.id) &&
+                        rawBeat >= Math.min(gridHighlight.startBeat, gridHighlight.endBeat) - 0.05 &&
+                        rawBeat <= Math.max(gridHighlight.startBeat, gridHighlight.endBeat) + 0.05
+                    );
+                    if (!selection && !isInsideGridRange) {
                       setSelectedClips([]);
                       setSelectedClip(null);
                       setGridHighlight({
@@ -5026,7 +5059,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     const subViewStart = trimA + (bucket.startPx / clipWidth) * trimSpan;
                     const subViewEnd = trimA + (bucket.endPx / clipWidth) * trimSpan;
 
-                    const isAudioSolidMatte = Boolean(clip.solidMatte ?? track.solidMatte ?? true);
+                    const isAudioSolidMatte = Boolean(clip.solidMatte ?? track.solidMatte ?? false);
                     const audioTokens = deriveTrackVisualTokens(
                       clip.color || track.color,
                       isMergeTarget || isWholeClipSelected || isExternalDropHover,
@@ -5994,7 +6027,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           selectedClip?.clipKind === 'midi'));
                     const midiClipDisplayName = clip.name || track.name;
 
-                    const isMidiSolidMatte = Boolean(clip.solidMatte ?? track.solidMatte ?? true);
+                    const isMidiSolidMatte = Boolean(clip.solidMatte ?? track.solidMatte ?? false);
                     const midiTokens = deriveTrackVisualTokens(
                       clip.color || track.color,
                       isMidiMergeTarget || isWholeMidiClipSelected || isExternalDropHover,
@@ -8171,7 +8204,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           ? activeClipObj?.color || activePopTrack?.color || '#284a40'
           : activePopTrack?.color || '#284a40';
         const resolvedSolidMatte = isClipTarget
-          ? Boolean(activeClipObj?.solidMatte ?? activePopTrack?.solidMatte ?? true)
+          ? Boolean(activeClipObj?.solidMatte ?? activePopTrack?.solidMatte ?? false)
           : Boolean(activePopTrack?.solidMatte);
 
         return (
@@ -8465,7 +8498,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             timelineCtxMenu.clipKind === 'audio' ? true : targetMidiNotes.length > 0;
 
           const activeClipSolidMatte = Boolean(
-            (targetAudioClip || targetMidiClip)?.solidMatte ?? ctxTrack.solidMatte ?? true
+            (targetAudioClip || targetMidiClip)?.solidMatte ?? ctxTrack.solidMatte ?? false
           );
           const toggleClipSolidMatte = () => {
             if (!timelineCtxMenu.clipId || !timelineCtxMenu.clipKind) return;
@@ -8814,9 +8847,77 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
               })
             : undefined;
           const hasLaneRangeSelection = Boolean(gridHighlight && !gridHighlight.isPointClick);
+          const rangeInfo =
+            hasLaneRangeSelection && gridHighlight
+              ? getEmptyTracksInGridRange(tracks, gridHighlight, ctxTrack.id)
+              : null;
 
           const laneItems: DawContextMenuItem[] = hasLaneRangeSelection && gridHighlight
             ? [
+                ...(timelineCtxMenu.triggerOrigin !== 'clip-body' &&
+                onCreateEmptyMidiClip &&
+                rangeInfo &&
+                rangeInfo.emptyTracks.length > 0
+                  ? [
+                      {
+                        id: 'insert-midi-at-selection',
+                        label:
+                          rangeInfo.emptyTracks.length > 1
+                            ? `Insert MIDI Clips at Selection (${rangeInfo.emptyTracks.length} tracks · ${rangeInfo.startBeat.toFixed(1)}–${rangeInfo.endBeat.toFixed(1)}b)`
+                            : `Insert MIDI Clip (${rangeInfo.startBeat.toFixed(1)}–${rangeInfo.endBeat.toFixed(1)}b)`,
+                        icon: <Plus className="w-3 h-3" />,
+                        onSelect: () => {
+                          const createdRefs: SelectedClipRef[] = [];
+                          let firstCreated: ReturnType<NonNullable<typeof onCreateEmptyMidiClip>> = null;
+                          for (const targetTrk of rangeInfo.emptyTracks) {
+                            const created = onCreateEmptyMidiClip(
+                              targetTrk.id,
+                              rangeInfo.startBeat,
+                              rangeInfo.durationBeats
+                            );
+                            if (created) {
+                              if (!firstCreated) firstCreated = created;
+                              createdRefs.push({
+                                trackId: created.trackId,
+                                clipId: created.clipId,
+                                clipKind: 'midi',
+                              });
+                            }
+                          }
+                          if (createdRefs.length > 0 && firstCreated) {
+                            setGridHighlight(null);
+                            setSelectedClips(createdRefs);
+                            setSelectedClip({
+                              trackId: firstCreated.trackId,
+                              clipId: firstCreated.clipId,
+                              clipKind: 'midi',
+                              startBeat: firstCreated.startBeat,
+                              durationBeats: firstCreated.durationBeats,
+                              name: firstCreated.name,
+                            });
+                          }
+                        },
+                      },
+                    ]
+                  : []),
+                ...(timelineCtxMenu.triggerOrigin !== 'clip-body' &&
+                hasClipboardItem &&
+                onPasteAtPlayhead &&
+                rangeInfo &&
+                rangeInfo.emptyTracks.length > 0
+                  ? [
+                      {
+                        id: 'paste-at-selection',
+                        label: `Paste "${clipboardLabel || 'Clip'}" at ${rangeInfo.startBeat.toFixed(1)}b`,
+                        shortcut: '⌘V',
+                        icon: <ClipboardPaste className="w-3 h-3" />,
+                        onSelect: () => {
+                          onPasteAtPlayhead(rangeInfo.emptyTracks[0].id, rangeInfo.startBeat);
+                          setGridHighlight(null);
+                        },
+                      },
+                    ]
+                  : []),
                 ...(onSetLoopRange
                   ? [
                       {
@@ -8895,7 +8996,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       const bodyClip = bodyAudio || bodyMidi;
                       if (!bodyClip) return [];
                       const bodyClipName = bodyClip.name || ctxTrack.name;
-                      const bodyClipSolidMatte = Boolean(bodyClip.solidMatte ?? ctxTrack.solidMatte ?? true);
+                      const bodyClipSolidMatte = Boolean(bodyClip.solidMatte ?? ctxTrack.solidMatte ?? false);
                       return [
                         {
                           id: 'rename-clip-body',

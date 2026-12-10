@@ -553,6 +553,7 @@ const KEY_INSTRUMENT_TO_SYMBOL: Partial<Record<KeyInstrumentId, InstrumentSymbol
   world_plucks: 'pluck',
   vocal_chop_slicer: 'loop',
   aether_wave: 'synth',
+  able_reel_pro: 'synth',
 };
 
 export function resolveTrackSymbolId(

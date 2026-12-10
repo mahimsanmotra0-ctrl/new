@@ -5,6 +5,7 @@ import { PIANO_KEYS_SET_1, PianoKeysSet1Preset } from './pianoKeysStage';
 import { MY_VST_PLUGINS } from './vstPlugins';
 import { UserCustomSample } from './customSampleStorage';
 import { AETHER_WAVE_CATALOG_ITEM } from './aetherWave';
+import { ABLE_REEL_PRO_CATALOG_ITEM } from './ableReelPro';
 import { VstPluginDefinition } from '../types/daw';
 
 export type WorkspacePresetId = 'compose' | 'beat' | 'vocal' | 'mix';
@@ -161,7 +162,7 @@ export type BrowserSearchResultGroup =
       id: string;
       name: string;
       subtitle: string;
-      instrumentPresetId: 'blank_midi' | 'simpler' | 'drumrack' | 'sequencer' | 'aether_wave';
+      instrumentPresetId: 'blank_midi' | 'simpler' | 'drumrack' | 'sequencer' | 'aether_wave' | 'able_reel_pro';
     }
   | {
       kind: 'key_instrument';
@@ -219,7 +220,7 @@ const CORE_INSTRUMENTS_SEARCH_CATALOG: Array<{
   name: string;
   subtitle: string;
   keywords: string;
-  instrumentPresetId: 'blank_midi' | 'simpler' | 'drumrack' | 'sequencer' | 'aether_wave';
+  instrumentPresetId: 'blank_midi' | 'simpler' | 'drumrack' | 'sequencer' | 'aether_wave' | 'able_reel_pro';
 }> = [
   {
     id: 'core_blank_midi',
@@ -255,6 +256,13 @@ const CORE_INSTRUMENTS_SEARCH_CATALOG: Array<{
     subtitle: 'Flagship Master Wavetable Synth • 3 Osc + Dual Filter',
     keywords: 'wavetable synth lead bass pad aether wave',
     instrumentPresetId: 'aether_wave',
+  },
+  {
+    id: 'core_able_reel_pro',
+    name: ABLE_REEL_PRO_CATALOG_ITEM.name,
+    subtitle: 'Rust ReelSynth Flagship • 256-Frame 3D WT · SVF · Bezier Matrix',
+    keywords: 'wavetable synth reelsynth ablereel pro vital serum svf lfo mod matrix',
+    instrumentPresetId: 'able_reel_pro',
   },
 ];
 

@@ -28,6 +28,11 @@ import {
   createDefaultAetherKeySettings,
   isAetherWaveInstrumentId,
 } from './aetherWave';
+import {
+  ABLE_REEL_PRO_CATALOG_ITEM,
+  createDefaultAbleReelKeySettings,
+  isAbleReelProInstrumentId,
+} from './ableReelPro';
 
 export interface KeyInstrumentCatalogItem {
   id: KeyInstrumentId;
@@ -205,6 +210,9 @@ export function createDefaultKeyInstrumentSettings(id: KeyInstrumentId): KeyInst
   if (isAetherWaveInstrumentId(id)) {
     return createDefaultAetherKeySettings();
   }
+  if (isAbleReelProInstrumentId(id)) {
+    return createDefaultAbleReelKeySettings();
+  }
   switch (id) {
     case 'grand_piano':
       return {
@@ -270,6 +278,7 @@ export function createDefaultKeyInstrumentSettings(id: KeyInstrumentId): KeyInst
 export function getKeyInstrumentCatalogItem(id?: KeyInstrumentId): KeyInstrumentCatalogItem | undefined {
   if (!id) return undefined;
   if (isAetherWaveInstrumentId(id)) return AETHER_WAVE_CATALOG_ITEM;
+  if (isAbleReelProInstrumentId(id)) return ABLE_REEL_PRO_CATALOG_ITEM;
   return (
     GROUP_A_KEY_INSTRUMENTS.find((item) => item.id === id) ||
     EXTRA_SET1_KEY_INSTRUMENTS.find((item) => item.id === id) ||

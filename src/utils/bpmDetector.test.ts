@@ -5,7 +5,9 @@ import {
   computeWarpedClipDurationBeats,
   detectBpmFromPcmChannels,
   foldTempoIntoMusicalRange,
+  rescaleTracksForBpmChange,
 } from './bpmDetector';
+import type { Track } from '../types/daw';
 
 function synthesizeClickTrack(bpm: number, durationSec: number, sampleRate: number = 44100): Float32Array {
   const totalSamples = Math.floor(durationSec * sampleRate);
@@ -72,3 +74,120 @@ test('computeClipWarpPlaybackRate and computeWarpedClipDurationBeats preserve gr
   });
   assert.equal(beatsUnwarped, 5);
 });
+
+test('rescaleTracksForBpmChange updates unwarped & looped audio clip lengths proportionally while keeping warped audio and MIDI locked to grid', () => {
+  const tracks: Track[] = [
+    {
+      id: 't_unwarped',
+      name: 'One-Shot / Unwarped',
+      type: 'audio',
+      color: '#57d99f',
+      volume: 0.9,
+      pan: 0,
+      mute: false,
+      solo: false,
+      instrumentType: 'sampler',
+      waveform: 'sine',
+      attack: 0.01,
+      release: 0.1,
+      notes: [],
+      sampleBufferId: 'buf_2s',
+      sampleDurationSeconds: 2.0,
+      audioClips: [
+        {
+          id: 'c_unwarped',
+          name: '2s Sample',
+          bufferId: 'buf_2s',
+          startBeat: 0,
+          durationBeats: 4, // 2.0s @ 120 BPM
+          trimStart: 0,
+          trimEnd: 1,
+          fadeInBeats: 0.5,
+          fadeOutBeats: 0.5,
+          warpToProjectBpm: false,
+        },
+        {
+          id: 'c_looped',
+          name: 'Looped Unwarped',
+          bufferId: 'buf_2s',
+          startBeat: 8,
+          durationBeats: 8, // 2 cycles of 4 beats @ 120 BPM
+          sourceDurationBeats: 4,
+          trimStart: 0,
+          trimEnd: 1,
+          warpToProjectBpm: false,
+        },
+      ],
+    },
+    {
+      id: 't_warped',
+      name: 'Warped Loop',
+      type: 'audio',
+      color: '#38bdf8',
+      volume: 0.9,
+      pan: 0,
+      mute: false,
+      solo: false,
+      instrumentType: 'sampler',
+      waveform: 'sine',
+      attack: 0.01,
+      release: 0.1,
+      notes: [],
+      audioClips: [
+        {
+          id: 'c_warped',
+          name: 'Warped Drum Loop',
+          bufferId: 'buf_loop',
+          startBeat: 0,
+          durationBeats: 8,
+          sourceBpm: 120,
+          warpToProjectBpm: true,
+        },
+      ],
+    },
+    {
+      id: 't_midi',
+      name: 'Synth',
+      type: 'midi',
+      color: '#a78bfa',
+      volume: 0.9,
+      pan: 0,
+      mute: false,
+      solo: false,
+      instrumentType: 'ableReelPro',
+      waveform: 'sawtooth',
+      attack: 0.01,
+      release: 0.2,
+      notes: [{ id: 'n1', pitch: 60, startBeat: 0, durationBeats: 4, velocity: 100 }],
+      midiClips: [{ id: 'm1', name: 'Lead', startBeat: 0, durationBeats: 4 }],
+    },
+  ];
+
+  // Raise BPM from 120 -> 180 (1.5x): unwarped 2.0s clip grows from 4 beats to 6 beats (looped grows 8 -> 12 beats)
+  const at180 = rescaleTracksForBpmChange({
+    tracks,
+    oldBpm: 120,
+    newBpm: 180,
+    getAudioBufferDurationSec: (id) => (id === 'buf_2s' ? 2.0 : 4.0),
+  });
+  assert.equal(at180[0].audioClips?.[0].durationBeats, 6);
+  assert.equal(at180[0].audioClips?.[0].fadeInBeats, 0.75);
+  assert.equal(at180[0].audioClips?.[1].sourceDurationBeats, 6);
+  assert.equal(at180[0].audioClips?.[1].durationBeats, 12);
+  // Warped audio clip & MIDI clip remain locked to beat grid
+  assert.equal(at180[1].audioClips?.[0].durationBeats, 8);
+  assert.equal(at180[2].midiClips?.[0].durationBeats, 4);
+
+  // Lower back from 180 -> 90 (0.5x of 180, 0.75x of 120): unwarped 2.0s clip shrinks to 3 beats with zero drift
+  const at90 = rescaleTracksForBpmChange({
+    tracks: at180,
+    oldBpm: 180,
+    newBpm: 90,
+    getAudioBufferDurationSec: (id) => (id === 'buf_2s' ? 2.0 : 4.0),
+  });
+  assert.equal(at90[0].audioClips?.[0].durationBeats, 3);
+  assert.equal(at90[0].audioClips?.[0].fadeInBeats, 0.375);
+  assert.equal(at90[0].audioClips?.[1].sourceDurationBeats, 3);
+  assert.equal(at90[0].audioClips?.[1].durationBeats, 6);
+});
+

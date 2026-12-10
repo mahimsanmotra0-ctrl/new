@@ -90,6 +90,7 @@ import { SynthInstrumentFaceplate } from './SynthInstrumentFaceplate';
 import { OrchestraInstrumentFaceplate } from './OrchestraInstrumentFaceplate';
 import { DrumVocalInstrumentFaceplate } from './DrumVocalInstrumentFaceplate';
 import { AetherWaveFaceplate } from './AetherWaveFaceplate';
+import { AbleReelProFaceplate } from './AbleReelProFaceplate';
 import { MasterFxDeviceStrip } from './MasterFxDeviceStrip';
 import { ModulatorsStrip } from './ModulatorsStrip';
 import { RotaryKnob } from './RotaryKnob';
@@ -104,6 +105,7 @@ import { isSynthInstrumentId } from '../utils/synthInstruments';
 import { isOrchestraInstrumentId } from '../utils/orchestraInstruments';
 import { isDrumVocalInstrumentId } from '../utils/drumVocalInstruments';
 import { isAetherWaveInstrumentId } from '../utils/aetherWave';
+import { isAbleReelProInstrumentId } from '../utils/ableReelPro';
 import { exportTrackToMidiFile } from '../utils/midiExport';
 import { resolveDrumPadSymbolId } from '../utils/drumPadSymbols';
 import { CustomDrumKitPreset, getCustomDrumPresets } from '../utils/presets';
@@ -5072,7 +5074,16 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 );
               }
               if (surfaceTab === 'instrument' && isKeyInstrumentTrack) {
-                return isAetherWaveInstrumentId(selectedTrack.keyInstrumentId) ? (
+                return isAbleReelProInstrumentId(selectedTrack.keyInstrumentId) ? (
+                  <AbleReelProFaceplate
+                    track={selectedTrack}
+                    bpm={bpm}
+                    isPlaying={effectiveIsPlaying}
+                    onUpdateTrack={(trackId, updates) => onUpdateTrack?.(trackId, updates)}
+                    onOpenPianoRoll={() => setActiveTab('piano')}
+                    lastNoteEvent={lastNoteActivity}
+                  />
+                ) : isAetherWaveInstrumentId(selectedTrack.keyInstrumentId) ? (
                   <AetherWaveFaceplate
                     track={selectedTrack}
                     bpm={bpm}

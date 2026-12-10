@@ -63,6 +63,7 @@ import { RotaryKnob } from './RotaryKnob';
 import { CustomSamplerPreset } from '../utils/presets';
 import { createDefaultKeyInstrumentSettings } from '../utils/keyInstruments';
 import { AETHER_WAVE_CATALOG_ITEM } from '../utils/aetherWave';
+import { ABLE_REEL_PRO_CATALOG_ITEM } from '../utils/ableReelPro';
 import {
   MASTER_FX_CATALOG,
   getCardActiveParams,
@@ -147,6 +148,7 @@ const DEFAULT_INSTRUMENT_BAY_ORDER = [
   'drumrack',
   'sequencer',
   'aether_wave',
+  'able_reel_pro',
 ] as const;
 
 const DEFAULT_KEYS_ORDER: string[] = PIANO_KEYS_SET_1.map((item) => item.skinId);
@@ -1047,6 +1049,21 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
     });
   };
 
+  const handleAddAbleReelProTrack = () => {
+    onAddInstrumentTrack?.({
+      name: ABLE_REEL_PRO_CATALOG_ITEM.name,
+      type: 'midi',
+      instrumentType: 'synth',
+      keyInstrumentId: ABLE_REEL_PRO_CATALOG_ITEM.id,
+      instrumentSettings: createDefaultKeyInstrumentSettings(ABLE_REEL_PRO_CATALOG_ITEM.id),
+      waveform: ABLE_REEL_PRO_CATALOG_ITEM.waveform,
+      attack: ABLE_REEL_PRO_CATALOG_ITEM.attack,
+      release: ABLE_REEL_PRO_CATALOG_ITEM.release,
+      filterCutoff: ABLE_REEL_PRO_CATALOG_ITEM.filterCutoff,
+      color: ABLE_REEL_PRO_CATALOG_ITEM.color,
+    });
+  };
+
   const cancelHoverPreview = (id?: string) => {
     if (hoverPreviewTimerRef.current !== null) {
       window.clearTimeout(hoverPreviewTimerRef.current);
@@ -1120,6 +1137,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
         });
       } else if (entry.instrumentPresetId === 'aether_wave') {
         handleAddAetherWaveTrack();
+      } else if (entry.instrumentPresetId === 'able_reel_pro') {
+        handleAddAbleReelProTrack();
       }
     } else if (entry.kind === 'key_instrument') {
       onAddInstrumentTrack?.(buildTrackPresetForPianoSkin(entry.item.skinId));
@@ -2067,6 +2086,31 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 },
                 dragPlainText: AETHER_WAVE_CATALOG_ITEM.name,
                 onClick: handleAddAetherWaveTrack,
+              },
+              {
+                id: 'able_reel_pro',
+                testId: 'add-able-reel-pro-btn',
+                label: '+ AbleReel Pro (Wavetable)',
+                title: 'AbleReel Pro · 256-Frame Wavetable Synth UI (ReelSynth Format Bridge)',
+                textClass: 'text-[#89e8f8] hover:text-white font-bold',
+                icon: <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#38d6f5]" />,
+                dragPayload: {
+                  dragKind: 'instrument',
+                  name: ABLE_REEL_PRO_CATALOG_ITEM.name,
+                  type: 'midi',
+                  instrumentType: 'synth',
+                  keyInstrumentId: ABLE_REEL_PRO_CATALOG_ITEM.id,
+                  instrumentSettings: createDefaultKeyInstrumentSettings(
+                    ABLE_REEL_PRO_CATALOG_ITEM.id
+                  ),
+                  waveform: ABLE_REEL_PRO_CATALOG_ITEM.waveform,
+                  attack: ABLE_REEL_PRO_CATALOG_ITEM.attack,
+                  release: ABLE_REEL_PRO_CATALOG_ITEM.release,
+                  filterCutoff: ABLE_REEL_PRO_CATALOG_ITEM.filterCutoff,
+                  color: ABLE_REEL_PRO_CATALOG_ITEM.color,
+                },
+                dragPlainText: ABLE_REEL_PRO_CATALOG_ITEM.name,
+                onClick: handleAddAbleReelProTrack,
               },
             ];
 

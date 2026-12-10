@@ -53,6 +53,7 @@ import {
   createMasterFxCard,
 } from './utils/masterFxRack';
 import { AETHER_WAVE_CATALOG_ITEM } from './utils/aetherWave';
+import { ABLE_REEL_PRO_CATALOG_ITEM } from './utils/ableReelPro';
 import { createDefaultKeyInstrumentSettings } from './utils/keyInstruments';
 import { TopBar } from './components/TopBar';
 import { SideDashboard } from './components/SideDashboard';
@@ -6147,6 +6148,25 @@ export default function App() {
           release: AETHER_WAVE_CATALOG_ITEM.release,
           filterCutoff: AETHER_WAVE_CATALOG_ITEM.filterCutoff,
           color: AETHER_WAVE_CATALOG_ITEM.color,
+        }),
+    },
+    {
+      id: 'add_able_reel_pro_track',
+      label: `Add Synth: ${ABLE_REEL_PRO_CATALOG_ITEM.name}`,
+      category: 'Preset',
+      keywords: ['ablereel', 'reel', 'reelsynth', 'wavetable', 'synth', 'lead', 'pad', 'bass'],
+      onExecute: () =>
+        handleAddInstrumentTrack({
+          name: ABLE_REEL_PRO_CATALOG_ITEM.name,
+          type: 'midi',
+          instrumentType: 'synth',
+          keyInstrumentId: ABLE_REEL_PRO_CATALOG_ITEM.id,
+          instrumentSettings: createDefaultKeyInstrumentSettings(ABLE_REEL_PRO_CATALOG_ITEM.id),
+          waveform: ABLE_REEL_PRO_CATALOG_ITEM.waveform,
+          attack: ABLE_REEL_PRO_CATALOG_ITEM.attack,
+          release: ABLE_REEL_PRO_CATALOG_ITEM.release,
+          filterCutoff: ABLE_REEL_PRO_CATALOG_ITEM.filterCutoff,
+          color: ABLE_REEL_PRO_CATALOG_ITEM.color,
         }),
     },
     ...PIANO_KEYS_SET_1.map((keyPreset) => ({
