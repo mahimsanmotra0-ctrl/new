@@ -3476,6 +3476,63 @@ export default function App() {
     setFloatingDeckTabs((prev) => [...prev.filter((id) => id !== 'equalizer'), 'equalizer']);
   };
 
+  const handleOpenAbleCompPro = (targetId: 'master' | string) => {
+    const cur = projectRef.current;
+    const resolvedTrack =
+      targetId !== 'master'
+        ? cur.tracks.find((t) => t.id === targetId)
+        : cur.tracks.find((t) => t.id === cur.selectedTrackId) || cur.tracks[0];
+
+    if (!resolvedTrack) {
+      pushUndoSnapshot();
+      const card = createMasterFxCard('dynamic_compressor', '< Default >');
+      setProject((p) => ({
+        ...p,
+        masterFxChain: [...(p.masterFxChain || []), card],
+      }));
+      return;
+    }
+
+    let existingInstanceId: string | null = null;
+    for (const node of resolvedTrack.masterFxChain || []) {
+      if (node.kind === 'effect' && node.effectId === 'dynamic_compressor') {
+        existingInstanceId = node.instanceId;
+        break;
+      }
+      if (node.kind === 'rack') {
+        const child = node.children.find((c) => c.effectId === 'dynamic_compressor');
+        if (child) {
+          existingInstanceId = child.instanceId;
+          break;
+        }
+      }
+    }
+
+    if (!existingInstanceId) {
+      pushUndoSnapshot();
+      const newCard = createMasterFxCard('dynamic_compressor', '< Default >');
+      existingInstanceId = newCard.instanceId;
+      setProject((p) => ({
+        ...p,
+        selectedTrackId: resolvedTrack.id,
+        tracks: p.tracks.map((t) =>
+          t.id === resolvedTrack.id
+            ? { ...t, masterFxChain: [...(t.masterFxChain || []), newCard] }
+            : t
+        ),
+      }));
+    } else {
+      setProject((p) => ({ ...p, selectedTrackId: resolvedTrack.id }));
+    }
+
+    setOpenPianoRollSignal((prev) => ({
+      trackId: resolvedTrack.id,
+      openTab: 'fx',
+      fxInstanceId: existingInstanceId!,
+      seq: prev.seq + 1,
+    }));
+  };
+
   const handleOpenVstWindow = (instance: VstPluginInstance, trackName: string, trackId: string) => {
     const bridge = NativeVstBridge.getInstance();
     if (bridge.isNativeHostAvailable() && (instance.nativeInstanceId || instance.nativePath)) {
@@ -5416,6 +5473,7 @@ export default function App() {
 
     if (payload.kind === 'masterFx' && payload.masterFxId) {
       const isEqualizerDrop = payload.masterFxId === 'parametric_eq';
+      const isCompDrop = payload.masterFxId === 'dynamic_compressor';
       if (targetClip && targetTrackId !== '__new__' && targetTrackId !== 'master') {
         pushUndoSnapshot();
         const card = createMasterFxCard(payload.masterFxId);
@@ -5431,12 +5489,23 @@ export default function App() {
         if (isEqualizerDrop && payload.openEqEditor) {
           setAbleEqTarget(targetTrackId);
           setFloatingDeckTabs((prev) => [...prev.filter((id) => id !== 'equalizer'), 'equalizer']);
+        } else if (isCompDrop && payload.openCompEditor) {
+          setOpenPianoRollSignal((prev) => ({
+            trackId: targetTrackId,
+            openTab: 'fx',
+            fxInstanceId: card.instanceId,
+            seq: prev.seq + 1,
+          }));
         }
         return;
       }
       if (targetTrackId === 'master') {
         if (isEqualizerDrop && payload.openEqEditor) {
           handleOpenAbleEqPro('master');
+          return;
+        }
+        if (isCompDrop && payload.openCompEditor) {
+          handleOpenAbleCompPro('master');
           return;
         }
         pushUndoSnapshot();
@@ -5454,6 +5523,10 @@ export default function App() {
       if (resolvedTrackId) {
         if (isEqualizerDrop && payload.openEqEditor) {
           handleOpenAbleEqPro(resolvedTrackId);
+          return;
+        }
+        if (isCompDrop && payload.openCompEditor) {
+          handleOpenAbleCompPro(resolvedTrackId);
           return;
         }
         handleAddMasterFxEffect(payload.masterFxId, resolvedTrackId, { openDeck: false });
@@ -6783,6 +6856,7 @@ export default function App() {
           }}
           onOpenMasterLimiter={() => setIsMasterLimiterOpen(true)}
           onOpenAbleEqPro={handleOpenAbleEqPro}
+          onOpenAbleCompPro={handleOpenAbleCompPro}
           onInspectTrackFx={handleInspectTrackFx}
           onDeleteSelectedTrack={handleDeleteTrack}
           onUpdateTrack={handleUpdateTrack}
@@ -7083,6 +7157,7 @@ export default function App() {
           onExtractBlobsToMidiTrack={handleExtractBlobsToMidiTrack}
           onCommitPitchEditorClip={handleCommitPitchEditorClip}
           onOpenAbleEqPro={handleOpenAbleEqPro}
+          onOpenAbleCompPro={handleOpenAbleCompPro}
           onAddMidiTrack={handleAddMidiTrack}
           onAddAudioTrack={handleAddAudioTrack}
           onAddReturnTrack={handleAddReturnTrack}

@@ -3,7 +3,11 @@ import {
   CHORD_PROGRESSION_PRESETS,
   buildChordProgressionNotes,
   buildChordStampNotes,
+  buildDiatonicChordPalette,
+  buildNoteSetPerformanceNotes,
+  buildSingleChordPerformanceNotes,
   chopNoteAtBeat,
+  createDefaultNoteSetPerformanceConfig,
   detectChordsInNotes,
   findOverlappingSlideTargets,
   identifyChordFromPitches,
@@ -54,6 +58,20 @@ import { MidiNote } from '../types/daw';
   assert.equal(stamped.length, 4);
   assert.ok(stamped.every((n) => n.startBeat === 4 && n.durationBeats === 2));
 
+  const openVoicing = buildChordStampNotes({
+    rootPitch: 60,
+    startBeat: 0,
+    durationBeats: 2,
+    velocity: 100,
+    quality: 'm9',
+    rootSemitone: 0,
+    scaleId: 'minor',
+    scaleLockEnabled: false,
+    inversion: 'open',
+  });
+  assert.ok(openVoicing.length >= 4);
+  assert.ok(openVoicing[openVoicing.length - 1].pitch - openVoicing[0].pitch > 12);
+
   const prog = buildChordProgressionNotes({
     preset: CHORD_PROGRESSION_PRESETS[0],
     startBeat: 0,
@@ -64,7 +82,64 @@ import { MidiNote } from '../types/daw';
   assert.ok(prog.length >= 12);
 }
 
-// 3. Chop / Slice & Subdivide
+// 3. VST Diatonic + Borrowed Pad Palette & Multi-Layer Note-Set Performance Engine
+{
+  const pads = buildDiatonicChordPalette({
+    rootSemitone: 0,
+    scaleId: 'major',
+    quality: '7th',
+    inversion: 'voicelead',
+  });
+  assert.equal(pads.length, 9); // 7 diatonic + 2 borrowed
+  assert.ok(pads.some((p) => p.isBorrowed));
+  assert.ok(pads.every((p) => p.pitches.length >= 3));
+
+  const baseCfg = createDefaultNoteSetPerformanceConfig();
+  const fullSet = buildNoteSetPerformanceNotes({
+    steps: CHORD_PROGRESSION_PRESETS[1].steps,
+    startBeat: 0,
+    rootSemitone: 0,
+    scaleId: 'major',
+    bpm: 120,
+    config: {
+      ...baseCfg,
+      layers: {
+        chords: true,
+        arp: true,
+        bass: true,
+        melody: true,
+        ostinato: true,
+      },
+      strumMs: 28,
+      swingPct: 24,
+      humanizePct: 18,
+    },
+  });
+  assert.ok(fullSet.length >= 40);
+  // Check wide vertical arrangement: sub-bass low, melody high
+  const minPitch = Math.min(...fullSet.map((n) => n.pitch));
+  const maxPitch = Math.max(...fullSet.map((n) => n.pitch));
+  assert.ok(minPitch <= 48, `Expected bass register <= 48, got ${minPitch}`);
+  assert.ok(maxPitch >= 72, `Expected melody/ostinato register >= 72, got ${maxPitch}`);
+
+  // Bass-only mode should produce bassline notes even with chords disabled
+  const bassOnly = buildSingleChordPerformanceNotes({
+    degree: 0,
+    quality: 'm7',
+    durationBeats: 2,
+    rootSemitone: 0,
+    scaleId: 'minor',
+    config: {
+      ...baseCfg,
+      layers: { chords: false, arp: false, bass: true, melody: false, ostinato: false },
+      bassPattern: 'octave_pump',
+    },
+  });
+  assert.ok(bassOnly.length >= 3);
+  assert.ok(bassOnly.every((n) => n.pitch <= 55));
+}
+
+// 4. Chop / Slice & Subdivide
 {
   const base: MidiNote[] = [
     { id: 'n1', pitch: 60, startBeat: 0, durationBeats: 2, velocity: 110, chance: 80 },
@@ -79,7 +154,7 @@ import { MidiNote } from '../types/daw';
   assert.equal(rolls.length, 4);
 }
 
-// 4. Slide Notes & Note Probability / Velocity Deviation
+// 5. Slide Notes & Note Probability / Velocity Deviation
 {
   const notes: MidiNote[] = [
     { id: 'a', pitch: 60, startBeat: 0, durationBeats: 2, velocity: 100 },

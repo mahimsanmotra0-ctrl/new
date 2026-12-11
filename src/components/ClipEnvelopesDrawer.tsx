@@ -226,7 +226,11 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
     editorState?.activeTab || defaultTab
   );
   const activeTab: ClipEnvelopeModeTab =
-    contextKind === 'audio' && localTab === 'velocity_chance' ? 'clip_modulation' : localTab;
+    contextKind === 'midi'
+      ? 'velocity_chance'
+      : localTab === 'velocity_chance'
+      ? 'clip_modulation'
+      : localTab;
 
   const [drawMode, setDrawMode] = useState<'breakpoint' | 'pencil'>(
     editorState?.drawMode || 'breakpoint'
@@ -1526,9 +1530,6 @@ export const ClipEnvelopesDrawer: React.FC<ClipEnvelopesDrawerProps> = ({
         ]
       : [
           { id: 'velocity_chance', label: 'Velocity & Chance', shortLabel: 'Vel & Chance' },
-          { id: 'clip_modulation', label: 'Clip Modulation (Relative)', shortLabel: 'Clip Mod' },
-          { id: 'midi_cc_pitch', label: 'MIDI CC & Pitch Bend', shortLabel: 'CC & Pitch' },
-          { id: 'mpe_expression', label: 'MPE Per-Note Expression', shortLabel: 'MPE Glide' },
         ];
 
   const handleSelectTab = (tabId: ClipEnvelopeModeTab) => {

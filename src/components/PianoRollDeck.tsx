@@ -168,13 +168,10 @@ import {
 } from '../utils/riffMachine';
 import { dumpScoreLogToMidiNotes, globalScoreLog } from '../utils/scoreLog';
 import { snapMidiNotesToScale } from '../utils/midiWorkflows';
+import { ChordsNoteSetPlayerPanel } from './ChordsNoteSetPlayerPanel';
 import {
-  CHORD_PROGRESSION_PRESETS,
-  CHORD_STAMP_VOICINGS,
   ChordStampQuality,
   ChordVoicingInversion,
-  ProgressionRhythmStyle,
-  buildChordProgressionNotes,
   buildChordStampNotes,
   chopNoteAtBeat,
   detectChordsInNotes,
@@ -272,6 +269,7 @@ interface PianoRollDeckProps {
     sessionState: PitchEditorSessionState;
   }) => void;
   onOpenAbleEqPro?: (targetId: 'master' | string) => void;
+  onOpenAbleCompPro?: (targetId: 'master' | string) => void;
   onAddMidiTrack?: () => void;
   onAddAudioTrack?: () => void;
   onAddReturnTrack?: () => void;
@@ -370,6 +368,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   onExtractBlobsToMidiTrack,
   onCommitPitchEditorClip,
   onOpenAbleEqPro,
+  onOpenAbleCompPro,
   onAddMidiTrack,
   onAddAudioTrack,
   onAddReturnTrack,
@@ -490,8 +489,6 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   const [chordInversion, setChordInversion] = useState<ChordVoicingInversion>('root');
   const [chordScaleLock, setChordScaleLock] = useState<boolean>(true);
   const [chordBassOctave, setChordBassOctave] = useState<boolean>(false);
-  const [progRhythm, setProgRhythm] = useState<ProgressionRhythmStyle>('sustained');
-  const [progBars, setProgBars] = useState<4 | 8>(4);
   const preserveViewportOnTrackSwitchRef = useRef<boolean>(false);
   const noteClickOriginRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -587,7 +584,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   const baseEditorHeight =
     !isFullScreen && !isMinimized
       ? activeTab === 'pitcheditor' || activeTab === 'equalizer'
-        ? Math.max(customDeckHeight, 420)
+        ? Math.max(customDeckHeight, 440)
         : (activeTab === 'piano' || activeTab === 'drumlanes') && showVelocityLane
         ? Math.max(customDeckHeight, 380)
         : customDeckHeight
@@ -3336,7 +3333,11 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
   const hasFloatingWindows = effectiveFloatingTabs.some((t) => t !== 'spectrum');
   if (
     !selectedTrack &&
-    !((isSpectrumOpen && spectrumPlacement === 'dock') || activeTab === 'spectrum' || activeTab === 'equalizer') &&
+    !(
+      (isSpectrumOpen && spectrumPlacement === 'dock') ||
+      activeTab === 'spectrum' ||
+      activeTab === 'equalizer'
+    ) &&
     trackControlsPlacement !== 'bottom' &&
     !hasFloatingWindows
   ) {
@@ -5067,6 +5068,8 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                     track={selectedTrack}
                     isPlaying={effectiveIsPlaying}
                     isRecording={isRecording}
+                    keyRoot={sketchRootSemitone}
+                    scaleId={sketchScaleId}
                     onUpdateTrack={(trackId, updates) => onUpdateTrack?.(trackId, updates)}
                     onLiveRecordNote={onLiveRecordNote}
                     onOpenPianoRoll={() => setActiveTab('piano')}
@@ -5247,6 +5250,9 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                     focusedInstanceId={focusedFxInstanceId}
                     onOpenAbleEqPro={
                       onOpenAbleEqPro ? () => onOpenAbleEqPro(selectedTrack.id) : undefined
+                    }
+                    onOpenAbleCompPro={
+                      onOpenAbleCompPro ? () => onOpenAbleCompPro(selectedTrack.id) : undefined
                     }
                   />
                 );
@@ -6778,14 +6784,18 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
               activeSideTool === 'riff') && (
               <div
                 data-testid="piano-roll-side-tool-panel"
-                className="w-[295px] sm:w-[315px] shrink-0 h-full overflow-y-auto border-l border-[var(--daw-border)] bg-[var(--daw-surface)]/95 p-2.5 text-[10px] font-mono text-[var(--daw-text)] flex flex-col gap-2.5 z-30"
+                className={`${
+                  activeSideTool === 'chords'
+                    ? 'w-[348px] sm:w-[376px]'
+                    : 'w-[295px] sm:w-[315px]'
+                } shrink-0 h-full overflow-y-auto border-l border-[var(--daw-border)] bg-[var(--daw-surface)]/95 p-2.5 text-[10px] font-mono text-[var(--daw-text)] flex flex-col gap-2.5 z-30`}
               >
                 <div className="flex items-center justify-between pb-1.5 border-b border-[var(--daw-border)] shrink-0">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--daw-accent)] flex items-center gap-1.5">
                     {activeSideTool === 'chords' && (
                       <>
                         <Music2 className="w-3.5 h-3.5" />
-                        <span>Chords & Progressions</span>
+                        <span>Chords & Note Sets</span>
                       </>
                     )}
                     {activeSideTool === 'scale' && (
@@ -6827,200 +6837,66 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 </div>
 
                 {activeSideTool === 'chords' && (
-                  <div data-testid="piano-roll-chords-popover" className="space-y-2.5">
-                    {/* Chord Stamp Section */}
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-[#8e9e95]">
-                          Chord Stamp (Click Grid)
-                        </span>
-                        {armedChordVoicing && (
-                          <button
-                            type="button"
-                            onClick={() => setArmedChordVoicing(null)}
-                            className="text-[9px] text-amber-300 hover:underline cursor-pointer"
-                          >
-                            Disarm
-                          </button>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-5 gap-1">
-                        {CHORD_STAMP_VOICINGS.map((v) => (
-                          <button
-                            key={v.id}
-                            type="button"
-                            data-testid={`chord-stamp-${v.id}`}
-                            onClick={() => {
-                              setToolModeSynced('draw');
-                              setArmedChordVoicing((cur) => (cur === v.id ? null : v.id));
-                            }}
-                            className={`px-1 py-1 rounded text-[9px] cursor-pointer transition-colors ${
-                              armedChordVoicing === v.id
-                                ? 'bg-[#57d99f] text-stone-950 font-bold'
-                                : 'bg-white/[0.05] text-[#d6ded9] hover:bg-white/[0.12]'
-                            }`}
-                          >
-                            {v.short}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="flex items-center justify-between gap-1 mt-1.5 text-[9px]">
-                        <div className="flex items-center gap-0.5 bg-black/30 p-0.5 rounded">
-                          {(
-                            [
-                              { id: 'root', label: 'Root' },
-                              { id: 'inv1', label: 'Inv1' },
-                              { id: 'inv2', label: 'Inv2' },
-                              { id: 'drop2', label: 'Drop2' },
-                            ] as const
-                          ).map((inv) => (
-                            <button
-                              key={inv.id}
-                              type="button"
-                              onClick={() => setChordInversion(inv.id)}
-                              className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                                chordInversion === inv.id
-                                  ? 'bg-white/[0.15] text-white font-bold'
-                                  : 'text-[#8e9e95] hover:text-white'
-                              }`}
-                            >
-                              {inv.label}
-                            </button>
-                          ))}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setChordBassOctave((b) => !b)}
-                          className={`px-1.5 py-0.5 rounded border cursor-pointer ${
-                            chordBassOctave
-                              ? 'bg-[#57d99f]/20 border-[#57d99f]/50 text-[#57d99f]'
-                              : 'border-white/[0.08] text-[#8e9e95]'
-                          }`}
-                        >
-                          +Bass
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setChordScaleLock((s) => !s)}
-                          className={`px-1.5 py-0.5 rounded border cursor-pointer ${
-                            chordScaleLock
-                              ? 'bg-[#57d99f]/20 border-[#57d99f]/50 text-[#57d99f]'
-                              : 'border-white/[0.08] text-[#8e9e95]'
-                          }`}
-                        >
-                          Scale
-                        </button>
-                      </div>
-                    </div>
+                  <ChordsNoteSetPlayerPanel
+                    selectedTrack={selectedTrack ?? null}
+                    bpm={bpm}
+                    rootSemitone={sketchRootSemitone}
+                    scaleId={sketchScaleId}
+                    defaultVelocity={defaultDrawVelocity}
+                    armedChordVoicing={armedChordVoicing}
+                    onToggleArmChordVoicing={(quality) => {
+                      setToolModeSynced('draw');
+                      setArmedChordVoicing((cur) => (cur === quality ? null : quality));
+                    }}
+                    chordInversion={chordInversion}
+                    onChangeChordInversion={(inv) => setChordInversion(inv)}
+                    chordBassOctave={chordBassOctave}
+                    onToggleChordBassOctave={() => setChordBassOctave((b) => !b)}
+                    chordScaleLock={chordScaleLock}
+                    onToggleChordScaleLock={() => setChordScaleLock((s) => !s)}
+                    onInsertNotes={(incomingNotes, options) => {
+                      if (!selectedTrack || !onUpdateTrack || incomingNotes.length === 0) return;
+                      onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
 
-                    {/* Chord Progression Builder Section */}
-                    <div className="pt-2 border-t border-white/[0.08]">
-                      <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-[#8e9e95]">
-                          Progression ({NOTE_ROOT_NAMES[sketchRootSemitone]} {activeScaleShort.split(' ')[0]})
-                        </span>
-                        <div className="flex items-center gap-1">
-                          {([4, 8] as const).map((b) => (
-                            <button
-                              key={b}
-                              type="button"
-                              onClick={() => setProgBars(b)}
-                              className={`px-1 rounded text-[8.5px] cursor-pointer ${
-                                progBars === b
-                                  ? 'bg-[#57d99f] text-stone-950 font-bold'
-                                  : 'text-[#8e9e95]'
-                              }`}
-                            >
-                              {b}B
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 mb-1.5">
-                        {(
-                          [
-                            { id: 'sustained', label: 'Held' },
-                            { id: 'stabs', label: 'Stabs' },
-                            { id: 'syncopated', label: 'Bounce' },
-                            { id: 'broken', label: 'Arp' },
-                          ] as const
-                        ).map((r) => (
-                          <button
-                            key={r.id}
-                            type="button"
-                            onClick={() => setProgRhythm(r.id)}
-                            className={`flex-1 py-0.5 rounded text-[9px] cursor-pointer ${
-                              progRhythm === r.id
-                                ? 'bg-white/[0.15] text-white font-bold'
-                                : 'bg-white/[0.04] text-[#8e9e95] hover:text-white'
-                            }`}
-                          >
-                            {r.label}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="space-y-1">
-                        {CHORD_PROGRESSION_PRESETS.map((preset) => (
-                          <div
-                            key={preset.id}
-                            className="flex items-center justify-between gap-1.5 px-2 py-1 rounded bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05]"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-[#e6ece9] font-semibold truncate">{preset.name}</div>
-                              <div className="text-[8.5px] text-[#7e8f86] truncate">{preset.mood}</div>
-                            </div>
-                            <button
-                              type="button"
-                              data-testid={`insert-progression-${preset.id}`}
-                              onClick={() => {
-                                if (!selectedTrack || !onUpdateTrack) return;
-                                const barOne = buildChordProgressionNotes({
-                                  preset,
-                                  rootSemitone: sketchRootSemitone,
-                                  scaleId: sketchScaleId,
-                                  startBeat: 0,
-                                  rhythm: progRhythm,
-                                  inversion: chordInversion,
-                                  velocity: defaultDrawVelocity,
-                                  includeBassNote: chordBassOctave,
-                                });
-                                const barTwo =
-                                  progBars === 8
-                                    ? buildChordProgressionNotes({
-                                        preset,
-                                        rootSemitone: sketchRootSemitone,
-                                        scaleId: sketchScaleId,
-                                        startBeat: 16,
-                                        rhythm: progRhythm,
-                                        inversion: chordInversion,
-                                        velocity: defaultDrawVelocity,
-                                        includeBassNote: chordBassOctave,
-                                      }).map((n, idx) => ({ ...n, id: `${n.id}_b2_${idx}` }))
-                                    : [];
-                                const gen = [...barOne, ...barTwo];
-                                onRecordNotesUndoSnapshot?.(selectedTrack.id, selectedTrack.notes);
-                                const endCutoff = progBars * 4;
-                                const preserved = selectedTrack.notes.filter((n) => n.startBeat >= endCutoff - 1e-4);
-                                onUpdateTrack(selectedTrack.id, {
-                                  notes: mergeOverlappingSamePitchNotes([...preserved, ...gen]),
-                                });
-                                selectNoteSet(new Set(gen.map((n) => n.id)), gen[0]?.id ?? null);
-                                setActiveSideTool(null);
-                                setRiffFeedback(`Inserted ${preset.name} (${progBars} bars · ${progRhythm})`);
-                                window.setTimeout(
-                                  () => setRiffFeedback((p) => (p?.includes(preset.name) ? null : p)),
-                                  2000
-                                );
-                              }}
-                              className="px-2 py-0.5 rounded bg-[#57d99f]/20 hover:bg-[#57d99f] text-[#57d99f] hover:text-stone-950 font-bold text-[9px] shrink-0 cursor-pointer"
-                            >
-                              Insert
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
+                      let nextGen = incomingNotes;
+                      let mergedNotes: MidiNote[];
+
+                      if (options.appendMode) {
+                        const rawEndBeat = selectedTrack.notes.reduce(
+                          (m, n) => Math.max(m, n.startBeat + n.durationBeats),
+                          0
+                        );
+                        // Snap append cursor cleanly to next beat boundary when needed
+                        const appendBeat = Math.ceil(rawEndBeat * 2 - 1e-4) / 2;
+                        nextGen = incomingNotes.map((n, idx) => ({
+                          ...n,
+                          id: `${n.id}_app_${idx}`,
+                          startBeat: Math.max(0, n.startBeat + appendBeat),
+                        }));
+                        mergedNotes = mergeOverlappingSamePitchNotes([
+                          ...selectedTrack.notes,
+                          ...nextGen,
+                        ]);
+                      } else {
+                        const endCutoff = (options.replaceBars ?? 4) * 4;
+                        const preserved = selectedTrack.notes.filter(
+                          (n) => n.startBeat >= endCutoff - 1e-4
+                        );
+                        mergedNotes = mergeOverlappingSamePitchNotes([...preserved, ...nextGen]);
+                      }
+
+                      onUpdateTrack(selectedTrack.id, { notes: mergedNotes });
+                      selectNoteSet(new Set(nextGen.map((n) => n.id)), nextGen[0]?.id ?? null);
+                      if (!options.appendMode) {
+                        setActiveSideTool(null);
+                      }
+                      setRiffFeedback(`${options.appendMode ? 'Appended' : 'Inserted'} ${options.label}`);
+                      window.setTimeout(
+                        () => setRiffFeedback((p) => (p?.includes(options.label) ? null : p)),
+                        2200
+                      );
+                    }}
+                  />
                 )}
 
                 {activeSideTool === 'scale' && (

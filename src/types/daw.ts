@@ -5,6 +5,7 @@
 import type { WaveformFadeCurve } from '../utils/waveformFades';
 import type { PitchEditorSessionState } from './pitchEditor';
 import type { AbleEqProState } from './ableEqPro';
+import type { AbleCompProState } from './ableCompPro';
 import type { AbleReelPreset } from './ableReelPro';
 
 export type TrackType = 'midi' | 'audio' | 'group' | 'return';
@@ -720,6 +721,8 @@ export interface MasterFxCardState {
   eqBandsB?: EqBandState[];
   ableEqProA?: AbleEqProState;
   ableEqProB?: AbleEqProState;
+  ableCompProA?: AbleCompProState;
+  ableCompProB?: AbleCompProState;
 }
 
 export interface MasterFxCardNode extends MasterFxCardState {

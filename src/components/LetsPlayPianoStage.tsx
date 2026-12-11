@@ -10,6 +10,12 @@ import {
 import { Track } from '../types/daw';
 import { AudioEngine } from '../audio/AudioEngine';
 import { RotaryKnob } from './RotaryKnob';
+import { MusicalScaleId } from '../utils/pianoRollFreehandSketch';
+import {
+  ChordStampQuality,
+  buildChordStampPitches,
+  identifyChordFromPitches,
+} from '../utils/pianoRollChordsAndTools';
 
 const audioEngine = AudioEngine.getInstance();
 import {
@@ -34,10 +40,25 @@ import {
   renderStaticInstrumentBodyToCanvas,
 } from '../utils/pianoTopDownRenderer';
 
+type StageNoteSetMode = 'off' | 'triad' | '7th' | '9th' | 'neosoul' | 'strum' | 'arp' | 'ch_bass';
+
+const STAGE_NOTE_SET_OPTIONS: Array<{ id: StageNoteSetMode; label: string }> = [
+  { id: 'off', label: '1-Note' },
+  { id: 'triad', label: 'Triad' },
+  { id: '7th', label: '7th' },
+  { id: '9th', label: '9th' },
+  { id: 'neosoul', label: 'Neo' },
+  { id: 'strum', label: 'Strum' },
+  { id: 'arp', label: 'Arp' },
+  { id: 'ch_bass', label: 'Ch+Bass' },
+];
+
 interface LetsPlayPianoStageProps {
   track: Track;
   isPlaying?: boolean;
   isRecording?: boolean;
+  keyRoot?: number;
+  scaleId?: MusicalScaleId;
   onUpdateTrack: (trackId: string, updates: Partial<Track>) => void;
   onLiveRecordNote?: (pitch: number, durationBeats?: number) => void;
   onOpenPianoRoll?: () => void;
@@ -47,6 +68,8 @@ export const LetsPlayPianoStage: React.FC<LetsPlayPianoStageProps> = ({
   track,
   isPlaying = false,
   isRecording = false,
+  keyRoot = 0,
+  scaleId = 'minor',
   onUpdateTrack,
   onLiveRecordNote,
   onOpenPianoRoll,
@@ -62,6 +85,7 @@ export const LetsPlayPianoStage: React.FC<LetsPlayPianoStageProps> = ({
   const [sustainToggle, setSustainToggle] = useState<boolean>(false);
   const [spaceSustainHeld, setSpaceSustainHeld] = useState<boolean>(false);
   const [qwertyEnabled, setQwertyEnabled] = useState<boolean>(true);
+  const [noteSetMode, setNoteSetMode] = useState<StageNoteSetMode>('off');
   const [lastTriggeredLabel, setLastTriggeredLabel] = useState<string>('');
 
   const sustainEngaged = sustainToggle || spaceSustainHeld;
@@ -79,6 +103,10 @@ export const LetsPlayPianoStage: React.FC<LetsPlayPianoStageProps> = ({
 
   // Live active voice tracking refs (avoid 60fps React re-renders!)
   const userPressedRef = useRef<Map<number, { velocity: number; code?: string }>>(new Map());
+  const rootHeldRef = useRef<Set<number>>(new Set());
+  const triggeredGroupRef = useRef<
+    Map<number, { pitches: Set<number>; timers: number[]; intervals: number[] }>
+  >(new Map());
   const sustainedNotesRef = useRef<Map<number, number>>(new Map());
   const pointerActivePitchRef = useRef<number | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
@@ -96,6 +124,12 @@ export const LetsPlayPianoStage: React.FC<LetsPlayPianoStageProps> = ({
   isRecordingRef.current = isRecording;
   const onLiveRecordNoteRef = useRef(onLiveRecordNote);
   onLiveRecordNoteRef.current = onLiveRecordNote;
+  const noteSetModeRef = useRef<StageNoteSetMode>(noteSetMode);
+  noteSetModeRef.current = noteSetMode;
+  const keyRootRef = useRef<number>(keyRoot);
+  keyRootRef.current = keyRoot;
+  const scaleIdRef = useRef<MusicalScaleId>(scaleId);
+  scaleIdRef.current = scaleId;
 
   const midiRange = useMemo(() => computeKeyboardMidiRange(octaveShift), [octaveShift]);
 
@@ -131,21 +165,131 @@ export const LetsPlayPianoStage: React.FC<LetsPlayPianoStageProps> = ({
     [selectInstrumentSkin, skinId]
   );
 
-  const triggerUserNoteOn = useCallback((midi: number, rawVelocity: number, qwertyCode?: string) => {
-    const t = trackRef.current;
-    const vel = scaleVelocityBySensitivity(rawVelocity, velocitySensRef.current);
-    sustainedNotesRef.current.delete(midi);
-    userPressedRef.current.set(midi, { velocity: vel, code: qwertyCode });
-    setLastTriggeredLabel(formatMidiNoteName(midi));
-    // Trigger synchronously when AudioContext is active (fallback async init happens inside noteOn)
-    audioEngine.noteOn(midi, vel, t);
-    if (isRecordingRef.current && onLiveRecordNoteRef.current) {
-      onLiveRecordNoteRef.current(midi, 0.5);
+  const resolveNoteSetPitches = useCallback((rootMidi: number, mode: StageNoteSetMode): number[] => {
+    if (mode === 'off') return [rootMidi];
+    const qualityMap: Record<Exclude<StageNoteSetMode, 'off'>, ChordStampQuality> = {
+      triad: 'triad',
+      '7th': '7th',
+      '9th': '9th',
+      neosoul: 'neosoul',
+      strum: '9th',
+      arp: '7th',
+      ch_bass: '7th',
+    };
+    const pitches = buildChordStampPitches({
+      rootPitch: rootMidi,
+      quality: qualityMap[mode],
+      rootSemitone: keyRootRef.current,
+      scaleId: scaleIdRef.current,
+      scaleLockEnabled: true,
+      inversion: mode === 'neosoul' ? 'open' : 'root',
+    });
+    if (mode === 'ch_bass' && pitches.length > 0) {
+      const subBass = Math.max(24, pitches[0] - 12);
+      if (!pitches.includes(subBass)) pitches.unshift(subBass);
     }
+    return pitches.length > 0 ? pitches : [rootMidi];
   }, []);
+
+  const triggerUserNoteOn = useCallback(
+    (midi: number, rawVelocity: number, qwertyCode?: string) => {
+      const t = trackRef.current;
+      const vel = scaleVelocityBySensitivity(rawVelocity, velocitySensRef.current);
+      const mode = noteSetModeRef.current;
+      const pitches = resolveNoteSetPitches(midi, mode);
+      rootHeldRef.current.add(midi);
+
+      const group = {
+        pitches: new Set<number>(),
+        timers: [] as number[],
+        intervals: [] as number[],
+      };
+      triggeredGroupRef.current.set(midi, group);
+
+      if (pitches.length > 1) {
+        const detected = identifyChordFromPitches(pitches);
+        setLastTriggeredLabel(detected ? detected.label : formatMidiNoteName(midi));
+      } else {
+        setLastTriggeredLabel(formatMidiNoteName(midi));
+      }
+
+      if (mode === 'arp' && pitches.length > 1) {
+        const arpSeq = [...pitches, Math.min(96, pitches[0] + 12), ...[...pitches].reverse().slice(1)];
+        let step = 0;
+        let lastArpPitch: number | null = null;
+        const fireArpStep = () => {
+          const curTrack = trackRef.current;
+          if (!triggeredGroupRef.current.has(midi)) return;
+          if (lastArpPitch !== null) {
+            userPressedRef.current.delete(lastArpPitch);
+            audioEngine.noteOff(lastArpPitch, curTrack.id, 0, 0.12);
+          }
+          const p = arpSeq[step % arpSeq.length];
+          step++;
+          sustainedNotesRef.current.delete(p);
+          userPressedRef.current.set(p, { velocity: vel, code: qwertyCode });
+          group.pitches.add(p);
+          audioEngine.noteOn(p, vel, curTrack);
+          if (isRecordingRef.current && onLiveRecordNoteRef.current) {
+            onLiveRecordNoteRef.current(p, 0.25);
+          }
+          lastArpPitch = p;
+        };
+        fireArpStep();
+        const ivId = window.setInterval(fireArpStep, 128);
+        group.intervals.push(ivId);
+        return;
+      }
+
+      const strumDelayMs = mode === 'strum' ? 30 : mode === 'neosoul' ? 16 : 0;
+      pitches.forEach((p, idx) => {
+        const fire = () => {
+          if (!triggeredGroupRef.current.has(midi) && strumDelayMs > 0) return;
+          const curTrack = trackRef.current;
+          const v =
+            mode === 'ch_bass' && idx === 0
+              ? Math.min(127, Math.round(vel * 1.06))
+              : mode === 'strum'
+                ? Math.max(40, Math.round(vel * (1 - idx * 0.04)))
+                : vel;
+          sustainedNotesRef.current.delete(p);
+          userPressedRef.current.set(p, { velocity: v, code: idx === 0 ? qwertyCode : undefined });
+          group.pitches.add(p);
+          audioEngine.noteOn(p, v, curTrack);
+          if (isRecordingRef.current && onLiveRecordNoteRef.current) {
+            onLiveRecordNoteRef.current(p, 0.5);
+          }
+        };
+        if (strumDelayMs === 0 || idx === 0) {
+          fire();
+        } else {
+          const tid = window.setTimeout(fire, idx * strumDelayMs);
+          group.timers.push(tid);
+        }
+      });
+    },
+    [resolveNoteSetPitches]
+  );
 
   const triggerUserNoteOff = useCallback((midi: number) => {
     const t = trackRef.current;
+    rootHeldRef.current.delete(midi);
+    const group = triggeredGroupRef.current.get(midi);
+    if (group) {
+      group.timers.forEach((tid) => window.clearTimeout(tid));
+      group.intervals.forEach((ivId) => window.clearInterval(ivId));
+      triggeredGroupRef.current.delete(midi);
+      group.pitches.forEach((p) => {
+        const prev = userPressedRef.current.get(p);
+        userPressedRef.current.delete(p);
+        if (sustainEngagedRef.current && prev) {
+          sustainedNotesRef.current.set(p, prev.velocity);
+        }
+        audioEngine.noteOff(p, t.id, 0, Math.max(0.18, t.release || 0.35));
+      });
+      return;
+    }
+
     const prev = userPressedRef.current.get(midi);
     userPressedRef.current.delete(midi);
     if (sustainEngagedRef.current && prev) {
@@ -189,7 +333,7 @@ export const LetsPlayPianoStage: React.FC<LetsPlayPianoStageProps> = ({
       const mapped = mapQwertyEventToMidiPitch(e.code, e.key, octaveShift);
       if (!mapped) return;
       e.preventDefault();
-      if (!userPressedRef.current.has(mapped.midi)) {
+      if (!rootHeldRef.current.has(mapped.midi)) {
         triggerUserNoteOn(mapped.midi, 108, e.code);
       }
     };
@@ -206,13 +350,17 @@ export const LetsPlayPianoStage: React.FC<LetsPlayPianoStageProps> = ({
       if (!qwertyEnabled) return;
       const mapped = mapQwertyEventToMidiPitch(e.code, e.key, octaveShift);
       if (!mapped) return;
-      if (userPressedRef.current.has(mapped.midi)) {
+      if (rootHeldRef.current.has(mapped.midi)) {
         triggerUserNoteOff(mapped.midi);
       }
     };
 
     const handleWindowBlur = () => {
       setSpaceSustainHeld(false);
+      const heldRoots = Array.from(rootHeldRef.current);
+      for (const midi of heldRoots) {
+        triggerUserNoteOff(midi);
+      }
       const activePitches = Array.from(userPressedRef.current.keys());
       for (const midi of activePitches) {
         triggerUserNoteOff(midi);
@@ -229,6 +377,15 @@ export const LetsPlayPianoStage: React.FC<LetsPlayPianoStageProps> = ({
       window.removeEventListener('blur', handleWindowBlur);
     };
   }, [qwertyEnabled, octaveShift, triggerUserNoteOn, triggerUserNoteOff]);
+
+  useEffect(() => {
+    return () => {
+      const heldRoots = Array.from(rootHeldRef.current);
+      for (const midi of heldRoots) {
+        triggerUserNoteOff(midi);
+      }
+    };
+  }, [triggerUserNoteOff]);
 
   // Static Background Cache & ResizeObserver
   const rebuildStaticCache = useCallback(() => {
@@ -585,6 +742,31 @@ export const LetsPlayPianoStage: React.FC<LetsPlayPianoStageProps> = ({
               <span className="text-[8.5px] text-[#9eb2a7]">Bright</span>
             </div>
           </div>
+
+          {/* Chord / Note-Set Smart Trigger (VST Mode) */}
+          <label
+            className={`flex items-center gap-1 px-1.5 py-0.5 rounded border transition-colors ${
+              noteSetMode !== 'off'
+                ? 'bg-[#284a40] border-[#57d99f]/55 text-[#d7f5e6]'
+                : 'bg-white/[0.03] border-white/[0.08] text-[#9eb2a7]'
+            }`}
+            title="Play single keys as scale-locked Chords, Strums, Arps, or Chord + Sub-Bass"
+          >
+            <span className="text-[8.5px] uppercase text-[#788a81]">Set</span>
+            <select
+              data-testid="lets-play-noteset-select"
+              aria-label="Chord and Note-Set Trigger Mode"
+              value={noteSetMode}
+              onChange={(e) => setNoteSetMode(e.target.value as StageNoteSetMode)}
+              className="bg-transparent text-[9.5px] font-bold outline-none cursor-pointer"
+            >
+              {STAGE_NOTE_SET_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id} className="bg-[#121715] text-[#e6efe9]">
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
 
           {/* QWERTY-to-MIDI Typing Toggle */}
           <button

@@ -75,6 +75,21 @@ test('computeClipWarpPlaybackRate and computeWarpedClipDurationBeats preserve gr
   assert.equal(beatsUnwarped, 5);
 });
 
+const DEFAULT_TEST_FX: Track['fx'] = {
+  filterCutoff: 18000,
+  reverbMix: 0,
+  delayMix: 0,
+  delayTime: 0.375,
+  delayFeedback: 0.4,
+  resonance: 1,
+  highpassHz: 20,
+  lowShelfGainDb: 0,
+  highShelfGainDb: 0,
+  drive: 0,
+  compression: 0,
+  chorus: 0,
+};
+
 test('rescaleTracksForBpmChange updates unwarped & looped audio clip lengths proportionally while keeping warped audio and MIDI locked to grid', () => {
   const tracks: Track[] = [
     {
@@ -90,6 +105,7 @@ test('rescaleTracksForBpmChange updates unwarped & looped audio clip lengths pro
       waveform: 'sine',
       attack: 0.01,
       release: 0.1,
+      fx: { ...DEFAULT_TEST_FX },
       notes: [],
       sampleBufferId: 'buf_2s',
       sampleDurationSeconds: 2.0,
@@ -105,6 +121,7 @@ test('rescaleTracksForBpmChange updates unwarped & looped audio clip lengths pro
           fadeInBeats: 0.5,
           fadeOutBeats: 0.5,
           warpToProjectBpm: false,
+          peaks: [],
         },
         {
           id: 'c_looped',
@@ -116,6 +133,7 @@ test('rescaleTracksForBpmChange updates unwarped & looped audio clip lengths pro
           trimStart: 0,
           trimEnd: 1,
           warpToProjectBpm: false,
+          peaks: [],
         },
       ],
     },
@@ -132,6 +150,7 @@ test('rescaleTracksForBpmChange updates unwarped & looped audio clip lengths pro
       waveform: 'sine',
       attack: 0.01,
       release: 0.1,
+      fx: { ...DEFAULT_TEST_FX },
       notes: [],
       audioClips: [
         {
@@ -142,6 +161,7 @@ test('rescaleTracksForBpmChange updates unwarped & looped audio clip lengths pro
           durationBeats: 8,
           sourceBpm: 120,
           warpToProjectBpm: true,
+          peaks: [],
         },
       ],
     },
@@ -154,10 +174,11 @@ test('rescaleTracksForBpmChange updates unwarped & looped audio clip lengths pro
       pan: 0,
       mute: false,
       solo: false,
-      instrumentType: 'ableReelPro',
+      instrumentType: 'synth',
       waveform: 'sawtooth',
       attack: 0.01,
       release: 0.2,
+      fx: { ...DEFAULT_TEST_FX },
       notes: [{ id: 'n1', pitch: 60, startBeat: 0, durationBeats: 4, velocity: 100 }],
       midiClips: [{ id: 'm1', name: 'Lead', startBeat: 0, durationBeats: 4 }],
     },

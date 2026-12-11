@@ -178,6 +178,7 @@ export interface DroppedAssetPayload {
   vstPluginName?: string;
   masterFxId?: MasterFxId;
   openEqEditor?: boolean;
+  openCompEditor?: boolean;
   modulatorType?: 'lfo' | 'env_follower' | 'envelope_follower';
 }
 
@@ -3269,6 +3270,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
               kind: 'masterFx',
               masterFxId: parsed.effectId as MasterFxId,
               openEqEditor: Boolean(parsed.openEqEditor),
+              openCompEditor: Boolean(parsed.openCompEditor),
             },
             targetClip
           );

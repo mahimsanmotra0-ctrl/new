@@ -304,6 +304,7 @@ interface SideDashboardProps {
   onAddVstPlugin?: (pluginId: string) => void;
   onOpenMasterLimiter?: () => void;
   onOpenAbleEqPro?: (targetId: 'master' | string) => void;
+  onOpenAbleCompPro?: (targetId: 'master' | string) => void;
   onInspectTrackFx?: (trackId: string, fxInstanceId: string) => void;
   onDeleteSelectedTrack: (trackId: string) => void;
   onUpdateTrack: (trackId: string, updates: Partial<Track>) => void;
@@ -374,6 +375,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
   onAddVstPlugin,
   onOpenMasterLimiter,
   onOpenAbleEqPro,
+  onOpenAbleCompPro,
   onInspectTrackFx,
   onDeleteSelectedTrack,
   onUpdateTrack,
@@ -2687,7 +2689,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     <ShieldCheck className="w-3 h-3 text-[#57d99f]" />
                     <span>Limiters &amp; Mastering Dynamics</span>
                   </span>
-                  <span className="text-[8px] font-mono text-[#7a8b82]">2</span>
+                  <span className="text-[8px] font-mono text-[#7a8b82]">{onOpenAbleCompPro ? 3 : 2}</span>
                 </div>
                 <div
                   draggable
@@ -2851,6 +2853,104 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         className="px-1.5 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] font-bold text-[8px] cursor-pointer whitespace-nowrap shrink-0"
                       >
                         Open EQ
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {onOpenAbleCompPro && (
+                  <div
+                    draggable
+                    data-testid="fx-browser-item-master-able-comp"
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(
+                        'application/json',
+                        JSON.stringify({
+                          dragKind: 'masterFx',
+                          effectId: 'dynamic_compressor',
+                          name: 'Compressor (AbleComp Pro)',
+                          openCompEditor: true,
+                        })
+                      );
+                      e.dataTransfer.setData('text/plain', 'Compressor (AbleComp Pro)');
+                      startBrowserDragGhost(e, 'fx:able_comp_pro', 'Compressor (AbleComp Pro)', '#57d99f', 'In-Rack 7-Style Comp');
+                    }}
+                    onDragEnd={stopBrowserDragGhost}
+                    onClick={() => {
+                      recordBrowserItemSelection(
+                        {
+                          id: 'able_comp_pro',
+                          name: 'Compressor · AbleComp Pro',
+                          kind: 'fx',
+                          subtitle: 'In-Rack 7-Style Dynamics & 3-Band OTT',
+                        },
+                        'add'
+                      );
+                      onOpenAbleCompPro(selectedTrack?.id || 'master');
+                    }}
+                    className={`p-1.5 rounded-[5px] liquid-glass-item flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing ${
+                      browserDragGhost?.id === 'fx:able_comp_pro' ? 'fl-drag-wiggle-soft opacity-75' : ''
+                    } ${
+                      selectedBrowserItem?.id === 'able_comp_pro' && selectedBrowserItem?.kind === 'fx'
+                        ? '!border-[var(--daw-accent)] shadow-[0_0_0_1px_var(--daw-accent-ring)] bg-[var(--daw-accent-soft)]'
+                        : ''
+                    }`}
+                    title="Drag AbleComp Pro onto any Clip or Track — or click to open directly inside FX Rack"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Activity className="w-3 h-3 text-[var(--daw-accent)] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-[9px] font-semibold text-[#e6ece9] truncate">
+                          Compressor · AbleComp Pro
+                        </div>
+                        <div className="text-[7.5px] font-mono text-[#7a8b82] truncate">
+                          In-Rack Resizable · 7 Styles &amp; 3-Band OTT
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onAddMasterFxEffect && (
+                        <button
+                          type="button"
+                          data-testid="fx-browser-add-track-able-comp-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            recordBrowserItemSelection(
+                              {
+                                id: 'able_comp_pro',
+                                name: 'Compressor · AbleComp Pro',
+                                kind: 'fx',
+                                subtitle: 'In-Rack 7-Style Dynamics & 3-Band OTT',
+                              },
+                              'add'
+                            );
+                            onAddMasterFxEffect('dynamic_compressor');
+                          }}
+                          className="px-1.5 py-0.5 rounded-[4px] bg-white/[0.06] hover:bg-[#284a40] border border-white/[0.08] text-[#9ec9b5] hover:text-white font-bold text-[8px] flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
+                          title="Insert AbleComp Pro into Track FX Rack"
+                        >
+                          <Plus className="w-2.5 h-2.5" />
+                          <span>Track</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="fx-browser-open-able-comp-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          recordBrowserItemSelection(
+                            {
+                              id: 'able_comp_pro',
+                              name: 'Compressor · AbleComp Pro',
+                              kind: 'fx',
+                              subtitle: 'In-Rack 7-Style Dynamics & 3-Band OTT',
+                            },
+                            'add'
+                          );
+                          onOpenAbleCompPro(selectedTrack?.id || 'master');
+                        }}
+                        className="px-1.5 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] font-bold text-[8px] cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        In FX Rack
                       </button>
                     </div>
                   </div>

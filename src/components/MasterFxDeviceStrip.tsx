@@ -24,7 +24,6 @@ import {
   applyMacroKnobValue,
   applyMasterFxPreset,
   computeBitcrusherStepSample,
-  computeCompressorTransferPoint,
   computeGoniometerPoints,
   computeParametricEqResponse,
   computePingPongTaps,
@@ -57,6 +56,8 @@ import {
   GRAILLON_ENGINE_CHARACTERS,
   noteMatrixToBitmask,
 } from '../utils/graillonDsp';
+import { createDefaultAbleCompProState } from '../utils/ableCompProPresets';
+import { AbleCompProRackModule } from './AbleCompProRackModule';
 import { RotaryKnob } from './RotaryKnob';
 
 interface MasterFxDeviceStripProps {
@@ -69,6 +70,7 @@ interface MasterFxDeviceStripProps {
   signalLevel?: number; // 0..1 live audio peak level
   focusedInstanceId?: string | null;
   onOpenAbleEqPro?: (card: MasterFxCardNode) => void;
+  onOpenAbleCompPro?: (card: MasterFxCardNode) => void;
 }
 
 const BAND_COLORS: Record<1 | 2 | 3 | 4, string> = {
@@ -670,6 +672,7 @@ const MasterFxCard: React.FC<{
   onRemoveCard: () => void;
   onDragStartCard?: (e: React.DragEvent) => void;
   onOpenAbleEqPro?: (card: MasterFxCardNode) => void;
+  onOpenAbleCompPro?: (card: MasterFxCardNode) => void;
 }> = ({
   card,
   phase,
@@ -682,6 +685,7 @@ const MasterFxCard: React.FC<{
   onRemoveCard,
   onDragStartCard,
   onOpenAbleEqPro,
+  onOpenAbleCompPro,
 }) => {
   const def = getMasterFxCatalogItem(card.effectId);
   const params = getCardActiveParams(card);
@@ -766,11 +770,13 @@ const MasterFxCard: React.FC<{
 
   // EXPANDED CARD VIEW
   const cardWidthClass =
-    card.effectId === 'graillon_vocal'
+    card.effectId === 'dynamic_compressor'
+      ? 'w-auto'
+      : card.effectId === 'graillon_vocal'
       ? 'w-[418px]'
       : card.effectId === 'parametric_eq'
       ? 'w-[356px]'
-      : card.effectId === 'multiband_dynamics' || card.effectId === 'dynamic_compressor'
+      : card.effectId === 'multiband_dynamics'
       ? 'w-[336px]'
       : 'w-[308px]';
 
@@ -840,21 +846,23 @@ const MasterFxCard: React.FC<{
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {/* Preset Dropdown */}
-            <select
-              aria-label={`${def.name} Preset`}
-              data-testid={`fx-preset-select-${card.effectId}`}
-              value={card.presetName}
-              onClick={(e) => e.stopPropagation()}
-              onChange={(e) => onUpdateCard(applyMasterFxPreset(card, e.target.value))}
-              className="max-w-[94px] bg-[#0e1210] border border-[#26322b] rounded px-1 py-0.5 text-[8.5px] font-mono text-[#c5d4cb] focus:outline-none focus:border-[#57d99f]"
-            >
-              {def.presets.map((p) => (
-                <option key={p.name} value={p.name}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            {/* Preset Dropdown (AbleComp Pro manages its own categorized preset browser) */}
+            {card.effectId !== 'dynamic_compressor' && (
+              <select
+                aria-label={`${def.name} Preset`}
+                data-testid={`fx-preset-select-${card.effectId}`}
+                value={card.presetName}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => onUpdateCard(applyMasterFxPreset(card, e.target.value))}
+                className="max-w-[94px] bg-[#0e1210] border border-[#26322b] rounded px-1 py-0.5 text-[8.5px] font-mono text-[#c5d4cb] focus:outline-none focus:border-[#57d99f]"
+              >
+                {def.presets.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <button
               type="button"
@@ -896,80 +904,66 @@ const MasterFxCard: React.FC<{
             />
           )}
 
-          {/* A.2 DYNAMIC COMPRESSOR */}
+          {/* A.2 DYNAMIC COMPRESSOR — ABLECOMP PRO IN-RACK MODULE */}
           {card.effectId === 'dynamic_compressor' && (() => {
-            const thresh = Number(params.threshold ?? -18);
-            const ratio = Number(params.ratio ?? 4);
-            const attack = Number(params.attack ?? 12);
-            const release = Number(params.release ?? 140);
-            const knee = Number(params.knee ?? 4);
-            const autoMakeup = Boolean(params.autoMakeup);
-            const scFilter = Boolean(params.scFilter);
-            const liveInDb = liveLevel > 0.01 ? -40 + liveLevel * 38 : thresh;
-            const liveRes = computeCompressorTransferPoint(liveInDb, thresh, ratio, knee);
+            const explicitComp =
+              card.activeSlot === 'B' ? card.ableCompProB : card.ableCompProA;
+            const compState =
+              explicitComp ??
+              createDefaultAbleCompProState({
+                bypassed: !card.enabled,
+                presetName: card.presetName,
+                thresholdDb: Number(params.threshold ?? -18),
+                ratio: Number(params.ratio ?? 4),
+                attackMs: Number(params.attack ?? 12),
+                releaseMs: Number(params.release ?? 140),
+                kneeDb: Number(params.knee ?? 4),
+                autoGain: Boolean(params.autoMakeup ?? true),
+                scHpfHz: params.scFilter ? 100 : 25,
+                mixPct: Math.round(card.mix),
+              });
 
-            const dbToNorm = (db: number) => Math.max(0, Math.min(1, (db + 48) / 48));
-            const kneePoints: string[] = [];
-            for (let i = 0; i <= 24; i++) {
-              const inDb = -48 + (i / 24) * 48;
-              const { outputDb } = computeCompressorTransferPoint(inDb, thresh, ratio, knee);
-              const x = dbToNorm(inDb) * 110;
-              const y = (1 - dbToNorm(outputDb)) * 64;
-              kneePoints.push(`${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`);
-            }
-            const dotX = dbToNorm(liveInDb) * 110;
-            const dotY = (1 - dbToNorm(liveRes.outputDb)) * 64;
-            const grPct = liveLevel > 0.01 ? Math.min(100, (liveRes.gainReductionDb / 24) * 100) : 0;
+            const activeParamsKey = card.activeSlot === 'B' ? 'paramsB' : 'paramsA';
+            const activeCompKey = card.activeSlot === 'B' ? 'ableCompProB' : 'ableCompProA';
 
             return (
-              <div className="space-y-1">
-                <div className="flex items-stretch gap-1.5">
-                  <svg viewBox="0 0 110 64" className="flex-1 h-[62px] rounded bg-[#0e1210] border border-[#232d27]">
-                    <line x1="0" y1="64" x2="110" y2="0" stroke="#222c26" strokeDasharray="3 3" strokeWidth="1" />
-                    <path d={kneePoints.join(' ')} fill="none" stroke="#f59e0b" strokeWidth="2" />
-                    {card.enabled && (
-                      <circle cx={dotX} cy={dotY} r="3" fill="#e8dfd8" stroke="#f59e0b" strokeWidth="1.2" />
-                    )}
-                  </svg>
-                  <div className="w-11 h-[62px] rounded bg-[#0e1210] border border-[#232d27] p-1 flex items-stretch gap-1">
-                    <div className="flex-1 bg-[#141a17] rounded-xs relative overflow-hidden">
-                      <div
-                        className="absolute top-0 left-0 right-0 bg-[#e5989b]"
-                        style={{ height: `${card.enabled ? grPct : 0}%` }}
-                      />
-                    </div>
-                    <div className="flex flex-col justify-between text-[6px] font-mono text-[#7e8f86] leading-none tabular-nums">
-                      <span>0</span>
-                      <span>-6</span>
-                      <span>-12</span>
-                      <span>-24</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between gap-1">
-                  <RotaryKnob compact label="THR" value={thresh} min={-48} max={0} step={0.5} defaultValue={-18} size={20} color="#f59e0b" formatValue={(v) => `${v.toFixed(0)}dB`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'threshold', v))} />
-                  <RotaryKnob compact label="RAT" value={ratio} min={1} max={20} step={0.5} defaultValue={4} size={20} color="#d4a359" formatValue={(v) => `${v.toFixed(1)}:1`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'ratio', v))} />
-                  <RotaryKnob compact label="ATK" value={attack} min={0.1} max={100} step={0.5} defaultValue={12} size={20} color="#57d99f" formatValue={(v) => `${v.toFixed(0)}ms`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'attack', v))} />
-                  <RotaryKnob compact label="REL" value={release} min={10} max={1000} step={5} defaultValue={140} size={20} color="#9be28f" formatValue={(v) => `${v.toFixed(0)}`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'release', v))} />
-                  <RotaryKnob compact label="KNEE" value={knee} min={0} max={12} step={0.5} defaultValue={4} size={20} color="#c0a9cc" formatValue={(v) => `${v.toFixed(0)}`} onChange={(v) => onUpdateCard(updateMasterFxParam(card, 'knee', v))} />
-                  <div className="flex flex-col gap-0.5 text-[7px] font-mono">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateCard(updateMasterFxParam(card, 'autoMakeup', !autoMakeup))}
-                      className={`px-1 py-[1px] rounded border cursor-pointer leading-tight ${autoMakeup ? 'bg-[#f59e0b]/20 border-[#f59e0b] text-[#fde68a] font-bold' : 'bg-[#101412] border-[#26322b] text-[#7e8f86]'}`}
-                    >
-                      MKUP
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateCard(updateMasterFxParam(card, 'scFilter', !scFilter))}
-                      className={`px-1 py-[1px] rounded border cursor-pointer leading-tight ${scFilter ? 'bg-[#57d99f]/20 border-[#57d99f] text-[#57d99f] font-bold' : 'bg-[#101412] border-[#26322b] text-[#7e8f86]'}`}
-                    >
-                      SC100
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <AbleCompProRackModule
+                state={compState}
+                activeSlot={card.activeSlot}
+                enabled={card.enabled}
+                liveLevel={liveLevel}
+                isPlaying={phase > 0}
+                onChangeState={(nextState) => {
+                  const syncedParams = {
+                    ...(card[activeParamsKey] || {}),
+                    threshold: nextState.thresholdDb,
+                    ratio: nextState.ratio,
+                    attack: nextState.attackMs,
+                    release: nextState.releaseMs,
+                    knee: nextState.kneeDb,
+                    makeupGain: nextState.makeupGainDb,
+                    autoMakeup: nextState.autoGain,
+                    scFilter: nextState.scHpfHz > 40,
+                  };
+                  onUpdateCard({
+                    ...card,
+                    enabled: !nextState.bypassed,
+                    mix: Math.round(nextState.mixPct),
+                    presetName: nextState.presetName,
+                    [activeParamsKey]: syncedParams,
+                    [activeCompKey]: nextState,
+                  });
+                }}
+                onToggleAbSlot={() => onUpdateCard(toggleMasterFxAbSlot(card))}
+                onCopyAToB={() => {
+                  const source = card.ableCompProA ?? compState;
+                  onUpdateCard({
+                    ...card,
+                    ableCompProB: { ...source },
+                    paramsB: { ...(card.paramsA || {}) },
+                  });
+                }}
+              />
             );
           })()}
 
@@ -1748,47 +1742,49 @@ const MasterFxCard: React.FC<{
             );
           })()}
 
-          {/* Standardized Bottom Footer: A/B Compare + Global Dry/Wet Mix */}
-          <div className="pt-0.5 border-t border-[#232d27] flex items-center justify-between gap-2 shrink-0">
-            <button
-              type="button"
-              data-testid={`fx-ab-btn-${card.effectId}`}
-              onClick={() => onUpdateCard(toggleMasterFxAbSlot(card))}
-              className={`px-1.5 py-[2px] rounded text-[8px] font-mono font-bold border cursor-pointer transition-colors leading-tight ${
-                card.activeSlot === 'A'
-                  ? 'bg-[#57d99f]/15 border-[#57d99f] text-[#57d99f]'
-                  : 'bg-[#f59e0b]/15 border-[#f59e0b] text-[#fde68a]'
-              }`}
-              title="Toggle between independent A and B parameter states"
-            >
-              A/B · {card.activeSlot}
-            </button>
-
-            <div className="flex items-center gap-1.5">
-              <span className="text-[7.5px] font-mono text-[#7e8f86] font-bold">MIX</span>
-              <RotaryKnob
-                label="MIX"
-                value={card.mix}
-                min={0}
-                max={100}
-                step={1}
-                defaultValue={def.defaultMix}
-                size={20}
-                hideUnderText
-                color={def.accentColor}
-                formatValue={(v) => `${Math.round(v)}%`}
-                testId={`fx-mix-knob-${card.effectId}`}
-                onChange={(v) => onUpdateCard({ ...card, mix: Math.round(v) })}
-              />
-              <span
-                data-testid={`fx-mix-value-${card.effectId}`}
-                className="text-[8.5px] font-mono font-bold tabular-nums w-8 text-right"
-                style={{ color: def.accentColor }}
+          {/* Standardized Bottom Footer: A/B Compare + Global Dry/Wet Mix (AbleComp Pro renders its own integrated A/B + Mix deck) */}
+          {card.effectId !== 'dynamic_compressor' && (
+            <div className="pt-0.5 border-t border-[#232d27] flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid={`fx-ab-btn-${card.effectId}`}
+                onClick={() => onUpdateCard(toggleMasterFxAbSlot(card))}
+                className={`px-1.5 py-[2px] rounded text-[8px] font-mono font-bold border cursor-pointer transition-colors leading-tight ${
+                  card.activeSlot === 'A'
+                    ? 'bg-[#57d99f]/15 border-[#57d99f] text-[#57d99f]'
+                    : 'bg-[#f59e0b]/15 border-[#f59e0b] text-[#fde68a]'
+                }`}
+                title="Toggle between independent A and B parameter states"
               >
-                {Math.round(card.mix)}%
-              </span>
+                A/B · {card.activeSlot}
+              </button>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-[7.5px] font-mono text-[#7e8f86] font-bold">MIX</span>
+                <RotaryKnob
+                  label="MIX"
+                  value={card.mix}
+                  min={0}
+                  max={100}
+                  step={1}
+                  defaultValue={def.defaultMix}
+                  size={20}
+                  hideUnderText
+                  color={def.accentColor}
+                  formatValue={(v) => `${Math.round(v)}%`}
+                  testId={`fx-mix-knob-${card.effectId}`}
+                  onChange={(v) => onUpdateCard({ ...card, mix: Math.round(v) })}
+                />
+                <span
+                  data-testid={`fx-mix-value-${card.effectId}`}
+                  className="text-[8.5px] font-mono font-bold tabular-nums w-8 text-right"
+                  style={{ color: def.accentColor }}
+                >
+                  {Math.round(card.mix)}%
+                </span>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
 
@@ -1816,7 +1812,8 @@ const MasterFxMacroRackView: React.FC<{
   onUngroup: () => void;
   onDragStartRack: (e: React.DragEvent) => void;
   onOpenAbleEqPro?: (card: MasterFxCardNode) => void;
-}> = ({ rack, phase, liveLevel, focusedInstanceId, onUpdateRack, onUngroup, onDragStartRack, onOpenAbleEqPro }) => {
+  onOpenAbleCompPro?: (card: MasterFxCardNode) => void;
+}> = ({ rack, phase, liveLevel, focusedInstanceId, onUpdateRack, onUngroup, onDragStartRack, onOpenAbleEqPro, onOpenAbleCompPro }) => {
   const [mapMenuMacro, setMapMenuMacro] = useState<MasterFxMacroKnob['id'] | null>(null);
 
   return (
@@ -1972,6 +1969,7 @@ const MasterFxMacroRackView: React.FC<{
               else onUpdateRack({ ...rack, children: remaining });
             }}
             onOpenAbleEqPro={onOpenAbleEqPro}
+            onOpenAbleCompPro={onOpenAbleCompPro}
           />
         ))}
       </div>
@@ -1992,6 +1990,7 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
   signalLevel = 0,
   focusedInstanceId = null,
   onOpenAbleEqPro,
+  onOpenAbleCompPro,
 }) => {
   const [phase, setPhase] = useState(0);
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
@@ -2228,6 +2227,7 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
                       liveLevel={liveLevel}
                       focusedInstanceId={focusedInstanceId}
                       onOpenAbleEqPro={onOpenAbleEqPro}
+                      onOpenAbleCompPro={onOpenAbleCompPro}
                       onUpdateRack={(nextRack) =>
                         onChangeChain(chain.map((n, ni) => (ni === index ? nextRack : n)))
                       }
@@ -2264,6 +2264,7 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
                         e.dataTransfer.effectAllowed = 'move';
                       }}
                       onOpenAbleEqPro={onOpenAbleEqPro}
+                      onOpenAbleCompPro={onOpenAbleCompPro}
                     />
                   )}
                 </div>
