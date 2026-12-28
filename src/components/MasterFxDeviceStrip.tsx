@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -6,6 +7,7 @@ import {
   Layers,
   Link2,
   Maximize2,
+  Minimize2,
   Plus,
   Power,
   Trash2,
@@ -91,71 +93,66 @@ const GAIN_TO_NORM = (db: number) => Math.max(0, Math.min(1, (db + 18) / 36));
 const NORM_TO_GAIN = (norm: number) => Number(((Math.max(0, Math.min(1, norm)) * 36) - 18).toFixed(1));
 
 // ---------------------------------------------------------------------------
-// Edge Input / Output Stereo Meter + Gain Trim
+// Compact Inline IN / OUT Trim Badge (replaces heavy black side edge rails)
 // ---------------------------------------------------------------------------
-const EdgeStereoMeter: React.FC<{
+const CompactTrimPill: React.FC<{
   side: 'IN' | 'OUT';
   gainDb: number;
-  levelNorm: number; // 0 when stopped, 0..1.1 when real audio plays
+  levelNorm: number;
   enabled: boolean;
   onChangeGainDb: (db: number) => void;
 }> = ({ side, gainDb, levelNorm, enabled, onChangeGainDb }) => {
-  const scaled = enabled && levelNorm > 0.005 ? Math.max(0, Math.min(1.12, levelNorm * Math.pow(10, gainDb / 28))) : 0;
-  const pctL = Math.min(100, scaled * 92);
-  const pctR = Math.min(100, scaled * 88);
+  const scaled =
+    enabled && levelNorm > 0.005
+      ? Math.max(0, Math.min(1.12, levelNorm * Math.pow(10, gainDb / 28)))
+      : 0;
+  const pct = Math.min(100, scaled * 92);
   const clipped = scaled > 0.96;
 
   return (
-    <div
-      className="w-7 shrink-0 bg-[#121614] border-[#253029] flex flex-col items-center justify-between py-1.5 px-0.5 select-none"
-      style={{ borderRightWidth: side === 'IN' ? 1 : 0, borderLeftWidth: side === 'OUT' ? 1 : 0 }}
-      title={`${side} Gain Trim: ${gainDb > 0 ? `+${gainDb}` : gainDb} dB (Scroll or click to step, double-click to reset)`}
+    <button
+      type="button"
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        onChangeGainDb(0);
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        const rect = e.currentTarget.getBoundingClientRect();
+        const rightHalf = e.clientX >= rect.left + rect.width / 2;
+        onChangeGainDb(Math.max(-24, Math.min(24, Number((gainDb + (rightHalf ? 1.5 : -1.5)).toFixed(1)))));
+      }}
       onWheel={(e) => {
         e.preventDefault();
+        e.stopPropagation();
         const delta = e.deltaY < 0 ? 1 : -1;
         onChangeGainDb(Math.max(-24, Math.min(24, Number((gainDb + delta).toFixed(1)))));
       }}
+      className="h-[18px] px-1.5 rounded-[5px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] flex items-center gap-1 text-[7.5px] font-mono tabular-nums cursor-ew-resize shrink-0 transition-colors"
+      title={`${side} Gain Trim: ${gainDb > 0 ? `+${gainDb}` : gainDb} dB (Scroll or click left/right to step, double-click to reset)`}
     >
-      {/* Peak Clip LED */}
-      <div
-        className={`w-2.5 h-1.5 rounded-xs ${
-          clipped ? 'bg-red-500' : 'bg-[#212b25]'
-        }`}
-      />
-      {/* Stereo Vertical Bars */}
-      <div className="flex-1 w-full flex items-end justify-center gap-[2px] py-1 min-h-0">
-        {[pctL, pctR].map((pct, idx) => (
-          <div key={idx} className="w-[4px] h-full rounded-xs bg-[#0b0e0c] overflow-hidden flex flex-col justify-end">
-            <div
-              className="w-full transition-[height] duration-75 ease-out"
-              style={{
-                height: `${pct}%`,
-                background:
-                  pct > 90
-                    ? 'linear-gradient(to top, #4ea881, #f59e0b 75%, #ef4444 98%)'
-                    : 'linear-gradient(to top, #4ea881, #57d99f)',
-              }}
-            />
-          </div>
-        ))}
-      </div>
-      {/* Gain Trim Readout */}
-      <button
-        type="button"
-        onDoubleClick={() => onChangeGainDb(0)}
-        onClick={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const upper = e.clientY < rect.top + rect.height / 2;
-          onChangeGainDb(Math.max(-24, Math.min(24, Number((gainDb + (upper ? 1.5 : -1.5)).toFixed(1)))));
-        }}
-        className="text-[7px] font-mono leading-tight text-[#7e8f86] hover:text-white cursor-ns-resize tabular-nums"
+      <span className="text-[var(--daw-text-subtle)]">{side}</span>
+      <span className="w-4 h-[4px] rounded-full bg-black/45 overflow-hidden inline-flex items-center">
+        <span
+          className="h-full transition-[width] duration-75"
+          style={{
+            width: `${pct}%`,
+            backgroundColor: clipped ? '#ef4444' : pct > 80 ? '#f59e0b' : 'var(--daw-accent)',
+          }}
+        />
+      </span>
+      <span
+        className={
+          gainDb > 0
+            ? 'text-amber-300'
+            : gainDb < 0
+            ? 'text-[var(--daw-accent)]'
+            : 'text-[var(--daw-text-muted)]'
+        }
       >
-        <div>{side}</div>
-        <div className={gainDb > 0 ? 'text-[#f59e0b]' : gainDb < 0 ? 'text-[#57d99f]' : 'text-[#6c7d74]'}>
-          {gainDb > 0 ? `+${gainDb.toFixed(0)}` : gainDb.toFixed(0)}
-        </div>
-      </button>
-    </div>
+        {gainDb > 0 ? `+${gainDb.toFixed(0)}` : gainDb.toFixed(0)}
+      </span>
+    </button>
   );
 };
 
@@ -673,6 +670,8 @@ const MasterFxCard: React.FC<{
   onDragStartCard?: (e: React.DragEvent) => void;
   onOpenAbleEqPro?: (card: MasterFxCardNode) => void;
   onOpenAbleCompPro?: (card: MasterFxCardNode) => void;
+  isFloating?: boolean;
+  onToggleFloat?: () => void;
 }> = ({
   card,
   phase,
@@ -686,6 +685,8 @@ const MasterFxCard: React.FC<{
   onDragStartCard,
   onOpenAbleEqPro,
   onOpenAbleCompPro,
+  isFloating = false,
+  onToggleFloat,
 }) => {
   const def = getMasterFxCatalogItem(card.effectId);
   const params = getCardActiveParams(card);
@@ -699,13 +700,17 @@ const MasterFxCard: React.FC<{
         data-collapsed="true"
         draggable={!inRack}
         onDragStart={onDragStartCard}
-        className={`w-[60px] shrink-0 rounded-md liquid-glass-card border flex flex-col items-center justify-between py-1 px-1 select-none transition-colors ${
+        className={`w-[60px] shrink-0 rounded-[12px] liquid-glass-card border flex flex-col items-center justify-between py-1.5 px-1 select-none transition-all ${
           isFocused
-            ? 'border-[#57d99f] ring-1 ring-[#57d99f]/70'
+            ? 'border-[var(--daw-accent)] ring-1 ring-[var(--daw-accent-ring)]'
             : card.enabled
-            ? 'border-white/[0.1]'
-            : 'border-white/[0.06] opacity-65'
+            ? 'border-white/[0.14]'
+            : 'border-white/[0.07] opacity-65'
         }`}
+        style={{
+          boxShadow:
+            'inset 0 1px 0 rgba(255,255,255,0.16), inset 0 -1px 0 rgba(0,0,0,0.28), 0 6px 16px rgba(0,0,0,0.26)',
+        }}
       >
         <div className="flex flex-col items-center gap-0.5 w-full">
           <div className="flex items-center justify-between w-full px-0.5">
@@ -785,32 +790,29 @@ const MasterFxCard: React.FC<{
       data-testid={`fx-card-${card.effectId}`}
       data-instance-id={card.instanceId}
       data-collapsed="false"
-      className={`${cardWidthClass} shrink-0 rounded-md liquid-glass-card border flex overflow-hidden shadow-md transition-colors ${
+      className={`${cardWidthClass} shrink-0 rounded-[14px] liquid-glass-card border flex overflow-hidden transition-all ${
         isFocused
-          ? 'border-[#57d99f] ring-1 ring-[#57d99f]/70'
+          ? 'border-[var(--daw-accent)] ring-1 ring-[var(--daw-accent-ring)]'
           : isSelectedForGroup
           ? 'border-[#9be28f] ring-1 ring-[#9be28f]/45'
           : card.enabled
-          ? 'border-white/[0.1]'
-          : 'border-white/[0.06] opacity-70'
+          ? 'border-white/[0.14]'
+          : 'border-white/[0.07] opacity-70'
       }`}
+      style={{
+        boxShadow:
+          'inset 0 1px 0 rgba(255,255,255,0.16), inset 0 -1px 0 rgba(0,0,0,0.32), 0 8px 22px rgba(0,0,0,0.28)',
+      }}
     >
-      {/* Left Edge Input Meter & Trim */}
-      <EdgeStereoMeter
-        side="IN"
-        gainDb={card.inputGainDb}
-        levelNorm={liveLevel}
-        enabled={card.enabled}
-        onChangeGainDb={(db) => onUpdateCard({ ...card, inputGainDb: db })}
-      />
-
-      {/* Main Module Body */}
+      {/* Main Module Body (no black left/right side rails) */}
       <div className="flex-1 min-w-0 flex flex-col justify-between">
         {/* Header Bar */}
         <div
-          draggable={!inRack}
-          onDragStart={onDragStartCard}
-          className="h-6 px-1.5 bg-white/[0.04] border-b border-white/[0.08] flex items-center justify-between gap-1 cursor-grab active:cursor-grabbing shrink-0"
+          draggable={!inRack && !isFloating}
+          onDragStart={isFloating ? undefined : onDragStartCard}
+          className={`h-7 px-2.5 bg-white/[0.045] border-b border-white/[0.08] flex items-center justify-between gap-1.5 shrink-0 ${
+            isFloating ? '' : 'cursor-grab active:cursor-grabbing'
+          }`}
         >
           <div className="flex items-center gap-1.5 min-w-0">
             {!inRack && (
@@ -820,7 +822,7 @@ const MasterFxCard: React.FC<{
                 onChange={onToggleSelectForGroup}
                 onClick={(e) => e.stopPropagation()}
                 title="Select 2+ effects to group into a Parallel Macro Rack"
-                className="w-3 h-3 accent-[#57d99f] cursor-pointer shrink-0"
+                className="w-3 h-3 accent-[var(--daw-accent)] cursor-pointer shrink-0"
               />
             )}
             <button
@@ -832,20 +834,36 @@ const MasterFxCard: React.FC<{
               }}
               className={`w-4 h-4 rounded-full flex items-center justify-center border shrink-0 cursor-pointer transition-all ${
                 card.enabled
-                  ? 'bg-[#57d99f]/20 border-[#57d99f] text-[#57d99f]'
-                  : 'bg-[#101412] border-[#2d3832] text-[#58675f]'
+                  ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
+                  : 'bg-black/35 border-white/[0.14] text-[#6d7c74]'
               }`}
               title="Power Toggle (Bypass effect cleanly)"
             >
               <Power className="w-2.5 h-2.5" />
             </button>
-            <GripVertical className="w-3 h-3 text-[#4d5e54] shrink-0" />
-            <span className="text-[10px] font-bold font-mono text-[#e8dfd8] truncate" title={def.name}>
+            <GripVertical className="w-3 h-3 text-white/25 shrink-0" />
+            <span className="text-[10px] font-bold font-mono text-[var(--daw-text)] truncate" title={def.name}>
               {def.name}
             </span>
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {/* Compact inline IN / OUT gain trim badges */}
+            <CompactTrimPill
+              side="IN"
+              gainDb={card.inputGainDb}
+              levelNorm={liveLevel}
+              enabled={card.enabled}
+              onChangeGainDb={(db) => onUpdateCard({ ...card, inputGainDb: db })}
+            />
+            <CompactTrimPill
+              side="OUT"
+              gainDb={card.outputGainDb}
+              levelNorm={liveLevel * (0.65 + (card.mix / 100) * 0.4)}
+              enabled={card.enabled}
+              onChangeGainDb={(db) => onUpdateCard({ ...card, outputGainDb: db })}
+            />
+
             {/* Preset Dropdown (AbleComp Pro manages its own categorized preset browser) */}
             {card.effectId !== 'dynamic_compressor' && (
               <select
@@ -854,16 +872,30 @@ const MasterFxCard: React.FC<{
                 value={card.presetName}
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => onUpdateCard(applyMasterFxPreset(card, e.target.value))}
-                className="max-w-[94px] bg-[#0e1210] border border-[#26322b] rounded px-1 py-0.5 text-[8.5px] font-mono text-[#c5d4cb] focus:outline-none focus:border-[#57d99f]"
+                className="max-w-[94px] bg-black/35 border border-white/[0.1] rounded-[5px] px-1 py-0.5 text-[8.5px] font-mono text-[var(--daw-text)] focus:outline-none focus:border-[var(--daw-accent)]"
               >
                 {def.presets.map((p) => (
-                  <option key={p.name} value={p.name}>
+                  <option key={p.name} value={p.name} className="bg-[var(--daw-surface)]">
                     {p.name}
                   </option>
                 ))}
               </select>
             )}
 
+            {onToggleFloat && (
+              <button
+                type="button"
+                data-testid={`fx-float-btn-${card.effectId}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleFloat();
+                }}
+                className="p-0.5 rounded-[4px] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] hover:bg-white/[0.08] cursor-pointer"
+                title={isFloating ? 'Dock effect back into FX Rack' : 'Float effect plugin window'}
+              >
+                {isFloating ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+              </button>
+            )}
             <button
               type="button"
               data-testid={`fx-collapse-btn-${card.effectId}`}
@@ -871,7 +903,7 @@ const MasterFxCard: React.FC<{
                 e.stopPropagation();
                 onUpdateCard({ ...card, collapsed: true });
               }}
-              className="p-0.5 rounded text-[#8e9e95] hover:text-white hover:bg-[#232d27] cursor-pointer"
+              className="p-0.5 rounded-[4px] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.1] cursor-pointer"
               title="Collapse to 60px vertical strip"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
@@ -883,7 +915,7 @@ const MasterFxCard: React.FC<{
                 e.stopPropagation();
                 onRemoveCard();
               }}
-              className="p-0.5 rounded text-[#73857b] hover:text-red-400 hover:bg-[#232d27] cursor-pointer"
+              className="p-0.5 rounded-[4px] text-[var(--daw-text-subtle)] hover:text-red-400 hover:bg-white/[0.1] cursor-pointer"
               title="Remove effect"
             >
               <Trash2 className="w-3 h-3" />
@@ -892,7 +924,11 @@ const MasterFxCard: React.FC<{
         </div>
 
         {/* Center Visualizer + Workflow Controls */}
-        <div className="flex-1 px-1.5 py-1 flex flex-col justify-between gap-1 min-h-0">
+        <div
+          className={`flex-1 flex flex-col justify-between gap-1 min-h-0 ${
+            card.effectId === 'dynamic_compressor' ? 'p-1.5' : 'px-2 py-1.5'
+          }`}
+        >
           {/* A.1 PARAMETRIC EQ */}
           {card.effectId === 'parametric_eq' && (
             <ParametricEqVisualizer
@@ -1787,15 +1823,6 @@ const MasterFxCard: React.FC<{
           )}
         </div>
       </div>
-
-      {/* Right Edge Output Meter & Trim */}
-      <EdgeStereoMeter
-        side="OUT"
-        gainDb={card.outputGainDb}
-        levelNorm={liveLevel * (0.65 + (card.mix / 100) * 0.4)}
-        enabled={card.enabled}
-        onChangeGainDb={(db) => onUpdateCard({ ...card, outputGainDb: db })}
-      />
     </div>
   );
 };
@@ -1819,10 +1846,14 @@ const MasterFxMacroRackView: React.FC<{
   return (
     <div
       data-testid="fx-macro-rack"
-      className="shrink-0 rounded-md liquid-glass-card border border-[#57d99f]/50 flex overflow-hidden shadow-lg"
+      className="shrink-0 rounded-[16px] liquid-glass-card border border-[var(--daw-accent)]/45 flex overflow-hidden"
+      style={{
+        boxShadow:
+          'inset 0 1px 0 rgba(255,255,255,0.22), inset 1px 0 0 rgba(255,255,255,0.08), inset -1px 0 0 rgba(255,255,255,0.05), inset 0 -2px 0 rgba(0,0,0,0.45), 0 12px 28px rgba(0,0,0,0.44)',
+      }}
     >
       {/* Left 4-Macro + Parallel Wet Mixer Panel */}
-      <div className="w-[186px] shrink-0 bg-white/[0.03] border-r border-white/[0.08] p-1.5 flex flex-col justify-between">
+      <div className="w-[186px] shrink-0 bg-white/[0.03] border-r border-white/[0.08] p-2 flex flex-col justify-between">
         <div
           draggable
           onDragStart={onDragStartRack}
@@ -1947,8 +1978,8 @@ const MasterFxMacroRackView: React.FC<{
         </label>
       </div>
 
-      {/* Grouped Child Cards */}
-      <div className="flex items-stretch gap-1.5 p-1.5 bg-transparent">
+      {/* Grouped Child Cards with generous spacing */}
+      <div className="flex items-stretch gap-3 p-2.5 bg-transparent">
         {rack.children.map((ch, idx) => (
           <MasterFxCard
             key={ch.instanceId}
@@ -1997,7 +2028,58 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dropSlotIndex, setDropSlotIndex] = useState<number | null>(null);
   const [quickAddEffectId, setQuickAddEffectId] = useState<MasterFxId | ''>('');
+  const [floatingCardIds, setFloatingCardIds] = useState<string[]>([]);
+  const [floatingPositions, setFloatingPositions] = useState<Record<string, { x: number; y: number }>>({});
+  const [draggingFloat, setDraggingFloat] = useState<{
+    instanceId: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!draggingFloat) return;
+    const onMove = (e: MouseEvent) => {
+      const dx = e.clientX - draggingFloat.startX;
+      const dy = e.clientY - draggingFloat.startY;
+      setFloatingPositions((prev) => ({
+        ...prev,
+        [draggingFloat.instanceId]: {
+          x: Math.max(12, Math.min(window.innerWidth - 180, draggingFloat.origX + dx)),
+          y: Math.max(12, Math.min(window.innerHeight - 100, draggingFloat.origY + dy)),
+        },
+      }));
+    };
+    const onUp = () => setDraggingFloat(null);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [draggingFloat]);
+
+  const toggleFloatCard = (instanceId: string) => {
+    setFloatingCardIds((prev) => {
+      if (prev.includes(instanceId)) {
+        return prev.filter((id) => id !== instanceId);
+      }
+      setFloatingPositions((pos) => {
+        if (pos[instanceId]) return pos;
+        const offset = (prev.length % 5) * 28;
+        return {
+          ...pos,
+          [instanceId]: {
+            x: Math.max(40, Math.round(window.innerWidth * 0.24) + offset),
+            y: Math.max(60, Math.round(window.innerHeight * 0.22) + offset),
+          },
+        };
+      });
+      return [...prev, instanceId];
+    });
+  };
 
   // Real playback-only animation loop (idle & quiet when stopped)
   useEffect(() => {
@@ -2077,7 +2159,7 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
   return (
     <div
       data-testid="master-fx-device-strip"
-      className="flex flex-col flex-1 min-h-0 liquid-glass-surface text-[#e8dfd8] select-none overflow-hidden"
+      className="flex flex-col flex-1 min-h-0 liquid-glass-fx-rack text-[#e8dfd8] select-none overflow-hidden"
     >
       {/* Top Signal Flow & Add Toolbar */}
       <div
@@ -2148,7 +2230,7 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
       <div
         ref={scrollAreaRef}
         data-testid="fx-strip-scroll-area"
-        className="flex-1 min-h-0 overflow-x-auto overflow-y-auto px-2.5 py-1.5 flex items-stretch gap-1.5 scrollbar-thin scrollbar-thumb-[#2c3831]"
+        className="flex-1 min-h-0 overflow-x-auto overflow-y-auto px-4 py-3 flex items-stretch gap-1.5 scrollbar-thin scrollbar-thumb-[#2c3831]"
         onDragOver={(e) => {
           e.preventDefault();
           if (dropSlotIndex === null) setDropSlotIndex(chain.length);
@@ -2161,7 +2243,7 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
         onDrop={(e) => handleDropAtSlot(e, dropSlotIndex ?? chain.length)}
       >
         {chain.length === 0 ? (
-          <div className="flex-1 min-w-[420px] rounded-md border border-dashed border-[#27322b] bg-[#141816] flex flex-col items-center justify-center gap-2 p-4 text-center">
+          <div className="flex-1 min-w-[420px] rounded-[12px] border border-dashed border-white/[0.12] bg-white/[0.025] flex flex-col items-center justify-center gap-2 p-4 text-center">
             <div className="text-xs font-mono font-bold text-[#a5b5ad]">
               Empty Device Strip — Drag effects from &ldquo;FX Effects&rdquo; onto any clip, track, or insert below
             </div>
@@ -2195,7 +2277,7 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
                     setDropSlotIndex(index);
                   }}
                   onDrop={(e) => handleDropAtSlot(e, index)}
-                  className="w-2 shrink-0 flex items-stretch justify-center relative"
+                  className="w-3.5 shrink-0 flex items-stretch justify-center relative"
                 >
                   {dropSlotIndex === index && (
                     <div
@@ -2245,6 +2327,8 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
                       liveLevel={liveLevel}
                       isSelectedForGroup={selectedGroupIds.includes(node.instanceId)}
                       isFocused={focusedInstanceId === node.instanceId}
+                      isFloating={floatingCardIds.includes(node.instanceId)}
+                      onToggleFloat={() => toggleFloatCard(node.instanceId)}
                       onToggleSelectForGroup={() =>
                         setSelectedGroupIds((prev) =>
                           prev.includes(node.instanceId)
@@ -2255,9 +2339,10 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
                       onUpdateCard={(nextCard) =>
                         onChangeChain(chain.map((n, ni) => (ni === index ? nextCard : n)))
                       }
-                      onRemoveCard={() =>
-                        onChangeChain(chain.filter((_, ni) => ni !== index))
-                      }
+                      onRemoveCard={() => {
+                        setFloatingCardIds((prev) => prev.filter((id) => id !== node.instanceId));
+                        onChangeChain(chain.filter((_, ni) => ni !== index));
+                      }}
                       onDragStartCard={(e) => {
                         setDragIndex(index);
                         e.dataTransfer.setData('application/x-masterfx-index', String(index));
@@ -2291,6 +2376,76 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
           </>
         )}
       </div>
+
+      {/* Floating Pop-Out FX Plugin Windows */}
+      {typeof document !== 'undefined' &&
+        floatingCardIds.map((fid, zIdx) => {
+          const cardIdx = chain.findIndex((n) => n.kind === 'effect' && n.instanceId === fid);
+          if (cardIdx < 0) return null;
+          const cardNode = chain[cardIdx] as MasterFxCardNode;
+          const def = getMasterFxCatalogItem(cardNode.effectId);
+          const pos = floatingPositions[fid] ?? { x: 180 + zIdx * 24, y: 120 + zIdx * 24 };
+          return createPortal(
+            <div
+              key={`float-${fid}`}
+              data-testid={`floating-fx-window-${cardNode.effectId}`}
+              className="fixed rounded-[14px] liquid-glass-popover border border-white/[0.14] overflow-hidden select-none shadow-[0_20px_54px_rgba(0,0,0,0.48)]"
+              style={{
+                left: `${pos.x}px`,
+                top: `${pos.y}px`,
+                zIndex: 85 + zIdx,
+              }}
+            >
+              <div
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setDraggingFloat({
+                    instanceId: fid,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    origX: pos.x,
+                    origY: pos.y,
+                  });
+                }}
+                className="h-6 px-2.5 bg-white/[0.05] border-b border-white/[0.08] flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing text-[9px] font-mono text-[var(--daw-text)]"
+              >
+                <span className="font-bold truncate">
+                  {def.name} · Floating Plugin
+                </span>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => toggleFloatCard(fid)}
+                  className="px-1.5 py-[1px] rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-[8px] cursor-pointer"
+                >
+                  Dock
+                </button>
+              </div>
+              <div className="p-2">
+                <MasterFxCard
+                  card={{ ...cardNode, collapsed: false }}
+                  phase={phase}
+                  liveLevel={liveLevel}
+                  isSelectedForGroup={false}
+                  isFocused
+                  isFloating
+                  onToggleFloat={() => toggleFloatCard(fid)}
+                  onToggleSelectForGroup={() => {}}
+                  onUpdateCard={(nextCard) =>
+                    onChangeChain(chain.map((n, ni) => (ni === cardIdx ? nextCard : n)))
+                  }
+                  onRemoveCard={() => {
+                    setFloatingCardIds((prev) => prev.filter((id) => id !== fid));
+                    onChangeChain(chain.filter((_, ni) => ni !== cardIdx));
+                  }}
+                  onOpenAbleEqPro={onOpenAbleEqPro}
+                  onOpenAbleCompPro={onOpenAbleCompPro}
+                />
+              </div>
+            </div>,
+            document.body
+          );
+        })}
     </div>
   );
 };

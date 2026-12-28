@@ -62,7 +62,7 @@ import {
   reorderFxChainSlot,
 } from '../utils/ableConsolePro';
 import { InstrumentSymbolIcon } from './InstrumentSymbolIcon';
-import { resolveTrackSymbolId } from '../utils/trackAppearance';
+import { deriveTrackVisualTokens, resolveTrackSymbolId } from '../utils/trackAppearance';
 import { LiveMixerStereoMeter } from './LiveEngineMeters';
 import { RotaryKnob } from './RotaryKnob';
 import { TrackInputPopover } from './TrackInputPopover';
@@ -1000,7 +1000,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
     return (
       <div
         data-testid="bottom-track-controls-bar"
-        className="h-[46px] w-full bg-[#0c110f]/95 backdrop-blur-md border-t border-white/[0.08] px-3 flex items-center gap-2 text-[10px] font-mono shrink-0 select-none"
+        className="h-[46px] w-full liquid-glass-mixer border-t border-white/[0.1] px-3 flex items-center gap-2 text-[10px] font-mono shrink-0 select-none"
       >
         <div className="flex items-center gap-1.5 shrink-0">
           {onToggleTrackControlsPlacement && (
@@ -1129,7 +1129,8 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
   // --------------------------------------------------------------------------
   const renderTrackStrip = (trk: Track, idx: number, isReturn: boolean = false) => {
     const isSelected = !isMasterSelected && selectedTrack?.id === trk.id;
-    const trackColor = trk.color || '#57d99f';
+    const stripTokens = deriveTrackVisualTokens(trk.color || '#57d99f', isSelected, 'dark');
+    const trackColor = stripTokens.railColor;
     const chanNum = typeof trk.mixerChannel === 'number' ? trk.mixerChannel : idx + 1;
     const symbolId = resolveTrackSymbolId(trk);
     const trackVca = trk.vcaGroupId ? vcaGroups.find((g) => g.id === trk.vcaGroupId) : undefined;
@@ -1231,10 +1232,10 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
             // ignore
           }
         }}
-        className={`h-full flex flex-col justify-between rounded-[8px] border transition-colors shrink-0 relative overflow-hidden cursor-pointer backdrop-blur-md ${
+        className={`h-full flex flex-col justify-between rounded-[8px] border transition-colors shrink-0 relative overflow-hidden cursor-pointer ${
           isSelected
-            ? 'bg-[color-mix(in_srgb,var(--daw-accent)_10%,#0d1210)] border-[var(--daw-accent)] shadow-[0_0_16px_color-mix(in_srgb,var(--daw-accent)_22%,transparent)]'
-            : 'bg-[#0e1311]/90 border-white/[0.08] hover:border-white/[0.16]'
+            ? 'bg-[color-mix(in_srgb,var(--daw-accent)_10%,rgba(10,12,14,0.78))] border-[var(--daw-accent)]'
+            : 'liquid-glass-mixer-strip border-white/[0.08] hover:border-white/[0.18]'
         }`}
       >
         {/* Top Accent Strip + Track Badge + Name + VCA / Spill / Pin */}
@@ -1989,10 +1990,10 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         data-testid="bottom-track-tab-master"
         onClick={onSelectMaster}
         style={{ width: `${Math.max(88, stripWidthPx)}px` }}
-        className={`h-full flex flex-col justify-between rounded-[8px] border shrink-0 relative overflow-hidden cursor-pointer transition-colors backdrop-blur-md ${
+        className={`h-full flex flex-col justify-between rounded-[8px] border shrink-0 relative overflow-hidden cursor-pointer transition-colors ${
           isMasterSelected
-            ? 'bg-[color-mix(in_srgb,var(--daw-accent)_12%,#0d1210)] border-[var(--daw-accent)]'
-            : 'bg-[#101714]/92 border-white/[0.11] hover:border-[var(--daw-accent)]/50'
+            ? 'bg-[color-mix(in_srgb,var(--daw-accent)_14%,rgba(16,22,24,0.62))] border-[var(--daw-accent)] shadow-[0_0_14px_color-mix(in_srgb,var(--daw-accent)_24%,transparent)]'
+            : 'liquid-glass-mixer-strip border-white/[0.12] hover:border-[var(--daw-accent)]/55'
         }`}
       >
         <div className="h-[3px] w-full bg-[var(--daw-accent)]" />
@@ -2156,8 +2157,13 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
       <div
         data-testid="bottom-track-controls-bar"
         data-mixer-minimized="true"
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return;
+          handleToggleMinimizeAction();
+        }}
         style={{ height: '36px' }}
-        className="w-full h-[36px] shrink-0 bg-[#0b100e]/95 backdrop-blur-md border-b border-white/[0.08] px-3 flex items-center justify-between gap-2 text-[10px] font-mono select-none"
+        className="w-full h-[36px] shrink-0 liquid-glass-mixer border-t border-b border-white/[0.1] px-3 flex items-center justify-between gap-2 text-[10px] font-mono select-none cursor-pointer"
+        title="Double-click to expand Mixer"
       >
         <div className="flex items-center gap-2 min-w-0">
           {onToggleTrackControlsPlacement && (
@@ -2223,8 +2229,8 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
       data-testid="bottom-track-controls-bar"
       style={isFloating ? undefined : { height: `${resolvedHeightPx}px` }}
       className={`${
-        isFloating ? 'flex-1 min-h-0' : 'shrink-0 border-b border-white/[0.08]'
-      } w-full bg-[#0b100e]/95 backdrop-blur-md flex flex-col text-[10px] font-mono select-none relative`}
+        isFloating ? 'flex-1 min-h-0' : 'shrink-0 border-t border-b border-white/[0.1]'
+      } w-full liquid-glass-mixer flex flex-col text-[10px] font-mono select-none relative`}
     >
       {/* Top Vertical Resize Handle (Docked Mode Only) */}
       {!isFloating && (
@@ -2238,16 +2244,24 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
             heightStartRef.current = { y: e.clientY, height: resolvedHeightPx };
             setIsResizingHeight(true);
           }}
-          className="h-1.5 w-full bg-white/[0.02] hover:bg-[var(--daw-accent)] cursor-ns-resize flex items-center justify-center transition-colors group shrink-0"
+          className="h-1.5 w-full bg-white/[0.03] hover:bg-[var(--daw-accent)] cursor-ns-resize flex items-center justify-center transition-colors group shrink-0"
         >
-          <div className="w-14 h-[2px] rounded-full bg-white/15 group-hover:bg-stone-950" />
+          <div className="w-14 h-[2px] rounded-full bg-white/20 group-hover:bg-stone-950" />
         </div>
       )}
 
       {/* Organized 2-Tier Console Header: Primary Actions (Row 1) + View & Utility Strip (Row 2) */}
-      <div className="border-b border-white/[0.08] bg-black/28 backdrop-blur-sm flex flex-col shrink-0">
+      <div className="border-b border-white/[0.07] bg-black/35 flex flex-col shrink-0">
         {/* Tier 1: Brand, Console Density, Add Channels, Routing & Window Controls */}
-        <div className="h-[28px] px-2.5 flex items-center justify-between gap-2 border-b border-white/[0.05]">
+        <div
+          onDoubleClick={(e) => {
+            if (isFloating) return;
+            if ((e.target as HTMLElement).closest('button, input, select')) return;
+            handleToggleMinimizeAction();
+          }}
+          className="h-[28px] px-2.5 flex items-center justify-between gap-2 border-b border-white/[0.06]"
+          title={!isFloating ? 'Double-click header to minimize Mixer' : undefined}
+        >
           <div className="flex items-center gap-2 min-w-0">
             {!isFloating && onToggleTrackControlsPlacement && (
               <button
@@ -2915,7 +2929,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
             <div
               data-testid="bottom-track-inspector"
               style={{ width: `${inspectorWidth}px` }}
-              className="h-full bg-[#0c110f]/90 backdrop-blur-md flex flex-col justify-between shrink-0 overflow-hidden"
+              className="h-full liquid-glass-mixer-panel flex flex-col justify-between shrink-0 overflow-hidden"
             >
               {/* Inspector Header + Tab Switch */}
               <div className="px-2 py-1 border-b border-white/[0.07] flex items-center justify-between gap-1 bg-white/[0.02] shrink-0">

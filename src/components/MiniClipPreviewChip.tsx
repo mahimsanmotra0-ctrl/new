@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioClipData, MidiClipData, MidiNote, Track } from '../types/daw';
 import { getTrackAudioClips, getTrackMidiClips } from '../utils/timelineClips';
 import type { BottomDeckTabId } from '../utils/workspaceManager';
@@ -8,6 +8,7 @@ interface MiniClipPreviewChipProps {
   selectedClip?: { trackId: string; clipId: string; clipKind: 'audio' | 'midi' } | null;
   bpm?: number;
   isDeckMinimized?: boolean;
+  openOnHoverNear?: boolean;
   onClickOpen: (targetTab: BottomDeckTabId) => void;
 }
 
@@ -16,9 +17,22 @@ export const MiniClipPreviewChip: React.FC<MiniClipPreviewChipProps> = ({
   selectedClip,
   bpm = 120,
   isDeckMinimized = false,
+  openOnHoverNear,
   onClickOpen,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+  const [isNearHovered, setIsNearHovered] = useState(false);
+  const shouldOpenOnHoverNear = openOnHoverNear ?? isDeckMinimized;
+
+  const clearHoverTimer = useCallback(() => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearHoverTimer, [clearHoverTimer]);
 
   const previewInfo = useMemo(() => {
     if (!track) return null;
@@ -181,33 +195,62 @@ export const MiniClipPreviewChip: React.FC<MiniClipPreviewChipProps> = ({
 
   if (!previewInfo) return null;
 
+  const handleProximityEnter = (e: React.PointerEvent<HTMLDivElement>) => {
+    setIsNearHovered(true);
+    if (!shouldOpenOnHoverNear || e.buttons !== 0) return;
+    clearHoverTimer();
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = null;
+      onClickOpen(previewInfo.targetTab);
+    }, 140);
+  };
+
+  const handleProximityLeave = () => {
+    setIsNearHovered(false);
+    clearHoverTimer();
+  };
+
   return (
-    <button
-      type="button"
-      data-testid="bottom-mini-clip-preview"
-      data-preview-kind={previewInfo.kind}
-      onClick={() => onClickOpen(previewInfo.targetTab)}
-      className={`flex items-center gap-2 px-2 py-0.5 rounded-[7px] ${
-        isDeckMinimized
-          ? 'bg-[#0f1613]/95 border-[#57d99f]/35 shadow-xl'
-          : 'bg-white/[0.05] border-white/[0.11]'
-      } hover:bg-[#57d99f]/15 border hover:border-[#57d99f]/65 transition-all shrink-0 cursor-pointer group`}
-      title={`Click to open ${
-        previewInfo.kind === 'audio' ? 'Audio Waveform Editor' : 'MIDI Piano Roll'
-      }${isDeckMinimized ? ' & expand panel' : ''}`}
+    <div
+      data-testid="bottom-mini-clip-preview-zone"
+      onPointerEnter={handleProximityEnter}
+      onPointerLeave={handleProximityLeave}
+      className={isDeckMinimized ? 'p-3 -m-3 inline-flex items-center justify-center' : 'inline-flex items-center'}
     >
-      <canvas
-        ref={canvasRef}
-        className="w-[96px] h-[24px] rounded-[4px] bg-[#0b100d] border border-white/[0.06] shrink-0"
-      />
-      <div className="flex flex-col items-start leading-tight max-w-[92px] min-w-0 text-left">
-        <span className="text-[9.5px] font-semibold text-[#e6ece9] group-hover:text-white truncate w-full">
-          {previewInfo.label}
-        </span>
-        <span className="text-[8px] font-mono text-[#57d99f] uppercase tracking-wider tabular-nums">
-          {previewInfo.kind === 'audio' ? 'WAV' : 'MIDI'} · {previewInfo.badge}
-        </span>
-      </div>
-    </button>
+      <button
+        type="button"
+        data-testid="bottom-mini-clip-preview"
+        data-preview-kind={previewInfo.kind}
+        onClick={() => {
+          clearHoverTimer();
+          onClickOpen(previewInfo.targetTab);
+        }}
+        className={`flex items-center gap-2 px-2 py-0.5 rounded-[8px] border transition-all duration-150 shrink-0 cursor-pointer group ${
+          isDeckMinimized
+            ? isNearHovered
+              ? 'bg-[#121c18]/95 border-[#57d99f]/70 shadow-2xl scale-[1.03]'
+              : 'bg-[#0f1613]/95 border-[#57d99f]/35 shadow-xl'
+            : isNearHovered
+            ? 'bg-[#57d99f]/15 border-[#57d99f]/65'
+            : 'bg-white/[0.05] border-white/[0.11]'
+        } hover:bg-[#57d99f]/15 hover:border-[#57d99f]/65`}
+        title={`Hover near or click to open ${
+          previewInfo.kind === 'audio' ? 'Audio Waveform Editor' : 'MIDI Piano Roll'
+        }${isDeckMinimized ? ' & expand panel' : ''}`}
+      >
+        <canvas
+          ref={canvasRef}
+          className="w-[96px] h-[24px] rounded-[4px] bg-[#0b100d] border border-white/[0.06] shrink-0"
+        />
+        <div className="flex flex-col items-start leading-tight max-w-[92px] min-w-0 text-left">
+          <span className="text-[9.5px] font-semibold text-[#e6ece9] group-hover:text-white truncate w-full">
+            {previewInfo.label}
+          </span>
+          <span className="text-[8px] font-mono text-[#57d99f] uppercase tracking-wider tabular-nums">
+            {previewInfo.kind === 'audio' ? 'WAV' : 'MIDI'} · {previewInfo.badge}
+          </span>
+        </div>
+      </button>
+    </div>
   );
 };

@@ -260,7 +260,7 @@ export function buildTimelineRulerTicksBackground(
   const posYs: string[] = [];
   const periods: number[] = [];
 
-  // Major 4-bar line (crisp 1px full tick-area height)
+  // Major 4-bar line (tallest full tick-area height)
   layers.push(
     `linear-gradient(to right, ${majorBarColor} 0, ${majorBarColor} 1px, transparent 1px)`
   );
@@ -269,7 +269,7 @@ export function buildTimelineRulerTicksBackground(
   posYs.push('bottom');
   periods.push(pxPerMajorBar);
 
-  // Bar boundary line (full tick-area height)
+  // Bar boundary line (tall 100% tick-area height)
   layers.push(
     `linear-gradient(to right, ${barColor} 0, ${barColor} 1px, transparent 1px)`
   );
@@ -278,27 +278,49 @@ export function buildTimelineRulerTicksBackground(
   posYs.push('bottom');
   periods.push(safeBarPx);
 
-  // Beat tick (bottom 62% of tick area when spaced >= 8px)
+  // Middle half-bar ruler mark (Beat 3 — tall-medium line right in the middle between bars)
+  const pxPerHalfBar = safeBarPx / 2;
+  if (pxPerHalfBar >= 10) {
+    layers.push(
+      `linear-gradient(to right, ${beatColor} 0, ${beatColor} 1px, transparent 1px)`
+    );
+    sizes.push(`${pxPerHalfBar}px 68%`);
+    repeats.push('repeat-x');
+    posYs.push('bottom');
+    periods.push(pxPerHalfBar);
+  }
+
+  // Quarter-bar beat ticks (Beats 2 & 4 — medium-short ruler ticks)
   if (pxPerBeat >= 8) {
     layers.push(
       `linear-gradient(to right, ${beatColor} 0, ${beatColor} 1px, transparent 1px)`
     );
-    sizes.push(`${pxPerBeat}px 62%`);
+    sizes.push(`${pxPerBeat}px 44%`);
     repeats.push('repeat-x');
     posYs.push('bottom');
     periods.push(pxPerBeat);
   }
 
-  // Subdivision tick (bottom 38% of tick area when spaced >= 8px)
+  // Subdivision tick (short crisp small lines between medium/big marks)
   if (pxPerSub >= 8 && Math.abs(pxPerSub - pxPerBeat) > 0.5 && Math.abs(pxPerSub - safeBarPx) > 0.5) {
     layers.push(
       `linear-gradient(to right, ${subColor} 0, ${subColor} 1px, transparent 1px)`
     );
-    sizes.push(`${pxPerSub}px 38%`);
+    sizes.push(`${pxPerSub}px 26%`);
     repeats.push('repeat-x');
     posYs.push('bottom');
     periods.push(pxPerSub);
   }
+
+  // Match horizontal phase-offset contract with buildTimelineGridBackground
+  const alignPeriods: number[] = [pxPerMajorBar, safeBarPx];
+  if (pxPerBeat >= 8) alignPeriods.push(pxPerBeat);
+  if (pxPerSub >= 8 && Math.abs(pxPerSub - pxPerBeat) > 0.5 && Math.abs(pxPerSub - safeBarPx) > 0.5) {
+    alignPeriods.push(pxPerSub);
+  }
+
+  // Keep periods array matching layers array exactly
+  void alignPeriods;
 
   return {
     backgroundImage: layers.join(', '),

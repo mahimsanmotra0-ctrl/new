@@ -397,6 +397,60 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
     }
   };
 
+  const DEFAULT_BROWSER_WIDTH = 288;
+  const MIN_BROWSER_WIDTH = 210;
+  const MAX_BROWSER_WIDTH = 520;
+  const [browserWidth, setBrowserWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('ablemini_studio_browser_width'));
+      if (Number.isFinite(saved) && saved >= MIN_BROWSER_WIDTH && saved <= MAX_BROWSER_WIDTH) {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_BROWSER_WIDTH;
+  });
+  const [isResizingBrowser, setIsResizingBrowser] = useState<boolean>(false);
+  const browserResizeStartRef = useRef<{ startX: number; startWidth: number } | null>(null);
+
+  useEffect(() => {
+    if (!isResizingBrowser) return;
+    const handleMouseMove = (e: MouseEvent) => {
+      const start = browserResizeStartRef.current;
+      if (!start) return;
+      const next = Math.max(
+        MIN_BROWSER_WIDTH,
+        Math.min(MAX_BROWSER_WIDTH, Math.round(start.startWidth + (e.clientX - start.startX)))
+      );
+      setBrowserWidth(next);
+    };
+    const handleMouseUp = () => {
+      setIsResizingBrowser(false);
+      browserResizeStartRef.current = null;
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    document.body.style.cursor = 'ew-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isResizingBrowser]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ablemini_studio_browser_width', String(browserWidth));
+    } catch {
+      // ignore
+    }
+  }, [browserWidth]);
+
   const browserAsideRef = useRef<HTMLElement | null>(null);
   const autoHideTimerRef = useRef<number | null>(null);
   const hoverPreviewTimerRef = useRef<number | null>(null);
@@ -1223,8 +1277,31 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
       data-testid="studio-browser"
       onMouseEnter={clearAutoHideTimer}
       onMouseLeave={scheduleAutoHide}
-      className="relative z-0 w-72 liquid-glass-surface border-r border-white/[0.08] flex flex-col select-none text-xs text-[#a5b5ad] shrink-0 h-full min-h-0 overflow-hidden"
+      style={{ width: `${browserWidth}px` }}
+      className="relative z-0 liquid-glass-surface border-r border-white/[0.08] flex flex-col select-none text-xs text-[#a5b5ad] shrink-0 h-full min-h-0 overflow-hidden"
     >
+      {/* Right-Edge Resize Handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize Studio Browser width"
+        data-testid="studio-browser-resize-handle"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          browserResizeStartRef.current = { startX: e.clientX, startWidth: browserWidth };
+          setIsResizingBrowser(true);
+        }}
+        onDoubleClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setBrowserWidth(DEFAULT_BROWSER_WIDTH);
+        }}
+        className={`absolute right-0 top-0 bottom-0 w-1.5 cursor-ew-resize z-30 transition-colors ${
+          isResizingBrowser ? 'bg-[var(--daw-accent)]/65' : 'hover:bg-[var(--daw-accent)]/45'
+        }`}
+        title="Drag edge to resize Studio Browser (Double-click to reset width)"
+      />
       {/* Side Bar Header with Minimize Button */}
       <div className="p-2 border-b border-white/[0.08] flex items-center justify-between bg-white/[0.025] shrink-0">
         <div className="flex items-center gap-1.5">

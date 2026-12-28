@@ -4529,6 +4529,7 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                 selectedClip={selectedTimelineClip}
                 bpm={bpm}
                 isDeckMinimized={true}
+                openOnHoverNear={true}
                 onClickOpen={(targetTab) => openTabExplicitly(targetTab)}
               />
             ) : (

@@ -671,12 +671,18 @@ test('buildTimelineRulerTicksBackground locks horizontally to buildTimelineGridB
     subColor: 'rgba(255,255,255,0.05)',
     phaseOffsetPx: 60,
   });
-  assert.equal(ruler.backgroundPositionX, grid.backgroundPositionX);
   assert.equal(ruler.effectiveStepBeats, grid.effectiveStepBeats);
   assert.ok(ruler.backgroundSize.includes('120px 100%'));
-  assert.ok(ruler.backgroundSize.includes('30px 62%'));
-  assert.ok(ruler.backgroundSize.includes('15px 38%'));
+  assert.ok(ruler.backgroundSize.includes('60px 68%'));
+  assert.ok(ruler.backgroundSize.includes('30px 44%'));
+  assert.ok(ruler.backgroundSize.includes('15px 26%'));
   assert.ok(ruler.backgroundRepeat.includes('repeat-x'));
+  // Every grid layer phase offset appears verbatim in the ruler offsets
+  const gridOffsets = grid.backgroundPositionX.split(',').map((s) => s.trim());
+  const rulerOffsets = ruler.backgroundPositionX.split(',').map((s) => s.trim());
+  for (const offset of gridOffsets) {
+    assert.ok(rulerOffsets.includes(offset), `Expected ruler to include grid phase offset ${offset}`);
+  }
 });
 
 test('resolveUnifiedDragSelection unifies up/down/left/right marquee selection across tracks without stale dual states', () => {

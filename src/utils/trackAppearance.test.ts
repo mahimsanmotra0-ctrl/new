@@ -14,27 +14,27 @@ import {
 } from './trackAppearance';
 
 describe('trackAppearance dark palette & infinite color math', () => {
-  it('provides restrained, minimally brighter tasteful studio swatches', () => {
+  it('provides bright, vibrant studio swatches', () => {
     assert.ok(DARK_TRACK_PALETTE.length >= 8);
     for (const swatch of DARK_TRACK_PALETTE) {
       assert.match(swatch.hex, /^#[0-9a-f]{6}$/);
       const lum = getRelativeLuminance(swatch.hex);
-      assert.ok(lum >= 0.08 && lum <= 0.22, `Expected balanced studio luminance for ${swatch.name}, got ${lum}`);
+      assert.ok(lum >= 0.25 && lum <= 0.72, `Expected bright vibrant luminance for ${swatch.name}, got ${lum}`);
       const { s, v } = hexToHsv(swatch.hex);
-      assert.ok(s <= 60, `Expected non-neon saturation for ${swatch.name}, got ${s}`);
-      assert.ok(v >= 40 && v <= 58, `Expected tasteful studio value for ${swatch.name}, got ${v}`);
+      assert.ok(s >= 35 && s <= 75, `Expected vibrant non-garish saturation for ${swatch.name}, got ${s}`);
+      assert.ok(v >= 78 && v <= 96, `Expected bright studio value for ${swatch.name}, got ${v}`);
     }
   });
 
-  it('cycles tasteful studio colors cleanly for new tracks', () => {
+  it('cycles bright vibrant studio colors cleanly for new tracks', () => {
     const c0 = getDefaultDarkTrackColor(0, 'empty');
     const c1 = getDefaultDarkTrackColor(1, 'synth');
     const c2 = getDefaultDarkTrackColor(2, 'drums');
     assert.match(c0, /^#[0-9a-f]{6}$/);
     assert.match(c1, /^#[0-9a-f]{6}$/);
     assert.match(c2, /^#[0-9a-f]{6}$/);
-    assert.ok(getRelativeLuminance(c0) >= 0.08 && getRelativeLuminance(c0) <= 0.22);
-    assert.ok(getRelativeLuminance(c1) >= 0.08 && getRelativeLuminance(c1) <= 0.22);
+    assert.ok(getRelativeLuminance(c0) >= 0.25 && getRelativeLuminance(c0) <= 0.72);
+    assert.ok(getRelativeLuminance(c1) >= 0.25 && getRelativeLuminance(c1) <= 0.72);
   });
 
   it('round-trips HSV and Hex conversions accurately for infinite color selection', () => {
@@ -126,7 +126,7 @@ describe('trackAppearance dark palette & infinite color math', () => {
       const picked = getRandomDarkTrackColor(first, () => (i + 0.5) / 20);
       assert.notEqual(picked.toLowerCase(), first.toLowerCase());
       const lum = getRelativeLuminance(picked);
-      assert.ok(lum >= 0.08 && lum <= 0.22);
+      assert.ok(lum >= 0.25 && lum <= 0.72);
       const tokens = deriveTrackVisualTokens(picked, false);
       assert.ok(getRelativeLuminance(tokens.waveformColor) > 0.18);
     }

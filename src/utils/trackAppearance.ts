@@ -10,16 +10,16 @@ export interface DarkPaletteSwatch {
  * Restrained non-neon saturation with crisp, minimally brighter tonal clarity.
  */
 export const DARK_TRACK_PALETTE: ReadonlyArray<DarkPaletteSwatch> = [
-  { name: 'Sage Pine', hex: '#43705e' },
-  { name: 'Fjord Slate', hex: '#42667a' },
-  { name: 'Indigo Dusk', hex: '#525f85' },
-  { name: 'Plum Berry', hex: '#70507d' },
-  { name: 'Ochre Amber', hex: '#856542' },
-  { name: 'Rosewood', hex: '#824d58' },
-  { name: 'Olive Moss', hex: '#58704a' },
-  { name: 'Teal Mist', hex: '#3e6e6e' },
-  { name: 'Terracotta Clay', hex: '#875743' },
-  { name: 'Cobalt Harbor', hex: '#435b82' },
+  { name: 'Coral Peach', hex: '#f08764' },
+  { name: 'Warm Amber', hex: '#e09d4c' },
+  { name: 'Golden Yellow', hex: '#e8d54c' },
+  { name: 'Lavender Violet', hex: '#b482f0' },
+  { name: 'Cyan Sky', hex: '#5ccfe6' },
+  { name: 'Mint Emerald', hex: '#4de09c' },
+  { name: 'Cobalt Blue', hex: '#669ef2' },
+  { name: 'Rose Berry', hex: '#ee7496' },
+  { name: 'Tangerine Clay', hex: '#ec8b58' },
+  { name: 'Aqua Teal', hex: '#48d4c8' },
 ];
 
 export interface InstrumentSymbolMeta {
@@ -57,24 +57,24 @@ export const MAJOR_INSTRUMENT_SYMBOLS: ReadonlyArray<InstrumentSymbolMeta> = [
 ];
 
 const INSTRUMENT_FAMILY_COLOR_MAP: Partial<Record<Track['instrumentType'], string>> = {
-  piano: '#856542',
-  rhodes: '#3e6e6e',
-  harpsichord: '#875743',
-  organ: '#856542',
-  keys: '#856542',
-  synth: '#42667a',
-  lead: '#525f85',
-  pad: '#70507d',
-  bass: '#435b82',
-  guitar: '#875743',
-  strings: '#824d58',
-  brass: '#856542',
-  pluck: '#43705e',
-  drums: '#824d58',
-  vocal: '#70507d',
-  sampler: '#43705e',
-  empty: '#3e6e6e',
-  none: '#3e6e6e',
+  piano: '#e09d4c',
+  rhodes: '#48d4c8',
+  harpsichord: '#ec8b58',
+  organ: '#e09d4c',
+  keys: '#e09d4c',
+  synth: '#5ccfe6',
+  lead: '#669ef2',
+  pad: '#5ccfe6',
+  bass: '#b482f0',
+  guitar: '#ec8b58',
+  strings: '#ee7496',
+  brass: '#e8d54c',
+  pluck: '#4de09c',
+  drums: '#f08764',
+  vocal: '#ee7496',
+  sampler: '#4de09c',
+  empty: '#48d4c8',
+  none: '#48d4c8',
 };
 
 export function getDefaultDarkTrackColor(
@@ -367,8 +367,8 @@ export function deriveTrackVisualTokens(
       clipBorderColor: isSelected ? selectedOutlineHex : hexToRgba(outlineHex, 0.78),
       clipSpecularColor: 'rgba(255, 255, 255, 0)',
       clipShadow: isSelected
-        ? `0 0 0 1px ${hexToRgba(selectedOutlineHex, 0.82)}, 0 4px 14px rgba(0, 0, 0, 0.32)`
-        : `0 1px 3px rgba(0, 0, 0, 0.24)`,
+        ? `0 0 0 1px ${hexToRgba(selectedOutlineHex, 0.88)}, 0 1px 3px rgba(0, 0, 0, 0.20)`
+        : `0 1px 2px rgba(0, 0, 0, 0.14)`,
       metaMutedColor: hexToRgba(headerInk, 0.82),
       isSolidMatte: true,
       clipGridColorMajor: gridMajor,
@@ -430,8 +430,8 @@ export function deriveTrackVisualTokens(
       clipBorderColor: isSelected ? selectedOutlineColor : hexToRgba(railHex, 0.44),
       clipSpecularColor: 'rgba(255, 255, 255, 0.88)',
       clipShadow: isSelected
-        ? `inset 0 1px 0 rgba(255,255,255,0.92), 0 6px 18px ${hexToRgba(railHex, 0.20)}, 0 1px 4px rgba(15,28,22,0.08)`
-        : `inset 0 1px 0 rgba(255,255,255,0.82), 0 3px 10px rgba(15,28,22,0.08)`,
+        ? `inset 0 1px 0 rgba(255,255,255,0.72), 0 1px 2px rgba(15,28,22,0.08)`
+        : `inset 0 1px 0 rgba(255,255,255,0.58)`,
       metaMutedColor: hexToRgba(deepHueInk, 0.72),
       isSolidMatte: false,
       clipGridColorMajor: 'var(--daw-clip-grid-major)',
@@ -441,88 +441,84 @@ export function deriveTrackVisualTokens(
     };
   }
 
-  // Dark mode: deep jewel-tinted obsidian frosted glass + clean opaque solid jewel clip header
+  // Dark mode: balanced luminous frosted glass + clear jewel clip headers with crisp contrast
   const outlineColor =
     lum < 0.08
-      ? hsvToHex(baseHue, Math.max(12, baseSat * 0.85), Math.max(58, baseVal + 20))
-      : lum < 0.19
-      ? hsvToHex(baseHue, Math.max(12, baseSat * 0.92), Math.max(66, baseVal + 14))
-      : base;
+      ? hsvToHex(baseHue, Math.max(18, baseSat * 0.94), Math.max(62, baseVal + 20))
+      : lum < 0.24
+      ? hsvToHex(baseHue, Math.max(20, Math.min(72, baseSat * 1.05)), Math.max(68, baseVal + 18))
+      : hsvToHex(baseHue, Math.min(72, baseSat), Math.min(78, baseVal));
 
-  const selectedOutlineColor = mixHexColors(outlineColor, '#eef5f1', isSelected ? 0.28 : 0.20);
+  const selectedOutlineColor = mixHexColors(outlineColor, '#eef6f2', isSelected ? 0.32 : 0.20);
 
   const headerInkColor =
     lum < 0.16
-      ? mixHexColors(base, '#f3f7f5', 0.62)
+      ? mixHexColors(base, '#f2f8f5', 0.64)
       : lum < 0.30
-      ? mixHexColors(base, '#f5f9f7', 0.42)
+      ? mixHexColors(base, '#f4f9f6', 0.44)
       : base;
 
   const waveformColor =
     baseSat < 8
-      ? mixHexColors(base, '#e4ece8', 0.45)
-      : lum < 0.28
-      ? hsvToHex(baseHue, Math.min(68, Math.max(24, baseSat * 1.04)), Math.max(78, baseVal + 28))
-      : base;
+      ? mixHexColors(base, '#e4ece8', 0.48)
+      : lum < 0.36
+      ? hsvToHex(baseHue, Math.min(76, Math.max(36, baseSat * 1.12)), Math.max(82, baseVal + 28))
+      : hsvToHex(baseHue, Math.min(74, baseSat), Math.min(86, baseVal));
 
   const noteColor =
     baseSat < 8
-      ? mixHexColors(base, '#eaf1ed', 0.50)
-      : lum < 0.30
-      ? hsvToHex(baseHue, Math.min(64, Math.max(22, baseSat * 0.98)), Math.max(82, baseVal + 30))
-      : base;
+      ? mixHexColors(base, '#ebf2ee', 0.52)
+      : lum < 0.38
+      ? hsvToHex(baseHue, Math.min(72, Math.max(34, baseSat * 1.10)), Math.max(84, baseVal + 30))
+      : hsvToHex(baseHue, Math.min(72, baseSat), Math.min(88, baseVal));
 
   const badgeIconColor =
     lum < 0.18
-      ? mixHexColors(base, '#f3f7f5', 0.72)
+      ? mixHexColors(base, '#f2f8f5', 0.72)
       : lum > 0.62
       ? '#0d1411'
-      : mixHexColors(base, '#ffffff', 0.65);
+      : mixHexColors(base, '#ffffff', 0.64);
 
-  const railColor =
-    baseSat < 8
-      ? mixHexColors(base, '#dce6e0', 0.48)
-      : hsvToHex(baseHue, Math.min(72, Math.max(28, baseSat * 1.08)), Math.max(74, baseVal + 22));
-
-  const bodyTintTop = mixHexColors('#151a18', base, isSelected ? 0.28 : 0.22);
-  const bodyTintBot = mixHexColors('#101412', base, isSelected ? 0.18 : 0.13);
+  const bodyTintTop = mixHexColors('#16191c', base, isSelected ? 0.24 : 0.18);
+  const bodyTintBot = mixHexColors('#101316', base, isSelected ? 0.16 : 0.11);
   const solidHeaderHex =
     baseSat < 8
-      ? mixHexColors('#a4b3ab', '#c4d1ca', isSelected ? 0.72 : 0.25)
+      ? mixHexColors('#8f9f97', '#b0bfb7', isSelected ? 0.74 : 0.30)
       : hsvToHex(
           baseHue,
-          Math.min(72, Math.max(46, baseSat * 1.18)),
-          isSelected ? 88 : 80
+          Math.min(70, Math.max(46, baseSat * 1.04)),
+          isSelected ? 82 : Math.max(72, Math.min(78, baseVal * 0.88))
         );
+  const railColor = solidHeaderHex;
   const clipHeaderInkColor =
-    getRelativeLuminance(solidHeaderHex) > 0.18
+    getRelativeLuminance(solidHeaderHex) > 0.22
       ? hsvToHex(baseHue, Math.min(44, Math.max(16, baseSat * 0.65)), 12)
-      : '#f5f9f7';
+      : '#f2f8f5';
 
   return {
     baseColor: base,
     outlineColor,
     selectedOutlineColor,
     headerBg: hexToRgba(base, 0.28),
-    bodyBg: hexToRgba(base, 0.09),
+    bodyBg: hexToRgba(base, 0.11),
     headerInkColor,
     waveformColor,
     noteColor,
-    badgeFill: hexToRgba(base, lum < 0.14 ? 0.42 : 0.28),
+    badgeFill: hexToRgba(base, lum < 0.14 ? 0.42 : 0.30),
     badgeBorder: hexToRgba(outlineColor, 0.78),
     badgeIconColor,
     railColor,
-    clipBodyBg: `linear-gradient(180deg, ${hexToRgba(bodyTintTop, 0.88)} 0%, ${hexToRgba(bodyTintBot, 0.84)} 100%)`,
+    clipBodyBg: `linear-gradient(180deg, ${hexToRgba(bodyTintTop, 0.74)} 0%, ${hexToRgba(bodyTintBot, 0.68)} 100%)`,
     clipBodySolidBg: 'transparent',
-    clipHeaderBg: `linear-gradient(180deg, ${solidHeaderHex} 0%, ${solidHeaderHex} 100%)`,
+    clipHeaderBg: `linear-gradient(180deg, ${mixHexColors(solidHeaderHex, '#ffffff', 0.08)} 0%, ${solidHeaderHex} 100%)`,
     clipHeaderSolidBg: solidHeaderHex,
     clipHeaderInkColor,
-    clipBorderColor: isSelected ? selectedOutlineColor : hexToRgba(outlineColor, 0.64),
-    clipSpecularColor: 'rgba(255, 255, 255, 0.14)',
+    clipBorderColor: isSelected ? selectedOutlineColor : hexToRgba(solidHeaderHex, 0.76),
+    clipSpecularColor: 'rgba(255, 255, 255, 0.12)',
     clipShadow: isSelected
-      ? `inset 0 1px 0 rgba(255,255,255,0.16), 0 6px 20px rgba(0,0,0,0.42)`
-      : `inset 0 1px 0 rgba(255,255,255,0.09), 0 3px 10px rgba(0,0,0,0.28)`,
-    metaMutedColor: hexToRgba(clipHeaderInkColor, 0.78),
+      ? `inset 0 1px 0 rgba(255,255,255,0.14), 0 0 6px ${hexToRgba(solidHeaderHex, 0.24)}`
+      : `inset 0 1px 0 rgba(255,255,255,0.08)`,
+    metaMutedColor: hexToRgba(clipHeaderInkColor, 0.80),
     isSolidMatte: false,
     clipGridColorMajor: 'var(--daw-clip-grid-major)',
     clipGridColorBar: 'var(--daw-clip-grid-bar)',

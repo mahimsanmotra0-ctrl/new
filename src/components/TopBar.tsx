@@ -352,228 +352,264 @@ export const TopBar: React.FC<TopBarProps> = ({
         className="hidden"
       />
 
-      {/* Row 1: App Menu Bar */}
-      <div className="flex items-center justify-between px-3 h-7 bg-black/20 border-b border-white/[0.06] text-xs">
-        <div className="flex items-center gap-4">
-          {/* Studio Brand Logo Icon */}
-          <div className="flex items-center gap-1.5 cursor-pointer">
-            <span className="text-[var(--daw-accent)] font-black text-sm tracking-tighter">///</span>
-            <span className="font-bold text-xs text-[var(--daw-accent)] tracking-tight">AbleMini</span>
+      {/* Row 1: App Menu Bar — Logically Grouped Frosted Header Strip */}
+      <div className="flex items-center justify-between gap-2 px-3 h-8 bg-black/[0.16] border-b border-white/[0.06] text-xs overflow-visible">
+        {/* LEFT GROUP: Brand · Menus · History Quick Actions */}
+        <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+          {/* Studio Brand Mark */}
+          <div className="flex items-center gap-1.5 pr-1 cursor-pointer shrink-0">
+            <span className="text-[var(--daw-accent)] font-black text-[13px] tracking-tighter leading-none">///</span>
+            <span className="font-bold text-[11.5px] text-[var(--daw-accent)] tracking-tight leading-none">AbleMini</span>
           </div>
 
-          <div className="flex items-center gap-3 text-[11px] text-[#a5b5ad]">
+          <span className="h-3.5 w-px bg-white/[0.1] shrink-0" aria-hidden="true" />
+
+          {/* App Menus */}
+          <nav className="flex items-center gap-0.5 text-[11px] font-medium text-[var(--daw-text-muted)]" aria-label="Application menu">
             {/* File Menu */}
             <div className="relative group cursor-pointer">
-              <span className="hover:text-white flex items-center gap-0.5">File</span>
-              <div className="hidden group-hover:flex flex-col absolute top-full left-0 bg-[#202523] border border-[#2e3732] rounded shadow-xl py-1 z-50 w-48 text-[11px]">
-                <button
-                  onClick={onNewBlankProject}
-                  className="px-2.5 py-1 text-left hover:bg-[#57d99f] hover:text-stone-950 flex items-center justify-between text-[#57d99f]"
-                  title="Reset to clean blank project (tracks: [])"
-                >
-                  <span className="flex items-center gap-1.5"><Plus className="w-3 h-3" /> New Blank Project</span>
-                  <span className="text-[9px] opacity-70">Clean</span>
-                </button>
-                {onOpenWelcome && (
+              <span className="px-2 py-0.5 rounded-[5px] hover:bg-white/[0.08] hover:text-[var(--daw-text)] transition-colors flex items-center gap-0.5">
+                File
+              </span>
+              <div className="hidden group-hover:flex flex-col absolute top-full left-0 pt-1 z-50">
+                <div className="flex flex-col bg-[var(--daw-surface-elevated)]/95 backdrop-blur-xl border border-[var(--daw-border-strong)] rounded-[8px] shadow-2xl py-1 w-52 text-[11px] text-[var(--daw-text)]">
                   <button
-                    onClick={onOpenWelcome}
-                    className="px-2.5 py-1 text-left hover:bg-[#57d99f] hover:text-stone-950 flex items-center gap-1.5"
+                    type="button"
+                    onClick={onNewBlankProject}
+                    className="px-2.5 py-1.5 text-left hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] flex items-center justify-between text-[var(--daw-accent)] transition-colors cursor-pointer"
+                    title="Reset to clean blank project (tracks: [])"
                   >
-                    <BookOpen className="w-3 h-3" />
-                    <span>Welcome & Studio Guide</span>
+                    <span className="flex items-center gap-1.5"><Plus className="w-3 h-3" /> New Blank Project</span>
+                    <span className="text-[9px] opacity-70">Clean</span>
                   </button>
-                )}
-                <div className="h-px bg-[#2b3530] my-1" />
-                <button
-                  onClick={onSaveProjectNow}
-                  className="px-2.5 py-1 text-left hover:bg-[#57d99f] hover:text-stone-950 flex items-center justify-between"
-                >
-                  <span className="flex items-center gap-1.5"><Save className="w-3 h-3" /> Save Project</span>
-                  <span className="text-[9px] opacity-70">Ctrl+S</span>
-                </button>
-                <button
-                  onClick={onExportProjectFile}
-                  className="px-2.5 py-1 text-left hover:bg-[#57d99f] hover:text-stone-950 flex items-center justify-between"
-                >
-                  <span className="flex items-center gap-1.5"><Save className="w-3 h-3" /> Export (.ablemini)</span>
-                  <span className="text-[9px] opacity-70">Native EXE</span>
-                </button>
-                <button
-                  onClick={() => fileInputRef.current?.click()}
-                  className="px-2.5 py-1 text-left hover:bg-[#57d99f] hover:text-stone-950 flex items-center gap-1.5"
-                >
-                  <FolderOpen className="w-3 h-3" />
-                  <span>Open Project File...</span>
-                </button>
-                <div className="h-px bg-[#2b3530] my-1" />
-                <button
-                  onClick={onRenderWav}
-                  className="px-2.5 py-1 text-left hover:bg-[#57d99f] hover:text-stone-950 flex items-center gap-1.5 text-[#57d99f]"
-                >
-                  <Download className="w-3 h-3" />
-                  <span>Render Audio (WAV)...</span>
-                </button>
+                  {onOpenWelcome && (
+                    <button
+                      type="button"
+                      onClick={onOpenWelcome}
+                      className="px-2.5 py-1.5 text-left hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <BookOpen className="w-3 h-3" />
+                      <span>Welcome & Studio Guide</span>
+                    </button>
+                  )}
+                  <div className="h-px bg-white/[0.08] my-1 mx-2" />
+                  <button
+                    type="button"
+                    onClick={onSaveProjectNow}
+                    className="px-2.5 py-1.5 text-left hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] flex items-center justify-between transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5"><Save className="w-3 h-3" /> Save Project</span>
+                    <span className="text-[9px] font-mono opacity-65">Ctrl+S</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onExportProjectFile}
+                    className="px-2.5 py-1.5 text-left hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] flex items-center justify-between transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5"><Save className="w-3 h-3" /> Export (.ablemini)</span>
+                    <span className="text-[9px] font-mono opacity-65">Native</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-2.5 py-1.5 text-left hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <FolderOpen className="w-3 h-3" />
+                    <span>Open Project File...</span>
+                  </button>
+                  <div className="h-px bg-white/[0.08] my-1 mx-2" />
+                  <button
+                    type="button"
+                    onClick={onRenderWav}
+                    className="px-2.5 py-1.5 text-left hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] flex items-center gap-1.5 text-[var(--daw-accent)] transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>Render Audio (WAV)...</span>
+                  </button>
+                </div>
               </div>
             </div>
 
             {/* Edit Menu */}
             <div className="relative group cursor-pointer">
-              <span className="hover:text-white flex items-center gap-0.5">Edit</span>
-              <div className="hidden group-hover:flex flex-col absolute top-full left-0 bg-[#202523] border border-[#2e3732] rounded shadow-xl py-1 z-50 w-40 text-[11px]">
-                <button
-                  onClick={onUndo}
-                  disabled={!canUndo}
-                  className="px-2.5 py-1 text-left hover:bg-[#57d99f] hover:text-stone-950 disabled:opacity-40 flex items-center justify-between"
-                >
-                  <span className="flex items-center gap-1.5"><Undo2 className="w-3 h-3" /> Undo</span>
-                  <span className="text-[9px] opacity-70">Ctrl+Z</span>
-                </button>
-                <button
-                  onClick={onRedo}
-                  disabled={!canRedo}
-                  className="px-2.5 py-1 text-left hover:bg-[#57d99f] hover:text-stone-950 disabled:opacity-40 flex items-center justify-between"
-                >
-                  <span className="flex items-center gap-1.5"><Redo2 className="w-3 h-3" /> Redo</span>
-                  <span className="text-[9px] opacity-70">Ctrl+Y</span>
-                </button>
+              <span className="px-2 py-0.5 rounded-[5px] hover:bg-white/[0.08] hover:text-[var(--daw-text)] transition-colors flex items-center gap-0.5">
+                Edit
+              </span>
+              <div className="hidden group-hover:flex flex-col absolute top-full left-0 pt-1 z-50">
+                <div className="flex flex-col bg-[var(--daw-surface-elevated)]/95 backdrop-blur-xl border border-[var(--daw-border-strong)] rounded-[8px] shadow-2xl py-1 w-44 text-[11px] text-[var(--daw-text)]">
+                  <button
+                    type="button"
+                    onClick={onUndo}
+                    disabled={!canUndo}
+                    className="px-2.5 py-1.5 text-left hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] disabled:opacity-35 flex items-center justify-between transition-colors cursor-pointer disabled:cursor-default"
+                  >
+                    <span className="flex items-center gap-1.5"><Undo2 className="w-3 h-3" /> Undo</span>
+                    <span className="text-[9px] font-mono opacity-65">Ctrl+Z</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onRedo}
+                    disabled={!canRedo}
+                    className="px-2.5 py-1.5 text-left hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] disabled:opacity-35 flex items-center justify-between transition-colors cursor-pointer disabled:cursor-default"
+                  >
+                    <span className="flex items-center gap-1.5"><Redo2 className="w-3 h-3" /> Redo</span>
+                    <span className="text-[9px] font-mono opacity-65">Ctrl+Y</span>
+                  </button>
+                </div>
               </div>
             </div>
 
             {/* Create Menu */}
             <div className="relative group cursor-pointer">
-              <span className="hover:text-white flex items-center gap-1">Create</span>
-              <div className="hidden group-hover:flex flex-col absolute top-full left-0 bg-[#202523] border border-[#2e3732] rounded shadow-lg py-1 z-50 w-40">
-                <button
-                  onClick={() => onAddTrack('midi')}
-                  className="px-2 py-1 text-left text-[11px] hover:bg-[#57d99f] hover:text-stone-950 flex items-center gap-1.5"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Insert MIDI Track</span>
-                </button>
-                <button
-                  onClick={() => onAddTrack('audio')}
-                  className="px-2 py-1 text-left text-[11px] hover:bg-[#57d99f] hover:text-stone-950 flex items-center gap-1.5"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Insert Audio Track</span>
-                </button>
-                {onAddSequencerTrack && (
+              <span className="px-2 py-0.5 rounded-[5px] hover:bg-white/[0.08] hover:text-[var(--daw-text)] transition-colors flex items-center gap-0.5">
+                Create
+              </span>
+              <div className="hidden group-hover:flex flex-col absolute top-full left-0 pt-1 z-50">
+                <div className="flex flex-col bg-[var(--daw-surface-elevated)]/95 backdrop-blur-xl border border-[var(--daw-border-strong)] rounded-[8px] shadow-2xl py-1 w-48 text-[11px] text-[var(--daw-text)]">
                   <button
-                    onClick={onAddSequencerTrack}
-                    className="px-2 py-1 text-left text-[11px] hover:bg-[#57d99f] hover:text-stone-950 flex items-center gap-1.5 text-[#57d99f]"
+                    type="button"
+                    onClick={() => onAddTrack('midi')}
+                    className="px-2.5 py-1.5 text-left hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Plus className="w-3 h-3" />
-                    <span>Insert Sequencer Track</span>
+                    <span>Insert MIDI Track</span>
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => onAddTrack('audio')}
+                    className="px-2.5 py-1.5 text-left hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Insert Audio Track</span>
+                  </button>
+                  {onAddSequencerTrack && (
+                    <button
+                      type="button"
+                      onClick={onAddSequencerTrack}
+                      className="px-2.5 py-1.5 text-left hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] flex items-center gap-1.5 text-[var(--daw-accent)] transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Insert Sequencer Track</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
+          </nav>
 
-            {/* Quick Undo / Redo Buttons & Screen Density / Font Control */}
-            <div className="flex items-center gap-0.5 border-l border-[var(--daw-control-border)] pl-2">
-              <button
-                onClick={onUndo}
-                disabled={!canUndo}
-                className="p-1 rounded hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] disabled:opacity-30 disabled:hover:bg-transparent transition-colors liquid-glass-interactive"
-                title="Undo (Ctrl+Z)"
-              >
-                <Undo2 className="w-3 h-3" />
-              </button>
-              <button
-                onClick={onRedo}
-                disabled={!canRedo}
-                className="p-1 rounded hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] disabled:opacity-30 disabled:hover:bg-transparent transition-colors liquid-glass-interactive"
-                title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
-              >
-                <Redo2 className="w-3 h-3" />
-              </button>
-            </div>
+          {/* Compact Undo / Redo Capsule */}
+          <div className="flex items-center gap-0.5 p-[2px] rounded-[6px] bg-white/[0.035] border border-white/[0.07] shrink-0">
+            <button
+              type="button"
+              onClick={onUndo}
+              disabled={!canUndo}
+              className="w-[20px] h-[18px] rounded-[4px] flex items-center justify-center hover:bg-white/[0.1] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] disabled:opacity-28 disabled:hover:bg-transparent transition-colors cursor-pointer disabled:cursor-default"
+              title="Undo (Ctrl+Z)"
+              aria-label="Undo"
+            >
+              <Undo2 className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={onRedo}
+              disabled={!canRedo}
+              className="w-[20px] h-[18px] rounded-[4px] flex items-center justify-center hover:bg-white/[0.1] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] disabled:opacity-28 disabled:hover:bg-transparent transition-colors cursor-pointer disabled:cursor-default"
+              title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
+              aria-label="Redo"
+            >
+              <Redo2 className="w-3 h-3" />
+            </button>
           </div>
         </div>
 
-        {/* Right side: Ergonomics, Theme, MIDI/Audio, Studio Guide, Auto-Save Status & Render Audio */}
-        <div className="flex items-center gap-1 relative min-w-0 shrink">
-          {onToggleAutoHidePanels && (
-            <button
-              type="button"
-              data-testid="topbar-autohide-btn"
-              aria-pressed={autoHidePanels}
-              onClick={onToggleAutoHidePanels}
-              className={`flex items-center gap-1 px-1.5 h-[22px] rounded border text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                autoHidePanels
-                  ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
-                  : 'bg-[#1c221f] hover:bg-[#26302a] border-[#29352e] text-[#a5b5ad] hover:text-white'
-              }`}
-              title="Auto-Hide Side Browser, Track Controls & Bottom Deck (Hover near edges to wake, stays open during dwell)"
-            >
-              <EyeOff className="w-3 h-3" />
-              <span className="hidden xl:inline">Auto-Hide</span>
-            </button>
-          )}
-          {onOpenHistoryDrawer && (
-            <button
-              type="button"
-              data-testid="topbar-history-btn"
-              onClick={onOpenHistoryDrawer}
-              className="flex items-center gap-1 px-1.5 h-[22px] rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[10px] text-[#dbe6e0] hover:text-[#57d99f] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              title="Undo History & Timeline Snapshots"
-            >
-              <History className="w-3 h-3 text-[#57d99f]" />
-              <span className="hidden lg:inline">History</span>
-              {(snapshotCount > 0 || undoHistoryCount > 0) && (
-                <span className="text-[9px] font-mono text-[#88bba3] tabular-nums">
-                  {snapshotCount > 0 ? snapshotCount : undoHistoryCount}
-                </span>
-              )}
-            </button>
-          )}
-          {onOpenCommandPalette && (
-            <button
-              type="button"
-              data-testid="topbar-command-palette-btn"
-              onClick={onOpenCommandPalette}
-              className="flex items-center gap-1 px-1.5 h-[22px] rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[10px] text-[#dbe6e0] hover:text-[#57d99f] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              title="Open Quick Command Palette (Ctrl/Cmd + K)"
-            >
-              <Command className="w-3 h-3 text-[#57d99f]" />
-              <span className="hidden 2xl:inline">Palette</span>
-              <span className="text-[9px] font-mono opacity-65">⌘K</span>
-            </button>
-          )}
-          {onOpenTutorial && (
-            <button
-              type="button"
-              data-testid="topbar-tutorial-btn"
-              onClick={onOpenTutorial}
-              className="flex items-center gap-1 px-1.5 h-[22px] rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[10px] text-[#dbe6e0] hover:text-[#57d99f] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              title="Open 36-Card Interactive Studio Guide"
-            >
-              <BookOpen className="w-3 h-3 text-[#57d99f]" />
-              <span className="hidden 2xl:inline">Studio Guide</span>
-            </button>
-          )}
+        {/* RIGHT GROUP: 4 Logical Capsules — [Workspace & Theme] · [MIDI & Audio] · [Auto-Save] · [Render] */}
+        <div className="flex items-center gap-1.5 relative min-w-0 shrink">
+          {/* Capsule 1: Workspace Tools & Appearance */}
+          <div className="flex items-center gap-0.5 p-[2px] rounded-[6px] bg-white/[0.035] border border-white/[0.07] shrink-0">
+            {onToggleAutoHidePanels && (
+              <button
+                type="button"
+                data-testid="topbar-autohide-btn"
+                aria-pressed={autoHidePanels}
+                onClick={onToggleAutoHidePanels}
+                className={`flex items-center gap-1 px-1.5 h-[20px] rounded-[4px] text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  autoHidePanels
+                    ? 'bg-[var(--daw-accent-soft)] text-[var(--daw-accent)]'
+                    : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08]'
+                }`}
+                title="Auto-Hide Side Browser, Track Controls & Bottom Deck (Hover near edges to wake, stays open during dwell)"
+              >
+                <EyeOff className="w-3 h-3" />
+                <span className="hidden xl:inline">Auto-Hide</span>
+              </button>
+            )}
+            {onOpenHistoryDrawer && (
+              <button
+                type="button"
+                data-testid="topbar-history-btn"
+                onClick={onOpenHistoryDrawer}
+                className="flex items-center gap-1 px-1.5 h-[20px] rounded-[4px] text-[10px] font-medium text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title="Undo History & Timeline Snapshots"
+              >
+                <History className="w-3 h-3 text-[var(--daw-accent)]" />
+                <span className="hidden lg:inline">History</span>
+                {(snapshotCount > 0 || undoHistoryCount > 0) && (
+                  <span className="text-[9px] font-mono text-[var(--daw-accent)] opacity-85 tabular-nums">
+                    {snapshotCount > 0 ? snapshotCount : undoHistoryCount}
+                  </span>
+                )}
+              </button>
+            )}
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                data-testid="topbar-command-palette-btn"
+                onClick={onOpenCommandPalette}
+                className="flex items-center gap-1 px-1.5 h-[20px] rounded-[4px] text-[10px] font-medium text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title="Open Quick Command Palette (Ctrl/Cmd + K)"
+              >
+                <Command className="w-3 h-3 text-[var(--daw-accent)]" />
+                <span className="hidden 2xl:inline">Palette</span>
+                <span className="text-[9px] font-mono opacity-65">⌘K</span>
+              </button>
+            )}
+            {onOpenTutorial && (
+              <button
+                type="button"
+                data-testid="topbar-tutorial-btn"
+                onClick={onOpenTutorial}
+                className="flex items-center gap-1 px-1.5 h-[20px] rounded-[4px] text-[10px] font-medium text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title="Open 36-Card Interactive Studio Guide"
+                aria-label="Studio Guide"
+              >
+                <BookOpen className="w-3 h-3 text-[var(--daw-accent)]" />
+                <span className="hidden 2xl:inline">Guide</span>
+              </button>
+            )}
 
-          {/* Theme Trigger + Popover (Row 1) */}
-          <button
-            ref={themeButtonRef}
-            type="button"
-            data-testid="daw-theme-trigger"
-            data-daw-theme-trigger="true"
-            onClick={handleToggleThemePopover}
-            aria-expanded={isThemeMenuOpen}
-            className={`relative w-[22px] h-[22px] rounded border flex items-center justify-center liquid-glass-interactive cursor-pointer shrink-0 ${
-              isThemeMenuOpen
-                ? 'bg-white/[0.16] border-white/30 text-white'
-                : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-white'
-            }`}
-            title={`Whole-DAW Color Theme & Sunlit Light Mode: ${activeTheme.name}`}
-          >
-            <Palette className="w-3 h-3" style={{ color: activeTheme.accent }} />
-            <span
-              className="absolute bottom-0.5 right-0.5 w-1 h-1 rounded-full"
-              style={{ backgroundColor: activeTheme.accent }}
-            />
-          </button>
+            {/* Theme Trigger */}
+            <button
+              ref={themeButtonRef}
+              type="button"
+              data-testid="daw-theme-trigger"
+              data-daw-theme-trigger="true"
+              onClick={handleToggleThemePopover}
+              aria-expanded={isThemeMenuOpen}
+              className={`relative w-[22px] h-[20px] rounded-[4px] flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                isThemeMenuOpen
+                  ? 'bg-white/[0.14] text-[var(--daw-text)]'
+                  : 'hover:bg-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+              }`}
+              title={`Whole-DAW Color Theme & Sunlit Light Mode: ${activeTheme.name}`}
+              aria-label="Theme & Display Settings"
+            >
+              <Palette className="w-3 h-3" style={{ color: activeTheme.accent }} />
+              <span
+                className="absolute bottom-[2px] right-[2px] w-1 h-1 rounded-full"
+                style={{ backgroundColor: activeTheme.accent }}
+              />
+            </button>
+          </div>
 
           <DawThemePopover
             isOpen={isThemeMenuOpen}
@@ -605,108 +641,113 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClose={() => setIsThemeMenuOpen(false)}
           />
 
-          {/* Active MIDI Learn Alert Pill */}
+          {/* Active MIDI Learn Alert Indicator */}
           {isMidiLearning && (
-            <div className="flex items-center gap-1 px-1.5 h-[22px] rounded bg-purple-900/70 border border-purple-500 text-purple-200 text-[10px] animate-pulse shrink-0">
-              <Zap className="w-2.5 h-2.5 fill-current text-purple-300" />
-              <span className="font-semibold">LEARN</span>
+            <div className="flex items-center gap-1 px-1.5 h-[24px] rounded-[6px] bg-purple-600/80 border border-purple-400/70 text-purple-50 text-[10px] animate-pulse shrink-0">
+              <Zap className="w-2.5 h-2.5 fill-current text-purple-200" />
+              <span className="font-bold tracking-wide">LEARN</span>
             </div>
           )}
 
-          {/* MIDI Activity & Connected Device Status Badge (Row 1) */}
-          <button
-            type="button"
-            onClick={onOpenMidiSettings}
-            className={`flex items-center gap-1 px-1.5 h-[22px] rounded border text-[10px] font-mono transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-              isMidiActive
-                ? 'bg-[#1b2b23] border-[#57d99f] text-[#57d99f] shadow-sm shadow-[#57d99f]/30'
-                : 'bg-[#252b28] hover:bg-[#2e3732] border-[#2f3833] text-[#a5b5ad] hover:text-white'
-            }`}
-            title="External Hardware MIDI Controllers & Zero-Delay Engine (Click to Configure)"
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full transition-all ${
+          {/* Capsule 2: Hardware MIDI & Audio Settings */}
+          <div className="flex items-center gap-0.5 p-[2px] rounded-[6px] bg-white/[0.035] border border-white/[0.07] shrink-0">
+            <button
+              type="button"
+              onClick={onOpenMidiSettings}
+              className={`flex items-center gap-1 px-1.5 h-[20px] rounded-[4px] text-[10px] font-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 isMidiActive
-                  ? 'bg-[#57d99f] shadow-[0_0_8px_#57d99f] scale-125'
-                  : midiDevices && midiDevices.length > 0
-                  ? 'bg-[#57d99f]/70'
-                  : 'bg-[#404c45]'
+                  ? 'bg-[var(--daw-accent-soft)] text-[var(--daw-accent)] font-bold'
+                  : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08]'
               }`}
-            />
-            <span className="font-bold tracking-wide">
-              {midiDevices && midiDevices.length > 0
-                ? midiDevices[0].name.replace(/launchkey/i, 'Launchkey').substring(0, 12)
-                : 'MIDI In'}
-            </span>
-            {lastMidiActivity && isMidiActive && (
-              <span className="text-[9px] text-[#57d99f] font-mono hidden 2xl:inline tabular-nums">
-                {lastMidiActivity.latencyMs}ms
+              title="External Hardware MIDI Controllers & Zero-Delay Engine (Click to Configure)"
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full transition-all shrink-0 ${
+                  isMidiActive
+                    ? 'bg-[var(--daw-accent)] scale-125'
+                    : midiDevices && midiDevices.length > 0
+                    ? 'bg-[var(--daw-accent)]/70'
+                    : 'bg-white/25'
+                }`}
+              />
+              <span className="font-semibold tracking-tight">
+                {midiDevices && midiDevices.length > 0
+                  ? midiDevices[0].name.replace(/launchkey/i, 'Launchkey').substring(0, 12)
+                  : 'MIDI In'}
               </span>
-            )}
-          </button>
+              {lastMidiActivity && isMidiActive && (
+                <span className="text-[9px] text-[var(--daw-accent)] font-mono hidden 2xl:inline tabular-nums">
+                  {lastMidiActivity.latencyMs}ms
+                </span>
+              )}
+            </button>
 
-          {/* MIDI Learn Toggle Button (Row 1) */}
-          <button
-            type="button"
-            onClick={onToggleMidiLearn}
-            className={`flex items-center gap-1 px-1.5 h-[22px] rounded border text-[10px] font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-              isMidiLearning
-                ? 'bg-purple-600 text-white border-purple-400 shadow-md shadow-purple-500/50 animate-pulse'
-                : 'bg-[#252b28] hover:bg-[#303834] border-[#2f3833] text-[#a5b5ad] hover:text-purple-300'
-            }`}
-            title="Toggle MIDI Learn Mode (Assign hardware knobs/faders to any control)"
-          >
-            <Zap className={`w-2.5 h-2.5 ${isMidiLearning ? 'fill-current text-white' : 'text-purple-400'}`} />
-            <span>MIDI</span>
-          </button>
+            <button
+              type="button"
+              onClick={onToggleMidiLearn}
+              className={`flex items-center gap-1 px-1.5 h-[20px] rounded-[4px] text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isMidiLearning
+                  ? 'bg-purple-600 text-white animate-pulse'
+                  : 'text-[var(--daw-text-muted)] hover:text-purple-300 hover:bg-white/[0.08]'
+              }`}
+              title="Toggle MIDI Learn Mode (Assign hardware knobs/faders to any control)"
+            >
+              <Zap className={`w-2.5 h-2.5 ${isMidiLearning ? 'fill-current text-white' : 'text-purple-400'}`} />
+              <span>MIDI</span>
+            </button>
 
-          {/* Audio Engine & Driver Hardware Settings Gear Icon (Row 1) */}
-          <button
-            type="button"
-            onClick={onOpenAudioSettings}
-            className="w-[22px] h-[22px] rounded bg-[#252b28] hover:bg-[#303834] border border-[#2f3833] text-[#a5b5ad] hover:text-[#57d99f] transition-colors cursor-pointer flex items-center justify-center shrink-0"
-            title="Audio Engine & Driver Settings (ASIO, Buffer Size, Sample Rate, Latency)"
-            data-testid="audio-settings-gear-button"
-          >
-            <Settings className="w-3 h-3" />
-          </button>
+            <button
+              type="button"
+              onClick={onOpenAudioSettings}
+              className="w-[22px] h-[20px] rounded-[4px] hover:bg-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] transition-colors cursor-pointer flex items-center justify-center shrink-0"
+              title="Audio Engine & Driver Settings (ASIO, Buffer Size, Sample Rate, Latency)"
+              aria-label="Audio Engine Settings"
+              data-testid="audio-settings-gear-button"
+            >
+              <Settings className="w-3 h-3" />
+            </button>
+          </div>
 
-          {/* Best-in-class Auto Save Status Pill & Settings */}
+          {/* Capsule 3: Auto-Save Status & Menu */}
           <div className="relative shrink-0">
             <button
+              type="button"
               onClick={() => setIsAutoSaveOpen(!isAutoSaveOpen)}
-              className="flex items-center gap-1 px-1.5 h-[22px] rounded bg-[#1c221f] hover:bg-[#26302a] border border-[#29352e] text-[10px] text-[#a5b5ad] transition-colors whitespace-nowrap"
+              className="flex items-center gap-1.5 px-2 h-[24px] rounded-[6px] bg-white/[0.035] hover:bg-white/[0.08] border border-white/[0.07] text-[10px] text-[var(--daw-text-muted)] transition-colors whitespace-nowrap cursor-pointer"
               title="Click to configure Auto-Save & Standalone project backup"
             >
               <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  autoSaveStatus.enabled ? 'bg-[#57d99f] animate-pulse' : 'bg-stone-500'
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  autoSaveStatus.enabled ? 'bg-[var(--daw-accent)]' : 'bg-stone-500'
                 }`}
               />
-              <span className="font-semibold text-[var(--daw-text)] hidden xl:inline">Auto-Save:</span>
-              <span className="text-[#57d99f] font-mono">{autoSaveStatus.lastSavedText}</span>
+              <span className="font-medium text-[var(--daw-text-muted)] hidden xl:inline">Saved</span>
+              <span className="text-[var(--daw-accent)] font-mono font-semibold tabular-nums">
+                {autoSaveStatus.lastSavedText}
+              </span>
             </button>
 
             {isAutoSaveOpen && (
-              <div className="absolute right-0 top-full mt-1 w-64 bg-[#1a1e1c] border border-[#2d3831] rounded-lg shadow-2xl p-3 z-50 text-xs space-y-2.5">
+              <div className="absolute right-0 top-full mt-1.5 w-64 bg-[var(--daw-surface-elevated)]/95 backdrop-blur-xl border border-[var(--daw-border-strong)] rounded-[10px] shadow-2xl p-3 z-50 text-xs space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-white flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-[#57d99f]" />
+                  <span className="font-bold text-[var(--daw-text)] flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-[var(--daw-accent)]" />
                     Auto-Save Engine
                   </span>
                   <button
+                    type="button"
                     onClick={() => setIsAutoSaveOpen(false)}
-                    className="text-[#7e8f86] hover:text-white"
+                    className="text-[var(--daw-text-subtle)] hover:text-[var(--daw-text)] cursor-pointer"
                   >
                     ✕
                   </button>
                 </div>
-                <p className="text-[10px] text-[#8e9e95] leading-relaxed">
+                <p className="text-[10px] text-[var(--daw-text-muted)] leading-relaxed">
                   Automatically saves browser state & prepares desktop file backup for standalone Electron exe.
                 </p>
 
                 <div className="space-y-1">
-                  <label className="text-[10px] font-semibold text-[#a5b5ad]">Save Interval</label>
+                  <label className="text-[10px] font-semibold text-[var(--daw-text-muted)]">Save Interval</label>
                   <div className="grid grid-cols-3 gap-1 text-[10px] font-mono">
                     {[
                       { label: '15s', sec: 15 },
@@ -716,15 +757,16 @@ export const TopBar: React.FC<TopBarProps> = ({
                       { label: 'Off', sec: 0 },
                     ].map((opt) => (
                       <button
+                        type="button"
                         key={opt.label}
                         onClick={() => {
                           onChangeAutoSaveInterval?.(opt.sec);
                           setIsAutoSaveOpen(false);
                         }}
-                        className={`px-1.5 py-1 rounded border text-center ${
+                        className={`px-1.5 py-1 rounded-[5px] border text-center cursor-pointer transition-colors ${
                           autoSaveStatus.intervalSec === opt.sec
-                            ? 'bg-[#57d99f] text-stone-950 font-bold border-[#57d99f]'
-                            : 'bg-[#141615] text-[#a5b5ad] border-[#29352e] hover:text-white'
+                            ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold border-[var(--daw-accent)]'
+                            : 'bg-white/[0.04] text-[var(--daw-text-muted)] border-white/[0.08] hover:text-[var(--daw-text)]'
                         }`}
                       >
                         {opt.label}
@@ -733,26 +775,28 @@ export const TopBar: React.FC<TopBarProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-[#29352e] flex flex-col gap-1.5">
+                <div className="pt-2 border-t border-white/[0.08] flex flex-col gap-1.5">
                   <button
+                    type="button"
                     onClick={() => {
                       onSaveProjectNow?.();
                       setIsAutoSaveOpen(false);
                     }}
-                    className="w-full py-1 rounded bg-[#253029] hover:bg-[#314037] text-[#57d99f] font-semibold text-[11px] flex items-center justify-center gap-1.5"
+                    className="w-full py-1.5 rounded-[6px] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] text-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] font-semibold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Save className="w-3 h-3" />
                     <span>Save Project Now</span>
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => {
                       onExportProjectFile?.();
                       setIsAutoSaveOpen(false);
                     }}
-                    className="w-full py-1 rounded bg-[#1c221f] hover:bg-[#252d28] border border-[#2b372f] text-white text-[11px] flex items-center justify-center gap-1.5"
+                    className="w-full py-1.5 rounded-[6px] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-[var(--daw-text)] text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <FolderOpen className="w-3 h-3 text-[#57d99f]" />
+                    <FolderOpen className="w-3 h-3 text-[var(--daw-accent)]" />
                     <span>Export Desktop File (.ablemini)</span>
                   </button>
                 </div>
@@ -760,13 +804,15 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
           </div>
 
+          {/* Primary Action: Render Audio */}
           <button
+            type="button"
             onClick={onRenderWav}
-            className="flex items-center gap-1 px-2 h-[22px] rounded bg-[#202623] hover:bg-[#2b332f] border border-[#303a35] text-[10.5px] text-[#57d99f] transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 px-2.5 h-[24px] rounded-[6px] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] border border-[var(--daw-accent)]/40 hover:border-[var(--daw-accent)] text-[10.5px] font-semibold text-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             title="Render and Export Audio to WAV"
           >
             <Download className="w-3 h-3" />
-            <span className="hidden lg:inline">Render Audio</span>
+            <span className="hidden lg:inline">Render</span>
             <span className="lg:hidden">WAV</span>
           </button>
         </div>

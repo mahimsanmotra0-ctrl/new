@@ -17,6 +17,8 @@ interface AbleCompRotaryKnobProps {
   logarithmic?: boolean;
   disabled?: boolean;
   compact?: boolean;
+  isLight?: boolean;
+  scaleEndpoints?: [string, string];
   badgeLabel?: string;
   badgeActive?: boolean;
   onToggleBadge?: () => void;
@@ -26,12 +28,13 @@ interface AbleCompRotaryKnobProps {
 }
 
 /**
- * Boutique Hardware-Inspired Tactile Rotary Knob:
- * - 13 radial perimeter scale ticks + luminous theme-matched halo arc
- * - Fluted dark skirt / machined titanium / warm walnut core Mix cap
- * - Responds ONLY to click-drag (Shift+Drag for 0.01 micro-precision) or hover+wheel
+ * Hybrid Hardware Rotary Knob (Forest Steel × Pulsar VM-Comp fusion):
+ * - 'fluted': Pulsar-inspired deep matte-black sculpted barrel with bold white bar pointer & crisp radial ticks
+ * - 'machined': Forest Steel brushed satin aluminum cap with concentric lathe sheen & luminous LED collar arc
+ * - 'mix': Brushed steel chamfered bezel with warm dark walnut core
+ * - Responds to click-drag (Shift+Drag 0.01 micro-precision) or hover+wheel
  * - Double-click knob smoothly animates back to defaultValue
- * - Double-click numeric pill edits exact value directly
+ * - Double-click numeric readout edits exact value directly
  */
 export const AbleCompRotaryKnob: React.FC<AbleCompRotaryKnobProps> = ({
   label,
@@ -41,13 +44,15 @@ export const AbleCompRotaryKnob: React.FC<AbleCompRotaryKnobProps> = ({
   step = 0.1,
   defaultValue,
   size = 44,
-  accentColor = 'var(--daw-accent, #57d99f)',
-  glowColor = 'var(--daw-accent-ring, rgba(87, 217, 159, 0.35))',
+  accentColor = '#38bdf8',
+  glowColor = 'rgba(56, 189, 248, 0.35)',
   variant = 'fluted',
   bipolar = false,
   logarithmic = false,
   disabled = false,
   compact = false,
+  isLight = false,
+  scaleEndpoints,
   badgeLabel,
   badgeActive = false,
   onToggleBadge,
@@ -227,11 +232,11 @@ export const AbleCompRotaryKnob: React.FC<AbleCompRotaryKnobProps> = ({
 
   const cx = size / 2;
   const cy = size / 2;
-  const arcR = size * 0.455;
+  const arcR = size * 0.445;
   const tickInnerR = size * 0.415;
-  const tickOuterR = size * 0.485;
-  const outerBezelR = size * 0.37;
-  const innerCapR = size * 0.285;
+  const tickOuterR = size * 0.495;
+  const outerBezelR = size * 0.365;
+  const innerCapR = size * 0.275;
 
   const degToRad = (d: number) => ((d - 90) * Math.PI) / 180;
   const arcPath = (d0: number, d1: number, radius: number) => {
@@ -246,7 +251,7 @@ export const AbleCompRotaryKnob: React.FC<AbleCompRotaryKnobProps> = ({
     return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${radius.toFixed(2)} ${radius.toFixed(2)} 0 ${large} ${sweep} ${x1.toFixed(2)} ${y1.toFixed(2)}`;
   };
 
-  // 17 crisp perimeter scale ticks matching Pulsar & Forest Steel hardware
+  // 17 crisp calibrated ticks (Pulsar white high-contrast tick ring for fluted, subtle steel LED ticks for machined)
   const tickCount = 17;
   const ticks = Array.from({ length: tickCount }, (_, i) => {
     const frac = i / (tickCount - 1);
@@ -257,37 +262,50 @@ export const AbleCompRotaryKnob: React.FC<AbleCompRotaryKnobProps> = ({
       : deg <= curDeg + 1;
     const isMajor = i === 0 || i === 4 || i === 8 || i === 12 || i === 16;
     return {
-      x1: cx + (tickInnerR + (isMajor ? -1.1 : 0.4)) * Math.cos(rad),
-      y1: cy + (tickInnerR + (isMajor ? -1.1 : 0.4)) * Math.sin(rad),
-      x2: cx + (tickOuterR + (isMajor ? 1.1 : 0)) * Math.cos(rad),
-      y2: cy + (tickOuterR + (isMajor ? 1.1 : 0)) * Math.sin(rad),
+      x1: cx + (tickInnerR + (isMajor ? -0.9 : 0.6)) * Math.cos(rad),
+      y1: cy + (tickInnerR + (isMajor ? -0.9 : 0.6)) * Math.sin(rad),
+      x2: cx + (tickOuterR + (isMajor ? 1.2 : 0.2)) * Math.cos(rad),
+      y2: cy + (tickOuterR + (isMajor ? 1.2 : 0.2)) * Math.sin(rad),
       isLit,
       isMajor,
     };
   });
 
-  // 12 subtle machined skirt flutes rotating smoothly with curDeg
-  const fluteCount = 12;
+  // 14 crisp rotating knurled ridges on the outer collar
+  const fluteCount = variant === 'fluted' ? 10 : 16;
   const flutes = Array.from({ length: fluteCount }, (_, i) => {
     const deg = curDeg + (i * 360) / fluteCount;
     const rad = degToRad(deg);
     return {
-      x1: cx + outerBezelR * 0.79 * Math.cos(rad),
-      y1: cy + outerBezelR * 0.79 * Math.sin(rad),
+      x1: cx + outerBezelR * (variant === 'fluted' ? 0.72 : 0.80) * Math.cos(rad),
+      y1: cy + outerBezelR * (variant === 'fluted' ? 0.72 : 0.80) * Math.sin(rad),
       x2: cx + outerBezelR * 0.96 * Math.cos(rad),
       y2: cy + outerBezelR * 0.96 * Math.sin(rad),
     };
   });
 
+  // Bar pointer coordinates (Pulsar bold white bar on fluted; clean machined notch + accent dot on machined/mix)
   const needleRad = degToRad(curDeg);
-  const nx1 = cx + innerCapR * 0.14 * Math.cos(needleRad);
-  const ny1 = cy + innerCapR * 0.14 * Math.sin(needleRad);
-  const nx2 = cx + outerBezelR * 0.92 * Math.cos(needleRad);
-  const ny2 = cy + outerBezelR * 0.92 * Math.sin(needleRad);
-  const nTipX = cx + innerCapR * 0.74 * Math.cos(needleRad);
-  const nTipY = cy + innerCapR * 0.74 * Math.sin(needleRad);
+  const backOffset = variant === 'fluted' ? -outerBezelR * 0.56 : innerCapR * 0.14;
+  const nx1 = cx + backOffset * Math.cos(needleRad);
+  const ny1 = cy + backOffset * Math.sin(needleRad);
+  const nx2 = cx + outerBezelR * (variant === 'fluted' ? 0.91 : 0.94) * Math.cos(needleRad);
+  const ny2 = cy + outerBezelR * (variant === 'fluted' ? 0.91 : 0.94) * Math.sin(needleRad);
+  const nTipX = cx + outerBezelR * 0.71 * Math.cos(needleRad);
+  const nTipY = cy + outerBezelR * 0.71 * Math.sin(needleRad);
 
   const formatted = formatValue ? formatValue(value) : value.toFixed(1);
+  const unlitTickColor = isLight
+    ? variant === 'fluted'
+      ? 'rgba(30, 41, 59, 0.42)'
+      : 'rgba(30, 41, 59, 0.28)'
+    : variant === 'fluted'
+    ? 'rgba(226, 236, 245, 0.42)'
+    : 'rgba(186, 200, 212, 0.26)';
+
+  const labelColorClass = isLight ? 'text-[#283440]' : 'text-[#cbd5e1]';
+  const valueIdleClass = isLight ? 'text-[#475569]' : 'text-[#94a3b8]';
+  const valueActiveClass = isLight ? 'text-[#0f172a]' : 'text-[#f1f5f9]';
 
   return (
     <div
@@ -295,15 +313,15 @@ export const AbleCompRotaryKnob: React.FC<AbleCompRotaryKnobProps> = ({
       data-testid={testId}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className={`flex flex-col items-center select-none ${compact ? 'gap-0.5' : 'gap-1'} ${
+      className={`flex flex-col items-center select-none ${compact ? 'gap-[2px]' : 'gap-0.5'} ${
         disabled ? 'opacity-40 pointer-events-none' : ''
       }`}
     >
       <div className="flex items-center gap-1 max-w-full">
         <span
           className={`${
-            compact ? 'text-[7.5px]' : 'text-[8.5px]'
-          } font-semibold tracking-[0.08em] uppercase text-[var(--daw-text-muted)] leading-none whitespace-nowrap`}
+            compact ? 'text-[7px]' : 'text-[8px]'
+          } font-bold tracking-[0.09em] uppercase ${labelColorClass} leading-none whitespace-nowrap`}
         >
           {label}
         </span>
@@ -314,11 +332,23 @@ export const AbleCompRotaryKnob: React.FC<AbleCompRotaryKnobProps> = ({
               e.stopPropagation();
               onToggleBadge?.();
             }}
-            className={`px-1 py-[0.5px] rounded-[2px] text-[7px] font-mono font-bold transition-colors cursor-pointer leading-tight ${
+            className={`px-1 py-[0.5px] rounded-[3px] text-[6.5px] font-mono font-bold transition-colors cursor-pointer leading-tight border ${
               badgeActive
-                ? 'text-[var(--daw-accent)] bg-[var(--daw-accent-soft)]'
-                : 'text-[var(--daw-text-subtle)] hover:text-[var(--daw-text)] bg-white/[0.04]'
+                ? 'text-[#0b1117] border-transparent shadow-[0_0_6px_rgba(245,158,11,0.5)]'
+                : isLight
+                ? 'text-[#475569] border-black/15 bg-white/50 hover:text-[#0f172a]'
+                : 'text-[#94a3b8] border-white/10 bg-black/30 hover:text-white'
             }`}
+            style={
+              badgeActive
+                ? {
+                    background:
+                      badgeLabel === 'ALL'
+                        ? 'linear-gradient(180deg, #fbbf24 0%, #f59e0b 100%)'
+                        : accentColor,
+                  }
+                : undefined
+            }
             title={`Toggle ${badgeLabel}`}
           >
             {badgeLabel}
@@ -338,65 +368,63 @@ export const AbleCompRotaryKnob: React.FC<AbleCompRotaryKnobProps> = ({
         style={{
           width: size,
           height: size,
-          filter: dragging || hovered ? `drop-shadow(0 0 7px ${glowColor})` : undefined,
-          transition: 'filter 150ms cubic-bezier(0.16, 1, 0.3, 1)',
+          filter: dragging ? `drop-shadow(0 0 5px ${glowColor})` : undefined,
+          transition: 'filter 140ms cubic-bezier(0.16, 1, 0.3, 1)',
         }}
       >
         <svg width={size} height={size} className="overflow-visible">
           <defs>
             {/* Outer brushed / anodized chamfer bezel */}
             <linearGradient id={`bezel-${uid}`} x1="15%" y1="0%" x2="85%" y2="100%">
-              <stop
-                offset="0%"
-                stopColor={
-                  variant === 'machined'
-                    ? '#8d99a6'
-                    : variant === 'mix'
-                    ? '#7a838c'
-                    : '#3d454d'
-                }
-              />
-              <stop
-                offset="48%"
-                stopColor={
-                  variant === 'machined'
-                    ? '#434c56'
-                    : variant === 'mix'
-                    ? '#343a40'
-                    : '#1a1e23'
-                }
-              />
-              <stop offset="100%" stopColor="#090b0d" />
-            </linearGradient>
-
-            {/* Inner tactile cap (Walnut wood, brushed satin steel, or matte obsidian) */}
-            <radialGradient id={`cap-${uid}`} cx="35%" cy="28%" r="74%">
-              {variant === 'mix' ? (
+              {variant === 'machined' ? (
                 <>
-                  <stop offset="0%" stopColor="#a06d44" />
-                  <stop offset="52%" stopColor="#653f24" />
-                  <stop offset="100%" stopColor="#2e1b0d" />
+                  <stop offset="0%" stopColor="#d4dce3" />
+                  <stop offset="44%" stopColor="#75828e" />
+                  <stop offset="100%" stopColor="#262d35" />
                 </>
-              ) : variant === 'machined' ? (
+              ) : variant === 'mix' ? (
                 <>
-                  <stop offset="0%" stopColor="#e2e8ec" />
-                  <stop offset="54%" stopColor="#94a0ab" />
-                  <stop offset="100%" stopColor="#464f59" />
+                  <stop offset="0%" stopColor="#bcc6cf" />
+                  <stop offset="46%" stopColor="#5c6670" />
+                  <stop offset="100%" stopColor="#1e242b" />
                 </>
               ) : (
                 <>
-                  <stop offset="0%" stopColor="#3c434b" />
-                  <stop offset="55%" stopColor="#1d2227" />
-                  <stop offset="100%" stopColor="#0c0f12" />
+                  <stop offset="0%" stopColor="#4c5560" />
+                  <stop offset="45%" stopColor="#1d2228" />
+                  <stop offset="100%" stopColor="#090c10" />
+                </>
+              )}
+            </linearGradient>
+
+            {/* Inner tactile cap (Walnut wood, brushed satin silver steel, or Pulsar matte obsidian) */}
+            <radialGradient id={`cap-${uid}`} cx="34%" cy="26%" r="76%">
+              {variant === 'mix' ? (
+                <>
+                  <stop offset="0%" stopColor="#b0794d" />
+                  <stop offset="50%" stopColor="#6b4225" />
+                  <stop offset="100%" stopColor="#2e1a0c" />
+                </>
+              ) : variant === 'machined' ? (
+                <>
+                  <stop offset="0%" stopColor="#eef2f6" />
+                  <stop offset="50%" stopColor="#a7b2bc" />
+                  <stop offset="100%" stopColor="#525d68" />
+                </>
+              ) : (
+                <>
+                  <stop offset="0%" stopColor="#353b42" />
+                  <stop offset="52%" stopColor="#171b20" />
+                  <stop offset="100%" stopColor="#0a0c0f" />
                 </>
               )}
             </radialGradient>
 
-            {/* Specular rim reflection */}
-            <linearGradient id={`rim-${uid}`} x1="18%" y1="6%" x2="82%" y2="94%">
-              <stop offset="0%" stopColor="rgba(255,255,255,0.48)" />
-              <stop offset="42%" stopColor="rgba(255,255,255,0.08)" />
-              <stop offset="100%" stopColor="rgba(0,0,0,0.58)" />
+            {/* Specular chamfer rim reflection */}
+            <linearGradient id={`rim-${uid}`} x1="16%" y1="4%" x2="84%" y2="96%">
+              <stop offset="0%" stopColor="rgba(255,255,255,0.58)" />
+              <stop offset="42%" stopColor="rgba(255,255,255,0.10)" />
+              <stop offset="100%" stopColor="rgba(0,0,0,0.65)" />
             </linearGradient>
           </defs>
 
@@ -408,50 +436,52 @@ export const AbleCompRotaryKnob: React.FC<AbleCompRotaryKnobProps> = ({
               y1={tk.y1}
               x2={tk.x2}
               y2={tk.y2}
-              stroke={tk.isLit ? accentColor : 'rgba(175, 190, 182, 0.24)'}
-              strokeWidth={tk.isMajor ? 1.25 : 0.85}
+              stroke={tk.isLit ? accentColor : unlitTickColor}
+              strokeWidth={tk.isMajor ? 1.25 : 0.78}
               strokeLinecap="round"
-              opacity={tk.isLit ? 0.95 : 0.65}
+              opacity={tk.isLit ? 0.98 : variant === 'fluted' ? 0.85 : 0.7}
             />
           ))}
 
-          {/* Recessed Track Arc */}
+          {/* Recessed LED Collar Track */}
           <path
             d={arcPath(startDeg, endDeg, arcR)}
             fill="none"
-            stroke="rgba(255, 255, 255, 0.08)"
-            strokeWidth={compact ? 1.6 : 2}
+            stroke={isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.09)'}
+            strokeWidth={variant === 'machined' ? (compact ? 2.1 : 2.5) : compact ? 1.5 : 1.9}
             strokeLinecap="round"
           />
 
-          {/* Smooth Luminous Halo Arc */}
+          {/* Crisp Active Luminous Collar Arc */}
           {Math.abs(curDeg - centerDeg) > 0.6 && (
             <path
               d={arcPath(centerDeg, curDeg, arcR)}
               fill="none"
               stroke={accentColor}
-              strokeWidth={compact ? 1.9 : 2.3}
+              strokeWidth={variant === 'machined' ? (compact ? 2.3 : 2.75) : compact ? 1.8 : 2.2}
               strokeLinecap="round"
-              style={{
-                filter: `drop-shadow(0 0 3px ${glowColor})`,
-              }}
             />
           )}
 
           {/* Grounded Contact Shadow */}
-          <circle cx={cx} cy={cy + 1.8} r={outerBezelR * 1.02} fill="rgba(0,0,0,0.58)" />
+          <circle
+            cx={cx}
+            cy={cy + (compact ? 1.5 : 2)}
+            r={outerBezelR * 1.03}
+            fill={isLight ? 'rgba(15,23,42,0.28)' : 'rgba(0,0,0,0.65)'}
+          />
 
-          {/* Machined / Fluted Skirt */}
+          {/* Machined / Fluted Outer Skirt */}
           <circle
             cx={cx}
             cy={cy}
             r={outerBezelR}
             fill={`url(#bezel-${uid})`}
             stroke={`url(#rim-${uid})`}
-            strokeWidth="0.95"
+            strokeWidth="0.9"
           />
 
-          {/* Subtle Rotating Knurled Flutes */}
+          {/* Rotating Knurled Flutes */}
           {flutes.map((fl, idx) => (
             <line
               key={idx}
@@ -459,35 +489,69 @@ export const AbleCompRotaryKnob: React.FC<AbleCompRotaryKnobProps> = ({
               y1={fl.y1}
               x2={fl.x2}
               y2={fl.y2}
-              stroke="rgba(0, 0, 0, 0.42)"
-              strokeWidth={size >= 44 ? 1.4 : 1.05}
+              stroke={variant === 'machined' ? 'rgba(15, 23, 30, 0.36)' : 'rgba(0, 0, 0, 0.55)'}
+              strokeWidth={variant === 'fluted' ? (size >= 40 ? 1.6 : 1.15) : size >= 40 ? 0.95 : 0.75}
               strokeLinecap="round"
             />
           ))}
 
-          {/* Brushed Center Cap */}
+          {/* Tactile Inner Cap */}
           <circle
             cx={cx}
             cy={cy}
             r={innerCapR}
             fill={`url(#cap-${uid})`}
-            stroke="rgba(255, 255, 255, 0.16)"
-            strokeWidth="0.7"
+            stroke={variant === 'machined' ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.14)'}
+            strokeWidth="0.65"
           />
 
-          {/* Pointer Line & Luminous Tip */}
+          {/* Subtle lathe-turned ring on machined steel knobs */}
+          {variant === 'machined' && (
+            <circle
+              cx={cx}
+              cy={cy}
+              r={innerCapR * 0.62}
+              fill="none"
+              stroke="rgba(255,255,255,0.22)"
+              strokeWidth="0.55"
+            />
+          )}
+
+          {/* Pointer Bar (Pulsar thick white bar on fluted / crisp dark notch on machined) */}
+          {variant === 'fluted' && (
+            <line
+              x1={nx1}
+              y1={ny1}
+              x2={nx2}
+              y2={ny2}
+              stroke="rgba(0,0,0,0.65)"
+              strokeWidth={size >= 40 ? 4.4 : 3.4}
+              strokeLinecap="round"
+            />
+          )}
           <line
             x1={nx1}
             y1={ny1}
             x2={nx2}
             y2={ny2}
-            stroke={variant === 'machined' ? '#10151a' : '#f1f5f9'}
-            strokeWidth={size >= 44 ? 2.0 : 1.65}
+            stroke={variant === 'machined' ? '#131920' : '#f8fafc'}
+            strokeWidth={variant === 'fluted' ? (size >= 40 ? 2.2 : 1.65) : size >= 40 ? 1.9 : 1.5}
             strokeLinecap="round"
           />
-          <circle cx={nTipX} cy={nTipY} r={size >= 44 ? 1.25 : 0.95} fill={accentColor} />
+          {/* Accent Tip Dot */}
+          {variant !== 'fluted' && (
+            <circle cx={nTipX} cy={nTipY} r={size >= 40 ? 1.3 : 1.0} fill={accentColor} />
+          )}
         </svg>
       </div>
+
+      {/* Optional Pulsar MIN / MAX or SLOW / FAST endpoint marks */}
+      {!compact && scaleEndpoints && (
+        <div className="w-full flex items-center justify-between px-0.5 -mt-1 text-[5.5px] font-mono uppercase tracking-wider opacity-60 pointer-events-none">
+          <span>{scaleEndpoints[0]}</span>
+          <span>{scaleEndpoints[1]}</span>
+        </div>
+      )}
 
       {editing ? (
         <input
@@ -508,7 +572,8 @@ export const AbleCompRotaryKnob: React.FC<AbleCompRotaryKnobProps> = ({
             if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
             if (e.key === 'Escape') setEditing(false);
           }}
-          className="w-12 text-center text-[9px] font-mono tabular-nums bg-black/80 border border-[var(--daw-accent)] rounded px-1 py-0 text-[var(--daw-text)] focus:outline-none"
+          className="w-12 text-center text-[8.5px] font-mono tabular-nums bg-black/85 border rounded px-1 py-0 text-white focus:outline-none"
+          style={{ borderColor: accentColor }}
         />
       ) : (
         <button
@@ -518,9 +583,9 @@ export const AbleCompRotaryKnob: React.FC<AbleCompRotaryKnobProps> = ({
             setEditing(true);
           }}
           className={`${
-            compact ? 'text-[8.5px]' : 'text-[9.5px]'
+            compact ? 'text-[8px]' : 'text-[8.5px]'
           } font-mono tabular-nums leading-none cursor-text transition-colors ${
-            dragging || hovered ? 'text-[var(--daw-text)]' : 'text-[var(--daw-text-muted)]'
+            dragging || hovered ? valueActiveClass : valueIdleClass
           }`}
           title="Double-click to type exact value"
         >
