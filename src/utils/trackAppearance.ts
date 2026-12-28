@@ -302,22 +302,22 @@ export function deriveTrackVisualTokens(
             baseSat,
             isSelected
               ? isLight
-                ? Math.max(54, Math.min(72, baseVal + 10))
-                : Math.max(38, Math.min(56, baseVal + 10))
+                ? Math.max(58, Math.min(76, baseVal + 12))
+                : Math.max(44, Math.min(62, baseVal + 12))
               : isLight
-              ? Math.max(48, Math.min(66, baseVal + 4))
-              : Math.max(32, Math.min(48, baseVal + 4))
+              ? Math.max(52, Math.min(70, baseVal + 6))
+              : Math.max(38, Math.min(54, baseVal + 6))
           )
         : hsvToHex(
             baseHue,
-            Math.min(76, Math.max(36, baseSat * (isSelected ? 1.16 : 1.08))),
+            Math.min(82, Math.max(46, baseSat * (isSelected ? 1.18 : 1.10))),
             isSelected
               ? isLight
-                ? Math.max(66, Math.min(84, baseVal + 16))
-                : Math.max(52, Math.min(72, baseVal + 18))
+                ? Math.max(72, Math.min(88, baseVal + 18))
+                : Math.max(64, Math.min(82, baseVal + 20))
               : isLight
-              ? Math.max(58, Math.min(78, baseVal + 8))
-              : Math.max(44, Math.min(62, baseVal + 10))
+              ? Math.max(64, Math.min(82, baseVal + 10))
+              : Math.max(56, Math.min(74, baseVal + 12))
           );
 
     const bodyLum = getRelativeLuminance(matteBodyHex);
@@ -326,10 +326,10 @@ export function deriveTrackVisualTokens(
     const matteHeaderHex = mixHexColors(
       matteBodyHex,
       bodyIsVeryBright ? '#14201a' : '#080c0a',
-      isSelected ? 0.16 : 0.22
+      isSelected ? 0.12 : 0.16
     );
     const matteHeaderLum = getRelativeLuminance(matteHeaderHex);
-    const headerInk = matteHeaderLum > 0.34 ? '#101814' : '#ffffff';
+    const headerInk = matteHeaderLum > 0.36 ? '#101814' : '#ffffff';
 
     const noteAndWaveInk = bodyIsVeryBright ? '#101814' : '#ffffff';
     const gridInk = bodyIsVeryBright ? '#0c1511' : '#ffffff';
@@ -395,8 +395,8 @@ export function deriveTrackVisualTokens(
       baseSat < 8 ? 14 : Math.min(78, Math.max(42, baseSat * 1.16)),
       Math.min(54, Math.max(36, baseVal * 0.88))
     );
-    const pearlTintTop = mixHexColors('#fafcfb', base, isSelected ? 0.18 : 0.12);
-    const pearlTintBot = mixHexColors('#eef3f0', base, isSelected ? 0.24 : 0.16);
+    const pearlTintTop = mixHexColors('#fafcfb', base, isSelected ? 0.10 : 0.06);
+    const pearlTintBot = mixHexColors('#eef3f0', base, isSelected ? 0.12 : 0.07);
     const solidHeaderHex =
       baseSat < 8
         ? mixHexColors('#d6e0db', '#c5d2cb', isSelected ? 0.65 : 0.25)
@@ -479,8 +479,8 @@ export function deriveTrackVisualTokens(
       ? '#0d1411'
       : mixHexColors(base, '#ffffff', 0.64);
 
-  const bodyTintTop = mixHexColors('#16191c', base, isSelected ? 0.24 : 0.18);
-  const bodyTintBot = mixHexColors('#101316', base, isSelected ? 0.16 : 0.11);
+  const bodyTintTop = mixHexColors('#16191c', base, isSelected ? 0.10 : 0.055);
+  const bodyTintBot = mixHexColors('#101316', base, isSelected ? 0.06 : 0.025);
   const solidHeaderHex =
     baseSat < 8
       ? mixHexColors('#8f9f97', '#b0bfb7', isSelected ? 0.74 : 0.30)
@@ -508,16 +508,16 @@ export function deriveTrackVisualTokens(
     badgeBorder: hexToRgba(outlineColor, 0.78),
     badgeIconColor,
     railColor,
-    clipBodyBg: `linear-gradient(180deg, ${hexToRgba(bodyTintTop, 0.74)} 0%, ${hexToRgba(bodyTintBot, 0.68)} 100%)`,
+    clipBodyBg: `linear-gradient(180deg, ${hexToRgba(bodyTintTop, 0.72)} 0%, ${hexToRgba(bodyTintBot, 0.66)} 100%)`,
     clipBodySolidBg: 'transparent',
-    clipHeaderBg: `linear-gradient(180deg, ${mixHexColors(solidHeaderHex, '#ffffff', 0.08)} 0%, ${solidHeaderHex} 100%)`,
+    clipHeaderBg: `linear-gradient(180deg, ${mixHexColors(solidHeaderHex, '#ffffff', 0.15)} 0%, ${solidHeaderHex} 48%, ${mixHexColors(solidHeaderHex, '#000000', 0.06)} 100%)`,
     clipHeaderSolidBg: solidHeaderHex,
     clipHeaderInkColor,
-    clipBorderColor: isSelected ? selectedOutlineColor : hexToRgba(solidHeaderHex, 0.76),
+    clipBorderColor: isSelected ? selectedOutlineColor : hexToRgba(solidHeaderHex, 0.62),
     clipSpecularColor: 'rgba(255, 255, 255, 0.12)',
     clipShadow: isSelected
-      ? `inset 0 1px 0 rgba(255,255,255,0.14), 0 0 6px ${hexToRgba(solidHeaderHex, 0.24)}`
-      : `inset 0 1px 0 rgba(255,255,255,0.08)`,
+      ? `inset 0 1px 0 rgba(255,255,255,0.16), 0 0 6px ${hexToRgba(solidHeaderHex, 0.20)}`
+      : `inset 0 1px 0 rgba(255,255,255,0.10)`,
     metaMutedColor: hexToRgba(clipHeaderInkColor, 0.80),
     isSolidMatte: false,
     clipGridColorMajor: 'var(--daw-clip-grid-major)',

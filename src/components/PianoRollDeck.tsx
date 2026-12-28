@@ -4814,6 +4814,52 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
                   </div>
                 )}
               </span>
+
+              {/* Permanent Always-Visible FX Rack Quick-Access Button */}
+              {allowedTabsForTrack.includes('fx') && (
+                <button
+                  type="button"
+                  data-testid="deck-always-fx-rack-btn"
+                  aria-pressed={activeTab === 'fx'}
+                  onClick={() => {
+                    if (activeTab === 'fx') {
+                      const fallbackTab =
+                        allowedTabsForTrack.find(
+                          (t) => t !== 'fx' && t !== 'equalizer' && t !== 'spectrum' && t !== 'modulators'
+                        ) || 'piano';
+                      openTabExplicitly(fallbackTab);
+                    } else {
+                      openTabExplicitly('fx');
+                    }
+                    setShowViewSwitcherMenu(false);
+                    setShowDeckOptionsMenu(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 h-[22px] rounded-full border text-[10px] font-semibold whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                    activeTab === 'fx'
+                      ? 'bg-gradient-to-b from-[var(--daw-accent)] to-[var(--daw-accent-2)] border-transparent text-[var(--daw-accent-ink)] shadow-[0_0_12px_color-mix(in_srgb,var(--daw-accent)_45%,transparent)] font-bold'
+                      : 'bg-black/28 border-black/45 text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] hover:border-[var(--daw-accent)]/45 hover:bg-[var(--daw-accent-soft)]'
+                  }`}
+                  title={
+                    activeTab === 'fx'
+                      ? 'Return to track editor view'
+                      : 'Open Track FX Rack (always accessible from any bottom deck)'
+                  }
+                >
+                  <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                  <span>FX Rack</span>
+                  {selectedTrack?.masterFxChain && selectedTrack.masterFxChain.length > 0 && (
+                    <span
+                      className={`min-w-[14px] h-[14px] px-1 rounded-full text-[8.5px] font-mono font-bold flex items-center justify-center tabular-nums ${
+                        activeTab === 'fx'
+                          ? 'bg-black/20 text-[var(--daw-accent-ink)]'
+                          : 'bg-[var(--daw-accent-soft)] text-[var(--daw-accent)]'
+                      }`}
+                    >
+                      {selectedTrack.masterFxChain.length}
+                    </span>
+                  )}
+                </button>
+              )}
             </div>
 
             {/* RIGHT ZONE: Float Active, Pin, Full, Deck & Mixer Options ▾, Minimize */}

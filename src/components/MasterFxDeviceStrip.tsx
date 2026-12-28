@@ -796,13 +796,9 @@ const MasterFxCard: React.FC<{
           : isSelectedForGroup
           ? 'border-[#9be28f] ring-1 ring-[#9be28f]/45'
           : card.enabled
-          ? 'border-white/[0.14]'
-          : 'border-white/[0.07] opacity-70'
+          ? 'border-black/35'
+          : 'border-black/25 opacity-70'
       }`}
-      style={{
-        boxShadow:
-          'inset 0 1px 0 rgba(255,255,255,0.16), inset 0 -1px 0 rgba(0,0,0,0.32), 0 8px 22px rgba(0,0,0,0.28)',
-      }}
     >
       {/* Main Module Body (no black left/right side rails) */}
       <div className="flex-1 min-w-0 flex flex-col justify-between">
@@ -810,7 +806,7 @@ const MasterFxCard: React.FC<{
         <div
           draggable={!inRack && !isFloating}
           onDragStart={isFloating ? undefined : onDragStartCard}
-          className={`h-7 px-2.5 bg-white/[0.045] border-b border-white/[0.08] flex items-center justify-between gap-1.5 shrink-0 ${
+          className={`h-7 px-2.5 bg-black/15 border-b border-black/25 flex items-center justify-between gap-1.5 shrink-0 ${
             isFloating ? '' : 'cursor-grab active:cursor-grabbing'
           }`}
         >
@@ -1847,13 +1843,9 @@ const MasterFxMacroRackView: React.FC<{
     <div
       data-testid="fx-macro-rack"
       className="shrink-0 rounded-[16px] liquid-glass-card border border-[var(--daw-accent)]/45 flex overflow-hidden"
-      style={{
-        boxShadow:
-          'inset 0 1px 0 rgba(255,255,255,0.22), inset 1px 0 0 rgba(255,255,255,0.08), inset -1px 0 0 rgba(255,255,255,0.05), inset 0 -2px 0 rgba(0,0,0,0.45), 0 12px 28px rgba(0,0,0,0.44)',
-      }}
     >
       {/* Left 4-Macro + Parallel Wet Mixer Panel */}
-      <div className="w-[186px] shrink-0 bg-white/[0.03] border-r border-white/[0.08] p-2 flex flex-col justify-between">
+      <div className="w-[186px] shrink-0 bg-black/10 border-r border-black/25 p-2 flex flex-col justify-between">
         <div
           draggable
           onDragStart={onDragStartRack}
@@ -2165,7 +2157,7 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
       <div
         className={`px-3 ${
           compactHeader ? 'py-1' : 'py-1.5'
-        } bg-white/[0.04] border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2 shrink-0`}
+        } bg-transparent border-b border-black/20 flex flex-wrap items-center justify-between gap-2 shrink-0`}
       >
         <div className="flex items-center gap-2 text-[10px] font-mono">
           <span
@@ -2173,14 +2165,14 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
             style={{ backgroundColor: accentColor }}
           />
           <span className="font-bold text-[#e8dfd8]">{contextLabel}</span>
-          <span className="px-1.5 py-0.5 rounded bg-[#0e1210] border border-[#242e28] text-[8.5px] text-[#8e9e95]">
+          <span className="px-1.5 py-0.5 rounded bg-black/20 border border-black/25 text-[8.5px] text-[#a5b5ad]">
             {chain.length} {chain.length === 1 ? 'Module' : 'Modules'} · Drag cards to reorder signal flow
           </span>
         </div>
 
         <div className="flex items-center gap-1.5 text-[9.5px] font-mono">
           {/* Quick Add Effect Picker */}
-          <div className="flex items-center gap-1 bg-[#0e1210] border border-[#26322b] rounded px-1.5 py-0.5">
+          <div className="flex items-center gap-1 bg-black/20 border border-black/25 rounded px-1.5 py-0.5">
             <Plus className="w-3 h-3 text-[#57d99f]" />
             <select
               aria-label="Add FX Effect"
@@ -2243,7 +2235,7 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
         onDrop={(e) => handleDropAtSlot(e, dropSlotIndex ?? chain.length)}
       >
         {chain.length === 0 ? (
-          <div className="flex-1 min-w-[420px] rounded-[12px] border border-dashed border-white/[0.12] bg-white/[0.025] flex flex-col items-center justify-center gap-2 p-4 text-center">
+          <div className="flex-1 min-w-[420px] rounded-[12px] border border-dashed border-black/30 bg-transparent flex flex-col items-center justify-center gap-2 p-4 text-center">
             <div className="text-xs font-mono font-bold text-[#a5b5ad]">
               Empty Device Strip — Drag effects from &ldquo;FX Effects&rdquo; onto any clip, track, or insert below
             </div>
@@ -2256,7 +2248,7 @@ export const MasterFxDeviceStrip: React.FC<MasterFxDeviceStripProps> = ({
                       key={id}
                       type="button"
                       onClick={() => handleAddEffect(id)}
-                      className="px-2 py-1 rounded bg-[#191f1c] hover:bg-[#222c26] border border-[#2a3730] text-[9.5px] font-mono text-[#e6ece9] cursor-pointer transition-colors"
+                      className="px-2 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-[9.5px] font-mono text-[#e6ece9] cursor-pointer transition-colors"
                     >
                       + {item.name}
                     </button>

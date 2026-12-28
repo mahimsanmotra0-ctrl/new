@@ -23,6 +23,9 @@ interface TrackAppearancePopoverProps {
   onChangeColor: (hex: string) => void;
   onToggleSolidMatte?: (solidMatte: boolean) => void;
   onChangeSymbol: (symbolId: InstrumentSymbolId) => void;
+  onApplyFinishToAll?: (solidMatte: boolean) => void;
+  onApplyColorToAll?: (hex: string) => void;
+  onApplyToTrackClips?: (color: string, solidMatte: boolean) => void;
   onClose: () => void;
 }
 
@@ -37,6 +40,9 @@ export const TrackAppearancePopover: React.FC<TrackAppearancePopoverProps> = ({
   onChangeColor,
   onToggleSolidMatte,
   onChangeSymbol,
+  onApplyFinishToAll,
+  onApplyColorToAll,
+  onApplyToTrackClips,
   onClose,
 }) => {
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -345,6 +351,50 @@ export const TrackAppearancePopover: React.FC<TrackAppearancePopoverProps> = ({
                   Solid Matte
                 </button>
               </div>
+              {(onApplyFinishToAll || onApplyColorToAll || onApplyToTrackClips) && (
+                <div className="grid grid-cols-2 gap-1 pt-1">
+                  {onApplyFinishToAll && (
+                    <button
+                      type="button"
+                      data-testid="appearance-apply-finish-all-btn"
+                      onClick={() => onApplyFinishToAll(solidMatte)}
+                      className="py-1 px-1.5 rounded-[4px] bg-white/[0.06] hover:bg-[var(--daw-accent-soft)] border border-white/[0.10] hover:border-[var(--daw-accent-ring)] text-[7.5px] font-mono font-semibold text-[#d3e1da] hover:text-[var(--daw-accent)] transition-colors cursor-pointer truncate"
+                      title={
+                        targetKind === 'clip'
+                          ? 'Apply this surface finish to every clip & track'
+                          : 'Apply this surface finish to all tracks, Master, and Track Controls header'
+                      }
+                    >
+                      {targetKind === 'clip' ? 'Finish → All Clips' : 'Finish → All + Master'}
+                    </button>
+                  )}
+                  {onApplyColorToAll && (
+                    <button
+                      type="button"
+                      data-testid="appearance-apply-color-all-btn"
+                      onClick={() => onApplyColorToAll(color)}
+                      className="py-1 px-1.5 rounded-[4px] bg-white/[0.06] hover:bg-[var(--daw-accent-soft)] border border-white/[0.10] hover:border-[var(--daw-accent-ring)] text-[7.5px] font-mono font-semibold text-[#d3e1da] hover:text-[var(--daw-accent)] transition-colors cursor-pointer truncate"
+                      title={
+                        targetKind === 'clip'
+                          ? 'Apply this color to every clip & track'
+                          : 'Apply this color to all tracks & clips'
+                      }
+                    >
+                      {targetKind === 'clip' ? 'Color → All Clips' : 'Color → All Tracks'}
+                    </button>
+                  )}
+                  {targetKind === 'clip' && onApplyToTrackClips && (
+                    <button
+                      type="button"
+                      data-testid="appearance-apply-track-clips-btn"
+                      onClick={() => onApplyToTrackClips(color, solidMatte)}
+                      className="col-span-2 py-1 px-1.5 rounded-[4px] bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.10] text-[7.5px] font-mono font-semibold text-[#c7d9d0] hover:text-white transition-colors cursor-pointer"
+                    >
+                      Apply Color &amp; Finish to All Clips on Track
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

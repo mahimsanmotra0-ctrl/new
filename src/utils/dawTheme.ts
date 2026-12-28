@@ -520,8 +520,10 @@ export function computeAppleLiquidGlassVars(
   const dockBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.68 : 0.37, isLight ? 0.94 : 0.93, blend) + hcOpacityLift).toFixed(3));
   const surfaceTopAlpha = Number(Math.min(0.95, lerp(isLight ? 0.56 : 0.28, isLight ? 0.88 : 0.86, blend) + hcOpacityLift).toFixed(3));
   const surfaceBotAlpha = Number(Math.min(0.97, lerp(isLight ? 0.68 : 0.39, isLight ? 0.93 : 0.92, blend) + hcOpacityLift).toFixed(3));
-  const trackCtrlTopAlpha = Number(Math.min(0.88, lerp(isLight ? 0.48 : 0.13, isLight ? 0.80 : 0.56, blend) + hcOpacityLift * 0.5).toFixed(3));
-  const trackCtrlBotAlpha = Number(Math.min(0.92, lerp(isLight ? 0.58 : 0.20, isLight ? 0.88 : 0.66, blend) + hcOpacityLift * 0.5).toFixed(3));
+  const trackCtrlTopAlpha = Number(Math.min(0.76, lerp(isLight ? 0.40 : 0.06, isLight ? 0.72 : 0.24, blend) + hcOpacityLift * 0.15).toFixed(3));
+  const trackCtrlBotAlpha = Number(Math.min(0.80, lerp(isLight ? 0.48 : 0.09, isLight ? 0.80 : 0.30, blend) + hcOpacityLift * 0.15).toFixed(3));
+  const trackCtrlTopRgb = isLight ? glassCardRgb : { r: 16, g: 18, b: 22 };
+  const trackCtrlBotRgb = isLight ? glassBaseRgb : { r: 11, g: 13, b: 16 };
   const cardTopAlpha = Number(Math.min(0.93, lerp(isLight ? 0.56 : 0.18, isLight ? 0.86 : 0.64, blend) + hcOpacityLift).toFixed(3));
   const cardBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.66 : 0.27, isLight ? 0.92 : 0.76, blend) + hcOpacityLift).toFixed(3));
   const itemTopAlpha = Number(Math.min(0.92, lerp(isLight ? 0.52 : 0.16, isLight ? 0.84 : 0.58, blend) + hcOpacityLift).toFixed(3));
@@ -532,7 +534,7 @@ export function computeAppleLiquidGlassVars(
   const popoverBotAlpha = Number(Math.min(0.98, lerp(isLight ? 0.82 : 0.52, isLight ? 0.97 : 0.94, blend) + hcOpacityLift).toFixed(3));
 
   const blurSurfacePx = Math.round(lerp(24, 12, blend));
-  const blurTrackControlsPx = Math.round(lerp(120, 64, blend));
+  const blurTrackControlsPx = Math.round(lerp(136, 72, blend));
   const blurCardPx = Math.round(lerp(20, 10, blend));
   const blurPopoverPx = Math.round(lerp(28, 18, blend));
   const saturatePct = Math.round(lerp(isLight ? 195 : 185, isLight ? 135 : 125, blend));
@@ -666,7 +668,7 @@ export function computeAppleLiquidGlassVars(
     '--glass-dock-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${dockTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${dockBotAlpha}) 100%)`,
     '--glass-piano-roll-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${pianoRollTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${pianoRollBotAlpha}) 100%)`,
     '--glass-surface-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${surfaceTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${surfaceBotAlpha}) 100%)`,
-    '--glass-track-controls-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${trackCtrlTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${trackCtrlBotAlpha}) 100%)`,
+    '--glass-track-controls-bg': `linear-gradient(180deg, rgba(${trackCtrlTopRgb.r}, ${trackCtrlTopRgb.g}, ${trackCtrlTopRgb.b}, ${trackCtrlTopAlpha}) 0%, rgba(${trackCtrlTopRgb.r}, ${trackCtrlTopRgb.g}, ${trackCtrlTopRgb.b}, ${trackCtrlTopAlpha}) 100%)`,
     '--glass-card-bg': `linear-gradient(160deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${cardTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${cardBotAlpha}) 100%)`,
     '--glass-item-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${itemTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${itemBotAlpha}) 100%)`,
     '--glass-item-hover-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${itemHoverTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${itemHoverBotAlpha}) 100%)`,

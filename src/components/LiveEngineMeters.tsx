@@ -40,12 +40,12 @@ export const LiveTransportCounter: React.FC<{
   return (
     <div
       data-testid="transport-position-counter"
-      className="flex items-center px-2 py-1 bg-black/30 rounded-[5px] border border-white/[0.08] font-mono text-xs font-bold text-[var(--daw-text)] min-w-[66px] justify-center tabular-nums"
+      className="flex items-center h-[26px] px-2.5 bg-gradient-to-b from-[#07090b]/85 to-[#0d1113]/70 rounded-full border border-black/50 shadow-[inset_0_1px_3px_rgba(0,0,0,0.52)] font-mono text-[11px] font-bold text-[var(--daw-text)] min-w-[68px] justify-center gap-[1px] tabular-nums tracking-wide"
     >
       <span className="text-[var(--daw-accent)]">{pos.bar}</span>
-      <span className="opacity-45">.</span>
+      <span className="opacity-35 mx-[1px]">.</span>
       <span>{pos.quarter}</span>
-      <span className="opacity-45">.</span>
+      <span className="opacity-35 mx-[1px]">.</span>
       <span className="text-[var(--daw-text-muted)]">{pos.sixteenth}</span>
     </div>
   );
@@ -341,38 +341,38 @@ export const LiveTrackStereoMeter: React.FC<{
         data-left-level={0}
         data-right-level={0}
         className={`relative flex-1 ${
-          slim ? 'h-3.5 min-w-[56px]' : 'h-4'
-        } bg-[#101412] rounded-xs border border-[#252e29] overflow-hidden flex flex-col justify-center gap-[1px] px-0.5 py-[1.5px]`}
+          slim ? 'h-[15px] min-w-[58px]' : 'h-[17px]'
+        } bg-black/38 rounded-full border border-white/[0.075] shadow-[inset_0_1px_3px_rgba(0,0,0,0.5)] overflow-hidden flex flex-col justify-center gap-[1.5px] px-[3px] py-[2px]`}
         title={`${track.name} Volume (${Math.round(track.volume * 100)}%) • L: 0% R: 0% (${panRoutingText})`}
       >
         {/* Left Channel Meter */}
-        <div className="relative w-full h-[5px] bg-[var(--daw-well-bg)] rounded-[1px] overflow-hidden flex items-center">
+        <div className="relative w-full h-[4.5px] bg-white/[0.05] rounded-full overflow-hidden flex items-center">
           <div
             ref={leftBarRef}
             data-testid={`track-meter-left-${track.id}`}
-            className="h-full bg-gradient-to-r from-[#57d99f] via-[#9be28f] to-red-500"
+            className="h-full rounded-full bg-gradient-to-r from-[#57d99f] via-[#a6e690] to-rose-500"
             style={{ width: '0%' }}
           />
-          <span className="absolute left-0.5 text-[6.5px] leading-none font-mono text-[var(--daw-text-subtle)] pointer-events-none">
+          <span className="absolute left-1 text-[5.5px] leading-none font-mono font-bold text-white/35 pointer-events-none">
             L
           </span>
         </div>
         {/* Right Channel Meter */}
-        <div className="relative w-full h-[5px] bg-[var(--daw-well-bg)] rounded-[1px] overflow-hidden flex items-center">
+        <div className="relative w-full h-[4.5px] bg-white/[0.05] rounded-full overflow-hidden flex items-center">
           <div
             ref={rightBarRef}
             data-testid={`track-meter-right-${track.id}`}
-            className="h-full bg-gradient-to-r from-[#57d99f] via-[#9be28f] to-red-500"
+            className="h-full rounded-full bg-gradient-to-r from-[#57d99f] via-[#a6e690] to-rose-500"
             style={{ width: '0%' }}
           />
-          <span className="absolute left-0.5 text-[6.5px] leading-none font-mono text-[var(--daw-text-subtle)] pointer-events-none">
+          <span className="absolute left-1 text-[5.5px] leading-none font-mono font-bold text-white/35 pointer-events-none">
             R
           </span>
         </div>
 
-        {/* Volume Fader Handle Marker */}
+        {/* Sculpted Volume Fader Pill Handle */}
         <div
-          className="absolute top-0 bottom-0 w-1.5 bg-[var(--daw-text)] border border-[var(--daw-bg)] shadow-[0_0_4px_rgba(0,0,0,0.45)] pointer-events-none -translate-x-1/2 rounded-[1px]"
+          className="absolute top-[2px] bottom-[2px] w-[5px] bg-[var(--daw-text)] border border-black/45 shadow-[0_0_6px_rgba(255,255,255,0.42)] pointer-events-none -translate-x-1/2 rounded-full"
           style={{ left: `${volumeFaderPct}%` }}
         />
 
@@ -444,7 +444,7 @@ export const LiveTrackStereoMeter: React.FC<{
             e.stopPropagation();
             openVolInput();
           }}
-          className={`${slim ? 'text-[8px] w-[22px]' : 'text-[9px] w-7'} font-mono text-[#8e9e95] hover:text-white text-right tabular-nums cursor-text shrink-0`}
+          className={`${slim ? 'text-[8px] w-[24px]' : 'text-[9px] w-7'} font-mono font-semibold text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] text-right tabular-nums cursor-text shrink-0`}
           title="Double-click to type volume %"
         >
           {Math.round(track.volume * 100)}%
@@ -542,33 +542,33 @@ export const LiveMasterStereoMeter: React.FC<{
         ref={rootRef}
         data-testid="master-meter"
         className={`relative flex-1 ${
-          slim ? 'h-3.5 min-w-[44px]' : 'h-4'
-        } bg-[#101412] rounded-xs border border-[#252e29] overflow-hidden flex flex-col justify-center gap-[1px] px-0.5 py-[1.5px]`}
+          slim ? 'h-[15px] min-w-[52px]' : 'h-[17px]'
+        } bg-black/38 rounded-full border border-white/[0.075] shadow-[inset_0_1px_3px_rgba(0,0,0,0.5)] overflow-hidden flex flex-col justify-center gap-[1.5px] px-[3px] py-[2px]`}
         title={`Master Output (${Math.round(masterVolume * 100)}%) • L: 0% R: 0%`}
       >
-        <div className="relative w-full h-[5px] bg-[var(--daw-well-bg)] rounded-[1px] overflow-hidden flex items-center">
+        <div className="relative w-full h-[4.5px] bg-white/[0.05] rounded-full overflow-hidden flex items-center">
           <div
             ref={leftRef}
-            className="h-full bg-gradient-to-r from-[#57d99f] via-[#9be28f] to-red-500"
+            className="h-full rounded-full bg-gradient-to-r from-[#57d99f] via-[#a6e690] to-rose-500"
             style={{ width: '0%' }}
           />
-          <span className="absolute left-0.5 text-[6.5px] leading-none font-mono text-[var(--daw-text-subtle)] pointer-events-none">
+          <span className="absolute left-1 text-[5.5px] leading-none font-mono font-bold text-white/35 pointer-events-none">
             L
           </span>
         </div>
-        <div className="relative w-full h-[5px] bg-[var(--daw-well-bg)] rounded-[1px] overflow-hidden flex items-center">
+        <div className="relative w-full h-[4.5px] bg-white/[0.05] rounded-full overflow-hidden flex items-center">
           <div
             ref={rightRef}
-            className="h-full bg-gradient-to-r from-[#57d99f] via-[#9be28f] to-red-500"
+            className="h-full rounded-full bg-gradient-to-r from-[#57d99f] via-[#a6e690] to-rose-500"
             style={{ width: '0%' }}
           />
-          <span className="absolute left-0.5 text-[6.5px] leading-none font-mono text-[var(--daw-text-subtle)] pointer-events-none">
+          <span className="absolute left-1 text-[5.5px] leading-none font-mono font-bold text-white/35 pointer-events-none">
             R
           </span>
         </div>
 
         <div
-          className="absolute top-0 bottom-0 w-1.5 bg-[var(--daw-text)] border border-[var(--daw-bg)] shadow-[0_0_4px_rgba(0,0,0,0.45)] pointer-events-none -translate-x-1/2 rounded-[1px]"
+          className="absolute top-[2px] bottom-[2px] w-[5px] bg-[var(--daw-text)] border border-black/45 shadow-[0_0_6px_rgba(255,255,255,0.42)] pointer-events-none -translate-x-1/2 rounded-full"
           style={{ left: `${Math.max(0, Math.min(100, (masterVolume / 1.5) * 100))}%` }}
         />
 
@@ -708,10 +708,10 @@ export const LiveMasterTruePeakBadge: React.FC<{
         data-testid="master-true-peak-badge"
         data-clipped={tp.clipped ? 'true' : 'false'}
         onClick={handleResetClip}
-        className={`text-[8.5px] font-mono px-1.5 py-0.5 rounded-[4px] border transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
+        className={`h-[18px] text-[8px] font-mono font-semibold px-1.5 rounded-full border transition-colors cursor-pointer tabular-nums whitespace-nowrap flex items-center ${
           tp.clipped
-            ? 'bg-red-600 border-red-400 text-white font-bold'
-            : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+            ? 'bg-rose-600 border-rose-400 text-white font-bold shadow-[0_0_8px_rgba(244,63,94,0.45)]'
+            : 'bg-black/26 border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
         }`}
         title={
           tp.clipped
@@ -729,7 +729,7 @@ export const LiveMasterTruePeakBadge: React.FC<{
         type="button"
         data-testid="master-true-peak-ceiling-btn"
         onClick={handleToggleCeiling}
-        className="text-[8px] font-mono px-1 py-0.5 rounded-[4px] border bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-subtle)] hover:text-[var(--daw-accent)] cursor-pointer tabular-nums"
+        className="h-[18px] text-[7.5px] font-mono font-semibold px-1.5 rounded-full border bg-black/26 border-white/[0.08] text-[var(--daw-text-subtle)] hover:text-[var(--daw-accent)] hover:border-[var(--daw-accent-ring)] cursor-pointer tabular-nums flex items-center"
         title={`True Peak Clip Ceiling (${tp.ceilingDbtp.toFixed(1)} dBTP) • Click to switch between 0.0 and -1.0 dBTP`}
       >
         {tp.ceilingDbtp.toFixed(0)}dB

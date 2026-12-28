@@ -337,8 +337,6 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
     window.addEventListener('mouseup', onUp);
   };
 
-  const glowFilterId = `trk_auto_glow_${trackId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-
   return (
     <div
       data-testid={`track-auto-overlay-${trackId}`}
@@ -352,17 +350,10 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={strokeHex} stopOpacity={0.045} />
-            <stop offset="55%" stopColor={strokeHex} stopOpacity={0.01} />
+            <stop offset="0%" stopColor={strokeHex} stopOpacity={0.07} />
+            <stop offset="45%" stopColor={strokeHex} stopOpacity={0.015} />
             <stop offset="100%" stopColor={strokeHex} stopOpacity={0} />
           </linearGradient>
-          <filter id={glowFilterId} x="-10%" y="-20%" width="120%" height="140%">
-            <feGaussianBlur stdDeviation="0.4" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
         </defs>
 
         <>
@@ -410,11 +401,10 @@ export const TrackAutomationSurfaceOverlay: React.FC<TrackAutomationSurfaceOverl
                 d={pathD}
                 fill="none"
                 stroke={strokeHex}
-                strokeWidth={1.65}
+                strokeWidth={2.15}
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                strokeOpacity={0.92}
-                filter={`url(#${glowFilterId})`}
+                strokeOpacity={1}
                 pointerEvents="none"
               />
             )}

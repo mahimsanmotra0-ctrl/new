@@ -60,7 +60,7 @@ import { AnimatedSelectionTrace } from './AnimatedSelectionTrace';
 import { AutomationLanesOverlay, TrackAutomationSurfaceOverlay } from './AutomationLanesOverlay';
 import { LiveMasterStereoMeter, LiveMasterTruePeakBadge, LiveTrackStereoMeter } from './LiveEngineMeters';
 import { clampTrackControlsWidth, DEFAULT_TRACK_CONTROLS_WIDTH_PX } from '../utils/workspaceLayoutMath';
-import { deriveTrackVisualTokens, resolveTrackSymbolId } from '../utils/trackAppearance';
+import { deriveTrackVisualTokens, getRelativeLuminance, resolveTrackSymbolId } from '../utils/trackAppearance';
 import { DawColorMode } from '../utils/dawTheme';
 import {
   createInitialDragWiggleState,
@@ -644,6 +644,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     clipKind?: 'audio' | 'midi';
     rect: DOMRect;
   } | null>(null);
+  const [masterSolidMatte, setMasterSolidMatte] = useState<boolean>(false);
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
   const [editingTrackDraft, setEditingTrackDraft] = useState<string>('');
   const [editingClip, setEditingClip] = useState<{
@@ -1846,18 +1847,15 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       if (draggingTrack) {
         const deltaX = e.clientX - draggingTrack.startX;
         const deltaY = e.clientY - draggingTrack.startY;
+        const movedNow = Math.abs(deltaY) > 5 || Math.abs(deltaX) > 6;
         if (!draggingTrack.holdReady) {
-          if (Math.abs(deltaY) > 6 || Math.abs(deltaX) > 6) {
-            if (trackHoldTimerRef.current !== null) {
-              window.clearTimeout(trackHoldTimerRef.current);
-              trackHoldTimerRef.current = null;
-            }
-            setDraggingTrack(null);
+          if (!movedNow) return;
+          if (trackHoldTimerRef.current !== null) {
+            window.clearTimeout(trackHoldTimerRef.current);
+            trackHoldTimerRef.current = null;
           }
-          return;
         }
-        const movedEnough =
-          draggingTrack.hasMoved || Math.abs(deltaY) > 4 || Math.abs(deltaX) > 6;
+        const movedEnough = draggingTrack.hasMoved || movedNow;
         const spatial = findTrackAtClientY(e.clientY, draggingTrack.sourceIndex);
         const clampedVisIdx = Math.max(
           0,
@@ -1880,6 +1878,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           prev
             ? {
                 ...prev,
+                holdReady: true,
                 hasMoved: movedEnough,
                 targetIndex: targetFullIdx,
                 clientX: e.clientX,
@@ -1893,18 +1892,16 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
       if (draggingClip) {
         const deltaX = e.clientX - draggingClip.startX;
         const deltaY = e.clientY - draggingClip.startY;
+        const movedNow = Math.abs(deltaX) > 5 || Math.abs(deltaY) > 5;
         if (!draggingClip.holdReady) {
-          if (Math.abs(deltaX) > 12 || Math.abs(deltaY) > 12) {
-            if (clipHoldTimerRef.current !== null) {
-              window.clearTimeout(clipHoldTimerRef.current);
-              clipHoldTimerRef.current = null;
-            }
-            setDraggingClip(null);
+          if (!movedNow) return;
+          if (clipHoldTimerRef.current !== null) {
+            window.clearTimeout(clipHoldTimerRef.current);
+            clipHoldTimerRef.current = null;
           }
-          return;
         }
         stepTimelineDragWiggle(e.clientX, e.clientY);
-        const movedEnough = draggingClip.hasMoved || Math.abs(deltaX) > 4 || Math.abs(deltaY) > 4;
+        const movedEnough = draggingClip.hasMoved || movedNow;
         const freeMode = !isGridSnapEnabled || e.altKey;
         const dragStep = getVisibleColumnSnapStep(gridDivision, pixelsPerBar, freeMode);
         const rawBeat = Math.max(0, draggingClip.initialStartBeat + deltaX / pixelsPerBeat);
@@ -1919,6 +1916,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           prev
             ? {
                 ...prev,
+                holdReady: true,
                 hasMoved: movedEnough,
                 targetStartBeat: nextBeat,
                 targetTrackId,
@@ -3487,8 +3485,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
           }
 
           const opacity = tokens.isSolidMatte
-            ? 0.90 + 0.10 * ((n.velocity ?? 100) / 127)
-            : 0.72 + 0.28 * ((n.velocity ?? 100) / 127);
+            ? 0.88 + 0.12 * ((n.velocity ?? 100) / 127)
+            : 0.72 + 0.24 * ((n.velocity ?? 100) / 127);
 
           return (
             <div
@@ -3502,10 +3500,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 backgroundColor: color,
                 opacity,
                 boxShadow: tokens.isSolidMatte
-                  ? '0 0 3px rgba(255, 255, 255, 0.28)'
+                  ? `0 0 3px rgba(255, 255, 255, 0.36)`
                   : colorMode === 'light'
-                  ? `inset 0 1px 0 rgba(255,255,255,0.45), 0 0 3px ${color}38`
-                  : `inset 0 1px 0 rgba(255,255,255,0.28), 0 0 4px ${color}55`,
+                  ? `0 0 3px ${color}44, inset 0 1px 0 rgba(255,255,255,0.22)`
+                  : `0 0 5px ${color}88, 0 0 1.5px ${color}cc, inset 0 1px 0 rgba(255,255,255,0.16)`,
               }}
             />
           );
@@ -3891,7 +3889,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             style={{ height: `${stickyHeaderHeightPx}px` }}
           >
             <div
-              className="flex flex-col shrink-0 h-full"
+              className="flex flex-col shrink-0 h-full relative z-0 overflow-hidden"
               style={{ width: `${timelinePixelWidth}px` }}
             >
               {showMarkerLane && (
@@ -4189,37 +4187,70 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
             </div>
             </div>
 
-            {!hideRightTrackControls && (
-              isTrackControlsMinimized ? (
+            {!hideRightTrackControls && (() => {
+              const firstVisTrack = visibleArrangementTracks[0];
+              const firstVisTokens = firstVisTrack
+                ? deriveTrackVisualTokens(firstVisTrack.color, false, colorMode)
+                : null;
+              const headerBleedColor = firstVisTokens ? firstVisTokens.railColor : 'var(--daw-accent)';
+              const headerIsMatte =
+                masterSolidMatte ||
+                (visibleArrangementTracks.length > 0 && visibleArrangementTracks.every((t) => Boolean(t.solidMatte)));
+              const headerMatteBg = headerIsMatte
+                ? firstVisTokens?.clipBodySolidBg || '#284a40'
+                : undefined;
+              const isBrightHeaderMatte =
+                headerIsMatte && headerMatteBg ? getRelativeLuminance(headerMatteBg) > 0.42 : false;
+              const headerAuraStyle = {
+                '--tc-prev-color': 'transparent',
+                '--tc-self-color': headerIsMatte ? headerMatteBg : headerBleedColor,
+                '--tc-next-color': headerBleedColor,
+                ...(headerIsMatte
+                  ? {
+                      '--tc-matte-bg': headerMatteBg,
+                      '--tc-matte-ink': isBrightHeaderMatte ? '#0f1713' : '#ffffff',
+                      '--tc-matte-muted': isBrightHeaderMatte ? 'rgba(15, 23, 19, 0.72)' : 'rgba(255, 255, 255, 0.80)',
+                      '--tc-matte-chip-bg': isBrightHeaderMatte ? 'rgba(10, 18, 14, 0.14)' : 'rgba(0, 0, 0, 0.24)',
+                      '--tc-matte-chip-border': isBrightHeaderMatte ? 'rgba(10, 18, 14, 0.24)' : 'rgba(255, 255, 255, 0.20)',
+                    }
+                  : {}),
+              } as React.CSSProperties;
+
+              return isTrackControlsMinimized ? (
                 <div
                   data-testid={autoHideTrackControls ? 'track-controls-autohide-wake' : 'track-controls-header'}
                   data-track-controls="true"
+                  data-solid-matte={headerIsMatte ? 'true' : 'false'}
                   data-timeline-cursor-allow="true"
                   onMouseEnter={() => {
                     clearTrackControlsAutoHide();
                     if (autoHideTrackControls) setIsTrackControlsMinimized(false);
                   }}
-                  className="sticky right-0 w-9 border-l border-b border-[var(--daw-border)] liquid-glass-track-controls shrink-0 z-40 flex items-center justify-center"
+                  className="sticky right-0 self-end h-[30px] w-9 rounded-t-[12px] border-l border-t border-[var(--daw-border)] overflow-hidden tc-header-glass shrink-0 z-[55] flex items-center justify-center"
+                  style={headerAuraStyle}
                 >
+                  <div className="tc-spine-glow rounded-t-full" aria-hidden="true" />
                   <button
                     onClick={() => setIsTrackControlsMinimized(false)}
-                    className="w-full h-full flex items-center justify-center text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] cursor-pointer liquid-glass-interactive"
+                    className="relative z-10 w-full h-full flex items-center justify-center text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] cursor-pointer rounded-t-[12px]"
                     title={autoHideTrackControls ? 'Hover edge or click to open Track Controls' : 'Expand Track Controls'}
                     aria-label="Expand Track Controls"
                   >
-                    <ChevronLeft className="w-4 h-4" />
+                    <ChevronLeft className="w-3.5 h-3.5" />
                   </button>
                 </div>
               ) : (
                 <div
                   data-testid="track-controls-header"
                   data-track-controls="true"
+                  data-solid-matte={headerIsMatte ? 'true' : 'false'}
                   data-timeline-cursor-allow="true"
                   onMouseEnter={clearTrackControlsAutoHide}
                   onMouseLeave={scheduleTrackControlsAutoHide}
-                  className="sticky right-0 border-l border-b border-[var(--daw-border)] overflow-hidden px-2 flex items-center justify-between gap-1 text-[10px] font-bold uppercase text-[var(--daw-text-muted)] liquid-glass-track-controls shrink-0 z-40"
-                  style={{ width: `${trackControlsWidth}px` }}
+                  className="sticky right-0 self-end h-[30px] rounded-t-[12px] border-l border-t border-[var(--daw-border)] overflow-hidden px-2.5 flex items-center justify-between gap-1 text-[10px] font-bold uppercase text-[var(--daw-text-muted)] tc-header-glass shrink-0 z-[55]"
+                  style={{ width: `${trackControlsWidth}px`, ...headerAuraStyle }}
                 >
+                  <div className="tc-spine-glow rounded-t-full" aria-hidden="true" />
                   <div
                     role="separator"
                     aria-orientation="vertical"
@@ -4229,26 +4260,26 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-[#57d99f]/45 z-50 transition-colors"
                     title="Drag side border to resize Track Controls width"
                   />
-                  <div className="flex items-center gap-1 min-w-0 shrink-0">
+                  <div className="relative z-10 flex items-center gap-1 min-w-0 shrink-0">
                     <button
                       onClick={() => setIsTrackControlsMinimized(true)}
-                      className="p-0.5 rounded-[5px] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] bg-white/[0.04] hover:bg-[var(--daw-control-hover-bg)] border border-white/[0.07] liquid-glass-interactive cursor-pointer shrink-0"
+                      className="w-[18px] h-[18px] rounded-full flex items-center justify-center text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] tc-console-capsule cursor-pointer shrink-0 transition-colors"
                       title="Minimize Track Controls"
                       aria-label="Minimize Track Controls"
                     >
-                      <ChevronRight className="w-3.5 h-3.5" />
+                      <ChevronRight className="w-3 h-3" />
                     </button>
-                    <span className="tracking-wide text-[9.5px] font-semibold text-[var(--daw-text)] whitespace-nowrap shrink-0">
+                    <span className="tracking-[0.04em] text-[9px] font-semibold text-[var(--daw-text)] whitespace-nowrap shrink-0 leading-none normal-case">
                       Track Controls
                     </span>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="relative z-10 flex items-center gap-1 shrink-0 pr-1">
                     {onToggleTrackControlsPlacement && (
                       <button
                         type="button"
                         data-testid="toggle-track-controls-placement-btn"
                         onClick={onToggleTrackControlsPlacement}
-                        className="px-1.5 py-0.5 rounded-[5px] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] text-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] border border-[var(--daw-accent-ring)] text-[8px] font-mono font-bold flex items-center gap-0.5 transition-colors cursor-pointer whitespace-nowrap normal-case shrink-0"
+                        className="px-1.5 h-[18px] rounded-full bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] text-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] border border-[var(--daw-accent-ring)] text-[8px] font-mono font-bold flex items-center gap-0.5 transition-colors cursor-pointer whitespace-nowrap normal-case shrink-0"
                         title="Push Track Controls down into the Hybrid Ableton + FL Mixer"
                       >
                         <Sliders className="w-2.5 h-2.5 shrink-0" />
@@ -4256,7 +4287,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       </button>
                     )}
                     <div
-                      className="flex items-center gap-0.5 p-0.5 rounded-[6px] bg-black/25 border border-white/[0.08] font-mono text-[8.5px]"
+                      className="flex items-center gap-0.5 p-[2px] h-[18px] rounded-full tc-console-capsule font-mono text-[8px]"
                       title="Track Height Presets (Small / Medium / Large)"
                     >
                       {[
@@ -4270,9 +4301,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             setGlobalTrackHeight(z.h);
                             tracks.forEach((t) => onUpdateTrack(t.id, { trackHeight: z.h }));
                           }}
-                          className={`px-1 py-[1px] rounded-[4px] liquid-glass-interactive uppercase font-bold cursor-pointer ${
+                          className={`px-1 leading-none h-[14px] rounded-full flex items-center justify-center uppercase font-bold cursor-pointer transition-colors ${
                             globalTrackHeight === z.h
-                              ? 'bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)]'
+                              ? 'bg-[var(--daw-accent-soft)] text-[var(--daw-accent)]'
                               : 'text-[#8e9e95] hover:text-white hover:bg-white/[0.07]'
                           }`}
                         >
@@ -4282,8 +4313,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     </div>
                   </div>
                 </div>
-              )
-            )}
+              );
+            })()}
           </div>
 
           {/* PLAYHEAD LINE */}
@@ -4679,20 +4710,12 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 } ${
                   isExternalDropHover || isInternalDragTarget
                     ? 'bg-[var(--daw-accent-soft)] ring-1 ring-inset ring-[var(--daw-accent)]'
-                    : isTrackSolidMatte
-                    ? ''
                     : isSelected
                     ? 'bg-[color-mix(in_srgb,var(--daw-selection)_2.5%,transparent)]'
                     : 'bg-transparent'
                 }`}
                 style={{
                   height: `${Math.round(rowTotalH)}px`,
-                  backgroundColor:
-                    !isExternalDropHover && !isInternalDragTarget && isTrackSolidMatte
-                      ? isSelected
-                        ? trackRowTokens.clipBodySolidBg
-                        : `color-mix(in srgb, ${trackRowTokens.clipBodySolidBg} 44%, var(--daw-surface))`
-                      : undefined,
                   boxShadow: isDraggedTrackTargetAbove
                     ? 'inset 0 2px 0 var(--daw-accent)'
                     : isDraggedTrackTargetBelow
@@ -4707,15 +4730,13 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 {/* Track Timeline Lane + Optional Inline Automation Lanes */}
                 <div
                   className={`flex flex-col shrink-0 ${
-                    !isTrackSolidMatte && !isSelected && trackIdx % 2 === 1
+                    !isSelected && trackIdx % 2 === 1
                       ? 'bg-[color-mix(in_srgb,var(--daw-surface-alt)_14%,transparent)]'
                       : ''
                   }`}
                   style={{
                     width: `${timelinePixelWidth}px`,
-                    boxShadow: isTrackSolidMatte
-                      ? 'inset 0 -1px 0 var(--daw-border-strong)'
-                      : 'inset 0 -1px 0 var(--daw-border)',
+                    boxShadow: 'inset 0 -1px 0 var(--daw-border)',
                   }}
                 >
                 <div
@@ -4800,7 +4821,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                   className="relative shrink-0 overflow-hidden"
                   style={{ width: `${timelinePixelWidth}px`, height: `${trackH}px` }}
                 >
-                  {isTrackSolidMatte && (
+                  {false && isTrackSolidMatte && (
                     <div
                       data-testid={`track-matte-grid-${track.id}`}
                       className="absolute inset-0 pointer-events-none z-[1]"
@@ -5292,7 +5313,13 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             : isWholeClipSelected || isExternalDropHover
                             ? 'var(--daw-selection)'
                             : audioTokens.clipBorderColor,
-                          boxShadow: isMergeTarget ? 'none' : audioTokens.clipShadow,
+                          boxShadow: isMergeTarget
+                            ? 'none'
+                            : isWholeClipSelected || isExternalDropHover
+                            ? audioTokens.isSolidMatte
+                              ? '0 0 0 1.5px var(--daw-selection)'
+                              : `0 0 0 1px var(--daw-selection), 0 0 12px color-mix(in srgb, var(--daw-selection) 34%, transparent)`
+                            : audioTokens.clipShadow,
                         }}
                       >
                         {/* Integrated timeline-aligned grid lines continuous across full Audio clip (ALWAYS IN FRONT) */}
@@ -5468,10 +5495,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             backgroundImage: audioTokens.clipHeaderBg,
                             borderBottomColor: audioTokens.isSolidMatte
                               ? 'rgba(0, 0, 0, 0.18)'
-                              : 'rgba(0, 0, 0, 0.16)',
+                              : 'rgba(0, 0, 0, 0.14)',
                             boxShadow: audioTokens.isSolidMatte
                               ? 'none'
-                              : `inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 6px ${audioTokens.clipHeaderSolidBg}44`,
+                              : `inset 0 1px 0 color-mix(in srgb, ${audioTokens.clipHeaderSolidBg} 45%, rgba(255, 255, 255, 0.42)), inset 0 2px 6px color-mix(in srgb, ${audioTokens.clipHeaderSolidBg} 28%, rgba(255, 255, 255, 0.16))`,
                           }}
                           title="Click to select clip (Shift/Ctrl+Click for multi-select) • Drag header to move anywhere • Double-click to open Piano Roll"
                         >
@@ -6343,7 +6370,13 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             : isWholeMidiClipSelected || isExternalDropHover
                             ? 'var(--daw-selection)'
                             : midiTokens.clipBorderColor,
-                          boxShadow: isMidiMergeTarget ? 'none' : midiTokens.clipShadow,
+                          boxShadow: isMidiMergeTarget
+                            ? 'none'
+                            : isWholeMidiClipSelected || isExternalDropHover
+                            ? midiTokens.isSolidMatte
+                              ? '0 0 0 1.5px var(--daw-selection)'
+                              : `0 0 0 1px var(--daw-selection), 0 0 12px color-mix(in srgb, var(--daw-selection) 34%, transparent)`
+                            : midiTokens.clipShadow,
                         }}
                       >
                         {/* Integrated timeline-aligned grid lines continuous across full MIDI clip (ALWAYS IN FRONT) */}
@@ -6519,10 +6552,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             backgroundImage: midiTokens.clipHeaderBg,
                             borderBottomColor: midiTokens.isSolidMatte
                               ? 'rgba(0, 0, 0, 0.18)'
-                              : 'rgba(0, 0, 0, 0.16)',
+                              : 'rgba(0, 0, 0, 0.14)',
                             boxShadow: midiTokens.isSolidMatte
                               ? 'none'
-                              : `inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 1px 6px ${midiTokens.clipHeaderSolidBg}44`,
+                              : `inset 0 1px 0 color-mix(in srgb, ${midiTokens.clipHeaderSolidBg} 45%, rgba(255, 255, 255, 0.42)), inset 0 2px 6px color-mix(in srgb, ${midiTokens.clipHeaderSolidBg} 28%, rgba(255, 255, 255, 0.16))`,
                           }}
                           title="Click to select clip (Shift/Ctrl+Click for multi-select) • Drag header to move MIDI clip anywhere • Double-click to open Piano Roll"
                         >
@@ -7065,7 +7098,12 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     { left: 0, right: 0 },
                     isEffectivelyMuted
                   );
-                  const ctrlTokens = deriveTrackVisualTokens(track.color, isSelected, colorMode);
+                  const ctrlTokens = deriveTrackVisualTokens(
+                    track.color,
+                    isSelected,
+                    colorMode,
+                    { solidMatte: isTrackSolidMatte }
+                  );
                   const symbolId = resolveTrackSymbolId(track);
                   const groupColorBar = parentGroupTrack?.color;
 
@@ -7073,12 +7111,42 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     return null;
                   }
 
+                  const isFirstVisibleTrack = trackIdx === 0;
+                  const isLastVisibleTrack = trackIdx === visibleArrangementTracks.length - 1;
+                  const prevVisTrack = trackIdx > 0 ? visibleArrangementTracks[trackIdx - 1] : undefined;
+                  const nextVisTrack = !isLastVisibleTrack ? visibleArrangementTracks[trackIdx + 1] : undefined;
+                  const prevCtrlColor = prevVisTrack
+                    ? deriveTrackVisualTokens(prevVisTrack.color, false, colorMode).railColor
+                    : 'transparent';
+                  const nextCtrlColor = nextVisTrack
+                    ? deriveTrackVisualTokens(nextVisTrack.color, false, colorMode).railColor
+                    : 'var(--daw-accent)';
+                  const matteBg = isTrackSolidMatte ? ctrlTokens.clipBodySolidBg : undefined;
+                  const isBrightMatte = isTrackSolidMatte && matteBg ? getRelativeLuminance(matteBg) > 0.42 : false;
+                  const trackAuraStyle = {
+                    '--tc-prev-color': prevCtrlColor,
+                    '--tc-self-color': isTrackSolidMatte ? matteBg : ctrlTokens.railColor,
+                    '--tc-next-color': nextCtrlColor,
+                    ...(isTrackSolidMatte
+                      ? {
+                          '--tc-matte-bg': matteBg,
+                          '--tc-matte-ink': isBrightMatte ? '#0f1713' : '#ffffff',
+                          '--tc-matte-muted': isBrightMatte ? 'rgba(15, 23, 19, 0.72)' : 'rgba(255, 255, 255, 0.80)',
+                          '--tc-matte-chip-bg': isBrightMatte ? 'rgba(10, 18, 14, 0.14)' : 'rgba(0, 0, 0, 0.24)',
+                          '--tc-matte-chip-border': isBrightMatte ? 'rgba(10, 18, 14, 0.24)' : 'rgba(255, 255, 255, 0.20)',
+                        }
+                      : {}),
+                  } as React.CSSProperties;
+
                   if (isTrackControlsMinimized) {
                     return (
                       <div
                         data-testid={`track-controls-${track.id}`}
                         data-track-controls="true"
+                        data-first-track-ctrl={isFirstVisibleTrack ? 'true' : undefined}
+                        data-last-track-ctrl={isLastVisibleTrack ? 'true' : undefined}
                         data-selected={isSelected ? 'true' : 'false'}
+                        data-solid-matte={isTrackSolidMatte ? 'true' : 'false'}
                         data-timeline-cursor-allow="true"
                         onMouseEnter={() => {
                           clearTrackControlsAutoHide();
@@ -7119,12 +7187,15 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             triggerOrigin: 'track',
                           });
                         }}
-                        className="sticky right-0 w-9 border-l border-b border-[var(--daw-border)] py-1 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
+                        className={`sticky right-0 w-9 border-l border-[var(--daw-border)] py-1.5 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden`}
                         style={{
+                          ...trackAuraStyle,
                           borderLeft: groupColorBar ? `3px solid ${groupColorBar}` : undefined,
-                          borderRight: `3px solid ${ctrlTokens.railColor}`,
                         }}
                       >
+                        <div className="tc-smudge-aura" aria-hidden="true" />
+                        <div className="tc-spine-glow" aria-hidden="true" />
+                        <div className="tc-track-divider" aria-hidden="true" />
                         <span
                           role="button"
                           tabIndex={0}
@@ -7141,32 +7212,34 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               openAppearancePopover(track.id, e.currentTarget);
                             }
                           }}
-                          className="w-6 h-6 shrink-0 mt-0.5 flex items-center justify-center cursor-pointer transition-transform hover:scale-110"
+                          className="relative z-10 w-6 h-6 shrink-0 rounded-[8px] tc-emblem-jewel flex items-center justify-center cursor-pointer transition-transform hover:scale-105"
                           style={{
                             color: ctrlTokens.railColor,
                           }}
                           title={`${track.name} — Customize color & instrument symbol`}
                         >
-                          <InstrumentSymbolIcon symbolId={symbolId} className="w-[18px] h-[18px]" />
+                          <InstrumentSymbolIcon symbolId={symbolId} className="w-[15px] h-[15px]" />
                         </span>
-                        <LiveTrackStereoMeter
-                          track={track}
-                          panRoutingText={panRoutingText}
-                          onUpdateTrack={onUpdateTrack}
-                          onVolumeInteractStart={() => onFocusTrackVolumeAutomation?.(track.id, track.volume)}
-                          onVolumeInteractEnd={() => onEndTrackVolumeAutomation?.(track.id)}
-                          compact
-                        />
-                        <div className="flex flex-col items-center gap-0.5">
+                        <div className="relative z-10 flex items-center justify-center">
+                          <LiveTrackStereoMeter
+                            track={track}
+                            panRoutingText={panRoutingText}
+                            onUpdateTrack={onUpdateTrack}
+                            onVolumeInteractStart={() => onFocusTrackVolumeAutomation?.(track.id, track.volume)}
+                            onVolumeInteractEnd={() => onEndTrackVolumeAutomation?.(track.id)}
+                            compact
+                          />
+                        </div>
+                        <div className="relative z-10 flex flex-col items-center gap-[3px]">
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
                               onUpdateTrack(track.id, { solo: !track.solo });
                             }}
-                            className={`w-5 h-3.5 text-[8px] font-bold rounded-[4px] flex items-center justify-center liquid-glass-interactive cursor-pointer ${
+                            className={`w-[20px] h-[14px] text-[7.5px] font-bold rounded-full flex items-center justify-center cursor-pointer transition-all ${
                               track.solo
-                                ? 'bg-blue-400 text-stone-950'
-                                : 'bg-white/[0.06] text-[#8e9e95] hover:text-white hover:bg-white/[0.12]'
+                                ? 'bg-sky-400 text-slate-950 shadow-[0_0_8px_rgba(56,189,248,0.55)]'
+                                : 'bg-black/28 text-[#8e9e95] hover:text-white hover:bg-white/[0.10]'
                             }`}
                           >
                             S
@@ -7176,10 +7249,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               e.stopPropagation();
                               onUpdateTrack(track.id, { mute: !track.mute });
                             }}
-                            className={`w-5 h-3.5 text-[8px] font-bold rounded-[4px] flex items-center justify-center liquid-glass-interactive cursor-pointer ${
+                            className={`w-[20px] h-[14px] text-[7.5px] font-bold rounded-full flex items-center justify-center cursor-pointer transition-all ${
                               track.mute
-                                ? 'bg-red-500 text-white'
-                                : 'bg-white/[0.06] text-[#8e9e95] hover:text-white hover:bg-white/[0.12]'
+                                ? 'bg-rose-500 text-white shadow-[0_0_8px_rgba(244,63,94,0.55)]'
+                                : 'bg-black/28 text-[#8e9e95] hover:text-white hover:bg-white/[0.10]'
                             }`}
                           >
                             M
@@ -7193,10 +7266,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                   e.stopPropagation();
                                   onUpdateTrack(track.id, { recordArmed: !track.recordArmed });
                                 }}
-                                className={`w-5 h-3.5 text-[8px] font-bold rounded-[4px] flex items-center justify-center cursor-pointer ${
+                                className={`w-[20px] h-[14px] text-[7.5px] font-bold rounded-full flex items-center justify-center cursor-pointer transition-all ${
                                   track.recordArmed
-                                    ? 'bg-[#e11d48] text-white'
-                                    : 'bg-white/[0.06] text-[#8e9e95] hover:text-rose-300'
+                                    ? 'bg-[#e11d48] text-white shadow-[0_0_8px_rgba(225,29,72,0.55)]'
+                                    : 'bg-black/28 text-[#8e9e95] hover:text-rose-300'
                                 }`}
                                 title={track.recordArmed ? 'Disarm Track Recording' : 'Arm Track for Live Mic Recording'}
                               >
@@ -7209,7 +7282,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                   e.stopPropagation();
                                   openInputPopover(track.id, e.currentTarget);
                                 }}
-                                className="w-5 h-3.5 rounded-[4px] flex items-center justify-center bg-white/[0.06] text-[#f43f5e] hover:text-white hover:bg-white/[0.14] cursor-pointer"
+                                className="w-[20px] h-[14px] rounded-full flex items-center justify-center bg-black/28 text-[#f43f5e] hover:text-white hover:bg-white/[0.12] cursor-pointer"
                                 title={`Audio Input Routing (${formatTrackInputLabel(
                                   track.inputChannelMode || 'mono-left',
                                   trackInputDevices.find((d) => d.deviceId === (track.inputDeviceId || 'default'))?.label
@@ -7229,6 +7302,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       <div
                         data-testid={`track-controls-${track.id}`}
                         data-track-controls="true"
+                        data-first-track-ctrl={isFirstVisibleTrack ? 'true' : undefined}
+                        data-last-track-ctrl={isLastVisibleTrack ? 'true' : undefined}
                         data-selected={isSelected ? 'true' : 'false'}
                         data-solid-matte={isTrackSolidMatte ? 'true' : 'false'}
                         data-timeline-cursor-allow="true"
@@ -7255,6 +7330,54 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         setSelectedClip(null);
                         setSelectedClips([]);
                         setGridHighlight(null);
+                        if (
+                          e.button === 0 &&
+                          !e.ctrlKey &&
+                          !e.metaKey &&
+                          !e.shiftKey &&
+                          onMoveTrack &&
+                          tracks.length > 1 &&
+                          !(e.target as HTMLElement).closest(
+                            'button, input, select, [data-track-appearance-trigger="true"], [data-track-drag-handle="true"], [role="separator"], [data-knob-container]'
+                          )
+                        ) {
+                          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+                          const initialWiggle = createInitialDragWiggleState(e.clientX, e.clientY, now);
+                          dragWiggleRef.current = initialWiggle;
+                          setDragPointerPos({ x: e.clientX, y: e.clientY });
+                          setDragWiggleTransform(
+                            formatDragWiggleTransform(
+                              initialWiggle.angleDeg,
+                              initialWiggle.scale,
+                              initialWiggle.liftY
+                            )
+                          );
+                          if (trackHoldTimerRef.current !== null) {
+                            window.clearTimeout(trackHoldTimerRef.current);
+                          }
+                          const targetTrackId = track.id;
+                          setDraggingTrack({
+                            trackId: track.id,
+                            trackName: track.name,
+                            trackColor: track.color || '#284a40',
+                            sourceIndex: fullTrackIdx,
+                            targetIndex: fullTrackIdx,
+                            startX: e.clientX,
+                            startY: e.clientY,
+                            clientX: e.clientX,
+                            clientY: e.clientY,
+                            hasMoved: false,
+                            holdReady: false,
+                          });
+                          trackHoldTimerRef.current = window.setTimeout(() => {
+                            trackHoldTimerRef.current = null;
+                            setDraggingTrack((prev) =>
+                              prev && prev.trackId === targetTrackId
+                                ? { ...prev, holdReady: true }
+                                : prev
+                            );
+                          }, 180);
+                        }
                       }}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -7269,27 +7392,26 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           triggerOrigin: 'track',
                         });
                       }}
-                      className={`sticky right-0 border-l border-b border-[var(--daw-border)] py-1.5 flex flex-col justify-center gap-1 shrink-0 liquid-glass-track-controls z-30 overflow-hidden ${
-                        isGroupedChild ? 'pl-2.5 pr-2' : 'px-2.5'
+                      className={`group/tc sticky right-0 border-l border-[var(--daw-border)] py-1.5 flex flex-col justify-center gap-1.5 shrink-0 liquid-glass-track-controls z-30 overflow-hidden ${
+                        isGroupedChild ? 'pl-2.5 pr-3' : 'pl-2 pr-3'
                       }`}
                       style={{
                         width: `${trackControlsWidth}px`,
-                        borderLeft: groupColorBar ? `4px solid ${groupColorBar}` : undefined,
-                        borderRight: `3.5px solid ${ctrlTokens.railColor}`,
-                        boxShadow:
-                          isTrackSolidMatte && isSelected
-                            ? `inset 0 0 0 9999px color-mix(in srgb, ${track.color || '#284a40'} 18%, transparent)`
-                            : undefined,
+                        ...trackAuraStyle,
+                        borderLeft: groupColorBar ? `3.5px solid ${groupColorBar}` : undefined,
                       }}
                     >
+                      <div className="tc-smudge-aura" aria-hidden="true" />
+                      <div className="tc-spine-glow" aria-hidden="true" />
+                      <div className="tc-track-divider" aria-hidden="true" />
                       <div
                         onMouseDown={startTrackControlsResize}
                         className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-[#57d99f]/45 z-50 transition-colors"
                         title="Drag side border to resize Track Controls width"
                       />
-                      {/* Row 1: Reorder Grip + Icon + Name + Volume Strip + Delete */}
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <div className="flex items-center gap-1 min-w-0 shrink">
+                      {/* Row 1: Subtle Grip + Sculpted Jewel Emblem + Track Name + Capsule Meter + Trash */}
+                      <div className="relative z-10 flex items-center gap-1.5 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0 shrink">
                           {onMoveTrack && tracks.length > 1 && (
                             <button
                               type="button"
@@ -7336,7 +7458,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 }, 180);
                               }}
                               onClick={(e) => e.stopPropagation()}
-                              className="w-3.5 h-5 flex items-center justify-center rounded-[3px] text-[var(--daw-text-subtle)] hover:text-[var(--daw-accent)] hover:bg-white/[0.06] cursor-grab active:cursor-grabbing shrink-0"
+                              className="w-3 h-5 -ml-0.5 flex items-center justify-center rounded-full text-[var(--daw-text-subtle)] opacity-35 group-hover/tc:opacity-100 hover:text-[var(--daw-accent)] cursor-grab active:cursor-grabbing shrink-0 transition-opacity"
                               title="Drag vertically to reorder track"
                               aria-label={`Reorder track ${track.name}`}
                             >
@@ -7352,7 +7474,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 e.stopPropagation();
                                 onToggleGroupCollapse(track.id);
                               }}
-                              className="w-4 h-4 rounded-[3px] flex items-center justify-center bg-[var(--daw-control-bg)] hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-accent)] shrink-0 cursor-pointer"
+                              className="w-4 h-4 rounded-full flex items-center justify-center tc-console-capsule hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-accent)] shrink-0 cursor-pointer"
                               title={
                                 track.isGroupCollapsed
                                   ? 'Expand Group Tracks'
@@ -7360,9 +7482,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               }
                             >
                               {track.isGroupCollapsed ? (
-                                <ChevronRight className="w-3 h-3" />
+                                <ChevronRight className="w-2.5 h-2.5" />
                               ) : (
-                                <ChevronDown className="w-3 h-3" />
+                                <ChevronDown className="w-2.5 h-2.5" />
                               )}
                             </button>
                           )}
@@ -7382,80 +7504,82 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 openAppearancePopover(track.id, e.currentTarget);
                               }
                             }}
-                            className="w-5 h-5 shrink-0 flex items-center justify-center cursor-pointer transition-transform hover:scale-110"
+                            className="w-[22px] h-[22px] shrink-0 rounded-[7px] tc-emblem-jewel flex items-center justify-center cursor-pointer transition-transform hover:scale-105"
                             style={{
                               color: ctrlTokens.railColor,
                             }}
                             title="Tap to customize infinite track color & major instrument symbol"
                           >
-                            <InstrumentSymbolIcon symbolId={symbolId} className="w-[18px] h-[18px]" />
+                            <InstrumentSymbolIcon symbolId={symbolId} className="w-[14px] h-[14px]" />
                           </span>
-                          {editingTrackId === track.id ? (
-                            <input
-                              type="text"
-                              data-testid={`track-rename-input-${track.id}`}
-                              autoFocus
-                              value={editingTrackDraft}
-                              onChange={(e) => setEditingTrackDraft(e.target.value)}
-                              onFocus={(e) => e.currentTarget.select()}
-                              onMouseDown={(e) => e.stopPropagation()}
-                              onClick={(e) => e.stopPropagation()}
-                              onDoubleClick={(e) => e.stopPropagation()}
-                              onKeyDown={(e) => {
-                                e.stopPropagation();
-                                if (e.key === 'Enter') {
+                          <div className="flex items-baseline gap-1 min-w-0 shrink">
+                            {editingTrackId === track.id ? (
+                              <input
+                                type="text"
+                                data-testid={`track-rename-input-${track.id}`}
+                                autoFocus
+                                value={editingTrackDraft}
+                                onChange={(e) => setEditingTrackDraft(e.target.value)}
+                                onFocus={(e) => e.currentTarget.select()}
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => e.stopPropagation()}
+                                onDoubleClick={(e) => e.stopPropagation()}
+                                onKeyDown={(e) => {
+                                  e.stopPropagation();
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    commitTrackRename(track.id, track.name);
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    setEditingTrackId(null);
+                                  }
+                                }}
+                                onBlur={() => commitTrackRename(track.id, track.name)}
+                                className="min-w-[54px] flex-1 max-w-[110px] px-1.5 py-0 rounded-full bg-black/45 border border-[var(--daw-accent)] text-[11px] font-semibold text-[var(--daw-text)] focus:outline-none"
+                              />
+                            ) : (
+                              <span
+                                data-testid={`track-name-${track.id}`}
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation();
                                   e.preventDefault();
-                                  commitTrackRename(track.id, track.name);
-                                } else if (e.key === 'Escape') {
-                                  e.preventDefault();
-                                  setEditingTrackId(null);
-                                }
-                              }}
-                              onBlur={() => commitTrackRename(track.id, track.name)}
-                              className="min-w-[54px] flex-1 max-w-[110px] px-1 py-0 rounded bg-black/45 border border-[var(--daw-accent)] text-[11px] font-bold text-[var(--daw-text)] focus:outline-none"
-                            />
-                          ) : (
-                            <span
-                              data-testid={`track-name-${track.id}`}
-                              onDoubleClick={(e) => {
-                                e.stopPropagation();
-                                e.preventDefault();
-                                setEditingTrackId(track.id);
-                                setEditingTrackDraft(track.name);
-                              }}
-                              className="text-[11px] font-semibold text-[var(--daw-text)] truncate cursor-text hover:underline decoration-white/30 underline-offset-2"
-                              title="Double-click track name to rename"
-                            >
-                              {track.name}
-                            </span>
-                          )}
-                          {isTrackGroup && (
-                            <span
-                              data-testid={`group-bus-badge-${track.id}`}
-                              className="text-[7px] font-mono font-bold uppercase px-1 py-[1px] rounded-[3px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] shrink-0"
-                              title="Group Bus Track — sums all child tracks before Master"
-                            >
-                              BUS
-                            </span>
-                          )}
-                          {isReturnTrack(track) && (
-                            <span
-                              data-testid={`return-bus-badge-${track.id}`}
-                              className="text-[7px] font-mono font-bold uppercase px-1 py-[1px] rounded-[3px] bg-[#38bdf8]/15 border border-[#38bdf8]/40 text-[#7dd3fc] shrink-0"
-                              title={`Return / Aux Bus ${track.returnSlot || 'A'}`}
-                            >
-                              RET {track.returnSlot || 'A'}
-                            </span>
-                          )}
-                          {typeof track.mixerChannel === 'number' && (
-                            <span
-                              data-testid={`track-mixer-badge-${track.id}`}
-                              className="text-[7px] font-mono font-bold px-1 py-[1px] rounded-[3px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] tabular-nums shrink-0"
-                              title={`Routed to Mixer Insert ${track.mixerChannel}`}
-                            >
-                              M{track.mixerChannel}
-                            </span>
-                          )}
+                                  setEditingTrackId(track.id);
+                                  setEditingTrackDraft(track.name);
+                                }}
+                                className="text-[11.5px] font-semibold tracking-[-0.01em] text-[var(--daw-text)] truncate cursor-text hover:underline decoration-white/30 underline-offset-2"
+                                title="Double-click track name to rename"
+                              >
+                                {track.name}
+                              </span>
+                            )}
+                            {isTrackGroup && (
+                              <span
+                                data-testid={`group-bus-badge-${track.id}`}
+                                className="text-[7px] font-mono font-bold uppercase text-[var(--daw-accent)] opacity-90 shrink-0"
+                                title="Group Bus Track — sums all child tracks before Master"
+                              >
+                                BUS
+                              </span>
+                            )}
+                            {isReturnTrack(track) && (
+                              <span
+                                data-testid={`return-bus-badge-${track.id}`}
+                                className="text-[7px] font-mono font-bold uppercase text-[#7dd3fc] opacity-90 shrink-0"
+                                title={`Return / Aux Bus ${track.returnSlot || 'A'}`}
+                              >
+                                R{track.returnSlot || 'A'}
+                              </span>
+                            )}
+                            {typeof track.mixerChannel === 'number' && (
+                              <span
+                                data-testid={`track-mixer-badge-${track.id}`}
+                                className="text-[7px] font-mono font-semibold text-[var(--daw-accent)] opacity-80 tabular-nums shrink-0"
+                                title={`Routed to Mixer Insert ${track.mixerChannel}`}
+                              >
+                                ·M{track.mixerChannel}
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0 ml-auto">
@@ -7474,20 +7598,20 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               e.stopPropagation();
                               onDeleteTrack(track.id);
                             }}
-                            className="p-0.5 rounded-[4px] text-[var(--daw-text-subtle)] hover:text-red-400 hover:bg-red-950/30 liquid-glass-interactive cursor-pointer shrink-0"
+                            className="w-4 h-4 rounded-full flex items-center justify-center text-[var(--daw-text-subtle)] opacity-40 group-hover/tc:opacity-100 hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer shrink-0 transition-all"
                             title="Delete Track"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            <Trash2 className="w-2.5 h-2.5" />
                           </button>
                         </div>
                       </div>
 
-                      {/* Row 2: Hardware Knobs Compactly Paired With Solo / Mute / Audio Arm */}
+                      {/* Row 2: Sculpted Hardware Knobs & Unified Capsule S / M / Arm Console */}
                       <div
-                        className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06] min-w-0"
+                        className="relative z-10 flex items-center justify-between gap-2 min-w-0"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+                        <div className="flex items-center gap-1.5 min-w-0 shrink-0 pl-0.5">
                           {!isCompact ? (
                             <>
                               <RotaryKnob
@@ -7499,7 +7623,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 step={0.02}
                                 defaultValue={0}
                                 size={trackH > 102 ? 22 : 18}
-                                color="#57d99f"
+                                color={ctrlTokens.railColor}
                                 modTrackId={track.id}
                                 modTargetKey="track:pan"
                                 formatValue={(v) => {
@@ -7528,7 +7652,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               />
 
                               {returnTracks.length > 0 && !isReturnTrack(track) && (
-                                <div className="flex items-center gap-0.5">
+                                <div className="flex items-center gap-1">
                                   {returnTracks.slice(0, 2).map((ret, sIdx) => {
                                     const slot = ret.returnSlot || 'A';
                                     const sendCfg = track.sends?.[ret.id] || track.sends?.[slot];
@@ -7567,13 +7691,13 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               )}
                             </>
                           ) : (
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex items-center gap-1.5 shrink-0 text-[8px] font-mono">
                               <span
                                 data-testid={`track-pan-routing-${track.id}`}
-                                className={`text-[8px] font-mono px-1 py-0.5 rounded-[4px] border whitespace-nowrap transition-colors ${
+                                className={`whitespace-nowrap transition-colors ${
                                   isEffectivelyMuted
-                                    ? 'bg-red-950/50 border-red-500/40 text-red-300'
-                                    : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-subtle)]'
+                                    ? 'text-rose-300 font-semibold'
+                                    : 'text-[var(--daw-text-subtle)]'
                                 }`}
                                 title="Stereo audio routing according to applied panning"
                               >
@@ -7582,10 +7706,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               {Boolean(track.masterFxChain && track.masterFxChain.length > 0) && (
                                 <span
                                   data-testid={`track-fx-badge-${track.id}`}
-                                  className="text-[8px] font-mono font-bold px-1 py-0.5 rounded-[4px] bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)]"
+                                  className="font-bold text-[var(--daw-accent)] opacity-90"
                                   title={`${track.masterFxChain!.length} FX node(s) applied`}
                                 >
-                                  FX {track.masterFxChain!.length}
+                                  · FX {track.masterFxChain!.length}
                                 </span>
                               )}
                             </div>
@@ -7610,10 +7734,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                     e.stopPropagation();
                                     onUpdateTrack(track.id, { recordArmed: !track.recordArmed });
                                   }}
-                                  className={`w-5 h-5 text-[9px] font-bold rounded-[4px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
+                                  className={`w-[20px] h-[20px] text-[8.5px] font-bold rounded-full flex items-center justify-center cursor-pointer transition-all ${
                                     track.recordArmed
-                                      ? 'bg-[#e11d48] border-[#fb7185] text-white shadow-[0_0_8px_rgba(225,29,72,0.45)]'
-                                      : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-rose-300 hover:border-rose-400/50'
+                                      ? 'bg-[#e11d48] text-white shadow-[0_0_10px_rgba(225,29,72,0.58)]'
+                                      : 'tc-console-capsule text-[var(--daw-text-muted)] hover:text-rose-300'
                                   }`}
                                   title={track.recordArmed ? 'Track Armed for Live Recording (click to disarm)' : 'Arm Track for Live Recording'}
                                 >
@@ -7626,10 +7750,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                     e.stopPropagation();
                                     openInputPopover(track.id, e.currentTarget);
                                   }}
-                                  className={`h-5 px-1 rounded-[4px] border flex items-center gap-0.5 text-[8px] font-mono font-semibold cursor-pointer transition-colors max-w-[60px] ${
+                                  className={`h-[20px] px-1.5 rounded-full flex items-center gap-0.5 text-[7.5px] font-mono font-semibold cursor-pointer transition-colors max-w-[62px] ${
                                     inputPopover?.trackId === track.id
-                                      ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent)] text-[var(--daw-accent)]'
-                                      : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
+                                      ? 'bg-[var(--daw-accent-soft)] border border-[var(--daw-accent)] text-[var(--daw-accent)]'
+                                      : 'tc-console-capsule text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
                                   }`}
                                   title="Select Microphone / Line Input, Channel & Monitoring"
                                 >
@@ -7639,36 +7763,42 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               </>
                             );
                           })()}
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onUpdateTrack(track.id, { solo: !track.solo });
-                            }}
-                            className={`w-[21px] h-[18px] text-[9px] font-bold rounded-[4px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
-                              track.solo
-                                ? 'bg-blue-400 border-blue-300 text-stone-950'
-                                : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
-                            }`}
-                            title="Solo Track"
-                          >
-                            S
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onUpdateTrack(track.id, { mute: !track.mute });
-                            }}
-                            className={`w-[21px] h-[18px] text-[9px] font-bold rounded-[4px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
-                              track.mute
-                                ? 'bg-red-500 border-red-400 text-white'
-                                : parentGroupTrack?.mute
-                                ? 'bg-red-500/40 border-red-400/50 text-red-100'
-                                : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
-                            }`}
-                            title="Mute Track"
-                          >
-                            M
-                          </button>
+                          <div className="flex items-center gap-[2px] p-[2px] rounded-full tc-console-capsule">
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onUpdateTrack(track.id, { solo: !track.solo });
+                              }}
+                                className={`w-[20px] h-[16px] text-[8.5px] font-bold rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                                  track.solo
+                                    ? 'bg-sky-400 text-slate-950 shadow-[0_0_9px_rgba(56,189,248,0.58)]'
+                                    : isTrackSolidMatte
+                                    ? 'tc-matte-ink opacity-85 hover:opacity-100 hover:bg-black/15'
+                                    : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08]'
+                                }`}
+                                title="Solo Track"
+                              >
+                                S
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onUpdateTrack(track.id, { mute: !track.mute });
+                                }}
+                                className={`w-[20px] h-[16px] text-[8.5px] font-bold rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                                  track.mute
+                                    ? 'bg-rose-500 text-white shadow-[0_0_9px_rgba(244,63,94,0.58)]'
+                                    : parentGroupTrack?.mute
+                                    ? 'bg-rose-500/40 text-rose-100'
+                                    : isTrackSolidMatte
+                                    ? 'tc-matte-ink opacity-85 hover:opacity-100 hover:bg-black/15'
+                                    : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08]'
+                                }`}
+                              title="Mute Track"
+                            >
+                              M
+                            </button>
+                          </div>
                         </div>
                       </div>
                   </div>
@@ -7792,7 +7922,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                     className="flex flex-col shrink-0"
                     style={{
                       width: `${timelinePixelWidth}px`,
-                      boxShadow: `inset 0 -1px 0 ${dragOverTarget === 'master' ? 'var(--daw-accent)' : 'var(--daw-lane-divider)'}`,
+                      boxShadow:
+                        dragOverTarget === 'master'
+                          ? 'inset 0 -1px 0 var(--daw-accent)'
+                          : undefined,
                     }}
                   >
                     <div
@@ -7856,21 +7989,56 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                   </div>
 
                   {/* Sticky Right Master Track Controls */}
-                  {!hideRightTrackControls && (isTrackControlsMinimized ? (
+                  {!hideRightTrackControls && (() => {
+                    const lastVisTrack = visibleArrangementTracks[visibleArrangementTracks.length - 1];
+                    const lastVisTokens = lastVisTrack
+                      ? deriveTrackVisualTokens(lastVisTrack.color, false, colorMode)
+                      : null;
+                    const lastVisColor = lastVisTokens ? lastVisTokens.railColor : 'var(--daw-accent)';
+                    const firstRetColor = returnsExpanded && returnTracks[0]
+                      ? deriveTrackVisualTokens(returnTracks[0].color || '#38bdf8', false, colorMode).railColor
+                      : '#38bdf8';
+                    const masterIsMatte =
+                      masterSolidMatte ||
+                      (visibleArrangementTracks.length > 0 && visibleArrangementTracks.every((t) => Boolean(t.solidMatte)));
+                    const masterMatteBg = masterIsMatte
+                      ? deriveTrackVisualTokens(
+                          lastVisTrack?.color || '#284a40',
+                          false,
+                          colorMode
+                        ).clipBodySolidBg
+                      : undefined;
+                    const isBrightMasterMatte =
+                      masterIsMatte && masterMatteBg ? getRelativeLuminance(masterMatteBg) > 0.42 : false;
+                    const masterAuraStyle = {
+                      '--tc-prev-color': lastVisColor,
+                      '--tc-self-color': masterIsMatte ? masterMatteBg : 'var(--daw-accent)',
+                      '--tc-next-color': firstRetColor,
+                      ...(masterIsMatte
+                        ? {
+                            '--tc-matte-bg': masterMatteBg,
+                            '--tc-matte-ink': isBrightMasterMatte ? '#0f1713' : '#ffffff',
+                            '--tc-matte-muted': isBrightMasterMatte ? 'rgba(15, 23, 19, 0.72)' : 'rgba(255, 255, 255, 0.80)',
+                            '--tc-matte-chip-bg': isBrightMasterMatte ? 'rgba(10, 18, 14, 0.14)' : 'rgba(0, 0, 0, 0.24)',
+                            '--tc-matte-chip-border': isBrightMasterMatte ? 'rgba(10, 18, 14, 0.24)' : 'rgba(255, 255, 255, 0.20)',
+                          }
+                        : {}),
+                    } as React.CSSProperties;
+
+                    return isTrackControlsMinimized ? (
                     <div
                       data-testid="master-track-controls"
                       data-track-controls="true"
+                      data-master-track-ctrl="true"
                       data-selected={isMasterSelected ? 'true' : 'false'}
+                      data-solid-matte={masterIsMatte ? 'true' : 'false'}
                       data-timeline-cursor-allow="true"
-                      className="sticky right-0 w-9 border-l border-b border-[var(--daw-border)] py-1 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
-                      style={{
-                        borderRight: '3px solid var(--daw-accent)',
-                        outline: isMasterSelected
-                          ? '1px solid color-mix(in srgb, var(--daw-selection) 18%, transparent)'
-                          : undefined,
-                        outlineOffset: isMasterSelected ? '-1px' : undefined,
-                      }}
+                      className="sticky right-0 w-9 border-l border-[var(--daw-border)] py-1.5 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
+                      style={masterAuraStyle}
                     >
+                      <div className="tc-smudge-aura" aria-hidden="true" />
+                      <div className="tc-spine-glow" aria-hidden="true" />
+                      <div className="tc-track-divider" aria-hidden="true" />
                       <button
                         type="button"
                         data-testid="master-spectrum-btn"
@@ -7879,52 +8047,57 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           if (onSelectMaster) onSelectMaster();
                           else onOpenSpectrumAnalyzer?.('master');
                         }}
-                        className={`text-[8px] font-bold font-mono w-5 h-4 rounded-[3px] flex items-center justify-center cursor-pointer ${
+                        className={`relative z-10 text-[8.5px] font-bold font-mono w-6 h-5 rounded-[7px] tc-emblem-jewel flex items-center justify-center cursor-pointer transition-all ${
                           isMasterSelected
-                            ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)]'
-                            : 'text-[var(--daw-accent)] hover:bg-[var(--daw-control-hover-bg)]'
+                            ? 'text-[var(--daw-accent)]'
+                            : 'text-[var(--daw-text)] hover:text-[var(--daw-accent)]'
                         }`}
                         title="Select Master & Open Spectrum Analyzer"
                       >
                         M
                       </button>
-                      <LiveMasterTruePeakBadge compact />
-                      <LiveMasterStereoMeter
-                        masterVolume={masterVolume}
-                        onMasterVolumeChange={onMasterVolumeChange}
-                        onInteractStart={onFocusMasterVolumeAutomation}
-                        onInteractEnd={onEndMasterVolumeAutomation}
-                        compact
-                      />
+                      <div className="relative z-10">
+                        <LiveMasterTruePeakBadge compact />
+                      </div>
+                      <div className="relative z-10">
+                        <LiveMasterStereoMeter
+                          masterVolume={masterVolume}
+                          onMasterVolumeChange={onMasterVolumeChange}
+                          onInteractStart={onFocusMasterVolumeAutomation}
+                          onInteractEnd={onEndMasterVolumeAutomation}
+                          compact
+                        />
+                      </div>
                     </div>
                   ) : (
                     <div
                       data-testid="master-track-controls"
                       data-track-controls="true"
+                      data-master-track-ctrl="true"
                       data-selected={isMasterSelected ? 'true' : 'false'}
+                      data-solid-matte={masterIsMatte ? 'true' : 'false'}
                       data-timeline-cursor-allow="true"
-                      className="sticky right-0 border-l border-b border-[var(--daw-border)] px-2.5 py-1.5 flex flex-col justify-center gap-1 shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
+                      className="sticky right-0 border-l border-[var(--daw-border)] pl-2.5 pr-3 py-1.5 flex flex-col justify-center gap-1.5 shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
                       style={{
                         width: `${trackControlsWidth}px`,
-                        borderRight: '3.5px solid var(--daw-accent)',
-                        outline: isMasterSelected
-                          ? '1px solid color-mix(in srgb, var(--daw-selection) 18%, transparent)'
-                          : undefined,
-                        outlineOffset: isMasterSelected ? '-1px' : undefined,
+                        ...masterAuraStyle,
                       }}
                     >
+                      <div className="tc-smudge-aura" aria-hidden="true" />
+                      <div className="tc-spine-glow" aria-hidden="true" />
+                      <div className="tc-track-divider" aria-hidden="true" />
                       <div
                         onMouseDown={startTrackControlsResize}
                         className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-[#57d99f]/45 z-50 transition-colors"
                         title="Drag side border to resize Track Controls width"
                       />
-                      {/* Master Row 1: Master Label + Ret Toggle + Slim Meter/Fader */}
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <div className="flex items-center gap-1 shrink-0 min-w-0">
-                          <span className="shrink-0 flex items-center justify-center text-[var(--daw-accent)]">
+                      {/* Master Row 1: Sculpted Prism Emblem + Master Title + Ret Pill + Capsule Meter */}
+                      <div className="relative z-10 flex items-center gap-1.5 min-w-0">
+                        <div className="flex items-center gap-1.5 shrink-0 min-w-0">
+                          <span className="w-[22px] h-[22px] rounded-[7px] tc-emblem-jewel shrink-0 flex items-center justify-center text-[var(--daw-accent)]">
                             <Volume2 className="w-3.5 h-3.5" />
                           </span>
-                          <span className="text-[11px] font-bold text-[var(--daw-text)] whitespace-nowrap">
+                          <span className="text-[11.5px] font-bold tracking-[-0.01em] text-[var(--daw-text)] whitespace-nowrap">
                             Master
                           </span>
                           <button
@@ -7934,10 +8107,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               e.stopPropagation();
                               setReturnsExpanded((prev) => !prev);
                             }}
-                            className={`flex items-center gap-0.5 px-1 py-0.2 rounded-[4px] text-[7.5px] font-mono font-bold border transition-colors cursor-pointer shrink-0 ${
+                            className={`flex items-center gap-0.5 px-1.5 h-[17px] rounded-full text-[7.5px] font-mono font-bold transition-colors cursor-pointer shrink-0 ${
                               returnsExpanded
-                                ? 'bg-[#38bdf8]/15 border-[#38bdf8]/40 text-[#7dd3fc]'
-                                : 'bg-white/[0.04] border-white/[0.08] text-[#8ea197] hover:text-white'
+                                ? 'bg-[#38bdf8]/18 border border-[#38bdf8]/40 text-[#7dd3fc]'
+                                : 'tc-console-capsule text-[var(--daw-text-muted)] hover:text-white'
                             }`}
                             title="Show/Hide Master Send & Return Buses (Ableton Style)"
                           >
@@ -7960,9 +8133,9 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         </div>
                       </div>
 
-                      {/* Master Row 2: Action Pills + True Peak */}
-                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06] min-w-0">
-                        <div className="flex items-center gap-1 shrink-0">
+                      {/* Master Row 2: Unified Capsule Action Dock + True Peak Capsule */}
+                      <div className="relative z-10 flex items-center justify-between gap-2 min-w-0">
+                        <div className="flex items-center gap-0.5 p-[2px] rounded-full tc-console-capsule shrink-0">
                           {automationVisible && (
                             <button
                               type="button"
@@ -7971,7 +8144,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 e.stopPropagation();
                                 onFocusMasterVolumeAutomation?.();
                               }}
-                              className="px-1 py-0.5 rounded-[4px] text-[7.5px] font-mono font-bold bg-[var(--daw-accent-soft)] border border-[var(--daw-accent-ring)] text-[var(--daw-accent)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] cursor-pointer shrink-0"
+                              className="px-1.5 h-[16px] rounded-full text-[7.5px] font-mono font-bold bg-[var(--daw-accent-soft)] text-[var(--daw-accent)] hover:bg-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] cursor-pointer shrink-0 transition-colors"
                               title="Show Master Volume Automation Curve"
                             >
                               +A
@@ -7985,7 +8158,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 e.stopPropagation();
                                 onOpenMasterAbleEq();
                               }}
-                              className="flex items-center gap-0.5 text-[8px] font-mono uppercase px-1 py-0.5 rounded-[4px] border bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[#e6ece9] hover:border-[var(--daw-accent)] hover:text-[var(--daw-accent)] transition-colors cursor-pointer shrink-0"
+                              className="flex items-center gap-0.5 text-[7.5px] font-mono font-semibold uppercase px-1.5 h-[16px] rounded-full text-[var(--daw-text)] hover:bg-white/[0.10] hover:text-[var(--daw-accent)] transition-colors cursor-pointer shrink-0"
                               title="Open AbleEQ Pro on Master Bus (24-Band Parametric, Dynamic, Spectral & M/S EQ)"
                             >
                               <SlidersHorizontal className="w-2.5 h-2.5 text-[var(--daw-accent)]" />
@@ -8000,7 +8173,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 e.stopPropagation();
                                 onOpenMasterLimiter();
                               }}
-                              className="flex items-center gap-0.5 text-[8px] font-mono uppercase px-1 py-0.5 rounded-[4px] border bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[#e6ece9] hover:border-[var(--daw-accent)] hover:text-[var(--daw-accent)] transition-colors cursor-pointer shrink-0"
+                              className="flex items-center gap-0.5 text-[7.5px] font-mono font-semibold uppercase px-1.5 h-[16px] rounded-full text-[var(--daw-text)] hover:bg-white/[0.10] hover:text-[var(--daw-accent)] transition-colors cursor-pointer shrink-0"
                               title="Open Master Soft Clipper & Brickwall Limiter"
                             >
                               <Shield className="w-2.5 h-2.5 text-[var(--daw-accent)]" />
@@ -8015,10 +8188,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               if (onSelectMaster) onSelectMaster();
                               else onOpenSpectrumAnalyzer?.('master');
                             }}
-                            className={`flex items-center gap-0.5 text-[8px] font-mono uppercase px-1 py-0.5 rounded-[4px] border transition-colors cursor-pointer shrink-0 ${
+                            className={`flex items-center gap-0.5 text-[7.5px] font-mono font-semibold uppercase px-1.5 h-[16px] rounded-full transition-colors cursor-pointer shrink-0 ${
                               isMasterSelected
-                                ? 'bg-[var(--daw-accent)] border-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
-                                : 'bg-[var(--daw-control-bg)] border-[var(--daw-control-border)] text-[var(--daw-accent)] hover:bg-[var(--daw-control-hover-bg)]'
+                                ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
+                                : 'text-[var(--daw-accent)] hover:bg-white/[0.10]'
                             }`}
                             title="Open Spectrum Analyzer for Master Bus (Out 1/2)"
                           >
@@ -8029,7 +8202,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         <LiveMasterTruePeakBadge />
                       </div>
                     </div>
-                  ))}
+                  );
+                  })()}
                 </div>
 
                 {/* ABLETON-STYLE MASTER RETURNS / SEND FX DRAWER (Lives directly inside Master Track Section) */}
@@ -8040,7 +8214,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                   {/* Sub-header Bar for Send & Return FX Inside Master */}
                   <div className="flex items-stretch h-7">
                     <div
-                      className="flex items-center px-4 shrink-0 text-[9px] font-mono text-[var(--daw-text-subtle)] bg-[var(--daw-surface)]/82 border-b border-[var(--daw-border)]"
+                      className="flex items-center px-4 shrink-0 text-[9px] font-mono text-[var(--daw-text-subtle)] bg-transparent"
                       style={{ width: `${timelinePixelWidth}px` }}
                     >
                       <button
@@ -8062,46 +8236,61 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                         </span>
                       </button>
                     </div>
-                    {!hideRightTrackControls && (
-                    <div
-                      className={`sticky right-0 border-l border-b border-[var(--daw-border)] flex items-center justify-between shrink-0 liquid-glass-track-controls z-30 ${
-                        isTrackControlsMinimized ? 'w-9 justify-center px-0' : 'px-2.5'
-                      }`}
-                      style={{
-                        ...(isTrackControlsMinimized ? {} : { width: `${trackControlsWidth}px` }),
-                        borderRight: isTrackControlsMinimized
-                          ? '3px solid var(--daw-accent)'
-                          : '3.5px solid var(--daw-accent)',
-                      }}
-                    >
-                      {!isTrackControlsMinimized && (
-                        <span className="text-[8.5px] font-mono text-[var(--daw-text-subtle)] uppercase tracking-wider">
-                          Aux Returns (A–L)
-                        </span>
-                      )}
-                      {onAddReturnTrack && (
-                        <button
-                          type="button"
-                          data-testid="add-return-track-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setReturnsExpanded(true);
-                            onAddReturnTrack();
+                    {!hideRightTrackControls && (() => {
+                      const auxNextColor = returnsExpanded && returnTracks[0]
+                        ? deriveTrackVisualTokens(returnTracks[0].color || '#38bdf8', false, colorMode).railColor
+                        : 'transparent';
+                      const auxAuraStyle = {
+                        '--tc-prev-color': 'var(--daw-accent)',
+                        '--tc-self-color': returnsExpanded && returnTracks[0] ? auxNextColor : '#38bdf8',
+                        '--tc-next-color': auxNextColor,
+                      } as React.CSSProperties;
+                      return (
+                        <div
+                          data-master-track-ctrl="true"
+                          className={`sticky right-0 border-l border-[var(--daw-border)] overflow-hidden flex items-center justify-between shrink-0 liquid-glass-track-controls z-30 ${
+                            isTrackControlsMinimized ? 'w-9 justify-center px-0' : 'pl-2.5 pr-3'
+                          } ${!returnsExpanded || returnTracks.length === 0 ? 'rounded-b-[12px]' : ''}`}
+                          style={{
+                            ...(isTrackControlsMinimized ? {} : { width: `${trackControlsWidth}px` }),
+                            ...auxAuraStyle,
                           }}
-                          className="px-1.5 py-0.5 rounded-[4px] border border-[#38bdf8]/45 bg-[#38bdf8]/15 hover:bg-[#38bdf8] hover:text-[#05141c] text-[#0369a1] dark:text-[#7dd3fc] text-[8.5px] font-mono font-bold flex items-center gap-1 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
-                          title="Add Return / Aux Bus inside Master Track (Slots A–L)"
                         >
-                          <Plus className="w-2.5 h-2.5" />
-                          {!isTrackControlsMinimized && <span>+ Return</span>}
-                        </button>
-                      )}
-                    </div>
-                    )}
+                          <div className="tc-smudge-aura" aria-hidden="true" />
+                          <div className={`tc-spine-glow ${!returnsExpanded || returnTracks.length === 0 ? 'rounded-b-full' : ''}`} aria-hidden="true" />
+                          {returnsExpanded && returnTracks.length > 0 && (
+                            <div className="tc-track-divider" aria-hidden="true" />
+                          )}
+                          {!isTrackControlsMinimized && (
+                            <span className="relative z-10 text-[8px] font-mono font-semibold text-[var(--daw-text-subtle)] uppercase tracking-[0.06em]">
+                              Aux Returns (A–L)
+                            </span>
+                          )}
+                          {onAddReturnTrack && (
+                            <button
+                              type="button"
+                              data-testid="add-return-track-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setReturnsExpanded(true);
+                                onAddReturnTrack();
+                              }}
+                              className="relative z-10 px-2 h-[18px] rounded-full border border-[#38bdf8]/45 bg-[#38bdf8]/15 hover:bg-[#38bdf8] hover:text-[#05141c] text-[#0369a1] dark:text-[#7dd3fc] text-[8px] font-mono font-bold flex items-center gap-0.5 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
+                              title="Add Return / Aux Bus inside Master Track (Slots A–L)"
+                            >
+                              <Plus className="w-2.5 h-2.5" />
+                              {!isTrackControlsMinimized && <span>Return</span>}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Nested Return Bus Sub-Rows */}
                   {returnsExpanded &&
-                    returnTracks.map((ret) => {
+                    returnTracks.map((ret, retIdx) => {
+                      const isLastReturnTrack = retIdx === returnTracks.length - 1;
                       const isRetSelected = !isMasterSelected && (ret.id === selectedTrackId || selectedTrackIdSet.has(ret.id));
                       const retAutoLanes = automationVisible ? ret.automationLanes || [] : [];
                       const retAutoH = retAutoLanes.reduce(
@@ -8247,10 +8436,25 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                           </div>
 
                           {/* Return Sticky Right Controls */}
-                          {!hideRightTrackControls && (isTrackControlsMinimized ? (
+                          {!hideRightTrackControls && (() => {
+                            const prevRetColor = retIdx > 0
+                              ? deriveTrackVisualTokens(returnTracks[retIdx - 1].color || '#38bdf8', false, colorMode).railColor
+                              : 'var(--daw-accent)';
+                            const nextRetColor = !isLastReturnTrack
+                              ? deriveTrackVisualTokens(returnTracks[retIdx + 1].color || '#38bdf8', false, colorMode).railColor
+                              : 'transparent';
+                            const retSelfColor = retTokens.railColor || '#38bdf8';
+                            const retAuraStyle = {
+                              '--tc-prev-color': prevRetColor,
+                              '--tc-self-color': retSelfColor,
+                              '--tc-next-color': nextRetColor,
+                            } as React.CSSProperties;
+
+                            return isTrackControlsMinimized ? (
                             <div
                               data-testid={`track-controls-${ret.id}`}
                               data-track-controls="true"
+                              data-return-track-ctrl="true"
                               data-selected={isRetSelected ? 'true' : 'false'}
                               data-timeline-cursor-allow="true"
                               onMouseDown={(e) => {
@@ -8258,28 +8462,38 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 lastInteractionFocusRef.current = 'track';
                                 onSelectTrack(ret.id);
                               }}
-                              className="sticky right-0 w-9 border-l border-b border-[var(--daw-border)] py-1 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
-                              style={{ borderRight: '3px solid #38bdf8' }}
+                              className={`sticky right-0 w-9 border-l border-[var(--daw-border)] py-1.5 flex flex-col items-center justify-between shrink-0 liquid-glass-track-controls z-30 overflow-hidden ${
+                                isLastReturnTrack ? 'rounded-b-[12px]' : ''
+                              }`}
+                              style={retAuraStyle}
                             >
+                              <div className="tc-smudge-aura" aria-hidden="true" />
+                              <div className={`tc-spine-glow ${isLastReturnTrack ? 'rounded-b-full' : ''}`} aria-hidden="true" />
+                              {!isLastReturnTrack && (
+                                <div className="tc-track-divider" aria-hidden="true" />
+                              )}
                               <span
                                 data-testid={`return-bus-badge-${ret.id}`}
-                                className="text-[7.5px] font-mono font-bold text-[#7dd3fc]"
+                                className="relative z-10 text-[7.5px] font-mono font-bold text-[#7dd3fc] w-5 h-5 rounded-[6px] tc-emblem-jewel flex items-center justify-center"
                               >
                                 {ret.returnSlot || 'A'}
                               </span>
-                              <LiveTrackStereoMeter
-                                track={ret}
-                                panRoutingText={retPanRouting}
-                                onUpdateTrack={onUpdateTrack}
-                                onVolumeInteractStart={() => onFocusTrackVolumeAutomation?.(ret.id, ret.volume)}
-                                onVolumeInteractEnd={() => onEndTrackVolumeAutomation?.(ret.id)}
-                                compact
-                              />
+                              <div className="relative z-10">
+                                <LiveTrackStereoMeter
+                                  track={ret}
+                                  panRoutingText={retPanRouting}
+                                  onUpdateTrack={onUpdateTrack}
+                                  onVolumeInteractStart={() => onFocusTrackVolumeAutomation?.(ret.id, ret.volume)}
+                                  onVolumeInteractEnd={() => onEndTrackVolumeAutomation?.(ret.id)}
+                                  compact
+                                />
+                              </div>
                             </div>
                           ) : (
                             <div
                               data-testid={`track-controls-${ret.id}`}
                               data-track-controls="true"
+                              data-return-track-ctrl="true"
                               data-selected={isRetSelected ? 'true' : 'false'}
                               data-timeline-cursor-allow="true"
                               onMouseDown={(e) => {
@@ -8287,30 +8501,33 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 lastInteractionFocusRef.current = 'track';
                                 onSelectTrack(ret.id);
                               }}
-                              className="sticky right-0 border-l border-b border-[var(--daw-border)] px-2 py-1 flex flex-col justify-center gap-[3px] shrink-0 liquid-glass-track-controls z-30 overflow-hidden"
+                              className={`group/tc sticky right-0 border-l border-[var(--daw-border)] pl-2.5 pr-3 py-1.5 flex flex-col justify-center gap-1 shrink-0 liquid-glass-track-controls z-30 overflow-hidden ${
+                                isLastReturnTrack ? 'rounded-b-[12px]' : ''
+                              }`}
                               style={{
                                 width: `${trackControlsWidth}px`,
-                                borderRight: `3px solid #38bdf8`,
-                                outline: isRetSelected
-                                  ? '1px solid color-mix(in srgb, var(--daw-selection) 18%, transparent)'
-                                  : undefined,
-                                outlineOffset: isRetSelected ? '-1px' : undefined,
+                                ...retAuraStyle,
                               }}
                             >
+                              <div className="tc-smudge-aura" aria-hidden="true" />
+                              <div className={`tc-spine-glow ${isLastReturnTrack ? 'rounded-b-full' : ''}`} aria-hidden="true" />
+                              {!isLastReturnTrack && (
+                                <div className="tc-track-divider" aria-hidden="true" />
+                              )}
                               <div
                                 onMouseDown={startTrackControlsResize}
                                 className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-[#57d99f]/45 z-50 transition-colors"
                                 title="Drag side border to resize Track Controls width"
                               />
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <div className="flex items-center gap-1 min-w-0 shrink">
+                              <div className="relative z-10 flex items-center gap-1.5 min-w-0">
+                                <div className="flex items-center gap-1.5 min-w-0 shrink">
                                   <span
                                     data-testid={`return-bus-badge-${ret.id}`}
-                                    className="text-[7.5px] font-mono font-bold uppercase px-1.5 py-0.5 rounded-[4px] bg-[#38bdf8]/15 border border-[#38bdf8]/40 text-[#7dd3fc] shrink-0"
+                                    className="text-[7px] font-mono font-bold uppercase px-1.5 h-[18px] rounded-[6px] tc-emblem-jewel text-[#7dd3fc] flex items-center shrink-0"
                                   >
-                                    RET {ret.returnSlot || 'A'}
+                                    R{ret.returnSlot || 'A'}
                                   </span>
-                                  <span className="text-[10.5px] font-bold text-[#e6ece9] truncate">
+                                  <span className="text-[11px] font-semibold tracking-[-0.01em] text-[var(--daw-text)] truncate">
                                     {ret.name}
                                   </span>
                                 </div>
@@ -8330,16 +8547,16 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                       e.stopPropagation();
                                       onDeleteTrack(ret.id);
                                     }}
-                                    className="p-0.5 rounded-[4px] text-[#74857c] hover:text-red-400 hover:bg-red-950/30 cursor-pointer shrink-0"
+                                    className="w-4 h-4 rounded-full flex items-center justify-center text-[var(--daw-text-subtle)] opacity-40 group-hover/tc:opacity-100 hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer shrink-0 transition-all"
                                     title="Remove Return Bus"
                                   >
-                                    <Trash2 className="w-3 h-3" />
+                                    <Trash2 className="w-2.5 h-2.5" />
                                   </button>
                                 </div>
                               </div>
 
                               <div
-                                className="flex items-center justify-start gap-2 pt-0.5 border-t border-white/[0.06]"
+                                className="relative z-10 flex items-center justify-between gap-2"
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <div className="flex items-center gap-1.5">
@@ -8358,54 +8575,56 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                     }
                                   />
                                   {Boolean(ret.masterFxChain && ret.masterFxChain.length > 0) && (
-                                    <span className="text-[8px] font-mono font-bold px-1 py-0.5 rounded-[4px] bg-[#14231b] border border-[#2d4a3a] text-[#57d99f]">
-                                      FX {ret.masterFxChain!.length}
+                                    <span className="text-[7.5px] font-mono font-bold text-[var(--daw-accent)] opacity-90">
+                                      · FX {ret.masterFxChain!.length}
                                     </span>
                                   )}
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
                                   <button
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       onOpenSpectrumAnalyzer?.(ret.id);
                                     }}
-                                    className="px-1 py-0.5 rounded-[4px] text-[7.5px] font-mono bg-white/[0.04] hover:bg-[var(--daw-accent-soft)] text-[var(--daw-accent)] border border-white/[0.08] cursor-pointer"
+                                    className="px-2 h-[18px] rounded-full text-[7.5px] font-mono font-semibold tc-console-capsule hover:bg-[var(--daw-accent-soft)] text-[var(--daw-accent)] cursor-pointer transition-colors"
                                     title="Inspect Return Bus Spectrum"
                                   >
                                     Spec
                                   </button>
-                                </div>
-                                <span className="h-3.5 w-px bg-white/[0.09] shrink-0" aria-hidden="true" />
-                                <div className="flex items-center gap-0.5 shrink-0">
-                                  <button
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onUpdateTrack(ret.id, { solo: !ret.solo });
-                                    }}
-                                    className={`w-[21px] h-[18px] text-[9px] font-bold rounded-[4px] border flex items-center justify-center cursor-pointer ${
-                                      ret.solo
-                                        ? 'bg-blue-400 border-blue-300 text-stone-950'
-                                        : 'bg-white/[0.05] border-white/[0.08] text-[#a5b5ad] hover:text-white'
-                                    }`}
-                                  >
-                                    S
-                                  </button>
-                                  <button
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onUpdateTrack(ret.id, { mute: !ret.mute });
-                                    }}
-                                    className={`w-[21px] h-[18px] text-[9px] font-bold rounded-[4px] border flex items-center justify-center cursor-pointer ${
-                                      ret.mute
-                                        ? 'bg-red-500 border-red-400 text-white'
-                                        : 'bg-white/[0.05] border-white/[0.08] text-[#a5b5ad] hover:text-white'
-                                    }`}
-                                  >
-                                    M
-                                  </button>
+                                  <div className="flex items-center gap-[2px] p-[2px] rounded-full tc-console-capsule shrink-0">
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onUpdateTrack(ret.id, { solo: !ret.solo });
+                                      }}
+                                      className={`w-[20px] h-[16px] text-[8.5px] font-bold rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                                        ret.solo
+                                          ? 'bg-sky-400 text-slate-950 shadow-[0_0_9px_rgba(56,189,248,0.58)]'
+                                          : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08]'
+                                      }`}
+                                    >
+                                      S
+                                    </button>
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onUpdateTrack(ret.id, { mute: !ret.mute });
+                                      }}
+                                      className={`w-[20px] h-[16px] text-[8.5px] font-bold rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                                        ret.mute
+                                          ? 'bg-rose-500 text-white shadow-[0_0_9px_rgba(244,63,94,0.58)]'
+                                          : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08]'
+                                      }`}
+                                    >
+                                      M
+                                    </button>
+                                  </div>
                                 </div>
                               </div>
                             </div>
-                          ))}
+                          );
+                          })()}
                         </div>
                       );
                     })}
@@ -8535,6 +8754,66 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
               }
               onUpdateTrack(activePopTrack.id, { solidMatte: nextSolid });
             }}
+            onApplyFinishToAll={(nextSolid) => {
+              if (isClipTarget) {
+                tracks.forEach((t) => {
+                  const audioClips = getTrackAudioClips(t).map((c) => ({ ...c, solidMatte: nextSolid }));
+                  const midiClips = getTrackMidiClips(t).map((c) => ({ ...c, solidMatte: nextSolid }));
+                  const updates: Partial<Track> = {};
+                  if (audioClips.length > 0) Object.assign(updates, buildAudioClipUpdates(audioClips));
+                  if (midiClips.length > 0) updates.midiClips = midiClips;
+                  if (Object.keys(updates).length > 0) onUpdateTrack(t.id, updates);
+                });
+                return;
+              }
+              setMasterSolidMatte(nextSolid);
+              tracks.forEach((t) => {
+                const audioClips = getTrackAudioClips(t).map((c) => ({ ...c, solidMatte: nextSolid }));
+                const midiClips = getTrackMidiClips(t).map((c) => ({ ...c, solidMatte: nextSolid }));
+                const updates: Partial<Track> = { solidMatte: nextSolid };
+                if (audioClips.length > 0) Object.assign(updates, buildAudioClipUpdates(audioClips));
+                if (midiClips.length > 0) updates.midiClips = midiClips;
+                onUpdateTrack(t.id, updates);
+              });
+            }}
+            onApplyColorToAll={(hex) => {
+              if (isClipTarget) {
+                tracks.forEach((t) => {
+                  const audioClips = getTrackAudioClips(t).map((c) => ({ ...c, color: hex }));
+                  const midiClips = getTrackMidiClips(t).map((c) => ({ ...c, color: hex }));
+                  const updates: Partial<Track> = {};
+                  if (audioClips.length > 0) Object.assign(updates, buildAudioClipUpdates(audioClips));
+                  if (midiClips.length > 0) updates.midiClips = midiClips;
+                  if (Object.keys(updates).length > 0) onUpdateTrack(t.id, updates);
+                });
+                return;
+              }
+              tracks.forEach((t) => {
+                if (!isReturnTrack(t)) {
+                  onUpdateTrack(t.id, { color: hex });
+                }
+              });
+            }}
+            onApplyToTrackClips={
+              isClipTarget && activePopTrack
+                ? (hex, nextSolid) => {
+                    const audioClips = getTrackAudioClips(activePopTrack).map((c) => ({
+                      ...c,
+                      color: hex,
+                      solidMatte: nextSolid,
+                    }));
+                    const midiClips = getTrackMidiClips(activePopTrack).map((c) => ({
+                      ...c,
+                      color: hex,
+                      solidMatte: nextSolid,
+                    }));
+                    const updates: Partial<Track> = {};
+                    if (audioClips.length > 0) Object.assign(updates, buildAudioClipUpdates(audioClips));
+                    if (midiClips.length > 0) updates.midiClips = midiClips;
+                    if (Object.keys(updates).length > 0) onUpdateTrack(activePopTrack.id, updates);
+                  }
+                : undefined
+            }
             onChangeSymbol={(symId) => {
               if (activePopTrack) {
                 onUpdateTrack(activePopTrack.id, { instrumentSymbol: symId });

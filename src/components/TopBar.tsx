@@ -522,20 +522,26 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
 
-        {/* RIGHT GROUP: 4 Logical Capsules — [Workspace & Theme] · [MIDI & Audio] · [Auto-Save] · [Render] */}
+        {/* RIGHT GROUP: 4 Logical Sculpted Capsules — [Workspace & Theme] · [MIDI & Audio] · [Auto-Save] · [Render] */}
         <div className="flex items-center gap-1.5 relative min-w-0 shrink">
           {/* Capsule 1: Workspace Tools & Appearance */}
-          <div className="flex items-center gap-0.5 p-[2px] rounded-[6px] bg-white/[0.035] border border-white/[0.07] shrink-0">
+          <div
+            className={`flex items-center gap-0.5 px-[3px] h-[24px] rounded-full border shrink-0 transition-colors ${
+              colorMode === 'light'
+                ? 'bg-black/[0.045] border-black/14 shadow-[inset_0_1px_2px_rgba(19,32,26,0.06)]'
+                : 'bg-black/30 border-black/45 shadow-[inset_0_1px_2px_rgba(0,0,0,0.38)]'
+            }`}
+          >
             {onToggleAutoHidePanels && (
               <button
                 type="button"
                 data-testid="topbar-autohide-btn"
                 aria-pressed={autoHidePanels}
                 onClick={onToggleAutoHidePanels}
-                className={`flex items-center gap-1 px-1.5 h-[20px] rounded-[4px] text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`flex items-center gap-1 px-2 h-[18px] rounded-full text-[10px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   autoHidePanels
-                    ? 'bg-[var(--daw-accent-soft)] text-[var(--daw-accent)]'
-                    : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08]'
+                    ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] shadow-[0_0_8px_color-mix(in_srgb,var(--daw-accent)_38%,transparent)]'
+                    : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
                 }`}
                 title="Auto-Hide Side Browser, Track Controls & Bottom Deck (Hover near edges to wake, stays open during dwell)"
               >
@@ -548,13 +554,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                 type="button"
                 data-testid="topbar-history-btn"
                 onClick={onOpenHistoryDrawer}
-                className="flex items-center gap-1 px-1.5 h-[20px] rounded-[4px] text-[10px] font-medium text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="flex items-center gap-1 px-2 h-[18px] rounded-full text-[10px] font-medium text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)] transition-all cursor-pointer whitespace-nowrap shrink-0"
                 title="Undo History & Timeline Snapshots"
               >
                 <History className="w-3 h-3 text-[var(--daw-accent)]" />
                 <span className="hidden lg:inline">History</span>
                 {(snapshotCount > 0 || undoHistoryCount > 0) && (
-                  <span className="text-[9px] font-mono text-[var(--daw-accent)] opacity-85 tabular-nums">
+                  <span className="min-w-[14px] h-[13px] px-1 rounded-full bg-[var(--daw-accent-soft)] text-[8.5px] font-mono font-bold text-[var(--daw-accent)] flex items-center justify-center tabular-nums">
                     {snapshotCount > 0 ? snapshotCount : undoHistoryCount}
                   </span>
                 )}
@@ -565,12 +571,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                 type="button"
                 data-testid="topbar-command-palette-btn"
                 onClick={onOpenCommandPalette}
-                className="flex items-center gap-1 px-1.5 h-[20px] rounded-[4px] text-[10px] font-medium text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="flex items-center gap-1 px-2 h-[18px] rounded-full text-[10px] font-medium text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)] transition-all cursor-pointer whitespace-nowrap shrink-0"
                 title="Open Quick Command Palette (Ctrl/Cmd + K)"
               >
                 <Command className="w-3 h-3 text-[var(--daw-accent)]" />
                 <span className="hidden 2xl:inline">Palette</span>
-                <span className="text-[9px] font-mono opacity-65">⌘K</span>
+                <span className="text-[8.5px] font-mono opacity-65 tracking-tight">⌘K</span>
               </button>
             )}
             {onOpenTutorial && (
@@ -578,7 +584,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 type="button"
                 data-testid="topbar-tutorial-btn"
                 onClick={onOpenTutorial}
-                className="flex items-center gap-1 px-1.5 h-[20px] rounded-[4px] text-[10px] font-medium text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="flex items-center gap-1 px-1.5 h-[18px] rounded-full text-[10px] font-medium text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)] transition-all cursor-pointer whitespace-nowrap shrink-0"
                 title="Open 36-Card Interactive Studio Guide"
                 aria-label="Studio Guide"
               >
@@ -595,17 +601,17 @@ export const TopBar: React.FC<TopBarProps> = ({
               data-daw-theme-trigger="true"
               onClick={handleToggleThemePopover}
               aria-expanded={isThemeMenuOpen}
-              className={`relative w-[22px] h-[20px] rounded-[4px] flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+              className={`relative w-[20px] h-[18px] rounded-full flex items-center justify-center transition-all cursor-pointer shrink-0 ${
                 isThemeMenuOpen
-                  ? 'bg-white/[0.14] text-[var(--daw-text)]'
-                  : 'hover:bg-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                  ? 'bg-[var(--daw-accent-soft)] text-[var(--daw-text)]'
+                  : 'hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
               }`}
               title={`Whole-DAW Color Theme & Sunlit Light Mode: ${activeTheme.name}`}
               aria-label="Theme & Display Settings"
             >
               <Palette className="w-3 h-3" style={{ color: activeTheme.accent }} />
               <span
-                className="absolute bottom-[2px] right-[2px] w-1 h-1 rounded-full"
+                className="absolute bottom-[1.5px] right-[1.5px] w-1 h-1 rounded-full ring-1 ring-black/50"
                 style={{ backgroundColor: activeTheme.accent }}
               />
             </button>
@@ -643,30 +649,38 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {/* Active MIDI Learn Alert Indicator */}
           {isMidiLearning && (
-            <div className="flex items-center gap-1 px-1.5 h-[24px] rounded-[6px] bg-purple-600/80 border border-purple-400/70 text-purple-50 text-[10px] animate-pulse shrink-0">
+            <div className="flex items-center gap-1 px-2 h-[24px] rounded-full bg-purple-600/85 border border-purple-400/60 text-purple-50 text-[9.5px] animate-pulse shrink-0 shadow-[0_0_12px_rgba(168,85,247,0.45)]">
               <Zap className="w-2.5 h-2.5 fill-current text-purple-200" />
-              <span className="font-bold tracking-wide">LEARN</span>
+              <span className="font-bold tracking-wider">LEARN</span>
             </div>
           )}
 
           {/* Capsule 2: Hardware MIDI & Audio Settings */}
-          <div className="flex items-center gap-0.5 p-[2px] rounded-[6px] bg-white/[0.035] border border-white/[0.07] shrink-0">
+          <div
+            className={`flex items-center gap-0.5 px-[3px] h-[24px] rounded-full border shrink-0 transition-colors ${
+              colorMode === 'light'
+                ? 'bg-black/[0.045] border-black/14 shadow-[inset_0_1px_2px_rgba(19,32,26,0.06)]'
+                : 'bg-black/30 border-black/45 shadow-[inset_0_1px_2px_rgba(0,0,0,0.38)]'
+            }`}
+          >
             <button
               type="button"
               onClick={onOpenMidiSettings}
-              className={`flex items-center gap-1 px-1.5 h-[20px] rounded-[4px] text-[10px] font-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1.5 px-2 h-[18px] rounded-full text-[10px] font-mono transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 isMidiActive
                   ? 'bg-[var(--daw-accent-soft)] text-[var(--daw-accent)] font-bold'
-                  : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08]'
+                  : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
               }`}
               title="External Hardware MIDI Controllers & Zero-Delay Engine (Click to Configure)"
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full transition-all shrink-0 ${
                   isMidiActive
-                    ? 'bg-[var(--daw-accent)] scale-125'
+                    ? 'bg-[var(--daw-accent)] shadow-[0_0_6px_var(--daw-accent)] scale-110'
                     : midiDevices && midiDevices.length > 0
-                    ? 'bg-[var(--daw-accent)]/70'
+                    ? 'bg-[var(--daw-accent)]/75'
+                    : colorMode === 'light'
+                    ? 'bg-black/25'
                     : 'bg-white/25'
                 }`}
               />
@@ -676,7 +690,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   : 'MIDI In'}
               </span>
               {lastMidiActivity && isMidiActive && (
-                <span className="text-[9px] text-[var(--daw-accent)] font-mono hidden 2xl:inline tabular-nums">
+                <span className="text-[8.5px] text-[var(--daw-accent)] font-mono hidden 2xl:inline tabular-nums opacity-90">
                   {lastMidiActivity.latencyMs}ms
                 </span>
               )}
@@ -685,10 +699,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={onToggleMidiLearn}
-              className={`flex items-center gap-1 px-1.5 h-[20px] rounded-[4px] text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1 px-2 h-[18px] rounded-full text-[10px] font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 isMidiLearning
-                  ? 'bg-purple-600 text-white animate-pulse'
-                  : 'text-[var(--daw-text-muted)] hover:text-purple-300 hover:bg-white/[0.08]'
+                  ? 'bg-purple-600 text-white shadow-[0_0_10px_rgba(168,85,247,0.5)] animate-pulse'
+                  : 'text-[var(--daw-text-muted)] hover:text-purple-300 hover:bg-purple-500/15'
               }`}
               title="Toggle MIDI Learn Mode (Assign hardware knobs/faders to any control)"
             >
@@ -699,12 +713,12 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={onOpenAudioSettings}
-              className="w-[22px] h-[20px] rounded-[4px] hover:bg-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] transition-colors cursor-pointer flex items-center justify-center shrink-0"
+              className="w-[20px] h-[18px] rounded-full hover:bg-[var(--daw-control-hover-bg)] text-[var(--daw-text-muted)] hover:text-[var(--daw-accent)] transition-all cursor-pointer flex items-center justify-center shrink-0 group"
               title="Audio Engine & Driver Settings (ASIO, Buffer Size, Sample Rate, Latency)"
               aria-label="Audio Engine Settings"
               data-testid="audio-settings-gear-button"
             >
-              <Settings className="w-3 h-3" />
+              <Settings className="w-3 h-3 transition-transform duration-300 group-hover:rotate-45" />
             </button>
           </div>
 
@@ -713,12 +727,18 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => setIsAutoSaveOpen(!isAutoSaveOpen)}
-              className="flex items-center gap-1.5 px-2 h-[24px] rounded-[6px] bg-white/[0.035] hover:bg-white/[0.08] border border-white/[0.07] text-[10px] text-[var(--daw-text-muted)] transition-colors whitespace-nowrap cursor-pointer"
+              className={`flex items-center gap-1.5 px-2.5 h-[24px] rounded-full border text-[10px] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] transition-all whitespace-nowrap cursor-pointer ${
+                colorMode === 'light'
+                  ? 'bg-black/[0.045] hover:bg-black/[0.08] border-black/14 shadow-[inset_0_1px_2px_rgba(19,32,26,0.06)]'
+                  : 'bg-black/30 hover:bg-black/40 border-black/45 shadow-[inset_0_1px_2px_rgba(0,0,0,0.38)]'
+              }`}
               title="Click to configure Auto-Save & Standalone project backup"
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  autoSaveStatus.enabled ? 'bg-[var(--daw-accent)]' : 'bg-stone-500'
+                  autoSaveStatus.enabled
+                    ? 'bg-[var(--daw-accent)] shadow-[0_0_5px_var(--daw-accent)]'
+                    : 'bg-stone-500'
                 }`}
               />
               <span className="font-medium text-[var(--daw-text-muted)] hidden xl:inline">Saved</span>
@@ -804,11 +824,11 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
           </div>
 
-          {/* Primary Action: Render Audio */}
+          {/* Primary Action: Sculpted Render Audio Pill */}
           <button
             type="button"
             onClick={onRenderWav}
-            className="flex items-center gap-1.5 px-2.5 h-[24px] rounded-[6px] bg-[var(--daw-accent-soft)] hover:bg-[var(--daw-accent)] border border-[var(--daw-accent)]/40 hover:border-[var(--daw-accent)] text-[10.5px] font-semibold text-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-1.5 px-3 h-[24px] rounded-full bg-gradient-to-b from-[color-mix(in_srgb,var(--daw-accent)_22%,transparent)] to-[color-mix(in_srgb,var(--daw-accent)_10%,transparent)] hover:from-[var(--daw-accent)] hover:to-[var(--daw-accent-2)] border border-[color-mix(in_srgb,var(--daw-accent)_38%,transparent)] hover:border-transparent text-[10px] font-bold tracking-wide text-[var(--daw-accent)] hover:text-[var(--daw-accent-ink)] shadow-[0_1px_8px_color-mix(in_srgb,var(--daw-accent)_16%,transparent)] hover:shadow-[0_0_14px_color-mix(in_srgb,var(--daw-accent)_40%,transparent)] transition-all whitespace-nowrap shrink-0 cursor-pointer"
             title="Render and Export Audio to WAV"
           >
             <Download className="w-3 h-3" />
@@ -820,222 +840,312 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Row 2: Transport, Apple Glass & Theme Controls, and MIDI/Audio */}
       <div className="flex items-center justify-between px-3 h-11 gap-2">
-        {/* Left Section: Tap, BPM, Time Sig, Metronome */}
+        {/* Left Section: Sculpted Tempo Capsule (Tap + BPM) & Meter/Metronome Capsule */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            data-testid="topbar-tap-tempo-btn"
-            onClick={(e) => handleTapTempo(e)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              resetTapSession();
-            }}
-            className={`px-2 py-1 text-[11px] font-semibold rounded-[5px] border liquid-glass-interactive cursor-pointer transition-all flex items-center gap-1.5 tabular-nums ${
-              isTapFlashing
-                ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-[var(--daw-accent)] shadow-[0_0_10px_var(--daw-accent-ring)] scale-[0.97]'
-                : tapCount > 0
-                ? 'bg-[var(--daw-accent-soft)] text-[var(--daw-accent)] border-[var(--daw-accent-ring)]'
-                : 'bg-white/[0.05] hover:bg-white/[0.1] text-[var(--daw-text-muted)] hover:text-white border-white/[0.08]'
-            }`}
-            title="Tap rhythmically or press Alt+T to set BPM · Shift+Click / Right-Click to reset"
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full transition-all duration-75 ${
-                isTapFlashing || beatPulseOn
-                  ? tapConfidence === 'locked'
-                    ? 'bg-emerald-300 shadow-[0_0_6px_#6ee7b7] scale-125'
-                    : 'bg-[var(--daw-accent)] shadow-[0_0_6px_var(--daw-accent)] scale-125'
-                  : tapCount > 0
-                  ? 'bg-[var(--daw-accent)]/60'
-                  : 'bg-white/25'
-              }`}
-            />
-            <span>Tap</span>
-            {tapCount > 0 && (
-              <span data-testid="topbar-tap-count" className="text-[9.5px] font-mono opacity-90">
-                {tapConfidence === 'locked' ? `✓${tapCount}` : `·${tapCount}`}
-              </span>
-            )}
-          </button>
-
+          {/* Unified Tap + BPM Pill Dock */}
           <div
-            className="flex items-center bg-black/25 px-2 py-1 rounded-[5px] border border-white/[0.08]"
-            title="Project Tempo (BPM) · Type or scroll wheel to adjust (Shift+Wheel for 0.1)"
+            className={`flex items-center gap-0.5 px-[3px] h-[30px] rounded-full border shrink-0 ${
+              colorMode === 'light'
+                ? 'bg-black/[0.045] border-black/14 shadow-[inset_0_1px_2px_rgba(19,32,26,0.08)]'
+                : 'bg-black/32 border-black/50 shadow-[inset_0_1px_3px_rgba(0,0,0,0.48)]'
+            }`}
           >
-            <input
-              type="text"
-              inputMode="decimal"
-              aria-label="Tempo BPM"
-              value={isEditingBpm ? bpmDraft : bpm.toFixed(1)}
-              onFocus={(e) => {
-                setIsEditingBpm(true);
-                setBpmDraft(bpm.toFixed(1));
-                e.currentTarget.select();
+            <button
+              type="button"
+              data-testid="topbar-tap-tempo-btn"
+              onClick={(e) => handleTapTempo(e)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                resetTapSession();
               }}
-              onChange={(e) => {
-                setBpmDraft(e.target.value);
-                const parsed = Number(e.target.value);
-                if (Number.isFinite(parsed) && parsed >= 40 && parsed <= 240) {
-                  onBpmChange(clampTapBpm(parsed));
-                }
-              }}
-              onBlur={() => {
-                const parsed = Number(bpmDraft);
-                if (Number.isFinite(parsed) && parsed > 0) {
-                  onBpmChange(clampTapBpm(parsed));
-                }
-                setIsEditingBpm(false);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+              className={`h-[22px] px-2.5 text-[10.5px] font-semibold rounded-full cursor-pointer transition-all flex items-center gap-1.5 tabular-nums ${
+                isTapFlashing
+                  ? 'bg-gradient-to-b from-[var(--daw-accent)] to-[var(--daw-accent-2)] text-[var(--daw-accent-ink)] shadow-[0_0_12px_var(--daw-accent-ring)] scale-[0.96]'
+                  : tapCount > 0
+                  ? 'bg-[var(--daw-accent-soft)] text-[var(--daw-accent)]'
+                  : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
+              }`}
+              title="Tap rhythmically or press Alt+T to set BPM · Shift+Click / Right-Click to reset"
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full transition-all duration-75 ${
+                  isTapFlashing || beatPulseOn
+                    ? tapConfidence === 'locked'
+                      ? 'bg-emerald-300 shadow-[0_0_7px_#6ee7b7] scale-125'
+                      : 'bg-[var(--daw-accent)] shadow-[0_0_7px_var(--daw-accent)] scale-125'
+                    : tapCount > 0
+                    ? 'bg-[var(--daw-accent)]/65'
+                    : colorMode === 'light'
+                    ? 'bg-black/25'
+                    : 'bg-white/25'
+                }`}
+              />
+              <span>Tap</span>
+              {tapCount > 0 && (
+                <span data-testid="topbar-tap-count" className="text-[9px] font-mono opacity-90">
+                  {tapConfidence === 'locked' ? `✓${tapCount}` : `·${tapCount}`}
+                </span>
+              )}
+            </button>
+
+            {/* Recessed BPM Display Well */}
+            <div
+              className={`flex items-center h-[22px] px-2 rounded-full border ${
+                colorMode === 'light'
+                  ? 'bg-white/55 border-black/10 shadow-[inset_0_1px_2px_rgba(19,32,26,0.06)]'
+                  : 'bg-gradient-to-b from-[#07090b]/85 to-[#0d1113]/70 border-black/45 shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)]'
+              }`}
+              title="Project Tempo (BPM) · Type or scroll wheel to adjust (Shift+Wheel for 0.1)"
+            >
+              <input
+                type="text"
+                inputMode="decimal"
+                aria-label="Tempo BPM"
+                value={isEditingBpm ? bpmDraft : bpm.toFixed(1)}
+                onFocus={(e) => {
+                  setIsEditingBpm(true);
+                  setBpmDraft(bpm.toFixed(1));
+                  e.currentTarget.select();
+                }}
+                onChange={(e) => {
+                  setBpmDraft(e.target.value);
+                  const parsed = Number(e.target.value);
+                  if (Number.isFinite(parsed) && parsed >= 40 && parsed <= 240) {
+                    onBpmChange(clampTapBpm(parsed));
+                  }
+                }}
+                onBlur={() => {
                   const parsed = Number(bpmDraft);
                   if (Number.isFinite(parsed) && parsed > 0) {
                     onBpmChange(clampTapBpm(parsed));
                   }
                   setIsEditingBpm(false);
-                  e.currentTarget.blur();
-                } else if (e.key === 'Escape') {
-                  setIsEditingBpm(false);
-                  e.currentTarget.blur();
-                } else if (e.key === 'ArrowUp') {
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const parsed = Number(bpmDraft);
+                    if (Number.isFinite(parsed) && parsed > 0) {
+                      onBpmChange(clampTapBpm(parsed));
+                    }
+                    setIsEditingBpm(false);
+                    e.currentTarget.blur();
+                  } else if (e.key === 'Escape') {
+                    setIsEditingBpm(false);
+                    e.currentTarget.blur();
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    onBpmChange(clampTapBpm(bpm + (e.shiftKey ? 0.1 : 1)));
+                  } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    onBpmChange(clampTapBpm(bpm - (e.shiftKey ? 0.1 : 1)));
+                  }
+                }}
+                onWheel={(e) => {
                   e.preventDefault();
-                  onBpmChange(clampTapBpm(bpm + (e.shiftKey ? 0.1 : 1)));
-                } else if (e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  onBpmChange(clampTapBpm(bpm - (e.shiftKey ? 0.1 : 1)));
-                }
-              }}
-              onWheel={(e) => {
-                e.preventDefault();
-                const delta = e.deltaY < 0 ? (e.shiftKey ? 0.1 : 1) : (e.shiftKey ? -0.1 : -1);
-                onBpmChange(clampTapBpm(bpm + delta));
-              }}
-              className="w-[3.4rem] bg-transparent font-mono text-xs font-bold tabular-nums text-[var(--daw-text)] focus:outline-none text-right"
+                  const delta = e.deltaY < 0 ? (e.shiftKey ? 0.1 : 1) : (e.shiftKey ? -0.1 : -1);
+                  onBpmChange(clampTapBpm(bpm + delta));
+                }}
+                className="w-[3.2rem] bg-transparent font-mono text-[11px] font-bold tabular-nums text-[var(--daw-accent)] focus:outline-none text-right tracking-tight"
+              />
+              <span className="ml-1 text-[8.5px] font-mono font-semibold text-[var(--daw-text-subtle)] select-none tracking-wider">
+                BPM
+              </span>
+            </div>
+          </div>
+
+          {/* Unified Meter, Metronome & Grid Quantize Capsule */}
+          <div
+            className={`flex items-center gap-1.5 h-[26px] px-2 rounded-full border shrink-0 ${
+              colorMode === 'light'
+                ? 'bg-black/[0.045] border-black/14 shadow-[inset_0_1px_2px_rgba(19,32,26,0.06)]'
+                : 'bg-black/30 border-black/45 shadow-[inset_0_1px_2px_rgba(0,0,0,0.4)]'
+            }`}
+          >
+            <span className="text-[10.5px] font-mono font-semibold text-[var(--daw-text-muted)] tracking-tight tabular-nums select-none">
+              4/4
+            </span>
+
+            <span
+              className={`w-px h-3 shrink-0 ${
+                colorMode === 'light' ? 'bg-black/12' : 'bg-white/[0.08]'
+              }`}
+              aria-hidden="true"
             />
-            <span className="ml-1 text-[9px] font-mono text-[var(--daw-text-subtle)] select-none">BPM</span>
-          </div>
 
-          <div className="hidden xl:flex items-center text-[var(--daw-text-subtle)] px-0.5 font-mono text-xs">
-            |||
-          </div>
-
-          <div className="flex items-center bg-white/[0.05] px-2 py-1 rounded-[5px] border border-white/[0.08] text-xs font-mono font-semibold text-[var(--daw-text-muted)]">
-            4 / 4
-          </div>
-
-          {/* Metronome */}
-          <button
-            onClick={onToggleMetronome}
-            className={`p-1.5 rounded-[5px] border liquid-glass-interactive cursor-pointer ${
-              isMetronomeOn
-                ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-[var(--daw-accent)]'
-                : 'bg-white/[0.05] text-[var(--daw-text-subtle)] hover:text-white border-white/[0.08]'
-            }`}
-            title="Metronome"
-          >
-            <div className="w-2.5 h-2.5 rounded-full border border-current" />
-          </button>
-
-          <span className="hidden lg:inline text-[11px] font-mono text-[var(--daw-text-subtle)]">1 Bar ▾</span>
-        </div>
-
-        {/* Center Section: Play/Pause, Pause (||), Stop (■), Record, Counter, Loop Markers */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          {/* Play / Resume Toggle Button */}
-          <button
-            type="button"
-            data-testid="topbar-play-btn"
-            onClick={() => {
-              void onTogglePlay();
-            }}
-            className={`w-8 h-7 rounded-[5px] flex items-center justify-center liquid-glass-interactive cursor-pointer ${
-              isPlaying
-                ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] shadow-sm'
-                : 'bg-white/[0.08] hover:bg-white/[0.14] text-[var(--daw-accent)] border border-white/[0.08]'
-            }`}
-            title={isPlaying ? 'Pause at Current Position (Space)' : 'Play / Resume (Space)'}
-          >
-            <Play className="w-3.5 h-3.5 fill-current" />
-          </button>
-
-          {/* Two Parallel Lines Pause Button (Stops right here without rewinding playhead) */}
-          <button
-            type="button"
-            data-testid="topbar-pause-btn"
-            onClick={() => {
-              if (onPause) onPause();
-              else if (isPlaying) onTogglePlay();
-            }}
-            className={`w-7 h-7 rounded-[5px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
-              isPlaying
-                ? 'bg-white/[0.1] hover:bg-white/[0.18] text-amber-300 border-amber-400/40'
-                : 'bg-white/[0.05] hover:bg-white/[0.11] text-[var(--daw-text-muted)] hover:text-white border-white/[0.08]'
-            }`}
-            title="Pause (||) — Stop playback at current position without rewinding"
-          >
-            <Pause className="w-3.5 h-3.5 fill-current" />
-          </button>
-
-          {/* Square Stop Button */}
-          <button
-            type="button"
-            data-testid="topbar-stop-btn"
-            onClick={onStop}
-            className="w-7 h-7 rounded-[5px] bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.08] flex items-center justify-center text-[var(--daw-text-muted)] hover:text-white liquid-glass-interactive cursor-pointer"
-            title="Stop & Rewind to Start"
-          >
-            <Square className="w-3 h-3 fill-current" />
-          </button>
-
-          {/* Kill Lingering Reverb / Delay Tails (Ctrl + H) */}
-          {onKillLingeringTails && (
+            {/* Metronome */}
             <button
               type="button"
-              data-testid="topbar-kill-tails-btn"
-              onClick={onKillLingeringTails}
-              className="w-7 h-7 rounded-[5px] bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.08] flex items-center justify-center text-[var(--daw-text-muted)] hover:text-amber-400 liquid-glass-interactive cursor-pointer"
-              title="Kill Lingering Reverb & Delay Tails Immediately (Ctrl+H)"
+              onClick={onToggleMetronome}
+              className={`w-[22px] h-[18px] rounded-full flex items-center justify-center cursor-pointer transition-all overflow-hidden ${
+                isMetronomeOn
+                  ? 'bg-gradient-to-b from-[var(--daw-accent)] to-[var(--daw-accent-2)] text-[var(--daw-accent-ink)] shadow-[0_0_10px_color-mix(in_srgb,var(--daw-accent)_45%,transparent)]'
+                  : 'text-[var(--daw-text-subtle)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
+              }`}
+              title="Metronome"
+              aria-label="Toggle Metronome"
+              aria-pressed={isMetronomeOn}
             >
-              <VolumeX className="w-3.5 h-3.5" />
+              <svg
+                viewBox="0 0 16 16"
+                className="w-3 h-3 shrink-0"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M4.2 13.5L6.6 2.8H9.4L11.8 13.5H4.2Z"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinejoin="round"
+                  opacity={isMetronomeOn ? 0.95 : 0.72}
+                />
+                <g
+                  className={isMetronomeOn ? 'metronome-arm-swing' : ''}
+                  style={
+                    isMetronomeOn
+                      ? ({
+                          '--metro-period': `${Math.max(0.24, Math.min(1.2, 60 / (bpm || 120)))}s`,
+                        } as React.CSSProperties)
+                      : undefined
+                  }
+                >
+                  <line
+                    x1="8"
+                    y1="12.2"
+                    x2="8"
+                    y2="3.9"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="8" cy="6.4" r="1.25" fill="currentColor" />
+                </g>
+              </svg>
             </button>
-          )}
 
-          {/* Record Button */}
-          <button
-            onClick={onToggleRecord}
-            className={`w-7 h-7 rounded-[5px] border flex items-center justify-center liquid-glass-interactive cursor-pointer ${
-              isRecording
-                ? 'bg-red-600 text-white border-red-500 animate-pulse'
-                : 'bg-white/[0.05] hover:bg-white/[0.11] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-red-400'
+            <span
+              className={`hidden lg:inline w-px h-3 shrink-0 ${
+                colorMode === 'light' ? 'bg-black/12' : 'bg-white/[0.08]'
+              }`}
+              aria-hidden="true"
+            />
+
+            <span className="hidden lg:inline text-[10px] font-mono font-medium text-[var(--daw-text-subtle)] select-none tracking-tight">
+              1 Bar ▾
+            </span>
+          </div>
+        </div>
+
+        {/* Center Section: Sculpted Hardware Transport Deck + Position Counter + Loop Capsule */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Unified Recessed Transport Pill Dock */}
+          <div
+            className={`flex items-center gap-0.5 px-[3px] h-[30px] rounded-full border shrink-0 ${
+              colorMode === 'light'
+                ? 'bg-black/[0.045] border-black/14 shadow-[inset_0_1px_2px_rgba(19,32,26,0.08)]'
+                : 'bg-black/32 border-black/50 shadow-[inset_0_1px_3px_rgba(0,0,0,0.48)]'
             }`}
-            title="Record"
           >
-            <Circle className="w-3 h-3 fill-current" />
-          </button>
+            {/* Play / Resume Toggle Button */}
+            <button
+              type="button"
+              data-testid="topbar-play-btn"
+              onClick={() => {
+                void onTogglePlay();
+              }}
+              className={`w-[32px] h-[22px] rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                isPlaying
+                  ? 'bg-gradient-to-b from-[var(--daw-accent)] to-[var(--daw-accent-2)] text-[var(--daw-accent-ink)] shadow-[0_0_12px_color-mix(in_srgb,var(--daw-accent)_50%,transparent)] scale-[1.02]'
+                  : 'bg-[var(--daw-accent-soft)] hover:bg-[color-mix(in_srgb,var(--daw-accent)_26%,transparent)] text-[var(--daw-accent)]'
+              }`}
+              title={isPlaying ? 'Pause at Current Position (Space)' : 'Play / Resume (Space)'}
+            >
+              <Play className="w-3 h-3 fill-current translate-x-[0.5px]" />
+            </button>
+
+            {/* Two Parallel Lines Pause Button (Stops right here without rewinding playhead) */}
+            <button
+              type="button"
+              data-testid="topbar-pause-btn"
+              onClick={() => {
+                if (onPause) onPause();
+                else if (isPlaying) onTogglePlay();
+              }}
+              className={`w-[25px] h-[22px] rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                isPlaying
+                  ? 'bg-amber-400/18 hover:bg-amber-400/28 text-amber-300 shadow-[inset_0_0_0_1px_rgba(251,191,36,0.35)]'
+                  : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
+              }`}
+              title="Pause (||) — Stop playback at current position without rewinding"
+            >
+              <Pause className="w-3 h-3 fill-current" />
+            </button>
+
+            {/* Square Stop Button */}
+            <button
+              type="button"
+              data-testid="topbar-stop-btn"
+              onClick={onStop}
+              className="w-[25px] h-[22px] rounded-full flex items-center justify-center text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)] cursor-pointer transition-all"
+              title="Stop & Rewind to Start"
+            >
+              <Square className="w-2.5 h-2.5 fill-current" />
+            </button>
+
+            {/* Kill Lingering Reverb / Delay Tails (Ctrl + H) */}
+            {onKillLingeringTails && (
+              <button
+                type="button"
+                data-testid="topbar-kill-tails-btn"
+                onClick={onKillLingeringTails}
+                className="w-[25px] h-[22px] rounded-full flex items-center justify-center text-[var(--daw-text-muted)] hover:text-amber-300 hover:bg-amber-400/12 cursor-pointer transition-all"
+                title="Kill Lingering Reverb & Delay Tails Immediately (Ctrl+H)"
+              >
+                <VolumeX className="w-3 h-3" />
+              </button>
+            )}
+
+            {/* Record Button */}
+            <button
+              type="button"
+              onClick={onToggleRecord}
+              className={`w-[25px] h-[22px] rounded-full flex items-center justify-center cursor-pointer transition-all ${
+                isRecording
+                  ? 'bg-gradient-to-b from-red-500 to-red-600 text-white shadow-[0_0_12px_rgba(239,68,68,0.6)] animate-pulse'
+                  : 'text-red-400/80 hover:text-red-400 hover:bg-red-500/15'
+              }`}
+              title="Record"
+            >
+              <Circle className="w-2.5 h-2.5 fill-current" />
+            </button>
+          </div>
 
           {/* Time Position Counter: 1. 1. 1. */}
           <LiveTransportCounter />
 
-          <div className="h-4 w-px bg-white/[0.1] mx-0.5" />
-
-          {/* Loop Marker controls */}
-          <div className="flex items-center gap-1 font-mono text-xs text-[var(--daw-text-muted)]">
-            <span className="hidden lg:inline">1. 1. 1</span>
+          {/* Loop Marker Pill Capsule */}
+          <div
+            className={`flex items-center gap-1.5 h-[26px] px-2 rounded-full border font-mono text-[10px] text-[var(--daw-text-muted)] tabular-nums shrink-0 ${
+              colorMode === 'light'
+                ? 'bg-black/[0.045] border-black/14 shadow-[inset_0_1px_2px_rgba(19,32,26,0.06)]'
+                : 'bg-black/30 border-black/45 shadow-[inset_0_1px_2px_rgba(0,0,0,0.4)]'
+            }`}
+          >
+            <span className="hidden lg:inline opacity-75">1.1.1</span>
             <button
               type="button"
               data-testid="top-bar-loop-btn"
               aria-pressed={Boolean(isLooping)}
               onClick={onToggleLoop}
-              className={`p-1 rounded-[5px] border liquid-glass-interactive cursor-pointer ${
+              className={`w-[20px] h-[18px] rounded-full flex items-center justify-center cursor-pointer transition-all ${
                 isLooping
-                  ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] border-[var(--daw-accent)]'
-                  : 'bg-white/[0.05] text-[var(--daw-text-subtle)] border-white/[0.08]'
+                  ? 'bg-gradient-to-b from-[var(--daw-accent)] to-[var(--daw-accent-2)] text-[var(--daw-accent-ink)] shadow-[0_0_10px_color-mix(in_srgb,var(--daw-accent)_45%,transparent)]'
+                  : 'text-[var(--daw-text-subtle)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
               }`}
               title="Toggle Arrangement Loop"
             >
-              <Repeat className="w-3 h-3" />
+              <Repeat className="w-2.5 h-2.5" />
             </button>
-            <span className="hidden lg:inline">9. 1. 1</span>
+            <span className="hidden lg:inline opacity-75">9.1.1</span>
           </div>
         </div>
 
@@ -1043,52 +1153,78 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           {/* Automation Lane Toggle (Symbol-Only, Shortcut: A) + Record Mode */}
           {onToggleAutomation && (
-            <div className="flex items-center rounded-[5px] border border-white/[0.08] overflow-hidden bg-white/[0.04] shrink-0">
+            <div
+              className={`flex items-center h-6 rounded-full border overflow-hidden shrink-0 transition-colors ${
+                colorMode === 'light'
+                  ? 'border-black/15 bg-black/[0.05]'
+                  : 'border-black/45 bg-black/30 shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)]'
+              }`}
+            >
               <button
                 type="button"
                 data-testid="top-bar-automation-btn"
                 aria-label="Toggle Automation Lanes (A)"
                 aria-pressed={Boolean(automationVisible)}
                 onClick={onToggleAutomation}
-                className={`flex items-center justify-center w-7 h-7 shrink-0 transition-colors cursor-pointer ${
+                className={`flex items-center justify-center w-[26px] h-full shrink-0 transition-all cursor-pointer ${
                   automationVisible
-                    ? 'bg-[var(--daw-accent)] text-[#0a130f]'
-                    : 'text-[var(--daw-text-muted)] hover:text-white hover:bg-white/[0.08]'
+                    ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)]'
+                    : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-[var(--daw-control-hover-bg)]'
                 }`}
                 title="Toggle Ableton-Style Automation Lanes (Shortcut: A)"
               >
                 <svg
                   viewBox="0 0 16 16"
                   fill="none"
-                  className="w-3.5 h-3.5 shrink-0"
+                  className="w-3 h-3 shrink-0"
                   aria-hidden="true"
                 >
                   <path
-                    d="M2 11.5C5 11.5 5.2 4.5 8 4.5C10.8 4.5 11 9.5 14 9.5"
+                    d="M2.2 11.2C4.9 11.2 5.2 4.8 8 4.8C10.8 4.8 11.1 9.6 13.8 9.6"
                     stroke="currentColor"
-                    strokeWidth="1.6"
+                    strokeWidth="1.65"
                     strokeLinecap="round"
                   />
-                  <circle cx="2" cy="11.5" r="1.4" fill="currentColor" />
-                  <circle cx="8" cy="4.5" r="1.4" fill="currentColor" />
-                  <circle cx="14" cy="9.5" r="1.4" fill="currentColor" />
+                  <circle cx="2.2" cy="11.2" r="1.45" fill="currentColor" />
+                  <circle cx="8" cy="4.8" r="1.45" fill="currentColor" />
+                  <circle cx="13.8" cy="9.6" r="1.45" fill="currentColor" />
                 </svg>
               </button>
               {onChangeAutomationRecordMode && (
-                <select
-                  aria-label="Automation record mode"
-                  data-testid="automation-record-mode-select"
-                  value={automationRecordMode}
-                  onChange={(e) =>
-                    onChangeAutomationRecordMode(e.target.value as AutomationRecordMode)
-                  }
-                  className="h-7 bg-black/40 border-l border-white/[0.08] px-1.5 text-[10px] font-mono text-[var(--daw-text-muted)] focus:outline-none cursor-pointer"
+                <div
+                  className={`relative flex items-center h-full border-l ${
+                    colorMode === 'light' ? 'border-black/12' : 'border-black/40'
+                  }`}
                 >
-                  <option value="off">Off</option>
-                  <option value="touch">Touch</option>
-                  <option value="latch">Latch</option>
-                  <option value="write">Write</option>
-                </select>
+                  <select
+                    aria-label="Automation record mode"
+                    data-testid="automation-record-mode-select"
+                    value={automationRecordMode}
+                    onChange={(e) =>
+                      onChangeAutomationRecordMode(e.target.value as AutomationRecordMode)
+                    }
+                    className="h-full appearance-none bg-transparent pl-1.5 pr-4 text-[9.5px] font-medium tracking-wide text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] focus:outline-none cursor-pointer"
+                  >
+                    <option value="off" className="bg-[#15181c] text-[#e6ece9]">Off</option>
+                    <option value="touch" className="bg-[#15181c] text-[#e6ece9]">Touch</option>
+                    <option value="latch" className="bg-[#15181c] text-[#e6ece9]">Latch</option>
+                    <option value="write" className="bg-[#15181c] text-[#e6ece9]">Write</option>
+                  </select>
+                  <svg
+                    viewBox="0 0 12 12"
+                    fill="none"
+                    className="w-2.5 h-2.5 absolute right-1.5 pointer-events-none text-[var(--daw-text-subtle)]"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M3 4.75L6 7.5L9 4.75"
+                      stroke="currentColor"
+                      strokeWidth="1.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
               )}
             </div>
           )}

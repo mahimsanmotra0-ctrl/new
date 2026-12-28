@@ -210,6 +210,9 @@ export const MiniClipPreviewChip: React.FC<MiniClipPreviewChipProps> = ({
     clearHoverTimer();
   };
 
+  const barsCount = Math.max(1, Math.round((previewInfo.clipDur / 4) * 10) / 10);
+  const barLabel = Number.isInteger(barsCount) ? `${barsCount}b` : `${barsCount.toFixed(1)}b`;
+
   return (
     <div
       data-testid="bottom-mini-clip-preview-zone"
@@ -225,30 +228,57 @@ export const MiniClipPreviewChip: React.FC<MiniClipPreviewChipProps> = ({
           clearHoverTimer();
           onClickOpen(previewInfo.targetTab);
         }}
-        className={`flex items-center gap-2 px-2 py-0.5 rounded-[8px] border transition-all duration-150 shrink-0 cursor-pointer group ${
+        className={`flex items-center gap-2.5 pl-2 pr-3 py-1.5 rounded-full border backdrop-blur-2xl transition-all duration-150 shrink-0 cursor-pointer group ${
           isDeckMinimized
             ? isNearHovered
-              ? 'bg-[#121c18]/95 border-[#57d99f]/70 shadow-2xl scale-[1.03]'
-              : 'bg-[#0f1613]/95 border-[#57d99f]/35 shadow-xl'
+              ? 'bg-[#101614]/92 border-white/[0.22] shadow-[0_14px_34px_rgba(0,0,0,0.60)] scale-[1.025]'
+              : 'bg-[#0c1110]/88 border-white/[0.13] shadow-[0_10px_28px_rgba(0,0,0,0.48)]'
             : isNearHovered
-            ? 'bg-[#57d99f]/15 border-[#57d99f]/65'
-            : 'bg-white/[0.05] border-white/[0.11]'
-        } hover:bg-[#57d99f]/15 hover:border-[#57d99f]/65`}
+            ? 'bg-white/[0.09] border-white/[0.22]'
+            : 'bg-white/[0.045] border-white/[0.10]'
+        } hover:bg-[#131b18]/92 hover:border-white/[0.22]`}
+        style={{
+          boxShadow: isNearHovered
+            ? `0 14px 34px rgba(0,0,0,0.58), 0 0 18px color-mix(in srgb, ${previewInfo.color} 22%, transparent)`
+            : undefined,
+        }}
         title={`Hover near or click to open ${
           previewInfo.kind === 'audio' ? 'Audio Waveform Editor' : 'MIDI Piano Roll'
         }${isDeckMinimized ? ' & expand panel' : ''}`}
       >
         <canvas
           ref={canvasRef}
-          className="w-[96px] h-[24px] rounded-[4px] bg-[#0b100d] border border-white/[0.06] shrink-0"
+          className="w-[108px] h-[28px] rounded-full bg-black/55 border border-white/[0.08] shrink-0 px-1"
         />
-        <div className="flex flex-col items-start leading-tight max-w-[92px] min-w-0 text-left">
-          <span className="text-[9.5px] font-semibold text-[#e6ece9] group-hover:text-white truncate w-full">
-            {previewInfo.label}
-          </span>
-          <span className="text-[8px] font-mono text-[#57d99f] uppercase tracking-wider tabular-nums">
-            {previewInfo.kind === 'audio' ? 'WAV' : 'MIDI'} · {previewInfo.badge}
-          </span>
+        <div className="flex flex-col items-start leading-tight max-w-[138px] min-w-0 text-left gap-[2px]">
+          <div className="flex items-center gap-1.5 w-full min-w-0">
+            <span
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{
+                backgroundColor: previewInfo.color,
+                boxShadow: `0 0 6px color-mix(in srgb, ${previewInfo.color} 70%, transparent)`,
+              }}
+              aria-hidden="true"
+            />
+            <span className="text-[10.5px] font-semibold text-[#eef4f1] group-hover:text-white truncate">
+              {previewInfo.label}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 text-[8.5px] font-mono uppercase tracking-wider tabular-nums pl-[14px]">
+            <span style={{ color: previewInfo.color }}>
+              {previewInfo.kind === 'audio' ? 'WAV' : 'MIDI'}
+            </span>
+            <span className="text-white/25">·</span>
+            <span className="text-[#a9bbb2]">{barLabel}</span>
+            <span className="text-white/25">·</span>
+            <span className="text-[#d3e1da]">
+              {previewInfo.kind === 'midi'
+                ? previewInfo.notes.length === 0
+                  ? 'Empty'
+                  : `${previewInfo.notes.length} ${previewInfo.notes.length === 1 ? 'note' : 'notes'}`
+                : previewInfo.badge}
+            </span>
+          </div>
         </div>
       </button>
     </div>

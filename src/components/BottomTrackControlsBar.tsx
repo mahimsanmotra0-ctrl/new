@@ -362,27 +362,88 @@ const CurrentUtilityTrackStrip: React.FC<{
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.clearRect(0, 0, w, h);
+
+          // Recessed gradient well
+          const wellGrad = ctx.createLinearGradient(0, 0, 0, h);
+          wellGrad.addColorStop(0, 'rgba(7, 10, 12, 0.78)');
+          wellGrad.addColorStop(1, 'rgba(13, 17, 19, 0.56)');
+          ctx.fillStyle = wellGrad;
+          ctx.fillRect(0, 0, w, h);
+
           const ok = engine.readTrackMeterTimeDomain(track.id, sampleBufRef.current);
-          ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-          ctx.lineWidth = 1;
+          const midY = h * 0.5;
+
+          // Subtle dotted center baseline
+          ctx.save();
+          ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+          ctx.lineWidth = Math.max(1, dpr * 0.7);
+          ctx.setLineDash([2 * dpr, 3 * dpr]);
           ctx.beginPath();
-          ctx.moveTo(0, h / 2);
-          ctx.lineTo(w, h / 2);
+          ctx.moveTo(0, midY);
+          ctx.lineTo(w, midY);
           ctx.stroke();
+          ctx.restore();
 
           if (ok) {
             const buf = sampleBufRef.current;
             const color = track.color || '#57d99f';
-            ctx.strokeStyle = color;
-            ctx.lineWidth = Math.max(1, dpr * 1.15);
-            ctx.beginPath();
-            for (let x = 0; x < w; x++) {
-              const idx = Math.floor((x / w) * buf.length);
-              const y = h * 0.5 - buf[idx] * (h * 0.42);
-              if (x === 0) ctx.moveTo(x, y);
-              else ctx.lineTo(x, y);
+            const ptsCount = Math.min(64, buf.length);
+            const pts: Array<{ x: number; y: number }> = [];
+            for (let i = 0; i < ptsCount; i++) {
+              const idx = Math.floor((i / Math.max(1, ptsCount - 1)) * (buf.length - 1));
+              pts.push({
+                x: (i / Math.max(1, ptsCount - 1)) * w,
+                y: midY - Math.max(-1, Math.min(1, buf[idx])) * (h * 0.40),
+              });
             }
+
+            const traceCurve = () => {
+              ctx.beginPath();
+              ctx.moveTo(pts[0].x, pts[0].y);
+              for (let i = 1; i < pts.length - 1; i++) {
+                const mx = (pts[i].x + pts[i + 1].x) * 0.5;
+                const my = (pts[i].y + pts[i + 1].y) * 0.5;
+                ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+              }
+              ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+            };
+
+            // Soft area fill fading toward baseline
+            ctx.save();
+            traceCurve();
+            ctx.lineTo(w, midY);
+            ctx.lineTo(0, midY);
+            ctx.closePath();
+            const fg = ctx.createLinearGradient(0, 0, 0, h);
+            fg.addColorStop(0, color);
+            fg.addColorStop(0.5, 'rgba(0,0,0,0)');
+            fg.addColorStop(1, color);
+            ctx.globalAlpha = 0.22;
+            ctx.fillStyle = fg;
+            ctx.fill();
+            ctx.restore();
+
+            // Ambient halo stroke
+            ctx.save();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = Math.max(2.2, dpr * 2.8);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.globalAlpha = 0.18;
+            traceCurve();
             ctx.stroke();
+            ctx.restore();
+
+            // Crisp core line
+            ctx.save();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = Math.max(1.1, dpr * 1.25);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.globalAlpha = 0.95;
+            traceCurve();
+            ctx.stroke();
+            ctx.restore();
           }
         }
       }
@@ -397,11 +458,11 @@ const CurrentUtilityTrackStrip: React.FC<{
   return (
     <div
       style={{ width: `${widthPx}px` }}
-      className="h-full flex flex-col justify-between rounded-[7px] bg-[#0e1412]/92 backdrop-blur-md border border-white/[0.09] shrink-0 relative overflow-hidden select-none"
+      className="h-full flex flex-col justify-between rounded-[7px] bg-[#0e1412]/70 backdrop-blur-md border border-black/35 shrink-0 relative overflow-hidden select-none"
       title="FL-Style Current Track Monitor — automatically mirrors the focused channel"
     >
       <div className="h-[3px] w-full opacity-85" style={{ backgroundColor: accent }} />
-      <div className="px-1.5 pt-1 pb-0.5 flex items-center justify-between gap-1 border-b border-white/[0.06]">
+      <div className="px-1.5 pt-1 pb-0.5 flex items-center justify-between gap-1 border-b border-black/25">
         <span className="text-[7.5px] font-bold text-[#57d99f] tracking-wider uppercase">
           ✦ Current
         </span>
@@ -412,7 +473,7 @@ const CurrentUtilityTrackStrip: React.FC<{
 
       {/* Live Oscilloscope Window */}
       {showOscilloscope && (
-        <div className="mx-1 mt-1 h-[34px] rounded-[4px] bg-black/50 border border-white/[0.07] overflow-hidden shrink-0">
+        <div className="mx-1 mt-1 h-[34px] rounded-[5px] bg-black/40 border border-black/40 shadow-[inset_0_1px_3px_rgba(0,0,0,0.45)] overflow-hidden shrink-0">
           <canvas ref={scopeCanvasRef} className="w-full h-full block" />
         </div>
       )}
@@ -434,12 +495,12 @@ const CurrentUtilityTrackStrip: React.FC<{
       </div>
 
       {showAnalyzeButton && (
-        <div className="px-1 py-1 border-t border-white/[0.06] bg-black/25 flex items-center justify-center shrink-0">
+        <div className="px-1 py-1 border-t border-black/25 bg-black/20 flex items-center justify-center shrink-0">
           <button
             type="button"
             disabled={!track}
             onClick={() => track && onOpenAbleEqPro?.(track.id)}
-            className="w-full py-0.5 rounded-[3px] bg-white/[0.05] hover:bg-[var(--daw-accent)] hover:text-stone-950 text-[7.5px] font-bold cursor-pointer transition-colors disabled:opacity-35"
+            className="w-full py-0.5 rounded-[4px] bg-black/25 hover:bg-[var(--daw-accent)] hover:text-stone-950 text-[7.5px] font-bold cursor-pointer transition-colors disabled:opacity-35"
           >
             Analyze EQ
           </button>
@@ -1234,14 +1295,14 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         }}
         className={`h-full flex flex-col justify-between rounded-[8px] border transition-colors shrink-0 relative overflow-hidden cursor-pointer ${
           isSelected
-            ? 'bg-[color-mix(in_srgb,var(--daw-accent)_10%,rgba(10,12,14,0.78))] border-[var(--daw-accent)]'
-            : 'liquid-glass-mixer-strip border-white/[0.08] hover:border-white/[0.18]'
+            ? 'bg-[color-mix(in_srgb,var(--daw-accent)_12%,rgba(44,50,58,0.34))] backdrop-blur-xl border-[var(--daw-accent)]'
+            : 'liquid-glass-mixer-strip border-black/30 hover:border-black/50'
         }`}
       >
         {/* Top Accent Strip + Track Badge + Name + VCA / Spill / Pin */}
         <div className="shrink-0">
           <div className="h-[3px] w-full" style={{ backgroundColor: trackColor }} />
-          <div className="px-1 pt-0.5 pb-0.5 flex items-center justify-between gap-0.5 border-b border-white/[0.06]">
+          <div className="px-1 pt-0.5 pb-0.5 flex items-center justify-between gap-0.5 border-b border-black/20">
             <span
               className={`px-1 py-[0.5px] rounded-[3px] text-[7.5px] font-bold tabular-nums shrink-0 ${
                 isSelected ? 'text-stone-950' : 'bg-white/[0.07] text-[var(--daw-text)]'
@@ -1261,7 +1322,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
           {/* Micro Utility Badges: VCA tag, Bus Spill, Return Flip, Snapshot Isolate Pin, Notepad */}
           {density.showMicroBadges && (
           <div
-            className="px-1 py-[2px] flex items-center justify-between gap-0.5 bg-black/20 border-b border-white/[0.05] text-[7px]"
+            className="px-1 py-[2px] flex items-center justify-between gap-0.5 bg-black/10 border-b border-black/20 text-[7px]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-0.5 min-w-0">
@@ -1386,7 +1447,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         {/* Collapsible View Matrix Section 1: I/O & Monitoring */}
         {density.showIo && (
           <div
-            className="px-1 py-0.5 space-y-0.5 border-b border-white/[0.06] bg-black/15 text-[7px] shrink-0"
+            className="px-1 py-0.5 space-y-0.5 border-b border-black/20 bg-black/10 text-[7px] shrink-0"
             onClick={(e) => e.stopPropagation()}
           >
             {trk.type === 'audio' ? (
@@ -1459,7 +1520,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         {/* Collapsible View Matrix Section 2: Console Strip (Trim, EQ Curve, Comp/Drive, Phase/Swap) */}
         {density.showConsoleStrip && (
           <div
-            className="px-1 py-0.5 space-y-0.5 border-b border-white/[0.06] bg-black/20 shrink-0"
+            className="px-1 py-0.5 space-y-0.5 border-b border-black/20 bg-black/10 shrink-0"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-0.5">
@@ -1638,7 +1699,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
 
         {/* Stereo Separation + Balance/Split Pan + M / S(SoloSafe) / PFL / Arm */}
         <div
-          className={`px-1 border-t border-white/[0.06] flex flex-col shrink-0 bg-black/25 ${
+          className={`px-1 border-t border-black/20 flex flex-col shrink-0 bg-black/10 ${
             density.tier === 'micro' ? 'py-[2px] gap-[2px]' : 'py-0.5 gap-0.5'
           }`}
           onClick={(e) => e.stopPropagation()}
@@ -1992,12 +2053,12 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         style={{ width: `${Math.max(88, stripWidthPx)}px` }}
         className={`h-full flex flex-col justify-between rounded-[8px] border shrink-0 relative overflow-hidden cursor-pointer transition-colors ${
           isMasterSelected
-            ? 'bg-[color-mix(in_srgb,var(--daw-accent)_14%,rgba(16,22,24,0.62))] border-[var(--daw-accent)] shadow-[0_0_14px_color-mix(in_srgb,var(--daw-accent)_24%,transparent)]'
-            : 'liquid-glass-mixer-strip border-white/[0.12] hover:border-[var(--daw-accent)]/55'
+            ? 'bg-[color-mix(in_srgb,var(--daw-accent)_14%,rgba(44,50,58,0.36))] backdrop-blur-xl border-[var(--daw-accent)] shadow-[0_0_14px_color-mix(in_srgb,var(--daw-accent)_22%,transparent)]'
+            : 'liquid-glass-mixer-strip border-black/35 hover:border-[var(--daw-accent)]/55'
         }`}
       >
         <div className="h-[3px] w-full bg-[var(--daw-accent)]" />
-        <div className="px-1.5 py-0.5 flex items-center justify-between border-b border-white/[0.07]">
+        <div className="px-1.5 py-0.5 flex items-center justify-between border-b border-black/20">
           <span className="px-1 py-[0.5px] rounded-[3px] bg-[var(--daw-accent)] text-stone-950 font-bold text-[7.5px]">
             M
           </span>
@@ -2047,7 +2108,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         {/* Master Quick Control Room + EQ/Lim + Master Jack */}
         {density.showMasterControlButtons && (
         <div
-          className="px-1 py-1 border-t border-white/[0.07] space-y-1 bg-black/25 shrink-0"
+          className="px-1 py-1 border-t border-black/20 space-y-1 bg-black/10 shrink-0"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center gap-0.5">
@@ -2229,7 +2290,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
       data-testid="bottom-track-controls-bar"
       style={isFloating ? undefined : { height: `${resolvedHeightPx}px` }}
       className={`${
-        isFloating ? 'flex-1 min-h-0' : 'shrink-0 border-t border-b border-white/[0.1]'
+        isFloating ? 'flex-1 min-h-0' : 'shrink-0 border-t border-b border-black/30'
       } w-full liquid-glass-mixer flex flex-col text-[10px] font-mono select-none relative`}
     >
       {/* Top Vertical Resize Handle (Docked Mode Only) */}
@@ -2251,7 +2312,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
       )}
 
       {/* Organized 2-Tier Console Header: Primary Actions (Row 1) + View & Utility Strip (Row 2) */}
-      <div className="border-b border-white/[0.07] bg-black/35 flex flex-col shrink-0">
+      <div className="border-b border-black/20 bg-transparent flex flex-col shrink-0">
         {/* Tier 1: Brand, Console Density, Add Channels, Routing & Window Controls */}
         <div
           onDoubleClick={(e) => {
@@ -2477,10 +2538,10 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
         </div>
 
         {/* Tier 2: View Matrix, Routing Strings, Meter/Trim/Dock Utilities, VCA & Snapshots */}
-        <div className="h-[26px] px-2.5 flex items-center justify-between gap-2 bg-black/20">
+        <div className="h-[26px] px-2.5 flex items-center justify-between gap-2 bg-transparent">
           <div className="flex items-center gap-2 min-w-0 overflow-x-auto no-scrollbar">
             {/* View Matrix Strip Modules */}
-            <div className="flex items-center gap-0.5 bg-black/40 p-[2px] rounded-[6px] border border-white/[0.07] text-[9px] shrink-0">
+            <div className="flex items-center gap-0.5 bg-black/20 p-[2px] rounded-[6px] border border-black/25 text-[9px] shrink-0">
               <span className="px-1.5 text-[7.5px] uppercase tracking-wider text-[var(--daw-text-subtle)] font-semibold hidden sm:inline">
                 View
               </span>
@@ -2840,7 +2901,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
             const maxScroll = Math.max(0, sc.scrollWidth - sc.clientWidth);
             sc.scrollTo({ left: ratio * maxScroll, behavior: 'smooth' });
           }}
-          className="h-[10px] px-2 bg-black/40 border-b border-white/[0.06] flex items-center gap-[2px] cursor-pointer relative shrink-0"
+          className="h-[10px] px-2 bg-transparent border-b border-black/20 flex items-center gap-[2px] cursor-pointer relative shrink-0"
           title="Track Minimap — Click anywhere to jump horizontally across mixer strips"
         >
           {centerInserts.map((t) => {
@@ -2894,7 +2955,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
 
             {/* Return / Send Buses behind a subtle Frosted Divider */}
             {returnTracks.length > 0 && (
-              <div className="flex items-stretch gap-1.5 shrink-0 pl-2 ml-0.5 border-l border-white/[0.1] bg-white/[0.015] rounded-r-[8px] pr-1">
+              <div className="flex items-stretch gap-1.5 shrink-0 pl-2 ml-0.5 border-l border-black/20 bg-transparent rounded-r-[8px] pr-1">
                 {returnTracks.map((ret, idx) => renderTrackStrip(ret, idx, true))}
               </div>
             )}
@@ -2917,7 +2978,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
                 resizeStartRef.current = { x: e.clientX, width: inspectorWidth };
                 setIsResizingSide(true);
               }}
-              className="w-1.5 h-full flex items-center justify-center cursor-ew-resize shrink-0 group border-l border-white/[0.08] hover:bg-[var(--daw-accent)]/25 transition-colors"
+              className="w-1.5 h-full flex items-center justify-center cursor-ew-resize shrink-0 group border-l border-black/25 hover:bg-[var(--daw-accent)]/25 transition-colors"
             >
               <div
                 className={`w-[2px] h-10 rounded-full ${
@@ -2932,7 +2993,7 @@ export const BottomTrackControlsBar: React.FC<BottomTrackControlsBarProps> = ({
               className="h-full liquid-glass-mixer-panel flex flex-col justify-between shrink-0 overflow-hidden"
             >
               {/* Inspector Header + Tab Switch */}
-              <div className="px-2 py-1 border-b border-white/[0.07] flex items-center justify-between gap-1 bg-white/[0.02] shrink-0">
+              <div className="px-2 py-1 border-b border-black/20 flex items-center justify-between gap-1 bg-transparent shrink-0">
                 <div className="flex items-center gap-1 min-w-0">
                   <button
                     type="button"
