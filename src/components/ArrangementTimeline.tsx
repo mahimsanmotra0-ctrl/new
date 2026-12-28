@@ -355,6 +355,8 @@ interface ArrangementTimelineProps {
   onAutoRouteTrackMixer?: (trackId: string) => void;
   liveRecordingPreview?: LiveRecordingPreviewSnapshot | null;
   trackInputDevices?: AudioDeviceOption[];
+  allTracksSolidMatte?: boolean;
+  onSetAllTracksSolidMatte?: (solidMatte: boolean) => void;
 }
 
 const GRID_DIVISIONS: Array<{ id: GridDivision; label: string }> = [
@@ -459,6 +461,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
   onAutoRouteTrackMixer,
   liveRecordingPreview = null,
   trackInputDevices = [],
+  allTracksSolidMatte,
+  onSetAllTracksSolidMatte,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const timelineCanvasRef = useRef<HTMLDivElement | null>(null);
@@ -644,7 +648,19 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
     clipKind?: 'audio' | 'midi';
     rect: DOMRect;
   } | null>(null);
-  const [masterSolidMatte, setMasterSolidMatte] = useState<boolean>(false);
+  const [localMasterSolidMatte, setLocalMasterSolidMatte] = useState<boolean>(false);
+  const masterSolidMatte =
+    allTracksSolidMatte !== undefined ? allTracksSolidMatte : localMasterSolidMatte;
+  const setMasterSolidMatte = useCallback(
+    (nextSolid: boolean) => {
+      if (onSetAllTracksSolidMatte) {
+        onSetAllTracksSolidMatte(nextSolid);
+      } else {
+        setLocalMasterSolidMatte(nextSolid);
+      }
+    },
+    [onSetAllTracksSolidMatte]
+  );
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
   const [editingTrackDraft, setEditingTrackDraft] = useState<string>('');
   const [editingClip, setEditingClip] = useState<{
@@ -4197,7 +4213,12 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                 masterSolidMatte ||
                 (visibleArrangementTracks.length > 0 && visibleArrangementTracks.every((t) => Boolean(t.solidMatte)));
               const headerMatteBg = headerIsMatte
-                ? firstVisTokens?.clipBodySolidBg || '#284a40'
+                ? deriveTrackVisualTokens(
+                    firstVisTrack?.color || '#284a40',
+                    false,
+                    colorMode,
+                    { solidMatte: true }
+                  ).clipBodySolidBg
                 : undefined;
               const isBrightHeaderMatte =
                 headerIsMatte && headerMatteBg ? getRelativeLuminance(headerMatteBg) > 0.42 : false;
@@ -8005,7 +8026,8 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       ? deriveTrackVisualTokens(
                           lastVisTrack?.color || '#284a40',
                           false,
-                          colorMode
+                          colorMode,
+                          { solidMatte: true }
                         ).clipBodySolidBg
                       : undefined;
                     const isBrightMasterMatte =
@@ -8094,10 +8116,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       {/* Master Row 1: Sculpted Prism Emblem + Master Title + Ret Pill + Capsule Meter */}
                       <div className="relative z-10 flex items-center gap-1.5 min-w-0">
                         <div className="flex items-center gap-1.5 shrink-0 min-w-0">
-                          <span className="w-[22px] h-[22px] rounded-[7px] tc-emblem-jewel shrink-0 flex items-center justify-center text-[var(--daw-accent)]">
+                          <span className="w-[22px] h-[22px] rounded-[7px] tc-emblem-jewel shrink-0 flex items-center justify-center text-[var(--daw-accent)] tc-matte-ink">
                             <Volume2 className="w-3.5 h-3.5" />
                           </span>
-                          <span className="text-[11.5px] font-bold tracking-[-0.01em] text-[var(--daw-text)] whitespace-nowrap">
+                          <span className="text-[11.5px] font-bold tracking-[-0.01em] text-[var(--daw-text)] whitespace-nowrap tc-matte-ink">
                             Master
                           </span>
                           <button
@@ -8240,14 +8262,38 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                       const auxNextColor = returnsExpanded && returnTracks[0]
                         ? deriveTrackVisualTokens(returnTracks[0].color || '#38bdf8', false, colorMode).railColor
                         : 'transparent';
+                      const lastVisTrack = visibleArrangementTracks[visibleArrangementTracks.length - 1];
+                      const auxIsMatte =
+                        masterSolidMatte ||
+                        (visibleArrangementTracks.length > 0 && visibleArrangementTracks.every((t) => Boolean(t.solidMatte)));
+                      const auxMatteBg = auxIsMatte
+                        ? deriveTrackVisualTokens(
+                            returnTracks[0]?.color || lastVisTrack?.color || '#284a40',
+                            false,
+                            colorMode,
+                            { solidMatte: true }
+                          ).clipBodySolidBg
+                        : undefined;
+                      const isBrightAuxMatte =
+                        auxIsMatte && auxMatteBg ? getRelativeLuminance(auxMatteBg) > 0.42 : false;
                       const auxAuraStyle = {
                         '--tc-prev-color': 'var(--daw-accent)',
-                        '--tc-self-color': returnsExpanded && returnTracks[0] ? auxNextColor : '#38bdf8',
+                        '--tc-self-color': auxIsMatte ? auxMatteBg : (returnsExpanded && returnTracks[0] ? auxNextColor : '#38bdf8'),
                         '--tc-next-color': auxNextColor,
+                        ...(auxIsMatte
+                          ? {
+                              '--tc-matte-bg': auxMatteBg,
+                              '--tc-matte-ink': isBrightAuxMatte ? '#0f1713' : '#ffffff',
+                              '--tc-matte-muted': isBrightAuxMatte ? 'rgba(15, 23, 19, 0.72)' : 'rgba(255, 255, 255, 0.80)',
+                              '--tc-matte-chip-bg': isBrightAuxMatte ? 'rgba(10, 18, 14, 0.14)' : 'rgba(0, 0, 0, 0.24)',
+                              '--tc-matte-chip-border': isBrightAuxMatte ? 'rgba(10, 18, 14, 0.24)' : 'rgba(255, 255, 255, 0.20)',
+                            }
+                          : {}),
                       } as React.CSSProperties;
                       return (
                         <div
                           data-master-track-ctrl="true"
+                          data-solid-matte={auxIsMatte ? 'true' : 'false'}
                           className={`sticky right-0 border-l border-[var(--daw-border)] overflow-hidden flex items-center justify-between shrink-0 liquid-glass-track-controls z-30 ${
                             isTrackControlsMinimized ? 'w-9 justify-center px-0' : 'pl-2.5 pr-3'
                           } ${!returnsExpanded || returnTracks.length === 0 ? 'rounded-b-[12px]' : ''}`}
@@ -8262,7 +8308,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             <div className="tc-track-divider" aria-hidden="true" />
                           )}
                           {!isTrackControlsMinimized && (
-                            <span className="relative z-10 text-[8px] font-mono font-semibold text-[var(--daw-text-subtle)] uppercase tracking-[0.06em]">
+                            <span className="relative z-10 text-[8px] font-mono font-semibold text-[var(--daw-text-subtle)] uppercase tracking-[0.06em] tc-matte-muted">
                               Aux Returns (A–L)
                             </span>
                           )}
@@ -8443,11 +8489,28 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                             const nextRetColor = !isLastReturnTrack
                               ? deriveTrackVisualTokens(returnTracks[retIdx + 1].color || '#38bdf8', false, colorMode).railColor
                               : 'transparent';
-                            const retSelfColor = retTokens.railColor || '#38bdf8';
+                            const retIsMatte = Boolean(ret.solidMatte || masterSolidMatte);
+                            const retMatteBg = retIsMatte
+                              ? deriveTrackVisualTokens(ret.color || '#38bdf8', isRetSelected, colorMode, {
+                                  solidMatte: true,
+                                }).clipBodySolidBg
+                              : undefined;
+                            const isBrightRetMatte =
+                              retIsMatte && retMatteBg ? getRelativeLuminance(retMatteBg) > 0.42 : false;
+                            const retSelfColor = retIsMatte ? retMatteBg : retTokens.railColor || '#38bdf8';
                             const retAuraStyle = {
                               '--tc-prev-color': prevRetColor,
                               '--tc-self-color': retSelfColor,
                               '--tc-next-color': nextRetColor,
+                              ...(retIsMatte
+                                ? {
+                                    '--tc-matte-bg': retMatteBg,
+                                    '--tc-matte-ink': isBrightRetMatte ? '#0f1713' : '#ffffff',
+                                    '--tc-matte-muted': isBrightRetMatte ? 'rgba(15, 23, 19, 0.72)' : 'rgba(255, 255, 255, 0.80)',
+                                    '--tc-matte-chip-bg': isBrightRetMatte ? 'rgba(10, 18, 14, 0.14)' : 'rgba(0, 0, 0, 0.24)',
+                                    '--tc-matte-chip-border': isBrightRetMatte ? 'rgba(10, 18, 14, 0.24)' : 'rgba(255, 255, 255, 0.20)',
+                                  }
+                                : {}),
                             } as React.CSSProperties;
 
                             return isTrackControlsMinimized ? (
@@ -8456,6 +8519,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               data-track-controls="true"
                               data-return-track-ctrl="true"
                               data-selected={isRetSelected ? 'true' : 'false'}
+                              data-solid-matte={retIsMatte ? 'true' : 'false'}
                               data-timeline-cursor-allow="true"
                               onMouseDown={(e) => {
                                 e.stopPropagation();
@@ -8474,7 +8538,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               )}
                               <span
                                 data-testid={`return-bus-badge-${ret.id}`}
-                                className="relative z-10 text-[7.5px] font-mono font-bold text-[#7dd3fc] w-5 h-5 rounded-[6px] tc-emblem-jewel flex items-center justify-center"
+                                className="relative z-10 text-[7.5px] font-mono font-bold text-[#7dd3fc] w-5 h-5 rounded-[6px] tc-emblem-jewel flex items-center justify-center tc-matte-ink"
                               >
                                 {ret.returnSlot || 'A'}
                               </span>
@@ -8495,6 +8559,7 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                               data-track-controls="true"
                               data-return-track-ctrl="true"
                               data-selected={isRetSelected ? 'true' : 'false'}
+                              data-solid-matte={retIsMatte ? 'true' : 'false'}
                               data-timeline-cursor-allow="true"
                               onMouseDown={(e) => {
                                 e.stopPropagation();
@@ -8523,11 +8588,11 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                                 <div className="flex items-center gap-1.5 min-w-0 shrink">
                                   <span
                                     data-testid={`return-bus-badge-${ret.id}`}
-                                    className="text-[7px] font-mono font-bold uppercase px-1.5 h-[18px] rounded-[6px] tc-emblem-jewel text-[#7dd3fc] flex items-center shrink-0"
+                                    className="text-[7px] font-mono font-bold uppercase px-1.5 h-[18px] rounded-[6px] tc-emblem-jewel text-[#7dd3fc] flex items-center shrink-0 tc-matte-ink"
                                   >
                                     R{ret.returnSlot || 'A'}
                                   </span>
-                                  <span className="text-[11px] font-semibold tracking-[-0.01em] text-[var(--daw-text)] truncate">
+                                  <span className="text-[11px] font-semibold tracking-[-0.01em] text-[var(--daw-text)] truncate tc-matte-ink">
                                     {ret.name}
                                   </span>
                                 </div>
@@ -8764,6 +8829,10 @@ const ArrangementTimelineInner: React.FC<ArrangementTimelineProps> = ({
                   if (midiClips.length > 0) updates.midiClips = midiClips;
                   if (Object.keys(updates).length > 0) onUpdateTrack(t.id, updates);
                 });
+                return;
+              }
+              if (onSetAllTracksSolidMatte) {
+                onSetAllTracksSolidMatte(nextSolid);
                 return;
               }
               setMasterSolidMatte(nextSolid);

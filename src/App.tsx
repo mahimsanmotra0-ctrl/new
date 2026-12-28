@@ -251,6 +251,9 @@ export default function App() {
   const [globalGlowLevel, setGlobalGlowLevel] = useState<number>(
     initialAppearance.globalGlowLevel ?? DEFAULT_GLOBAL_GLOW_LEVEL
   );
+  const [allTracksSolidMatte, setAllTracksSolidMatte] = useState<boolean>(
+    Boolean(initialAppearance.allTracksSolidMatte)
+  );
   const [displaySettings, setDisplaySettings] = useState<DawDisplaySettings>(
     initialAppearance.display
   );
@@ -276,6 +279,7 @@ export default function App() {
       highContrastLevel,
       globalGlowEnabled,
       globalGlowLevel,
+      allTracksSolidMatte,
       display: displaySettings,
     });
   }, [
@@ -286,6 +290,7 @@ export default function App() {
     highContrastLevel,
     globalGlowEnabled,
     globalGlowLevel,
+    allTracksSolidMatte,
     displaySettings,
   ]);
 
@@ -1637,6 +1642,30 @@ export default function App() {
       return nextProject;
     });
   };
+
+  const handleSetAllTracksSolidMatte = useCallback((nextSolid: boolean) => {
+    setAllTracksSolidMatte(nextSolid);
+    setProject((p) => {
+      const nextTracks = p.tracks.map((t) => {
+        const audioClips = getTrackAudioClips(t).map((c) => ({ ...c, solidMatte: nextSolid }));
+        const midiClips = getTrackMidiClips(t).map((c) => ({ ...c, solidMatte: nextSolid }));
+        const nextTrack: Track = {
+          ...t,
+          solidMatte: nextSolid,
+          ...(audioClips.length > 0 ? buildAudioClipUpdates(audioClips) : {}),
+          ...(midiClips.length > 0 ? { midiClips } : {}),
+        };
+        audioEngine.registerTrack(nextTrack);
+        return nextTrack;
+      });
+      const nextProject: ProjectState = {
+        ...p,
+        tracks: nextTracks,
+      };
+      projectRef.current = nextProject;
+      return nextProject;
+    });
+  }, []);
 
   const handleRecordNotesUndoSnapshot = (trackId: string, preStrokeNotes: MidiNote[]) => {
     const snap: ProjectState = {
@@ -6688,6 +6717,8 @@ export default function App() {
         onChangeColorMode={setColorMode}
         glassBlend={glassBlend}
         onChangeGlassBlend={setGlassBlend}
+        allTracksSolidMatte={allTracksSolidMatte}
+        onSetAllTracksSolidMatte={handleSetAllTracksSolidMatte}
         highContrast={highContrast}
         highContrastLevel={highContrastLevel}
         onToggleHighContrast={() => setHighContrast((hc) => !hc)}
@@ -7057,6 +7088,8 @@ export default function App() {
           onAutoRouteTrackMixer={handleAutoRouteTrackMixer}
           liveRecordingPreview={liveRecordingPreview}
           trackInputDevices={trackInputDevices}
+          allTracksSolidMatte={allTracksSolidMatte}
+          onSetAllTracksSolidMatte={handleSetAllTracksSolidMatte}
         />
 
         {/* Floating Frosted Bottom Dock: Piano Roll, Sequencer, Instruments, Drum Rack, FX Strip, Docked Spectrum */}

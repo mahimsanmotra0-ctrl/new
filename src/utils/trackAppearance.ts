@@ -332,11 +332,12 @@ export function deriveTrackVisualTokens(
     const headerInk = matteHeaderLum > 0.36 ? '#101814' : '#ffffff';
 
     const noteAndWaveInk = bodyIsVeryBright ? '#101814' : '#ffffff';
-    const gridInk = bodyIsVeryBright ? '#0c1511' : '#ffffff';
-    const gridMajor = hexToRgba(gridInk, isSelected ? 0.42 : 0.34);
-    const gridBar = hexToRgba(gridInk, isSelected ? 0.30 : 0.24);
-    const gridBeat = hexToRgba(gridInk, isSelected ? 0.18 : 0.14);
-    const gridSub = hexToRgba(gridInk, isSelected ? 0.10 : 0.075);
+    const useDarkGridInk = bodyLum > 0.24;
+    const gridInk = useDarkGridInk ? '#0c1511' : '#ffffff';
+    const gridMajor = hexToRgba(gridInk, isSelected ? 0.46 : 0.38);
+    const gridBar = hexToRgba(gridInk, isSelected ? 0.32 : 0.26);
+    const gridBeat = hexToRgba(gridInk, isSelected ? 0.19 : 0.15);
+    const gridSub = hexToRgba(gridInk, isSelected ? 0.105 : 0.08);
 
     const outlineHex = bodyIsVeryBright
       ? mixHexColors(matteBodyHex, '#0c1612', 0.30)

@@ -4484,6 +4484,11 @@ export const PianoRollDeck: React.FC<PianoRollDeckProps> = ({
       data-dock-zone="true"
       data-testid={isMinimized && autoHideEnabled ? 'piano-roll-autohide-wake' : 'piano-roll-deck'}
       data-active-tab={activeTab}
+      data-mixer-only={
+        showDeckMinimized && trackControlsPlacement === 'bottom' && !isMixerFloating
+          ? 'true'
+          : 'false'
+      }
       onMouseEnter={() => {
         clearDeckAutoHide();
       }}

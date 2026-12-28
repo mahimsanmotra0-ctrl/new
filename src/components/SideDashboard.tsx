@@ -1302,15 +1302,17 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
         }`}
         title="Drag edge to resize Studio Browser (Double-click to reset width)"
       />
-      {/* Side Bar Header with Minimize Button */}
-      <div className="p-2 border-b border-white/[0.08] flex items-center justify-between bg-white/[0.025] shrink-0">
-        <div className="flex items-center gap-1.5">
-          <SlidersHorizontal className="w-3.5 h-3.5 text-[#88bba3]" />
-          <span className="font-bold text-xs text-[#e6ece9] tracking-wide">Studio Browser</span>
+      {/* Minimal Studio Browser Header */}
+      <div className="sb-header px-3 py-2.5 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--daw-text-muted)] shrink-0" />
+          <div className="font-semibold text-[11.5px] text-[var(--daw-text)] tracking-[-0.01em] truncate">
+            Studio Browser
+          </div>
         </div>
         <button
           onClick={() => setIsMinimized(true)}
-          className="p-1 rounded-[4px] text-[#8fa197] hover:text-white hover:bg-white/[0.08] liquid-glass-interactive cursor-pointer"
+          className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08] transition-colors cursor-pointer"
           title="Minimize Studio Browser"
         >
           <ChevronLeft className="w-3.5 h-3.5" />
@@ -1320,7 +1322,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
       {/* DEDICATED FULL-HEIGHT SCROLL CONTAINER WITH FRICTIONLESS VERTICAL SCROLLING */}
       <div
         tabIndex={0}
-        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden touch-pan-y overscroll-contain p-2.5 space-y-3.5 scrollbar-thin scrollbar-thumb-[#33473d] hover:scrollbar-thumb-[#4b6658] focus:outline-none scroll-smooth"
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden touch-pan-y overscroll-contain p-2.5 space-y-3 scrollbar-thin scrollbar-thumb-[#33473d] hover:scrollbar-thumb-[#4b6658] focus:outline-none scroll-smooth"
         style={{
           scrollbarGutter: 'stable',
           WebkitOverflowScrolling: 'touch',
@@ -1328,36 +1330,36 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
         }}
       >
         {/* PRIMARY MAIN ACTIONS AT THE TOP: + Audio, + MIDI, + Vocal */}
-        <div className="grid grid-cols-3 gap-1 shrink-0">
+        <div className="grid grid-cols-3 gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="py-1.5 px-1.5 rounded-[5px] liquid-glass-item text-[#89cbb0] hover:text-white font-semibold text-[9.5px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+            className="sb-action-tile py-1.5 px-2 font-medium text-[9.5px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
             title="Load Audio File (.wav, .mp3, .flac, .ogg)"
           >
-            <Upload className="w-3 h-3 text-[#57d99f] shrink-0" />
-            <span>+ Audio</span>
+            <Upload className="w-3 h-3 opacity-70 shrink-0" />
+            <span>Audio</span>
           </button>
 
           <button
             type="button"
             onClick={onAddMidiTrack}
-            className="py-1.5 px-1.5 rounded-[5px] liquid-glass-item text-[#8db8e8] hover:text-white font-semibold text-[9.5px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+            className="sb-action-tile py-1.5 px-2 font-medium text-[9.5px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
             title="Add blank empty MIDI track ready for notes"
           >
-            <Music className="w-3 h-3 text-[#60a5fa] shrink-0" />
-            <span>+ MIDI</span>
+            <Music className="w-3 h-3 opacity-70 shrink-0" />
+            <span>MIDI</span>
           </button>
 
           <button
             type="button"
             data-testid="browser-add-vocal-btn"
             onClick={onAddVocalTrack}
-            className="py-1.5 px-1.5 rounded-[5px] liquid-glass-item border border-rose-500/30 text-[#fda4af] hover:text-white font-semibold text-[9.5px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+            className="sb-action-tile py-1.5 px-2 font-medium text-[9.5px] flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
             title="Add armed Live Vocal recording track mapped to microphone input"
           >
-            <Mic className="w-3 h-3 text-[#fb7185] shrink-0" />
-            <span>+ Vocal</span>
+            <Mic className="w-3 h-3 opacity-70 shrink-0" />
+            <span>Vocal</span>
           </button>
         </div>
 
@@ -1419,7 +1421,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                 <div className="flex items-center gap-1">
                   {/* Two History Navigation Arrows (Back / Forward) */}
                   <div
-                    className="flex items-center h-7 bg-black/35 border border-white/[0.1] rounded-[5px] overflow-hidden shrink-0"
+                    className="flex items-center h-7 bg-white/[0.045] border border-white/[0.08] rounded-full overflow-hidden shrink-0"
                     role="group"
                     aria-label="Studio Browser History Navigation"
                   >
@@ -1438,11 +1440,11 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           ? `Back: ${prevEntry.label} (${prevEntry.detail}) • Alt+Left • Right-click for full history`
                           : 'No previous browser history'
                       }
-                      className="w-6 h-full flex items-center justify-center text-[#b7cbc0] hover:text-white hover:bg-white/[0.08] disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-default cursor-pointer transition-colors"
+                      className="w-6 h-full flex items-center justify-center text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08] disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-default cursor-pointer transition-colors"
                     >
                       <ArrowLeft className="w-3 h-3" />
                     </button>
-                    <span className="w-px h-4 bg-white/[0.08] shrink-0" aria-hidden="true" />
+                    <span className="w-px h-3.5 bg-white/[0.08] shrink-0" aria-hidden="true" />
                     <button
                       type="button"
                       data-testid="browser-history-forward"
@@ -1458,7 +1460,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           ? `Forward: ${nextEntry.label} (${nextEntry.detail}) • Alt+Right • Right-click for full history`
                           : 'No forward browser history'
                       }
-                      className="w-6 h-full flex items-center justify-center text-[#b7cbc0] hover:text-white hover:bg-white/[0.08] disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-default cursor-pointer transition-colors"
+                      className="w-6 h-full flex items-center justify-center text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.08] disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-default cursor-pointer transition-colors"
                     >
                       <ArrowRight className="w-3 h-3" />
                     </button>
@@ -1466,7 +1468,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
 
                   {/* Unified Search Box */}
                   <div className="relative flex-1 min-w-0">
-                    <Search className="w-3 h-3 text-[#7b9085] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Search className="w-3 h-3 text-[var(--daw-text-subtle)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
                       data-testid="studio-browser-search"
@@ -1488,8 +1490,8 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           });
                         }
                       }}
-                      placeholder="Search synths, FX..."
-                      className="w-full h-7 pl-6.5 pr-6 rounded-[5px] bg-black/35 border border-white/[0.1] text-[10px] text-[var(--daw-text)] placeholder:text-[#6f8378] focus:outline-none focus:border-[var(--daw-accent-ring)] transition-colors"
+                      placeholder="Search..."
+                      className="w-full h-7 pl-7 pr-6 rounded-full border text-[10px] text-[var(--daw-text)] placeholder:text-[var(--daw-text-subtle)] focus:outline-none transition-colors"
                     />
                     {searchQuery.trim().length > 0 && (
                       <button
@@ -1502,7 +1504,7 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                           });
                         }}
                         aria-label="Clear studio browser search"
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-[#82968b] hover:text-white cursor-pointer"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-[var(--daw-text-subtle)] hover:text-[var(--daw-text)] cursor-pointer"
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -1515,10 +1517,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                     data-testid="browser-history-toggle"
                     aria-expanded={isHistoryPanelOpen}
                     onClick={() => setIsHistoryPanelOpen((prev) => !prev)}
-                    className={`h-7 px-1.5 rounded-[5px] border text-[8.5px] font-mono font-semibold flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+                    className={`h-7 px-2 rounded-full border text-[8.5px] font-medium flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
                       isHistoryPanelOpen
-                        ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent-ring)] text-[var(--daw-accent)]'
-                        : 'bg-black/35 border-white/[0.1] text-[#9eb4a8] hover:text-white hover:bg-white/[0.06]'
+                        ? 'bg-white/[0.14] border-white/[0.18] text-[var(--daw-text)]'
+                        : 'bg-white/[0.045] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.09]'
                     }`}
                     title="View full infinite search & selection history"
                   >
@@ -1536,10 +1538,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                         return !prev;
                       });
                     }}
-                    className={`h-7 px-1.5 rounded-[5px] border text-[8.5px] font-semibold flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+                    className={`h-7 px-2 rounded-full border text-[8.5px] font-medium flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
                       hoverPreviewEnabled
-                        ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent-ring)] text-[var(--daw-accent)]'
-                        : 'bg-black/35 border-white/[0.1] text-[#8ea197] hover:text-white hover:bg-white/[0.06]'
+                        ? 'bg-white/[0.14] border-white/[0.18] text-[var(--daw-text)]'
+                        : 'bg-white/[0.045] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.09]'
                     }`}
                     title="Ghost / Hover Preview: lightly audition samples when hovering"
                   >
@@ -1571,10 +1573,10 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                             browserCategoryFilter: chip.id,
                           });
                         }}
-                        className={`px-2 py-0.5 rounded-full text-[8.5px] font-mono font-semibold border transition-colors cursor-pointer ${
+                        className={`px-2.5 py-0.5 rounded-full text-[8.5px] font-medium border transition-colors cursor-pointer ${
                           active
-                            ? 'bg-[var(--daw-accent)] border-[var(--daw-accent)] text-[var(--daw-accent-ink)]'
-                            : 'bg-white/[0.03] border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.07]'
+                            ? 'bg-white/[0.14] border-white/[0.16] text-[var(--daw-text)]'
+                            : 'bg-transparent border-transparent text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.06]'
                         }`}
                       >
                         {chip.label}
@@ -1755,11 +1757,12 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
           })()}
         </div>
 
-        {/* CLEAN LIBRARY BROWSER TABS */}
-        <div className="space-y-2.5 pt-1.5 border-t border-white/[0.07]">
-          <div className="grid grid-cols-2 gap-1.5 text-[8.5px] font-mono">
+        {/* CLEAN ROUNDED LIBRARY BROWSER TABS */}
+        <div className="space-y-3 pt-1">
+          <div className="sb-tab-tray grid grid-cols-2 gap-1 text-[9px] font-medium">
             <button
               data-testid="browser-tab-instruments"
+              data-active={!hasActiveSearch && libraryTab === 'instruments' ? 'true' : 'false'}
               onClick={() => {
                 setSearchQuery('');
                 setBrowserCategoryFilter('all');
@@ -1772,20 +1775,18 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   selectedItem: null,
                 });
               }}
-              className={`relative overflow-hidden py-1.5 px-2 rounded-[6px] border flex items-center justify-center gap-1.5 font-semibold cursor-pointer transition-colors ${
+              className={`sb-tab py-1.5 px-2.5 flex items-center justify-center gap-1.5 cursor-pointer ${
                 !hasActiveSearch && libraryTab === 'instruments'
-                  ? 'bg-[var(--daw-accent-soft)] border-[var(--daw-accent-ring)] text-[var(--daw-text)]'
-                  : 'bg-black/25 border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.05]'
+                  ? 'text-[var(--daw-text)]'
+                  : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
               }`}
             >
-              {!hasActiveSearch && libraryTab === 'instruments' && (
-                <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-[#4de09c]" aria-hidden="true" />
-              )}
-              <Music className="w-3 h-3 shrink-0 text-[#4de09c]" />
+              <Music className="w-3 h-3 shrink-0 opacity-75" />
               <span>Instruments</span>
             </button>
             <button
               data-testid="browser-tab-samples"
+              data-active={!hasActiveSearch && libraryTab === 'samples' ? 'true' : 'false'}
               onClick={() => {
                 setSearchQuery('');
                 setBrowserCategoryFilter('all');
@@ -1798,20 +1799,18 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   selectedItem: null,
                 });
               }}
-              className={`relative overflow-hidden py-1.5 px-2 rounded-[6px] border flex items-center justify-center gap-1.5 font-semibold cursor-pointer transition-colors ${
+              className={`sb-tab py-1.5 px-2.5 flex items-center justify-center gap-1.5 cursor-pointer ${
                 !hasActiveSearch && libraryTab === 'samples'
-                  ? 'bg-[#38bdf8]/15 border-[#38bdf8]/40 text-[var(--daw-text)]'
-                  : 'bg-black/25 border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.05]'
+                  ? 'text-[var(--daw-text)]'
+                  : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
               }`}
             >
-              {!hasActiveSearch && libraryTab === 'samples' && (
-                <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-[#38bdf8]" aria-hidden="true" />
-              )}
-              <Activity className="w-3 h-3 shrink-0 text-[#38bdf8]" />
+              <Activity className="w-3 h-3 shrink-0 opacity-75" />
               <span className="truncate">Loops &amp; Sounds</span>
             </button>
             <button
               data-testid="browser-tab-fx"
+              data-active={!hasActiveSearch && libraryTab === 'fx' ? 'true' : 'false'}
               onClick={() => {
                 setSearchQuery('');
                 setBrowserCategoryFilter('all');
@@ -1824,21 +1823,19 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   selectedItem: null,
                 });
               }}
-              className={`relative overflow-hidden py-1.5 px-2 rounded-[6px] border flex items-center justify-center gap-1.5 font-semibold cursor-pointer transition-colors ${
+              className={`sb-tab py-1.5 px-2.5 flex items-center justify-center gap-1.5 cursor-pointer ${
                 !hasActiveSearch && libraryTab === 'fx'
-                  ? 'bg-[#a78bfa]/15 border-[#a78bfa]/40 text-[var(--daw-text)]'
-                  : 'bg-black/25 border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.05]'
+                  ? 'text-[var(--daw-text)]'
+                  : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
               }`}
               title="12 Core Studio FX Effects (Drag onto any clip, track, or FX Device Strip)"
             >
-              {!hasActiveSearch && libraryTab === 'fx' && (
-                <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-[#a78bfa]" aria-hidden="true" />
-              )}
-              <Sparkles className="w-3 h-3 shrink-0 text-[#a78bfa]" />
+              <Sparkles className="w-3 h-3 shrink-0 opacity-75" />
               <span>FX Effects</span>
             </button>
             <button
               data-testid="browser-tab-plugins"
+              data-active={!hasActiveSearch && libraryTab === 'plugins' ? 'true' : 'false'}
               onClick={() => {
                 setSearchQuery('');
                 setBrowserCategoryFilter('all');
@@ -1851,21 +1848,19 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   selectedItem: null,
                 });
               }}
-              className={`col-span-2 relative overflow-hidden py-1.5 px-2 rounded-[6px] border flex items-center justify-center gap-1.5 font-semibold cursor-pointer transition-colors ${
+              className={`sb-tab py-1.5 px-2.5 flex items-center justify-center gap-1.5 cursor-pointer ${
                 !hasActiveSearch && libraryTab === 'plugins'
-                  ? 'bg-[#60a5fa]/15 border-[#60a5fa]/40 text-[var(--daw-text)]'
-                  : 'bg-black/25 border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.05]'
+                  ? 'text-[var(--daw-text)]'
+                  : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
               }`}
               title="Native CLAP & VST3 Plugins (Drag onto Tracks or Double-Click to Load)"
             >
-              {!hasActiveSearch && libraryTab === 'plugins' && (
-                <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-[#60a5fa]" aria-hidden="true" />
-              )}
-              <Plug className="w-3 h-3 shrink-0 text-[#60a5fa]" />
-              <span>Plugins (VST3 / CLAP)</span>
+              <Plug className="w-3 h-3 shrink-0 opacity-75" />
+              <span>Plugins</span>
             </button>
             <button
               data-testid="browser-tab-mylibrary"
+              data-active={!hasActiveSearch && libraryTab === 'mylibrary' ? 'true' : 'false'}
               onClick={() => {
                 setSearchQuery('');
                 setBrowserCategoryFilter('all');
@@ -1878,17 +1873,14 @@ export const SideDashboard: React.FC<SideDashboardProps> = ({
                   selectedItem: null,
                 });
               }}
-              className={`col-span-2 relative overflow-hidden py-1.5 px-2 rounded-[6px] border flex items-center justify-center gap-1.5 font-semibold cursor-pointer transition-colors ${
+              className={`sb-tab col-span-2 py-1.5 px-2.5 flex items-center justify-center gap-1.5 cursor-pointer ${
                 !hasActiveSearch && libraryTab === 'mylibrary'
-                  ? 'bg-[#fbbf24]/15 border-[#fbbf24]/40 text-[var(--daw-text)]'
-                  : 'bg-black/25 border-white/[0.08] text-[var(--daw-text-muted)] hover:text-[var(--daw-text)] hover:bg-white/[0.05]'
+                  ? 'text-[var(--daw-text)]'
+                  : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
               }`}
               title="Permanent Custom Sample Library (Persists across all projects)"
             >
-              {!hasActiveSearch && libraryTab === 'mylibrary' && (
-                <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-[#fbbf24]" aria-hidden="true" />
-              )}
-              <Bookmark className="w-3 h-3 shrink-0 text-[#fbbf24]" />
+              <Bookmark className="w-3 h-3 shrink-0 opacity-75" />
               <span>My Library</span>
             </button>
           </div>

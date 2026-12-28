@@ -520,10 +520,10 @@ export function computeAppleLiquidGlassVars(
   const dockBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.68 : 0.37, isLight ? 0.94 : 0.93, blend) + hcOpacityLift).toFixed(3));
   const surfaceTopAlpha = Number(Math.min(0.95, lerp(isLight ? 0.56 : 0.28, isLight ? 0.88 : 0.86, blend) + hcOpacityLift).toFixed(3));
   const surfaceBotAlpha = Number(Math.min(0.97, lerp(isLight ? 0.68 : 0.39, isLight ? 0.93 : 0.92, blend) + hcOpacityLift).toFixed(3));
-  const trackCtrlTopAlpha = Number(Math.min(0.76, lerp(isLight ? 0.40 : 0.06, isLight ? 0.72 : 0.24, blend) + hcOpacityLift * 0.15).toFixed(3));
-  const trackCtrlBotAlpha = Number(Math.min(0.80, lerp(isLight ? 0.48 : 0.09, isLight ? 0.80 : 0.30, blend) + hcOpacityLift * 0.15).toFixed(3));
-  const trackCtrlTopRgb = isLight ? glassCardRgb : { r: 16, g: 18, b: 22 };
-  const trackCtrlBotRgb = isLight ? glassBaseRgb : { r: 11, g: 13, b: 16 };
+  const trackCtrlTopAlpha = Number(Math.min(0.76, lerp(isLight ? 0.34 : 0.03, isLight ? 0.64 : 0.08, blend) + hcOpacityLift * 0.08).toFixed(3));
+  const trackCtrlBotAlpha = Number(Math.min(0.82, lerp(isLight ? 0.48 : 0.11, isLight ? 0.80 : 0.20, blend) + hcOpacityLift * 0.12).toFixed(3));
+  const trackCtrlTopRgb = isLight ? glassCardRgb : { r: 30, g: 34, b: 38 };
+  const trackCtrlBotRgb = isLight ? glassBaseRgb : { r: 18, g: 22, b: 26 };
   const cardTopAlpha = Number(Math.min(0.93, lerp(isLight ? 0.56 : 0.18, isLight ? 0.86 : 0.64, blend) + hcOpacityLift).toFixed(3));
   const cardBotAlpha = Number(Math.min(0.96, lerp(isLight ? 0.66 : 0.27, isLight ? 0.92 : 0.76, blend) + hcOpacityLift).toFixed(3));
   const itemTopAlpha = Number(Math.min(0.92, lerp(isLight ? 0.52 : 0.16, isLight ? 0.84 : 0.58, blend) + hcOpacityLift).toFixed(3));
@@ -534,19 +534,19 @@ export function computeAppleLiquidGlassVars(
   const popoverBotAlpha = Number(Math.min(0.98, lerp(isLight ? 0.82 : 0.52, isLight ? 0.97 : 0.94, blend) + hcOpacityLift).toFixed(3));
 
   const blurSurfacePx = Math.round(lerp(24, 12, blend));
-  const blurTrackControlsPx = Math.round(lerp(136, 72, blend));
+  const blurTrackControlsPx = Math.round(lerp(56, 34, blend));
   const blurCardPx = Math.round(lerp(20, 10, blend));
   const blurPopoverPx = Math.round(lerp(28, 18, blend));
   const saturatePct = Math.round(lerp(isLight ? 195 : 185, isLight ? 135 : 125, blend));
 
   const pianoRollTopAlpha = Number(
-    Math.min(0.95, lerp(isLight ? 0.74 : 0.63, isLight ? 0.92 : 0.90, blend) + hcOpacityLift * 0.45).toFixed(3)
+    Math.min(0.62, lerp(isLight ? 0.36 : 0.24, isLight ? 0.54 : 0.44, blend) + hcOpacityLift * 0.22).toFixed(3)
   );
   const pianoRollBotAlpha = Number(
-    Math.min(0.97, lerp(isLight ? 0.84 : 0.73, isLight ? 0.96 : 0.94, blend) + hcOpacityLift * 0.45).toFixed(3)
+    Math.min(0.70, lerp(isLight ? 0.46 : 0.32, isLight ? 0.62 : 0.52, blend) + hcOpacityLift * 0.22).toFixed(3)
   );
-  const blurPianoRollPx = Math.round(lerp(30, 18, blend));
-  const pianoRollSaturatePct = Math.round(lerp(isLight ? 175 : 165, 120, blend));
+  const blurPianoRollPx = Math.round(lerp(12, 8, blend));
+  const pianoRollSaturatePct = Math.round(lerp(isLight ? 128 : 122, 110, blend));
 
   const hcEdgeDamp = isLight ? 1 : 1 - 0.42 * hcAmount;
   const specularAlpha = Number(
@@ -668,7 +668,7 @@ export function computeAppleLiquidGlassVars(
     '--glass-dock-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${dockTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${dockBotAlpha}) 100%)`,
     '--glass-piano-roll-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${pianoRollTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${pianoRollBotAlpha}) 100%)`,
     '--glass-surface-bg': `linear-gradient(180deg, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${surfaceTopAlpha}) 0%, rgba(${glassDeepRgb.r}, ${glassDeepRgb.g}, ${glassDeepRgb.b}, ${surfaceBotAlpha}) 100%)`,
-    '--glass-track-controls-bg': `linear-gradient(180deg, rgba(${trackCtrlTopRgb.r}, ${trackCtrlTopRgb.g}, ${trackCtrlTopRgb.b}, ${trackCtrlTopAlpha}) 0%, rgba(${trackCtrlTopRgb.r}, ${trackCtrlTopRgb.g}, ${trackCtrlTopRgb.b}, ${trackCtrlTopAlpha}) 100%)`,
+    '--glass-track-controls-bg': `linear-gradient(90deg, rgba(${trackCtrlTopRgb.r}, ${trackCtrlTopRgb.g}, ${trackCtrlTopRgb.b}, ${trackCtrlTopAlpha}) 0%, rgba(${trackCtrlBotRgb.r}, ${trackCtrlBotRgb.g}, ${trackCtrlBotRgb.b}, ${trackCtrlBotAlpha}) 100%)`,
     '--glass-card-bg': `linear-gradient(160deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${cardTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${cardBotAlpha}) 100%)`,
     '--glass-item-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${itemTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${itemBotAlpha}) 100%)`,
     '--glass-item-hover-bg': `linear-gradient(180deg, rgba(${glassCardRgb.r}, ${glassCardRgb.g}, ${glassCardRgb.b}, ${itemHoverTopAlpha}) 0%, rgba(${glassBaseRgb.r}, ${glassBaseRgb.g}, ${glassBaseRgb.b}, ${itemHoverBotAlpha}) 100%)`,
@@ -784,6 +784,7 @@ export interface DawAppearanceState {
   highContrastLevel: number;
   globalGlowEnabled?: boolean;
   globalGlowLevel?: number;
+  allTracksSolidMatte?: boolean;
   display: DawDisplaySettings;
 }
 
@@ -804,6 +805,7 @@ export function loadDawAppearanceState(): DawAppearanceState {
     highContrastLevel: DEFAULT_HIGH_CONTRAST_LEVEL,
     globalGlowEnabled: DEFAULT_GLOBAL_GLOW,
     globalGlowLevel: DEFAULT_GLOBAL_GLOW_LEVEL,
+    allTracksSolidMatte: false,
     display: { ...DEFAULT_DISPLAY_SETTINGS },
   };
   try {
@@ -860,6 +862,7 @@ export function loadDawAppearanceState(): DawAppearanceState {
       highContrastLevel,
       globalGlowEnabled,
       globalGlowLevel,
+      allTracksSolidMatte: Boolean(parsed?.allTracksSolidMatte),
       display,
     };
   } catch {
@@ -882,6 +885,7 @@ export function saveDawAppearanceState(state: DawAppearanceState): void {
         globalGlowLevel: clampGlobalGlowLevel(
           state.globalGlowLevel ?? DEFAULT_GLOBAL_GLOW_LEVEL
         ),
+        allTracksSolidMatte: Boolean(state.allTracksSolidMatte),
         display: {
           densityPreset: state.display.densityPreset,
           uiScale: clampUiScale(state.display.uiScale),

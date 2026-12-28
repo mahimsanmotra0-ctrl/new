@@ -46,6 +46,8 @@ interface DawThemePopoverProps {
   onChangeColorMode?: (mode: DawColorMode) => void;
   glassBlend?: number;
   onChangeGlassBlend?: (blend: number) => void;
+  allTracksSolidMatte?: boolean;
+  onSetAllTracksSolidMatte?: (solidMatte: boolean) => void;
   highContrast?: boolean;
   highContrastLevel?: number;
   onToggleHighContrast?: () => void;
@@ -68,6 +70,8 @@ export const DawThemePopover: React.FC<DawThemePopoverProps> = ({
   onChangeColorMode,
   glassBlend = DEFAULT_GLASS_BLEND,
   onChangeGlassBlend,
+  allTracksSolidMatte = false,
+  onSetAllTracksSolidMatte,
   highContrast = DEFAULT_HIGH_CONTRAST,
   highContrastLevel = DEFAULT_HIGH_CONTRAST_LEVEL,
   onToggleHighContrast,
@@ -330,6 +334,51 @@ export const DawThemePopover: React.FC<DawThemePopoverProps> = ({
                 }`}
               >
                 Solid
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 3.5 All Tracks Surface Finish (Liquid Glass vs Solid Matte) */}
+        {onSetAllTracksSolidMatte && (
+          <div className="px-2.5 py-2 bg-[var(--daw-control-bg)] space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10.5px] font-semibold text-[var(--daw-text)]">
+                All Tracks Finish
+              </span>
+              <span
+                data-testid="popover-all-tracks-finish-readout"
+                className="text-[9.5px] font-mono font-bold text-[var(--daw-accent)]"
+              >
+                {allTracksSolidMatte ? 'Solid Matte' : 'Liquid Glass'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[7px] bg-[var(--daw-well-bg)] border border-[var(--daw-control-border)]">
+              <button
+                type="button"
+                data-testid="popover-finish-glass-btn"
+                aria-pressed={!allTracksSolidMatte}
+                onClick={() => onSetAllTracksSolidMatte(false)}
+                className={`py-1 px-2 rounded-[5px] text-[9.5px] font-semibold liquid-glass-interactive cursor-pointer ${
+                  !allTracksSolidMatte
+                    ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
+                    : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                }`}
+              >
+                Liquid Glass
+              </button>
+              <button
+                type="button"
+                data-testid="popover-finish-matte-btn"
+                aria-pressed={allTracksSolidMatte}
+                onClick={() => onSetAllTracksSolidMatte(true)}
+                className={`py-1 px-2 rounded-[5px] text-[9.5px] font-semibold liquid-glass-interactive cursor-pointer ${
+                  allTracksSolidMatte
+                    ? 'bg-[var(--daw-accent)] text-[var(--daw-accent-ink)] font-bold'
+                    : 'text-[var(--daw-text-muted)] hover:text-[var(--daw-text)]'
+                }`}
+              >
+                Solid Matte
               </button>
             </div>
           </div>

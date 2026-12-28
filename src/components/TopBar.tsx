@@ -99,6 +99,8 @@ interface TopBarProps {
   onChangeColorMode?: (mode: DawColorMode) => void;
   glassBlend?: number;
   onChangeGlassBlend?: (blend: number) => void;
+  allTracksSolidMatte?: boolean;
+  onSetAllTracksSolidMatte?: (solidMatte: boolean) => void;
   highContrast?: boolean;
   highContrastLevel?: number;
   onToggleHighContrast?: () => void;
@@ -183,6 +185,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onChangeColorMode,
   glassBlend = DEFAULT_GLASS_BLEND,
   onChangeGlassBlend,
+  allTracksSolidMatte = false,
+  onSetAllTracksSolidMatte,
   highContrast = DEFAULT_HIGH_CONTRAST,
   highContrastLevel = DEFAULT_HIGH_CONTRAST_LEVEL,
   onToggleHighContrast,
@@ -625,6 +629,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             onChangeColorMode={onChangeColorMode}
             glassBlend={glassBlend}
             onChangeGlassBlend={onChangeGlassBlend}
+            allTracksSolidMatte={allTracksSolidMatte}
+            onSetAllTracksSolidMatte={onSetAllTracksSolidMatte}
             highContrast={highContrast}
             highContrastLevel={highContrastLevel}
             onToggleHighContrast={onToggleHighContrast}
